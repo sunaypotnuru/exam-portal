@@ -1,0 +1,145 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft, Rocket, Flag, Pencil, Copy, Trash2, Download, FileSpreadsheet, Eye, EyeOff, RotateCcw, UserCheck, MapPin, Clock, Layers, Activity,
+  Users, FileText, ShieldAlert, Award, GitCompare, ScrollText,
+} from 'lucide-react';
+import { StatusBadge, Modal, useAsync, useToast, fmtDateTime, useDebounced } from '../common';
+import SlotFormModal from '../SlotFormModal';
+import MonitorTab from './slot/MonitorTab';
+import CandidatesTab from './slot/CandidatesTab';
+import PapersTab from './slot/PapersTab';
+import SlotAnomaliesTab from './slot/SlotAnomaliesTab';
+import ResultsTab from './slot/ResultsTab';
+import SimilarityTab from './slot/SimilarityTab';
+import ActivityTab from './slot/ActivityTab';
+import { facultyApi, downloadUrl } from '../../../services/api';
+import { useLiveEvent } from '../../../hooks/useFacultySocket';
+
+const TABS = [
+  ['monitor', Activity, 'Live Monitor'], ['candidates', Users, 'Candidates & Sets'], ['papers', FileText, 'Question Papers'],
+  ['anomalies', ShieldAlert, 'Anomalies'], ['results', Award, 'Submissions & Results'], ['similarity', GitCompare, 'Similarity'], ['activity', ScrollText, 'Activity'],
+];
+
+function Secret({ label, value }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="f-secret"><span>{label}</span><code>{show ? value : '••••••••'}</code>
+      <button className="f-icon-btn" onClick={() => setShow((v) => !v)}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+    </div>
+  );
+}
+
+export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
+  const toast = useToast();
+  const { data: slot, error, reload, setData } = useAsync(() => facultyApi.slot(slotId), [slotId], { interval: 30000 });
+  const [editing, setEditing] = useState(false);
+  const [confirm, setConfirm] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = useDebounced(reload, 1500);
+  useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'candidate_changed'].includes(m.event)) refresh(); }, [slotId]);
+  const editor = user.role !== 'INVIGILATOR';
+
+  if (error) return <div className="f-page"><button className="f-link" onClick={() => go('slots')}><ArrowLeft size={14} /> Back to slots</button><div className="f-alert" style={{ marginTop: 12 }}>{error}</div></div>;
+  if (!slot) return <div className="f-center-pad"><div className="spinner" /></div>;
+
+  const act = async (fn, msg) => {
+    setBusy(true);
+    try { const r = await fn(); toast(msg(r), 'success', 6000); setConfirm(null); reload(); return r; } catch (e) { toast(e.message, 'error', 7000); return null; } finally { setBusy(false); }
+  };
+  const doLaunch = () => act(() => facultyApi.launch(slot.id), () => `${slot.exam_lab_id} is LIVE. Students can log in now.`);
+  const doComplete = () => act(() => facultyApi.complete(slot.id), (r) => `Exam concluded. ${r.sealed} unsubmitted workspace(s) sealed automatically.`);
+  const doReopen = () => act(() => facultyApi.reopen(slot.id), () => 'Exam re-opened.');
+  const doDelete = async () => { const r = await act(() => facultyApi.deleteSlot(slot.id), () => 'Slot deleted.'); if (r) go('slots'); };
+  const doClone = async () => {
+    const id = window.prompt('Exam Lab ID for the copy:', `${slot.exam_lab_id}-B`);
+    if (!id) return;
+    const r = await act(() => facultyApi.clone(slot.id, id), (x) => `Cloned as ${x.slot.exam_lab_id} (papers copied, no candidates).`);
+    if (r) go('slots', r.slot.id, 'candidates');
+  };
+
+  return (
+    <div className="f-page">
+      <button className="f-link" onClick={() => go('slots')}><ArrowLeft size={14} /> All exam slots</button>
+      <div className="f-slot-header">
+        <div className="f-slot-header-main">
+          <div className="f-slot-header-top">
+            <span className="f-slot-code">{slot.subject_code || 'SUBJECT'}</span>
+            <StatusBadge status={slot.status} />
+            <span className="mono f-muted">{slot.exam_lab_id}</span>
+          </div>
+          <h1>{slot.subject_name || slot.exam_title}</h1>
+          <div className="f-slot-header-title">{slot.exam_title}</div>
+          <div className="f-slot-header-facts">
+            <span><UserCheck size={14} /> Faculty in charge: <b>{slot.faculty_in_charge || '—'}</b></span>
+            {slot.target_year && <span>{slot.target_year}</span>}
+            <span><Clock size={14} /> {slot.duration_mins} min</span>
+            <span><Layers size={14} /> {slot.num_sets} set(s)</span>
+            {slot.room && <span><MapPin size={14} /> {slot.room}</span>}
+            <span>SQL: {slot.sql_dialect}</span>
+            <span>{slot.require_agent ? 'Agent required' : 'Agent optional'}</span>
+            <span>{slot.launched_at ? `Launched ${fmtDateTime(slot.launched_at)}` : `Created ${fmtDateTime(slot.created_at)}`}</span>
+          </div>
+          <div className="f-secrets">
+            <Secret label="Entry" value={slot.entry_password} />
+            <Secret label="Viva" value={slot.viva_password} />
+            <Secret label="Finish" value={slot.finish_password} />
+          </div>
+        </div>
+        <div className="f-slot-actions">
+          {editor && slot.status === 'DRAFT' && <button className="f-btn f-btn-success" disabled={busy} onClick={() => setConfirm('launch')}><Rocket size={15} /> Launch exam</button>}
+          {editor && slot.status === 'LAUNCHED' && <button className="f-btn f-btn-danger" disabled={busy} onClick={() => setConfirm('complete')}><Flag size={15} /> Conclude exam</button>}
+          {editor && slot.status === 'COMPLETED' && <button className="f-btn" disabled={busy} onClick={doReopen}><RotateCcw size={15} /> Re-open</button>}
+          <div className="f-btn-row">
+            {editor && slot.status !== 'COMPLETED' && <button className="f-btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>}
+            {editor && <button className="f-btn" onClick={doClone}><Copy size={14} /> Clone</button>}
+            <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Archive ZIP</a>
+            <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Results</a>
+            {editor && slot.status !== 'LAUNCHED' && <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')}><Trash2 size={14} /></button>}
+          </div>
+        </div>
+      </div>
+
+      <div className="f-tabs">
+        {TABS.map(([k, Icon, l]) => (
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => go('slots', slot.id, k)}>
+            <Icon size={15} /> {l}
+            {k === 'monitor' && slot.status === 'LAUNCHED' && <i className="dot dot-on pulse" />}
+            {k === 'anomalies' && Number(slot.total_violations) > 0 && <em>{slot.total_violations}</em>}
+          </button>
+        ))}
+      </div>
+
+      <div className="f-tab-body">
+        {tab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} />}
+        {tab === 'candidates' && <CandidatesTab slot={slot} editor={editor} />}
+        {tab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} />}
+        {tab === 'anomalies' && <SlotAnomaliesTab slot={slot} go={go} />}
+        {tab === 'results' && <ResultsTab slot={slot} editor={editor} />}
+        {tab === 'similarity' && <SimilarityTab slot={slot} />}
+        {tab === 'activity' && <ActivityTab slot={slot} />}
+      </div>
+
+      {editing && <SlotFormModal slot={slot} user={user} onClose={() => setEditing(false)} onSaved={(s) => { setEditing(false); setData(s); reload(); }} />}
+      {confirm === 'launch' && (
+        <Modal title={`Launch ${slot.exam_lab_id}?`} onClose={() => setConfirm(null)} width={520}
+          footer={<><button className="f-btn" onClick={() => setConfirm(null)}>Cancel</button><button className="f-btn f-btn-success" disabled={busy} onClick={doLaunch}><Rocket size={15} /> Launch now</button></>}>
+          <p>Once live, question papers, passwords, duration and set count are <b>frozen</b>. Students can log in with the entry password <code>{slot.entry_password}</code>.</p>
+          <p className="f-muted" style={{ marginTop: 8 }}>{slot.total_candidates} candidate(s) enrolled across {slot.num_sets} set(s).</p>
+        </Modal>
+      )}
+      {confirm === 'complete' && (
+        <Modal title="Conclude the examination?" onClose={() => setConfirm(null)} width={540}
+          footer={<><button className="f-btn" onClick={() => setConfirm(null)}>Cancel</button><button className="f-btn f-btn-danger" disabled={busy} onClick={doComplete}><Flag size={15} /> Conclude & seal</button></>}>
+          <p>Logins close immediately. Every candidate who has not submitted is <b>sealed automatically</b> with their latest saved work (nothing is deleted). Active screens show the completion notice.</p>
+          <p className="f-muted" style={{ marginTop: 8 }}>{Number(slot.active_candidates)} candidate(s) are still writing.</p>
+        </Modal>
+      )}
+      {confirm === 'delete' && (
+        <Modal title="Delete this exam slot permanently?" onClose={() => setConfirm(null)} width={520}
+          footer={<><button className="f-btn" onClick={() => setConfirm(null)}>Cancel</button><button className="f-btn f-btn-danger" disabled={busy} onClick={doDelete}><Trash2 size={15} /> Delete forever</button></>}>
+          <p>This removes the slot, its candidates, drafts, sealed submissions, telemetry and SQL databases. <b>Download the archive ZIP first</b> if you need the records.</p>
+        </Modal>
+      )}
+    </div>
+  );
+}

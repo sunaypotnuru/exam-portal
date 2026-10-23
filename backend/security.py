@@ -1,0 +1,122 @@
+"""
+===============================================================================
+UAI LAB EXAMINATIONS — SECURITY PRIMITIVES
+===============================================================================
+  * PBKDF2-SHA256 password hashing (stdlib only)
+  * Compact HMAC-signed session tokens for students, faculty and agents
+  * Sliding-window rate limiter for login endpoints
+===============================================================================
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import threading
+import time
+from collections import defaultdict, deque
+from typing import Any, Dict, Optional
+
+from config import APP_SECRET_KEY
+
+_PBKDF2_ITERATIONS = 120_000
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("ascii"), _PBKDF2_ITERATIONS
+    ).hex()
+    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt}${digest}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    if not stored or password is None:
+        return False
+    try:
+        algo, iters, salt, digest = stored.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        calc = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iters)
+        ).hex()
+        return hmac.compare_digest(calc, digest)
+    except ValueError:
+        return False
+
+
+def _b64e(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64d(text: str) -> bytes:
+    pad = "=" * (-len(text) % 4)
+    return base64.urlsafe_b64decode(text + pad)
+
+
+def sign_token(kind: str, payload: Dict[str, Any], ttl_seconds: int) -> str:
+    body = dict(payload)
+    body["k"] = kind
+    body["exp"] = int(time.time()) + int(ttl_seconds)
+    body["n"] = secrets.token_hex(4)
+    raw = _b64e(json.dumps(body, separators=(",", ":")).encode("utf-8"))
+    sig = _b64e(hmac.new(APP_SECRET_KEY, raw.encode("ascii"), hashlib.sha256).digest())
+    return f"{raw}.{sig}"
+
+
+def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
+    if not token or "." not in token:
+        return None
+    raw, sig = token.rsplit(".", 1)
+    expected = _b64e(hmac.new(APP_SECRET_KEY, raw.encode("ascii"), hashlib.sha256).digest())
+    if not hmac.compare_digest(expected, sig):
+        return None
+    try:
+        body = json.loads(_b64d(raw))
+    except (ValueError, json.JSONDecodeError):
+        return None
+    if body.get("k") != kind or int(body.get("exp", 0)) < time.time():
+        return None
+    return body
+
+
+def agent_key(slot_id: str, roll_number: str) -> str:
+    """Deterministic per-candidate key embedded in the kiosk launcher."""
+    msg = f"agent|{slot_id}|{roll_number.upper()}".encode("utf-8")
+    return _b64e(hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).digest())[:32]
+
+
+def derive_secret(*parts: str, length: int = 24) -> str:
+    """Deterministic secret (e.g. per-student SQL password)."""
+    msg = "|".join(parts).encode("utf-8")
+    return _b64e(hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).digest())[:length].replace(
+        "-", "x"
+    ).replace("_", "y")
+
+
+class RateLimiter:
+    """Sliding-window limiter: at most `limit` hits per `window` seconds per key."""
+
+    def __init__(self, limit: int, window: float = 300.0):
+        self.limit = limit
+        self.window = window
+        self._hits: Dict[str, deque] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def hit(self, key: str) -> bool:
+        now = time.time()
+        with self._lock:
+            q = self._hits[key]
+            while q and now - q[0] > self.window:
+                q.popleft()
+            if len(q) >= self.limit:
+                return False
+            q.append(now)
+            return True
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)

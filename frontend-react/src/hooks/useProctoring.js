@@ -1,0 +1,131 @@
+import { useEffect, useRef } from 'react';
+import { studentApi } from '../services/api';
+import { voiceAnnouncer } from '../services/voice';
+
+/**
+ * Browser-side anomaly detectors. Every event is sent to the server, which
+ * decides severity / strike points (the client never chooses its own score).
+ */
+export default function useProctoring({ enabled, onFullscreenChange, onServerResult, onBlocked }) {
+  const cb = useRef({ onFullscreenChange, onServerResult, onBlocked });
+  cb.current = { onFullscreenChange, onServerResult, onBlocked };
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const last = {};
+    const report = (type, detail, extra = {}) => {
+      const now = Date.now();
+      if (now - (last[type] || 0) < 1500) return;
+      last[type] = now;
+      studentApi.telemetry(type, { detail, ...extra, url: window.location.pathname })
+        .then((r) => cb.current.onServerResult && cb.current.onServerResult(r))
+        .catch(() => {});
+    };
+    const blocked = (msg) => cb.current.onBlocked && cb.current.onBlocked(msg);
+
+    const onFs = () => {
+      const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      cb.current.onFullscreenChange && cb.current.onFullscreenChange(fs);
+      if (!fs) { voiceAnnouncer.announceFullscreenExit(); report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode'); }
+    };
+    const onVis = () => {
+      if (document.hidden) { voiceAnnouncer.announceTabSwitch(); report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)'); }
+    };
+    let blurTimer = null;
+    const onBlur = () => {
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        const ae = document.activeElement;
+        if (document.hasFocus() || (ae && ae.tagName === 'IFRAME')) return; // focus moved into our own preview iframe
+        report('WINDOW_BLUR', 'Exam window lost focus');
+      }, 400);
+    };
+    const KEY_BLOCKS = [
+      (e) => e.ctrlKey && !e.altKey && !e.shiftKey && ['t', 'n', 'w', 'p', 'o', 'r', 'j'].includes(e.key.toLowerCase()),
+      (e) => e.ctrlKey && e.key === 'Tab',
+      (e) => e.altKey && ['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'F4', 'd', 'D'].includes(e.key),
+      (e) => e.ctrlKey && ['PageUp', 'PageDown'].includes(e.key),
+      (e) => ['F1', 'F3', 'F5', 'F6', 'F7', 'F10', 'F11'].includes(e.key),
+      (e) => e.ctrlKey && e.shiftKey && ['n', 'p', 't', 'w', 'b', 'Delete'].includes(e.key.length === 1 ? e.key.toLowerCase() : e.key),
+    ];
+    const onKey = (e) => {
+      if (e.key === 'Meta' || e.metaKey) {
+        e.preventDefault();
+        report('WINDOWS_KEY_ATTEMPT', 'Windows/Meta key pressed');
+        return;
+      }
+      if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k'].includes(e.key.toLowerCase())) || (e.ctrlKey && e.key.toLowerCase() === 'u')) {
+        e.preventDefault(); e.stopPropagation();
+        report('DEVTOOLS_ATTEMPT', `Blocked ${e.ctrlKey ? 'Ctrl+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
+        blocked('Developer tools are disabled during the exam.');
+        return;
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); return; } // handled by editor save
+      if (e.ctrlKey && e.key.toLowerCase() === 'f' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; }
+      if (KEY_BLOCKS.some((fn) => { try { return fn(e); } catch { return false; } })) {
+        e.preventDefault(); e.stopPropagation();
+        report('TAB_SWITCH_ATTEMPT', `Blocked shortcut ${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
+      }
+    };
+    const onPaste = (e) => {
+      if (e.target?.closest?.('[data-allow-paste="true"]')) return; // stdin box for program input
+      e.preventDefault(); e.stopPropagation();
+      voiceAnnouncer.announcePasteBlocked();
+      const len = (e.clipboardData && e.clipboardData.getData('text')?.length) || 0;
+      report('PASTE_BLOCKED', `Blocked paste of ${len} characters from the system clipboard`, { length: len });
+      blocked('Pasting external content is not allowed. Use Ctrl+C / Ctrl+V inside the editor only.');
+    };
+    const onDrop = (e) => { e.preventDefault(); e.stopPropagation(); report('DROP_BLOCKED', 'Drag-and-drop of external content blocked'); };
+    const onDragOver = (e) => e.preventDefault();
+    const onContext = (e) => e.preventDefault();
+    const onPrint = () => report('PRINT_ATTEMPT', 'Print dialog requested');
+    const onBeforeUnload = (e) => { report('PAGE_UNLOAD', 'Tried to close or reload the exam page'); e.preventDefault(); e.returnValue = ''; return ''; };
+    const onOffline = () => report('NETWORK_OFFLINE', 'Browser reported network offline');
+    const onOnline = () => report('NETWORK_ONLINE', 'Browser back online');
+    const onLeave = (e) => { if (!e.relatedTarget && e.clientY <= 0) report('MOUSE_LEFT_WINDOW', 'Mouse left the exam window'); };
+
+    // Docked DevTools / screen-extension heuristics
+    let devOpen = false;
+    const poll = setInterval(() => {
+      const w = window.outerWidth - window.innerWidth;
+      const h = window.outerHeight - window.innerHeight;
+      const open = w > 240 || h > 240;
+      if (open && !devOpen) report('DEVTOOLS_OPEN', `Viewport shrunk by ${w}x${h}px — developer tools likely docked`);
+      devOpen = open;
+      if (window.screen && window.screen.isExtended) report('MULTIPLE_MONITORS', 'Browser reports an extended (multi-monitor) desktop');
+    }, 3000);
+
+    document.addEventListener('fullscreenchange', onFs);
+    document.addEventListener('webkitfullscreenchange', onFs);
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('paste', onPaste, true);
+    window.addEventListener('drop', onDrop, true);
+    window.addEventListener('dragover', onDragOver, true);
+    window.addEventListener('contextmenu', onContext, true);
+    window.addEventListener('beforeprint', onPrint);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('mouseleave', onLeave);
+    return () => {
+      clearInterval(poll);
+      clearTimeout(blurTimer);
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('paste', onPaste, true);
+      window.removeEventListener('drop', onDrop, true);
+      window.removeEventListener('dragover', onDragOver, true);
+      window.removeEventListener('contextmenu', onContext, true);
+      window.removeEventListener('beforeprint', onPrint);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('mouseleave', onLeave);
+    };
+  }, [enabled]);
+}

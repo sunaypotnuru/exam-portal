@@ -1,0 +1,66 @@
+# =============================================================================
+# UAI LAB EXAMINATIONS (ExamProctor v7) — PRODUCTION IMAGE
+# =============================================================================
+# Stage 1 builds the React frontend; stage 2 is the exam server with every
+# language toolchain students may use:
+#   Python 3.12 · C/C++ (GCC 12) · Java 17 · Node.js + TypeScript · Go · Rust
+#   PHP · Ruby · R · Bash · SQL clients (MariaDB/MySQL, PostgreSQL, SQLite)
+# Build:  docker compose build      Run:  docker compose up -d
+# =============================================================================
+
+# ---------- stage 1: frontend -------------------------------------------------
+FROM node:22-bookworm-slim AS web
+WORKDIR /web
+COPY frontend-react/package.json frontend-react/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend-react/ ./
+RUN npm run build
+
+# ---------- stage 2: server ---------------------------------------------------
+FROM python:3.12-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential gcc g++ gdb make \
+        openjdk-17-jdk-headless \
+        nodejs npm \
+        golang-go \
+        rustc \
+        php-cli \
+        ruby \
+        r-base-core \
+        mariadb-client postgresql-client sqlite3 \
+        iptables curl ca-certificates tini procps \
+    && npm install -g typescript@5 @types/node@20 \
+    && rm -rf /var/lib/apt/lists/* /root/.npm
+
+WORKDIR /app
+COPY backend/requirements.txt /app/backend/requirements.txt
+RUN pip install -r /app/backend/requirements.txt
+
+COPY backend/ /app/backend/
+COPY client_agent/ /app/client_agent/
+COPY tests/ /app/tests/
+COPY supabase_schema.sql launch_exam_kiosk.bat /app/
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --from=web /web/dist /app/frontend-react/dist
+
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod 755 /usr/local/bin/docker-entrypoint.sh \
+    && rm -f /app/backend/.env \
+    && mkdir -p /app/data && chmod 711 /app/data \
+    && chmod -R go-w /app
+
+ENV HOST=0.0.0.0 PORT=8000 EXAM_DATA_DIR=/app/data SQLITE_PATH=/app/data/local_exam_store_v7.sqlite3
+EXPOSE 8000
+WORKDIR /app/backend
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \
+    CMD curl -fs http://localhost:8000/api/health || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
+CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "4194304", "--timeout-keep-alive", "30"]

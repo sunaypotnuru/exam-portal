@@ -1,0 +1,1634 @@
+"""
+===============================================================================
+UAI LAB EXAMINATIONS (ExamProctor v7) — FASTAPI APPLICATION
+===============================================================================
+HTTP + WebSocket API for the student exam IDE, the faculty command centre and
+the Windows OS-watchdog agent. Business rules live in exam_service.py.
+
+Authentication
+  * students : POST /api/student/login → bearer token bound to ONE active
+               session (a second login revokes the first and raises an alert)
+  * faculty  : POST /api/faculty/login → bearer token (role based)
+  * agent    : per-candidate agent key (embedded in the kiosk launcher or
+               obtained via /api/agent/register with the entry password)
+===============================================================================
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import csv
+import io
+import json
+import time
+import zipfile
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+import polyglot_sandbox as sandbox
+from config import (
+    AGENT_TIMEOUT_SECONDS,
+    CLIENT_AGENT_DIR,
+    CORS_ORIGINS,
+    FACULTY_TOKEN_HOURS,
+    HEARTBEAT_TIMEOUT_SECONDS,
+    LOGIN_RATE_LIMIT,
+    MAX_FILE_SIZE_KB,
+    MAX_FILES_PER_WORKSPACE,
+    PROJECT_ROOT,
+    REACT_DIST_DIR,
+    SERVER_HOST,
+    SERVER_PORT,
+    STUDENT_TOKEN_HOURS,
+    SUBMIT_GRACE_SECONDS,
+    SUPER_ADMIN_PASSWORD,
+)
+from database import DatabaseError, parse_ts, repo, utcnow
+from events import hub
+from evidence_packager import verify_and_unpack
+from exam_service import EVENT_RULES, YEARS, ServiceError, service, set_codes
+from main_state import BOOT_TIME, presence
+from security import RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
+from sql_engines import DIALECT_LABELS, sql_engines
+
+APP_VERSION = "7.0.0"
+
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    await _startup()
+    yield
+
+
+app = FastAPI(
+    lifespan=lifespan,
+    title="UAI Lab Examinations API",
+    description="Secure multi-slot laboratory examination platform — Universal AI University.",
+    version=APP_VERSION,
+)
+
+if CORS_ORIGINS:
+    app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)
+agent_limiter = RateLimiter(30, 60)
+
+
+@app.exception_handler(ServiceError)
+async def _service_error(_: Request, exc: ServiceError):
+    return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
+
+
+@app.exception_handler(DatabaseError)
+async def _db_error(_: Request, exc: DatabaseError):
+    print(f"[DATABASE ERROR] {exc}")
+    return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable. Your work is safe in the editor — retrying automatically."})
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    host = request.headers.get("host", "")
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; font-src 'self' data:; "
+        "worker-src 'self' blob:; "
+        f"connect-src 'self' ws://{host} wss://{host}; "
+        "frame-src 'self' blob: data:; frame-ancestors 'none'; "
+        "object-src 'none'; base-uri 'self'; form-action 'self'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    if request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _token_from(request: Request, allow_query: bool = False) -> Optional[str]:
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    if allow_query:
+        return request.query_params.get("token")
+    return None
+
+
+# =============================================================================
+# Auth dependencies
+# =============================================================================
+class StudentCtx:
+    def __init__(self, slot, cand, sid):
+        self.slot = slot
+        self.cand = cand
+        self.sid = sid
+
+
+def _resolve_student(token: Optional[str]) -> StudentCtx:
+    body = verify_token(token, "student")
+    if not body:
+        raise HTTPException(401, "Session expired. Please log in again.")
+    slot = service.get_slot(body["slot"], use_cache=True)
+    cand = service.get_candidate(body["slot"], body["roll"]) if slot else None
+    if not slot or not cand:
+        raise HTTPException(401, "Session invalid.")
+    if cand.get("active_session_id") != body["sid"]:
+        cand = service.get_candidate(body["slot"], body["roll"], fresh=True)
+        if not cand or cand.get("active_session_id") != body["sid"]:
+            raise HTTPException(401, "SESSION_REVOKED: you are logged in elsewhere or the invigilator reset your session.")
+    presence.browser_seen(slot["id"], cand["roll_number"])
+    return StudentCtx(slot, cand, body["sid"])
+
+
+def student_auth(request: Request) -> StudentCtx:
+    return _resolve_student(_token_from(request, allow_query=request.method == "GET"))
+
+
+_faculty_cache: Dict[str, Any] = {}
+
+
+def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
+    body = verify_token(token, "faculty")
+    if not body:
+        raise HTTPException(401, "Faculty session expired. Please sign in again.")
+    cached = _faculty_cache.get(body["email"])
+    if cached and time.time() - cached[0] < 30:
+        user = cached[1]
+    else:
+        rows = repo.select("faculty_users", {"email": body["email"]}, limit=1)
+        user = rows[0] if rows else None
+        _faculty_cache[body["email"]] = (time.time(), user)
+    if not user or not user.get("is_active") or int(user.get("token_version") or 1) != int(body.get("tv", 1)):
+        raise HTTPException(401, "Faculty account disabled or password changed. Sign in again.")
+    return {"email": user["email"], "full_name": user["full_name"], "role": user["role"], "department": user.get("department", "")}
+
+
+def faculty_auth(request: Request) -> Dict[str, Any]:
+    return _resolve_faculty(_token_from(request, allow_query=request.method == "GET"))
+
+
+def faculty_editor(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
+    if user["role"] == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators can monitor but not modify exam configuration.")
+    return user
+
+
+def super_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
+    if user["role"] != "SUPER_ADMIN":
+        raise HTTPException(403, "Only the Super Administrator can do this.")
+    return user
+
+
+# =============================================================================
+# Models
+# =============================================================================
+class StudentLogin(BaseModel):
+    exam_lab_id: str
+    entry_password: str
+    roll_number: str
+    password: str
+    fingerprint: Optional[str] = ""
+
+
+class FileItem(BaseModel):
+    file_path: str
+    file_content: str = ""
+    is_directory: bool = False
+
+
+class SaveFiles(BaseModel):
+    files: List[FileItem]
+    keystrokes: int = 0
+
+
+class PathReq(BaseModel):
+    file_path: str
+
+
+class RenameReq(BaseModel):
+    old_path: str
+    new_path: str
+
+
+class RunReq(BaseModel):
+    entry_file: str
+    stdin: str = ""
+    files: Optional[List[FileItem]] = None
+
+
+class TestRunReq(BaseModel):
+    test_id: Optional[str] = None
+    files: Optional[List[FileItem]] = None
+
+
+class TelemetryReq(BaseModel):
+    event_type: str
+    details: Any = Field(default_factory=dict)
+
+
+class AssistantReq(BaseModel):
+    password: str
+    action: str = "PAUSE"
+
+
+class SubmitReq(BaseModel):
+    password: str
+    files: Optional[List[FileItem]] = None
+
+
+class FacultyLogin(BaseModel):
+    email: str
+    password: str
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class SlotIn(BaseModel):
+    exam_lab_id: Optional[str] = None
+    exam_title: Optional[str] = None
+    subject_id: Optional[str] = None
+    subject_code: Optional[str] = None
+    subject_name: Optional[str] = None
+    faculty_in_charge: Optional[str] = None
+    faculty_email: Optional[str] = None
+    target_year: Optional[str] = None
+    department: Optional[str] = None
+    room: Optional[str] = None
+    instructions: Optional[str] = None
+    entry_password: Optional[str] = None
+    viva_password: Optional[str] = None
+    finish_password: Optional[str] = None
+    duration_mins: Optional[int] = None
+    num_sets: Optional[int] = None
+    allowed_languages: Optional[List[str]] = None
+    sql_dialect: Optional[str] = None
+    require_agent: Optional[bool] = None
+    auto_lock: Optional[bool] = None
+    max_violations: Optional[int] = None
+    allow_file_create: Optional[bool] = None
+    late_entry_mins: Optional[int] = None
+    scheduled_start: Optional[str] = None
+    auto_enroll: Optional[bool] = True
+
+
+class CloneReq(BaseModel):
+    exam_lab_id: str
+
+
+class CandidateIn(BaseModel):
+    roll_number: str
+    full_name: Optional[str] = ""
+    password: Optional[str] = ""
+    assigned_set: Optional[str] = ""
+
+
+class EnrollReq(BaseModel):
+    year: Optional[str] = ""
+    department: Optional[str] = None
+    roll_numbers: Optional[List[str]] = None
+
+
+class SetReq(BaseModel):
+    assigned_set: str
+
+
+class ReasonReq(BaseModel):
+    reason: Optional[str] = ""
+
+
+class MinutesReq(BaseModel):
+    minutes: int
+
+
+class MessageReq(BaseModel):
+    message: str
+
+
+class ShuffleReq(BaseModel):
+    mode: str = "random"
+
+
+class PaperIn(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    files: Optional[List[Dict[str, Any]]] = None
+    test_cases: Optional[List[Dict[str, Any]]] = None
+
+
+class MarksReq(BaseModel):
+    faculty_marks: Optional[float] = None
+    faculty_remarks: Optional[str] = ""
+
+
+class SubjectIn(BaseModel):
+    subject_code: str
+    subject_name: str
+    department: str = "Computer Science & AI"
+
+
+class StudentIn(BaseModel):
+    roll_number: str
+    full_name: str
+    year: str
+    department: str = "Computer Science & AI"
+    section: str = ""
+    email: str = ""
+    password: str = "exam2026"
+
+
+class BulkStudents(BaseModel):
+    students: List[Dict[str, Any]]
+
+
+class ResetPw(BaseModel):
+    password: str
+
+
+class FacultyUserIn(BaseModel):
+    email: str
+    password: str
+    full_name: str
+    role: str = "FACULTY"
+    department: str = "Computer Science & AI"
+
+
+class UserActive(BaseModel):
+    is_active: bool
+
+
+class AgentRegister(BaseModel):
+    exam_lab_id: str
+    entry_password: str
+    roll_number: str
+
+
+class AgentBeat(BaseModel):
+    slot_id: str
+    roll_number: str
+    agent_key: str
+    info: Dict[str, Any] = Field(default_factory=dict)
+    events: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+# =============================================================================
+# Public / health
+# =============================================================================
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "version": APP_VERSION, "database": repo.name, "time": utcnow()}
+
+
+@app.get("/api/public/languages")
+def public_languages():
+    return {"languages": sandbox.available_languages()}
+
+
+# =============================================================================
+# Student API
+# =============================================================================
+def _student_payload(slot, cand) -> Dict[str, Any]:
+    state = service.student_state(slot, cand)
+    state["agent_online"] = presence.get(slot["id"], cand["roll_number"])["agent_online"]
+    state["server_time"] = utcnow()
+    return state
+
+
+@app.post("/api/student/login")
+def student_login(req: StudentLogin, request: Request):
+    ip = client_ip(request)
+    key = f"{ip}|{req.roll_number.strip().upper()}"
+    if not login_limiter.hit(key):
+        raise HTTPException(429, "Too many login attempts. Wait 5 minutes or contact the invigilator.")
+    slot, cand, sid = service.student_login(req.exam_lab_id, req.entry_password, req.roll_number, req.password, ip, request.headers.get("user-agent", ""), req.fingerprint or "")
+    login_limiter.reset(key)
+    token = sign_token("student", {"slot": slot["id"], "roll": cand["roll_number"], "sid": sid}, STUDENT_TOKEN_HOURS * 3600)
+    return {"success": True, "token": token, "state": _student_payload(slot, cand)}
+
+
+@app.get("/api/student/state")
+def student_state(ctx: StudentCtx = Depends(student_auth)):
+    return _student_payload(ctx.slot, ctx.cand)
+
+
+@app.post("/api/student/start")
+def student_start(ctx: StudentCtx = Depends(student_auth)):
+    if ctx.slot["status"] != "LAUNCHED":
+        raise HTTPException(403, "The examination is not live.")
+    cand = service.start_exam(ctx.slot, ctx.cand)
+    return _student_payload(ctx.slot, cand)
+
+
+@app.get("/api/student/paper")
+def student_paper(ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "REGISTERED":
+        raise HTTPException(403, "The question paper is shown after you start the exam.")
+    return service.student_question_paper(ctx.slot, ctx.cand)
+
+
+@app.get("/api/student/files")
+def student_files(ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "ACTIVE":
+        service.ensure_starter_files(ctx.slot, ctx.cand)
+    elif ctx.cand["status"] == "REGISTERED":
+        return {"files": [], "read_only": []}
+    files = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
+    return {"files": [{"file_path": f["file_path"], "file_content": f["file_content"], "is_directory": f["is_directory"], "updated_at": f["updated_at"]} for f in files],
+            "read_only": sorted(service._read_only_paths(ctx.slot, ctx.cand)),
+            "limits": {"max_files": MAX_FILES_PER_WORKSPACE, "max_file_kb": MAX_FILE_SIZE_KB}}
+
+
+@app.put("/api/student/files")
+def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
+    for f in req.files:
+        if not f.is_directory and sandbox.detect_language(f.file_path) != "unknown" and not service.language_allowed(ctx.slot, f.file_path):
+            raise HTTPException(403, f"{f.file_path}: this language is not permitted in this exam.")
+    return service.save_drafts(ctx.slot, ctx.cand, [f.model_dump() for f in req.files], req.keystrokes)
+
+
+@app.post("/api/student/files/delete")
+def student_delete(req: PathReq, ctx: StudentCtx = Depends(student_auth)):
+    try:
+        service.delete_draft(ctx.slot, ctx.cand, req.file_path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"success": True}
+
+
+@app.post("/api/student/files/rename")
+def student_rename(req: RenameReq, ctx: StudentCtx = Depends(student_auth)):
+    try:
+        service.rename_draft(ctx.slot, ctx.cand, req.old_path, req.new_path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"success": True}
+
+
+def _sql_factory(slot, roll):
+    dialect = slot.get("sql_dialect", "mysql")
+
+    def factory(wdir):
+        return sql_engines.context(dialect, slot["id"], roll, wdir)
+
+    return factory
+
+
+def _program_env(slot, roll) -> Dict[str, str]:
+    if service._sql_enabled(slot):
+        return sql_engines.program_env(slot.get("sql_dialect", "mysql"), slot["id"], roll)
+    return {}
+
+
+@app.post("/api/student/run")
+async def student_run(req: RunReq, request: Request):
+    ctx = await run_in_threadpool(student_auth, request)
+    await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
+    if not service.language_allowed(ctx.slot, req.entry_file):
+        raise HTTPException(403, "This language is not permitted in this exam.")
+    if req.files:
+        await run_in_threadpool(service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files])
+    files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
+    env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
+    return await sandbox.execute(ctx.slot["id"], ctx.cand["roll_number"], files, req.entry_file, req.stdin, _sql_factory(ctx.slot, ctx.cand["roll_number"]), extra_env=env)
+
+
+@app.post("/api/student/tests/run")
+async def student_tests(req: TestRunReq, request: Request):
+    ctx = await run_in_threadpool(student_auth, request)
+    await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run tests")
+    if req.files:
+        await run_in_threadpool(service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files])
+    files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
+    return await service.run_tests(ctx.slot, ctx.cand, files, include_hidden=False, only_id=req.test_id)
+
+
+@app.post("/api/student/telemetry")
+def student_telemetry(req: TelemetryReq, request: Request, ctx: StudentCtx = Depends(student_auth)):
+    return service.log_event(ctx.slot, ctx.cand, req.event_type, req.details, source="BROWSER", ip=client_ip(request))
+
+
+@app.post("/api/student/viva")
+def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
+    action = req.action.strip().upper()
+    pw = req.password.strip()
+    if pw == SUPER_ADMIN_PASSWORD:
+        raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's viva password.")
+    if pw != (ctx.slot.get("viva_password") or "").strip():
+        service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": f"Wrong viva password for {action}"}, source="SERVER")
+        raise HTTPException(401, "Invalid viva password. Ask your lab assistant.")
+    cand = service.set_pause(ctx.slot, ctx.cand, action in ("PAUSE", "PAUSE_VIVA"), "lab assistant (workstation)")
+    return _student_payload(ctx.slot, cand)
+
+
+@app.post("/api/student/submit")
+def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(409, "Already submitted.")
+    if ctx.cand["status"] != "ACTIVE":
+        raise HTTPException(409, "Exam not started.")
+    if (req.password or "").strip() != (ctx.slot.get("finish_password") or "").strip():
+        service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at submission"}, source="SERVER")
+        raise HTTPException(401, "Invalid finish password. The invigilator must authorise submission.")
+    if req.files and not ctx.cand["is_locked"]:
+        try:
+            if ctx.cand["is_paused"]:
+                service.set_pause(ctx.slot, ctx.cand, False, "submission")
+                ctx.cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+            service.save_drafts(ctx.slot, ctx.cand, [f.model_dump() for f in req.files])
+        except ServiceError as exc:
+            if exc.status not in (410,):
+                raise
+    sub = service.seal_submission(ctx.slot, ctx.cand, mode="MANUAL", submitted_by="finish-password")
+    return {"success": True, "roll_number": sub["roll_number"], "total_files": sub["total_files"], "hmac_signature": sub["hmac_signature"], "submitted_at": sub["submitted_at"]}
+
+
+@app.get("/api/student/messages")
+def student_messages(ctx: StudentCtx = Depends(student_auth)):
+    return {"messages": service.messages_for(ctx.slot["id"], ctx.cand["roll_number"])}
+
+
+@app.get("/api/student/sql-info")
+def student_sql_info(ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] != "ACTIVE":
+        raise HTTPException(403, "Start the exam first.")
+    return sql_engines.credentials_for_display(ctx.slot.get("sql_dialect", "mysql"), ctx.slot["id"], ctx.cand["roll_number"])
+
+
+@app.post("/api/student/sql/reset")
+def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
+    service.assert_can_work(ctx.slot, ctx.cand, "reset database")
+    dialect = ctx.slot.get("sql_dialect", "mysql")
+    sql_engines.reset(dialect, ctx.slot["id"], ctx.cand["roll_number"], sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"]))
+    service.log_event(ctx.slot, ctx.cand, "SQL_DATABASE_RESET", {"detail": f"Candidate reset their {dialect} database"}, source="SERVER")
+    return {"success": True}
+
+
+def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
+    tpl_path = PROJECT_ROOT / "launch_exam_kiosk.bat"
+    content = tpl_path.read_text(encoding="utf-8", errors="replace")
+    base = str(request.base_url).rstrip("/") + "/"
+    for k, v in (("__SERVER_URL__", base), ("__LAB_ID__", lab_id), ("__ROLL__", roll), ("__SLOT_ID__", slot_id), ("__AGENT_KEY__", key)):
+        content = content.replace(k, v)
+    return content.replace("\r\n", "\n").replace("\n", "\r\n")
+
+
+@app.get("/api/student/kiosk-launcher")
+def student_kiosk(request: Request, ctx: StudentCtx = Depends(student_auth)):
+    content = _kiosk_bat(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]))
+    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{ctx.cand["roll_number"]}.bat"'})
+
+
+@app.get("/api/kiosk/launcher.bat")
+@app.get("/api/kiosk/download")
+def generic_kiosk(request: Request):
+    return Response(content=_kiosk_bat(request), media_type="application/octet-stream", headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.bat"'})
+
+
+@app.get("/api/kiosk/proctor_agent.py")
+def download_agent():
+    path = CLIENT_AGENT_DIR / "proctor_agent.py"
+    if not path.exists():
+        raise HTTPException(404, "Agent not found on server.")
+    return FileResponse(str(path), media_type="text/x-python", filename="proctor_agent.py")
+
+
+# =============================================================================
+# Agent API
+# =============================================================================
+def _agent_ctx(slot_id: str, roll: str, key: str):
+    roll = roll.strip().upper()
+    if not agent_key(slot_id, roll) == key:
+        raise HTTPException(401, "Invalid agent key.")
+    slot = service.get_slot(slot_id, use_cache=True)
+    cand = service.get_candidate(slot_id, roll) if slot else None
+    if not slot or not cand:
+        raise HTTPException(404, "Candidate not enrolled in this exam.")
+    return slot, cand
+
+
+@app.post("/api/agent/register")
+def agent_register(req: AgentRegister, request: Request):
+    ip = client_ip(request)
+    if not login_limiter.hit(f"agent|{ip}"):
+        raise HTTPException(429, "Too many attempts.")
+    slot = service.get_slot(req.exam_lab_id.strip().upper())
+    if not slot or req.entry_password.strip() != slot.get("entry_password"):
+        raise HTTPException(401, "Invalid Exam Lab ID or entry password.")
+    if slot["status"] != "LAUNCHED":
+        raise HTTPException(403, "Exam is not live.")
+    cand = service.get_candidate(slot["id"], req.roll_number.strip().upper(), fresh=True)
+    if not cand:
+        raise HTTPException(404, "Roll number not enrolled in this exam.")
+    return {"slot_id": slot["id"], "roll_number": cand["roll_number"], "agent_key": agent_key(slot["id"], cand["roll_number"]), "exam_title": slot["exam_title"]}
+
+
+@app.post("/api/agent/heartbeat")
+def agent_heartbeat(req: AgentBeat, request: Request):
+    if not agent_limiter.hit(f"{req.slot_id}|{req.roll_number}"):
+        raise HTTPException(429, "Slow down.")
+    slot, cand = _agent_ctx(req.slot_id, req.roll_number, req.agent_key)
+    info = {k: (v if isinstance(v, (int, float, bool)) else str(v)[:200]) for k, v in list((req.info or {}).items())[:25]}
+    info["ip"] = client_ip(request)
+    was_online = presence.get(slot["id"], cand["roll_number"])["agent_online"]
+    presence.agent_seen(slot["id"], cand["roll_number"], info)
+    presence.reported_agent[(slot["id"], cand["roll_number"])] = True
+    if not was_online:
+        service.log_event(slot, cand, "AGENT_ONLINE", {"detail": f"Agent on {info.get('hostname', '?')} ({info.get('ip')})"}, source="SERVER")
+        hub.publish_faculty("presence", slot["id"], roll_number=cand["roll_number"], agent_online=True)
+        hub.send_student(slot["id"], cand["roll_number"], "agent_status", online=True)
+    for ev in (req.events or [])[:20]:
+        service.log_event(slot, cand, str(ev.get("event_type", "")), ev.get("details") or {}, source="AGENT", ip=client_ip(request))
+    cand = service.get_candidate(slot["id"], cand["roll_number"])
+    command = "continue"
+    if cand["status"] == "SUBMITTED" or slot["status"] == "COMPLETED":
+        command = "exit"
+    elif cand["is_locked"]:
+        command = "locked"
+    return {"command": command, "status": cand["status"], "server_time": utcnow()}
+
+
+# =============================================================================
+# Student WebSockets
+# =============================================================================
+@app.websocket("/ws/student")
+async def ws_student(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        ctx = await run_in_threadpool(_resolve_student, websocket.query_params.get("token"))
+    except HTTPException as exc:
+        await websocket.send_json({"type": "session_revoked", "message": exc.detail})
+        await websocket.close()
+        return
+    slot_id, roll, sid = ctx.slot["id"], ctx.cand["roll_number"], ctx.sid
+    sub = hub.subscribe_student(slot_id, roll)
+    was_online = presence.get(slot_id, roll)["browser_online"]
+    presence.browser_connected(slot_id, roll, +1)
+    if not was_online:
+        hub.publish_faculty("presence", slot_id, roll_number=roll, online=True)
+    await websocket.send_json({"type": "state", "state": await run_in_threadpool(_student_payload, ctx.slot, ctx.cand)})
+
+    async def pump():
+        while True:
+            msg = await sub.queue.get()
+            if msg.get("type") == "session_revoked" and msg.get("session_id") not in (None, sid):
+                continue
+            await websocket.send_json(msg)
+            if msg.get("type") == "session_revoked":
+                await websocket.close()
+                return
+
+    async def receive():
+        last_state = time.time()
+        while True:
+            msg = await websocket.receive_json()
+            presence.browser_seen(slot_id, roll)
+            if msg.get("type") == "hb" and time.time() - last_state > 15:
+                last_state = time.time()
+                slot = service.get_slot(slot_id, use_cache=True)
+                cand = await run_in_threadpool(service.get_candidate, slot_id, roll)
+                if cand and cand.get("active_session_id") != sid:
+                    await websocket.send_json({"type": "session_revoked", "message": "Session replaced by a newer login."})
+                    await websocket.close()
+                    return
+                if slot and cand:
+                    await websocket.send_json({"type": "tick", "timing": service.timing(slot, cand), "is_locked": cand["is_locked"], "is_paused": cand["is_paused"], "status": cand["status"], "agent_online": presence.get(slot_id, roll)["agent_online"], "violation_points": cand.get("violation_points", 0)})
+
+    tasks = [asyncio.create_task(pump()), asyncio.create_task(receive())]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    except Exception:
+        pass
+    finally:
+        for t in tasks:
+            t.cancel()
+        hub.unsubscribe_student(slot_id, roll, sub)
+        presence.browser_connected(slot_id, roll, -1)
+
+
+@app.websocket("/ws/run")
+async def ws_run(websocket: WebSocket):
+    await websocket.accept()
+    q = websocket.query_params
+    try:
+        ctx = await run_in_threadpool(_resolve_student, q.get("token"))
+        await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
+    except HTTPException as exc:
+        await websocket.send_json({"type": "error", "data": exc.detail})
+        await websocket.close()
+        return
+    except ServiceError as exc:
+        await websocket.send_json({"type": "error", "data": exc.detail})
+        await websocket.close()
+        return
+    entry = q.get("entry_file", "")
+    if not service.language_allowed(ctx.slot, entry):
+        await websocket.send_json({"type": "error", "data": "This language is not permitted in this exam."})
+        await websocket.close()
+        return
+    files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
+    env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
+    try:
+        await sandbox.interactive_session(websocket, ctx.slot["id"], ctx.cand["roll_number"], files, entry, _sql_factory(ctx.slot, ctx.cand["roll_number"]),
+                                          cols=int(q.get("cols", 120) or 120), rows=int(q.get("rows", 30) or 30), extra_env=env)
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
+        except Exception:
+            pass
+    try:
+        await websocket.close()
+    except Exception:
+        pass
+
+
+# =============================================================================
+# Faculty API — auth & profile
+# =============================================================================
+@app.post("/api/faculty/login")
+def faculty_login(req: FacultyLogin, request: Request):
+    ip = client_ip(request)
+    email = req.email.strip().lower()
+    if not login_limiter.hit(f"fac|{ip}|{email}"):
+        raise HTTPException(429, "Too many attempts. Try again in 5 minutes.")
+    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    user = rows[0] if rows else None
+    if not user or not user.get("is_active") or not verify_password(req.password, user["password_hash"]):
+        service.audit(email, "FACULTY", "FACULTY_LOGIN_FAILED", ip=ip)
+        raise HTTPException(401, "Invalid faculty email or password.")
+    repo.update("faculty_users", {"last_login_at": utcnow()}, {"email": email})
+    login_limiter.reset(f"fac|{ip}|{email}")
+    token = sign_token("faculty", {"email": email, "tv": int(user.get("token_version") or 1)}, FACULTY_TOKEN_HOURS * 3600)
+    service.audit(email, user["role"], "FACULTY_LOGIN", ip=ip)
+    return {"token": token, "faculty": {"email": email, "full_name": user["full_name"], "role": user["role"], "department": user.get("department", "")}}
+
+
+@app.get("/api/faculty/me")
+def faculty_me(user=Depends(faculty_auth)):
+    return user
+
+
+@app.post("/api/faculty/me/password")
+def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
+    row = repo.select("faculty_users", {"email": user["email"]}, limit=1)[0]
+    if not verify_password(req.current_password, row["password_hash"]):
+        raise HTTPException(401, "Current password is incorrect.")
+    if len(req.new_password) < 8:
+        raise HTTPException(400, "New password must be at least 8 characters.")
+    repo.update("faculty_users", {"password_hash": hash_password(req.new_password), "token_version": int(row.get("token_version") or 1) + 1}, {"email": user["email"]})
+    _faculty_cache.pop(user["email"], None)
+    service.audit(user["email"], user["role"], "PASSWORD_CHANGED")
+    return {"success": True, "message": "Password changed. Please sign in again."}
+
+
+@app.get("/api/faculty/dashboard")
+def faculty_dashboard(user=Depends(faculty_auth)):
+    return service.dashboard()
+
+
+@app.get("/api/faculty/system")
+def faculty_system(user=Depends(faculty_auth)):
+    engines = {}
+    for d in ("mysql", "postgresql", "sqlite"):
+        ok, msg = sql_engines.status(d, force=True)
+        engines[d] = {"label": DIALECT_LABELS[d], "available": ok, "detail": msg}
+    return {
+        "version": APP_VERSION, "database": repo.name, "languages": sandbox.available_languages(), "sql_engines": engines,
+        "sandbox": {"privilege_drop": sandbox.CAN_DROP_PRIVS, "posix": sandbox.IS_POSIX},
+        "uptime_seconds": int(time.time() - BOOT_TIME), "candidates_online": presence.online_count(),
+        "event_catalogue": {k: {"severity": v[0], "points": v[1], "label": v[2]} for k, v in EVENT_RULES.items()},
+        "years": YEARS,
+    }
+
+
+# =============================================================================
+# Faculty API — slots
+# =============================================================================
+def _slot_detail(slot_id: str) -> Dict[str, Any]:
+    slot = service.require_slot(slot_id)
+    overview = repo.select("v_slot_overview", {"id": slot["id"]}, limit=1)
+    data = overview[0] if overview else slot
+    data["question_sets"] = service.get_question_sets(slot["id"])
+    data["set_codes"] = set_codes(slot["num_sets"])
+    return data
+
+
+@app.get("/api/faculty/slots")
+def list_slots(user=Depends(faculty_auth)):
+    return {"slots": service.list_slots()}
+
+
+@app.post("/api/faculty/slots")
+def create_slot(req: SlotIn, user=Depends(faculty_editor)):
+    data = req.model_dump()
+    if not data.get("faculty_in_charge"):
+        raise HTTPException(400, "Faculty in charge is required.")
+    slot = service.create_slot(data, user)
+    return {"slot": slot, "enrolled": slot.get("enrolled", 0)}
+
+
+@app.get("/api/faculty/slots/{slot_id}")
+def get_slot(slot_id: str, user=Depends(faculty_auth)):
+    return _slot_detail(slot_id)
+
+
+@app.put("/api/faculty/slots/{slot_id}")
+def update_slot(slot_id: str, req: SlotIn, user=Depends(faculty_editor)):
+    data = {k: v for k, v in req.model_dump().items() if v is not None and k not in ("exam_lab_id", "auto_enroll")}
+    service.update_slot(slot_id, data, user)
+    return _slot_detail(slot_id)
+
+
+@app.post("/api/faculty/slots/{slot_id}/launch")
+def launch_slot(slot_id: str, user=Depends(faculty_editor)):
+    service.launch_slot(slot_id, user)
+    return _slot_detail(slot_id)
+
+
+@app.post("/api/faculty/slots/{slot_id}/complete")
+def complete_slot(slot_id: str, user=Depends(faculty_editor)):
+    res = service.complete_slot(slot_id, user)
+    return {"slot": _slot_detail(slot_id), "sealed": res.get("sealed", 0), "failures": res.get("failures", [])}
+
+
+@app.post("/api/faculty/slots/{slot_id}/reopen")
+def reopen_slot(slot_id: str, user=Depends(faculty_editor)):
+    service.reopen_slot(slot_id, user)
+    return _slot_detail(slot_id)
+
+
+@app.post("/api/faculty/slots/{slot_id}/clone")
+def clone_slot(slot_id: str, req: CloneReq, user=Depends(faculty_editor)):
+    return {"slot": service.clone_slot(slot_id, req.exam_lab_id, user)}
+
+
+@app.delete("/api/faculty/slots/{slot_id}")
+def delete_slot(slot_id: str, user=Depends(faculty_editor)):
+    service.delete_slot(slot_id, user)
+    return {"success": True}
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates")
+def slot_candidates(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    return {"candidates": service.candidate_summaries(slot["id"])}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates")
+def add_candidate(slot_id: str, req: CandidateIn, user=Depends(faculty_editor)):
+    return {"candidate": _public_candidate(service.add_candidate(slot_id, req.model_dump(), user))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/enroll")
+def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
+    n = service.enroll_from_directory(slot_id, req.year or "", user, department=req.department, rolls=req.roll_numbers)
+    return {"enrolled": n}
+
+
+@app.delete("/api/faculty/slots/{slot_id}/candidates/{roll}")
+def remove_candidate(slot_id: str, roll: str, user=Depends(faculty_editor)):
+    service.remove_candidate(slot_id, roll, user)
+    return {"success": True}
+
+
+def _public_candidate(c: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in c.items() if k not in ("password_hash", "active_session_id")}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/set")
+def cand_set(slot_id: str, roll: str, req: SetReq, user=Depends(faculty_editor)):
+    return {"candidate": _public_candidate(service.assign_set(slot_id, roll, req.assigned_set, user))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/lock")
+def cand_lock(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
+    return {"candidate": _public_candidate(service.set_lock(slot_id, roll, True, user, req.reason or ""))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/unlock")
+def cand_unlock(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    return {"candidate": _public_candidate(service.set_lock(slot_id, roll, False, user))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/pause")
+def cand_pause(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    service.audit(user["email"], user["role"], "VIVA_PAUSE", slot["id"], roll.upper())
+    return {"candidate": _public_candidate(service.set_pause(slot, cand, True, user["full_name"]))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/resume")
+def cand_resume(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    service.audit(user["email"], user["role"], "VIVA_RESUME", slot["id"], roll.upper())
+    return {"candidate": _public_candidate(service.set_pause(slot, cand, False, user["full_name"]))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/extend")
+def cand_extend(slot_id: str, roll: str, req: MinutesReq, user=Depends(faculty_auth)):
+    return {"updated": service.extend_time(slot_id, req.minutes, user, roll=roll)}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/reset-session")
+def cand_reset(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    return {"candidate": _public_candidate(service.reset_session(slot_id, roll, user))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/force-submit")
+def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    if cand["status"] == "REGISTERED":
+        raise HTTPException(409, "Candidate has not started.")
+    sub = service.seal_submission(slot, cand, mode="FORCED", submitted_by=user["email"])
+    service.audit(user["email"], user["role"], "FORCE_SUBMIT", slot["id"], cand["roll_number"])
+    return {"success": True, "hmac_signature": sub["hmac_signature"]}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/message")
+def cand_message(slot_id: str, roll: str, req: MessageReq, user=Depends(faculty_auth)):
+    return {"message": service.send_message(slot_id, req.message, user, roll=roll)}
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/files")
+def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    p = presence.get(slot["id"], cand["roll_number"])
+    return {"candidate": _public_candidate(cand), "timing": service.timing(slot, cand), "presence": p, "files": service.get_drafts(slot["id"], cand["roll_number"])}
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/snapshots")
+def cand_snapshots(slot_id: str, roll: str, file_path: Optional[str] = None, user=Depends(faculty_auth)):
+    return {"snapshots": service.snapshots(slot_id, roll, file_path)}
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/telemetry")
+def cand_telemetry(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    return {"telemetry": service.telemetry(slot_id, roll, limit=2000)}
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/evidence")
+def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    rows = repo.select("final_submissions", {"slot_id": slot_id, "roll_number": roll.upper()}, limit=1)
+    if not rows:
+        raise HTTPException(404, "No sealed submission for this candidate.")
+    service.audit(user["email"], user["role"], "EVIDENCE_DOWNLOADED", slot_id, roll.upper())
+    return Response(content=rows[0]["raw_container"], media_type="text/x-python", headers={"Content-Disposition": f'attachment; filename="final_exam_submission_{roll.upper()}.py"'})
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evaluate")
+async def cand_evaluate(slot_id: str, roll: str, request: Request):
+    await run_in_threadpool(faculty_auth, request)
+    return await service.evaluate_submission(slot_id, roll)
+
+
+@app.put("/api/faculty/slots/{slot_id}/candidates/{roll}/marks")
+def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_editor)):
+    return {"submission": {k: v for k, v in service.grade_submission(slot_id, roll, req.faculty_marks, req.faculty_remarks or "", user).items() if k not in ("raw_container", "layer2_zip_b64", "layer1_preview")}}
+
+
+@app.post("/api/faculty/slots/{slot_id}/shuffle")
+def slot_shuffle(slot_id: str, req: ShuffleReq, user=Depends(faculty_editor)):
+    return {"changed": service.shuffle_sets(slot_id, user, mode=req.mode)}
+
+
+@app.post("/api/faculty/slots/{slot_id}/extend")
+def slot_extend(slot_id: str, req: MinutesReq, user=Depends(faculty_auth)):
+    return {"updated": service.extend_time(slot_id, req.minutes, user)}
+
+
+@app.post("/api/faculty/slots/{slot_id}/message")
+def slot_message(slot_id: str, req: MessageReq, user=Depends(faculty_auth)):
+    return {"message": service.send_message(slot_id, req.message, user)}
+
+
+@app.get("/api/faculty/slots/{slot_id}/messages")
+def slot_messages(slot_id: str, user=Depends(faculty_auth)):
+    return {"messages": repo.select("broadcast_messages", {"slot_id": slot_id}, order=[("created_at", True)], limit=300)}
+
+
+@app.get("/api/faculty/slots/{slot_id}/papers")
+def slot_papers(slot_id: str, user=Depends(faculty_auth)):
+    return {"question_sets": service.get_question_sets(slot_id)}
+
+
+@app.put("/api/faculty/slots/{slot_id}/papers/{set_code}")
+def slot_paper_update(slot_id: str, set_code: str, req: PaperIn, user=Depends(faculty_editor)):
+    return {"question_set": service.update_question_set(slot_id, set_code, {k: v for k, v in req.model_dump().items() if v is not None}, user)}
+
+
+@app.post("/api/faculty/slots/{slot_id}/papers/{set_code}/test-run")
+async def slot_paper_test(slot_id: str, set_code: str, request: Request):
+    """Run the set's test cases against its starter files (faculty dry-run)."""
+    await run_in_threadpool(faculty_auth, request)
+    slot = await run_in_threadpool(service.require_slot, slot_id)
+    qs = await run_in_threadpool(repo.select, "question_sets", {"id": f"{slot['id']}:{set_code.upper()}"}, None, 1)
+    if not qs:
+        raise HTTPException(404, "Set not found.")
+    body = await request.json() if (await request.body()) else {}
+    files = body.get("files") or qs[0].get("files") or []
+    fake = {"roll_number": f"FACULTY_{set_code.upper()}", "assigned_set": set_code.upper()}
+    return await service.run_tests(slot, fake, files, include_hidden=True)
+
+
+@app.get("/api/faculty/slots/{slot_id}/telemetry")
+def slot_telemetry(slot_id: str, since: Optional[str] = None, min_severity: Optional[str] = None, limit: int = 1000, user=Depends(faculty_auth)):
+    return {"telemetry": service.telemetry(slot_id, since=since, min_severity=min_severity, limit=limit)}
+
+
+@app.get("/api/faculty/telemetry")
+def all_telemetry(since: Optional[str] = None, min_severity: Optional[str] = None, limit: int = 500, user=Depends(faculty_auth)):
+    rows = service.telemetry(None, since=since, min_severity=min_severity, limit=limit)
+    slots = {s["id"]: s for s in service.list_slots()}
+    for r in rows:
+        s = slots.get(r["slot_id"], {})
+        r["exam_lab_id"] = s.get("exam_lab_id", "")
+        r["subject_name"] = s.get("subject_name", "")
+    return {"telemetry": rows}
+
+
+@app.get("/api/faculty/slots/{slot_id}/submissions")
+def slot_submissions(slot_id: str, user=Depends(faculty_auth)):
+    return {"submissions": service.submissions(slot_id)}
+
+
+@app.post("/api/faculty/slots/{slot_id}/evaluate-all")
+async def slot_evaluate_all(slot_id: str, request: Request):
+    await run_in_threadpool(faculty_auth, request)
+    subs = await run_in_threadpool(service.submissions, slot_id)
+    results = {}
+    for s in subs:
+        try:
+            r = await service.evaluate_submission(slot_id, s["roll_number"])
+            results[s["roll_number"]] = {"score": r["score"], "max_score": r["max_score"]}
+        except Exception as exc:
+            results[s["roll_number"]] = {"error": str(exc)}
+    return {"results": results}
+
+
+@app.get("/api/faculty/slots/{slot_id}/similarity")
+def slot_similarity(slot_id: str, threshold: float = 0.45, user=Depends(faculty_auth)):
+    return {"pairs": service.similarity(slot_id, max(0.1, min(1.0, threshold)))}
+
+
+@app.get("/api/faculty/slots/{slot_id}/audit")
+def slot_audit(slot_id: str, user=Depends(faculty_auth)):
+    return {"audit": repo.select("audit_log", {"slot_id": slot_id}, order=[("created_at", True)], limit=1000)}
+
+
+@app.get("/api/faculty/audit")
+def audit_log(limit: int = 300, user=Depends(faculty_auth)):
+    return {"audit": repo.select("audit_log", order=[("created_at", True)], limit=min(limit, 3000))}
+
+
+# ---- exports -----------------------------------------------------------------------
+def _csv(rows: List[List[Any]]) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    for r in rows:
+        w.writerow(["" if v is None else v for v in r])
+    return buf.getvalue()
+
+
+def _results_rows(slot_id: str) -> List[List[Any]]:
+    cands = service.candidate_summaries(slot_id)
+    header = ["Roll Number", "Name", "Set", "Status", "Locked", "Start", "End", "Login Count", "Violation Points", "Violations", "Critical", "Submission", "Submit Mode", "Auto Score", "Max Score", "Faculty Marks", "Keystrokes", "Draft Chars"]
+    rows = [header]
+    for c in cands:
+        rows.append([c["roll_number"], c["full_name"], c["assigned_set"], "ABSENT" if c["status"] == "REGISTERED" else c["status"], "YES" if c["is_locked"] else "", c.get("start_time"), c.get("end_time"), c.get("login_count"), c.get("violation_points"), c.get("total_violations"), c.get("critical_violations"), c.get("submission_time"), c.get("submit_mode"), c.get("score"), c.get("max_score"), c.get("faculty_marks"), c.get("keystrokes"), c.get("total_draft_chars")])
+    return rows
+
+
+@app.get("/api/faculty/slots/{slot_id}/results.csv")
+def results_csv(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    return Response(content=_csv(_results_rows(slot["id"])), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.csv"'})
+
+
+@app.get("/api/faculty/slots/{slot_id}/results.xlsx")
+def results_xlsx(slot_id: str, user=Depends(faculty_auth)):
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    slot = service.require_slot(slot_id)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Results"
+    ws.append([f"{slot['exam_title']} — {slot['exam_lab_id']}"])
+    ws.append([f"Subject: {slot.get('subject_name', '')}", f"Faculty in charge: {slot.get('faculty_in_charge', '')}", f"Year: {slot.get('target_year', '')}"])
+    ws.append([])
+    for r in _results_rows(slot["id"]):
+        ws.append(r)
+    for cell in ws[4]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", start_color="1E3A8A")
+        cell.alignment = Alignment(horizontal="center")
+    ws["A1"].font = Font(bold=True, size=14)
+    for col in ws.columns:
+        ws.column_dimensions[col[3].column_letter].width = 18
+    ws2 = wb.create_sheet("Anomalies")
+    ws2.append(["Timestamp", "Roll", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "IP"])
+    for t in service.telemetry(slot["id"], limit=5000):
+        ws2.append([t["timestamp"], t["roll_number"], t.get("student_name"), t.get("assigned_set"), t["event_type"], t["severity"], t["points"], t["source"], (t.get("details") or {}).get("detail", ""), t.get("client_ip")])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.xlsx"'})
+
+
+def _build_export_zip(slot_id: str) -> bytes:
+    slot = service.require_slot(slot_id)
+    sid = slot["id"]
+    cands = service.candidate_summaries(sid)
+    subs = repo.select("final_submissions", {"slot_id": sid})
+    sets = service.get_question_sets(sid)
+    telemetry = service.telemetry(sid, limit=5000)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        details = {k: slot.get(k) for k in ("id", "exam_lab_id", "exam_title", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "max_violations", "status", "created_at", "launched_at", "completed_at", "created_by")}
+        details.update({"total_enrolled": len(cands), "total_submitted": len(subs), "total_anomalies": len(telemetry), "archive_generated_at": utcnow(), "platform": f"UAI Lab Examinations v{APP_VERSION}"})
+        zf.writestr("EXAM_SLOT_DETAILS.json", json.dumps(details, indent=2, default=str))
+        zf.writestr("RESULTS.csv", _csv(_results_rows(sid)))
+        for q in sets:
+            base = f"QUESTION_PAPERS/{q['set_code']}"
+            zf.writestr(f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n")
+            zf.writestr(f"{base}/test_cases.json", json.dumps(q.get("test_cases") or [], indent=2))
+            for f in q.get("files") or []:
+                zf.writestr(f"{base}/starter/{f['file_path']}", f.get("file_content", ""))
+        sub_by_roll = {s["roll_number"]: s for s in subs}
+        manifest = [["Roll Number", "Name", "Set", "Mode", "Files", "Submitted At", "HMAC-SHA256"]]
+        for s in subs:
+            manifest.append([s["roll_number"], s["student_name"], s["assigned_set"], s["submit_mode"], s["total_files"], s["submitted_at"], s["hmac_signature"]])
+            folder = f"ANSWER_SCRIPTS_BY_SET/{s['assigned_set']}/{s['roll_number']}"
+            zf.writestr(f"{folder}/final_exam_submission_{s['roll_number']}.py", s["raw_container"])
+            try:
+                with zipfile.ZipFile(io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))) as inner:
+                    for item in inner.infolist():
+                        if not item.is_dir() and ".." not in item.filename and not item.filename.startswith("/"):
+                            zf.writestr(f"{folder}/workspace/{item.filename}", inner.read(item.filename))
+            except Exception as exc:
+                zf.writestr(f"{folder}/UNPACK_ERROR.txt", str(exc))
+            if s.get("evaluation"):
+                zf.writestr(f"{folder}/evaluation.json", json.dumps(s["evaluation"], indent=2))
+        zf.writestr("EXAM_SUBMISSION_ROSTER.csv", _csv(manifest))
+        dialect = slot.get("sql_dialect", "mysql")
+        for c in cands:
+            roll = c["roll_number"]
+            if roll not in sub_by_roll and c.get("total_draft_files"):
+                for d in service.get_drafts(sid, roll):
+                    if not d.get("is_directory"):
+                        zf.writestr(f"UNSUBMITTED_DRAFTS/{c['assigned_set']}/{roll}/{d['file_path']}", d.get("file_content", ""))
+            if c["status"] != "REGISTERED" and service._sql_enabled(slot):
+                dump = sql_engines.dump(dialect, sid, roll, sandbox.workspace_dir(sid, roll))
+                if dump:
+                    ext = "sqlite" if dialect == "sqlite" else "sql"
+                    zf.writestr(f"SQL_DATABASE_DUMPS/{c['assigned_set']}/{roll}.{ext}", dump)
+        trows = [["Timestamp", "Roll Number", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "Client IP", "Details JSON"]]
+        for t in telemetry:
+            trows.append([t["timestamp"], t["roll_number"], t.get("student_name"), t.get("assigned_set"), t["event_type"], t["severity"], t["points"], t["source"], (t.get("details") or {}).get("detail", ""), t.get("client_ip"), json.dumps(t.get("details") or {})])
+        zf.writestr("SECURITY_TELEMETRY_AUDIT.csv", _csv(trows))
+        audit = repo.select("audit_log", {"slot_id": sid}, order=[("created_at", False)], limit=5000)
+        zf.writestr("FACULTY_AUDIT_LOG.csv", _csv([["Time", "Actor", "Role", "Action", "Target", "Details", "IP"]] + [[a["created_at"], a["actor"], a["actor_role"], a["action"], a["target"], json.dumps(a.get("details") or {}), a["ip"]] for a in audit]))
+        try:
+            pairs = service.similarity(sid)
+            zf.writestr("SIMILARITY_REPORT.json", json.dumps(pairs, indent=2))
+        except Exception as exc:
+            zf.writestr("SIMILARITY_REPORT_ERROR.txt", str(exc))
+    return buf.getvalue()
+
+
+@app.get("/api/faculty/slots/{slot_id}/export.zip")
+def export_zip(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    data = _build_export_zip(slot["id"])
+    service.audit(user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
+    name = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    return Response(content=data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/api/faculty/verify-evidence")
+async def verify_evidence(request: Request, file: UploadFile = File(...)):
+    await run_in_threadpool(faculty_auth, request)
+    raw = (await file.read()).decode("utf-8", errors="replace")
+    try:
+        ok, meta, count = verify_and_unpack(raw)
+        return {"valid": True, "files": count, "metadata": {k: meta.get(k) for k in ("roll_number", "student_name", "exam_lab_id", "assigned_set", "timestamp", "total_files", "submit_mode", "file_list", "violation_points")}}
+    except Exception as exc:
+        return {"valid": False, "error": str(exc)}
+
+
+# =============================================================================
+# Faculty API — directory, subjects, users
+# =============================================================================
+@app.get("/api/faculty/subjects")
+def subjects(user=Depends(faculty_auth)):
+    return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
+
+
+@app.post("/api/faculty/subjects")
+def add_subject(req: SubjectIn, user=Depends(faculty_editor)):
+    code = req.subject_code.strip().upper()
+    if not code or not req.subject_name.strip():
+        raise HTTPException(400, "Code and name are required.")
+    existing = repo.select("academic_subjects", {"subject_code": code}, limit=1)
+    row = {"id": existing[0]["id"] if existing else f"sub-{code.lower()}", "subject_code": code, "subject_name": req.subject_name.strip(), "department": req.department.strip(), "created_at": existing[0]["created_at"] if existing else utcnow()}
+    repo.upsert("academic_subjects", row, "subject_code")
+    service.audit(user["email"], user["role"], "SUBJECT_SAVED", target=code)
+    return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
+
+
+@app.delete("/api/faculty/subjects/{subject_id}")
+def delete_subject(subject_id: str, user=Depends(faculty_editor)):
+    repo.delete("academic_subjects", {"id": subject_id})
+    service.audit(user["email"], user["role"], "SUBJECT_DELETED", target=subject_id)
+    return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
+
+
+def _public_student(s):
+    return {k: v for k, v in s.items() if k != "password_hash"}
+
+
+@app.get("/api/faculty/students")
+def students(year: Optional[str] = None, user=Depends(faculty_auth)):
+    where = {"year": year} if year and year != "ALL" else None
+    return {"students": [_public_student(s) for s in repo.select("academic_students", where, order=[("roll_number", False)])]}
+
+
+def _student_row(d: Dict[str, Any], default_year: str = "1st Year") -> Dict[str, Any]:
+    roll = "".join(str(d.get("roll_number", "")).split()).upper()
+    if not roll:
+        raise ValueError("missing roll number")
+    year = str(d.get("year") or default_year).strip()
+    if year not in YEARS:
+        m = {"1": "1st Year", "2": "2nd Year", "3": "3rd Year", "4": "4th Year", "5": "5th Year"}
+        year = m.get(year[:1], default_year)
+    pw = str(d.get("password") or d.get("default_password") or "exam2026").strip()
+    return {"roll_number": roll, "full_name": str(d.get("full_name") or d.get("name") or roll).strip()[:120], "year": year,
+            "department": str(d.get("department") or "Computer Science & AI").strip(), "section": str(d.get("section") or "").strip(),
+            "email": str(d.get("email") or "").strip(), "password_hash": hash_password(pw)}
+
+
+def _upsert_students(rows: List[Dict[str, Any]]) -> int:
+    existing = {s["roll_number"]: s for s in repo.select("academic_students", {"roll_number": [r["roll_number"] for r in rows]}, columns="id,roll_number,created_at")} if rows else {}
+    for r in rows:
+        ex = existing.get(r["roll_number"])
+        r["id"] = ex["id"] if ex else f"stu-{r['roll_number'].lower()}"
+        r["created_at"] = ex["created_at"] if ex else utcnow()
+    repo.upsert("academic_students", rows, "roll_number")
+    return len(rows)
+
+
+@app.post("/api/faculty/students")
+def add_student(req: StudentIn, user=Depends(faculty_editor)):
+    try:
+        row = _student_row(req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    _upsert_students([row])
+    service.audit(user["email"], user["role"], "STUDENT_SAVED", target=row["roll_number"])
+    return {"student": _public_student(row)}
+
+
+@app.post("/api/faculty/students/bulk")
+def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
+    rows, errors, seen = [], [], set()
+    for i, d in enumerate(req.students[:5000]):
+        try:
+            r = _student_row(d)
+            if r["roll_number"] in seen:
+                continue
+            seen.add(r["roll_number"])
+            rows.append(r)
+        except ValueError as exc:
+            errors.append(f"row {i + 1}: {exc}")
+    n = _upsert_students(rows)
+    service.audit(user["email"], user["role"], "STUDENTS_BULK", details={"count": n})
+    return {"enrolled_count": n, "errors": errors}
+
+
+@app.post("/api/faculty/students/upload")
+async def upload_students(request: Request, file: UploadFile = File(...), target_year: str = Form("1st Year")):
+    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+    name = (file.filename or "").lower()
+    data = await file.read()
+    records: List[Dict[str, Any]] = []
+    aliases = {
+        "roll_number": ["roll", "roll number", "roll_number", "roll no", "uai id", "uai_id", "id", "registration", "enrollment"],
+        "full_name": ["name", "full name", "full_name", "student name", "student"],
+        "year": ["year", "academic year", "class"],
+        "department": ["department", "dept", "branch"],
+        "section": ["section", "sec"],
+        "email": ["email", "e-mail", "mail"],
+        "password": ["password", "default password", "default_password", "pass"],
+    }
+
+    def map_header(cols):
+        out = {}
+        low = [str(c or "").strip().lower() for c in cols]
+        for field, keys in aliases.items():
+            for k in keys:
+                if k in low:
+                    out[field] = low.index(k)
+                    break
+            else:
+                for i, h in enumerate(low):
+                    if any(k in h for k in keys[:2]) and i not in out.values():
+                        out[field] = i
+                        break
+        return out
+
+    try:
+        if name.endswith((".xlsx", ".xlsm")):
+            import openpyxl
+
+            wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+            rows = list(wb.active.iter_rows(values_only=True))
+        elif name.endswith(".csv"):
+            rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig", errors="replace"))))
+        else:
+            raise HTTPException(400, "Upload an .xlsx or .csv file.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, f"Could not read file: {exc}")
+    if not rows:
+        raise HTTPException(400, "File is empty.")
+    hmap = map_header(rows[0])
+    if "roll_number" not in hmap:
+        raise HTTPException(400, "A 'Roll Number' column is required.")
+    for r in rows[1:]:
+        if not r or not any(r):
+            continue
+        rec = {f: (r[i] if i < len(r) else None) for f, i in hmap.items()}
+        if not rec.get("year"):
+            rec["year"] = target_year
+        records.append({k: ("" if v is None else str(v)) for k, v in rec.items()})
+    rows_ok, errors = [], []
+    for i, d in enumerate(records):
+        try:
+            rows_ok.append(_student_row(d, target_year))
+        except ValueError as exc:
+            errors.append(f"row {i + 2}: {exc}")
+    n = await run_in_threadpool(_upsert_students, rows_ok)
+    await run_in_threadpool(service.audit, user["email"], user["role"], "STUDENTS_IMPORTED", "", name, {"count": n})
+    return {"enrolled_count": n, "errors": errors[:50]}
+
+
+@app.get("/api/faculty/students/template")
+def students_template(user=Depends(faculty_auth)):
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Students"
+    ws.append(["Roll Number", "Full Name", "Year", "Department", "Section", "Email", "Password"])
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", start_color="1E3A8A")
+    ws.append(["UAI05BT12501", "Aarav Sharma", "3rd Year", "Computer Science & AI", "A", "aarav@universalai.in", "exam2026"])
+    ws.append(["UAI05BT12502", "Diya Patel", "3rd Year", "Computer Science & AI", "A", "", "exam2026"])
+    for col in "ABCDEFG":
+        ws.column_dimensions[col].width = 22
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="UAI_Student_Directory_Template.xlsx"'})
+
+
+@app.delete("/api/faculty/students/{roll}")
+def delete_student(roll: str, user=Depends(faculty_editor)):
+    repo.delete("academic_students", {"roll_number": roll.upper()})
+    service.audit(user["email"], user["role"], "STUDENT_DELETED", target=roll.upper())
+    return {"success": True}
+
+
+@app.post("/api/faculty/students/{roll}/password")
+def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
+    if len(req.password) < 4:
+        raise HTTPException(400, "Password must be at least 4 characters.")
+    h = hash_password(req.password)
+    repo.update("academic_students", {"password_hash": h}, {"roll_number": roll.upper()})
+    # also update enrolments that have not finished yet
+    for c in repo.select("candidates", {"roll_number": roll.upper()}):
+        if c["status"] != "SUBMITTED":
+            service._update_candidate(c["slot_id"], c["roll_number"], {"password_hash": h})
+    service.audit(user["email"], user["role"], "STUDENT_PASSWORD_RESET", target=roll.upper())
+    return {"success": True}
+
+
+@app.get("/api/faculty/users")
+def faculty_users(user=Depends(faculty_auth)):
+    rows = repo.select("faculty_users", order=[("created_at", False)])
+    return {"users": [{k: v for k, v in r.items() if k != "password_hash"} for r in rows]}
+
+
+@app.post("/api/faculty/users")
+def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
+    email = req.email.strip().lower()
+    if "@" not in email:
+        raise HTTPException(400, "Valid email required.")
+    if req.role not in ("FACULTY", "INVIGILATOR", "SUPER_ADMIN"):
+        raise HTTPException(400, "Invalid role.")
+    if len(req.password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters.")
+    existing = repo.select("faculty_users", {"email": email}, limit=1)
+    row = {"email": email, "password_hash": hash_password(req.password), "full_name": req.full_name.strip() or email, "role": req.role, "department": req.department, "is_active": True,
+           "token_version": int(existing[0]["token_version"]) + 1 if existing else 1, "created_by": user["email"], "created_at": existing[0]["created_at"] if existing else utcnow()}
+    repo.upsert("faculty_users", row, "email")
+    _faculty_cache.pop(email, None)
+    service.audit(user["email"], user["role"], "FACULTY_USER_SAVED", target=email, details={"role": req.role})
+    return faculty_users(user)
+
+
+@app.patch("/api/faculty/users/{email}")
+def set_faculty_active(email: str, req: UserActive, user=Depends(super_admin)):
+    email = email.lower()
+    if email == user["email"]:
+        raise HTTPException(400, "You cannot disable your own account.")
+    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    if not rows:
+        raise HTTPException(404, "User not found.")
+    repo.update("faculty_users", {"is_active": req.is_active, "token_version": int(rows[0]["token_version"]) + 1}, {"email": email})
+    _faculty_cache.pop(email, None)
+    service.audit(user["email"], user["role"], "FACULTY_USER_ACTIVE" if req.is_active else "FACULTY_USER_DISABLED", target=email)
+    return faculty_users(user)
+
+
+@app.delete("/api/faculty/users/{email}")
+def delete_faculty_user(email: str, user=Depends(super_admin)):
+    email = email.lower()
+    if email == user["email"]:
+        raise HTTPException(400, "You cannot delete your own account.")
+    repo.delete("faculty_users", {"email": email})
+    _faculty_cache.pop(email, None)
+    service.audit(user["email"], user["role"], "FACULTY_USER_DELETED", target=email)
+    return faculty_users(user)
+
+
+# =============================================================================
+# Faculty WebSocket (real-time anomalies & presence)
+# =============================================================================
+@app.websocket("/ws/faculty")
+async def ws_faculty(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        user = await run_in_threadpool(_resolve_faculty, websocket.query_params.get("token"))
+    except HTTPException as exc:
+        await websocket.send_json({"event": "auth_error", "detail": exc.detail})
+        await websocket.close()
+        return
+    sub = hub.subscribe_faculty(websocket.query_params.get("slot_id") or None)
+    await websocket.send_json({"event": "hello", "user": user["email"], "at": utcnow()})
+
+    async def pump():
+        while True:
+            msg = await sub.queue.get()
+            await websocket.send_json(msg)
+
+    async def receive():
+        while True:
+            msg = await websocket.receive_json()
+            if msg.get("type") == "subscribe":
+                sub.slot_id = msg.get("slot_id") or None
+            elif msg.get("type") == "ping":
+                await websocket.send_json({"event": "pong", "at": utcnow()})
+
+    tasks = [asyncio.create_task(pump()), asyncio.create_task(receive())]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in tasks:
+            t.cancel()
+        hub.unsubscribe_faculty(sub)
+
+
+# =============================================================================
+# Background proctoring monitor
+# =============================================================================
+async def _monitor_loop():
+    await asyncio.sleep(5)
+    last_deadline_scan = 0.0
+    while True:
+        try:
+            await run_in_threadpool(_monitor_tick, time.time() - last_deadline_scan > 10)
+            if time.time() - last_deadline_scan > 10:
+                last_deadline_scan = time.time()
+        except Exception as exc:
+            print(f"[MONITOR WARNING] {exc}")
+        await asyncio.sleep(3)
+
+
+def _monitor_tick(scan_deadlines: bool) -> None:
+    boot_grace = time.time() - BOOT_TIME < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
+    live_slots = {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})} if scan_deadlines else None
+    for key in list(presence.keys()):
+        slot_id, roll = key
+        slot = service.get_slot(slot_id, use_cache=True)
+        if not slot or slot["status"] != "LAUNCHED":
+            continue
+        cand = service.get_candidate(slot_id, roll)
+        if not cand or cand["status"] != "ACTIVE":
+            continue
+        p = presence.get(slot_id, roll)
+        prev_b = presence.reported_browser.get(key, True)
+        if p["browser_online"] != prev_b and not boot_grace:
+            presence.reported_browser[key] = p["browser_online"]
+            if not p["browser_online"]:
+                service.log_event(slot, cand, "HEARTBEAT_LOST", {"detail": f"No heartbeat for {HEARTBEAT_TIMEOUT_SECONDS}s (browser closed, crashed, or network cut)."}, source="SERVER")
+            else:
+                service.log_event(slot, cand, "HEARTBEAT_RESTORED", {"detail": "Exam browser reconnected."}, source="SERVER")
+            hub.publish_faculty("presence", slot_id, roll_number=roll, online=p["browser_online"])
+        elif p["browser_online"]:
+            presence.reported_browser[key] = True
+        seen_agent = p["agent_last_seen"] is not None
+        if (slot.get("require_agent") or seen_agent) and not boot_grace:
+            if key not in presence.reported_agent:
+                presence.reported_agent[key] = p["agent_online"] if seen_agent else True
+            prev_a = presence.reported_agent[key]
+            if p["agent_online"] != prev_a:
+                presence.reported_agent[key] = p["agent_online"]
+                if not p["agent_online"]:
+                    service.log_event(slot, cand, "AGENT_OFFLINE", {"detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed."}, source="SERVER")
+                    hub.send_student(slot_id, roll, "agent_status", online=False)
+                hub.publish_faculty("presence", slot_id, roll_number=roll, agent_online=p["agent_online"])
+    if scan_deadlines and live_slots:
+        for sid, slot in live_slots.items():
+            for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}):
+                if service.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
+                    try:
+                        service.seal_submission(slot, cand, mode="TIMEOUT", submitted_by="system-deadline")
+                    except Exception as exc:
+                        print(f"[AUTO-SUBMIT WARNING] {cand['roll_number']}: {exc}")
+            for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, columns="roll_number"):
+                key = (sid, cand["roll_number"])
+                if key not in presence.keys() and not boot_grace:
+                    # Active candidate with no live connection at all (e.g. never reconnected after a restart):
+                    # register an offline presence entry so the next tick raises HEARTBEAT_LOST.
+                    presence.browser_connected(sid, cand["roll_number"], 0)
+
+
+async def _startup():
+    import anyio
+
+    anyio.to_thread.current_default_thread_limiter().total_tokens = 120
+    hub.bind_loop(asyncio.get_running_loop())
+    await run_in_threadpool(repo.ping)
+    await run_in_threadpool(service.seed)
+    asyncio.create_task(_monitor_loop())
+    print(f"[UAI EXAMS] v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
+
+
+# =============================================================================
+# React SPA
+# =============================================================================
+if (REACT_DIST_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(REACT_DIST_DIR / "assets")), name="assets")
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def spa(full_path: str):
+    if full_path.startswith(("api/", "ws/")):
+        raise HTTPException(404, "Not found")
+    candidate = REACT_DIST_DIR / full_path
+    if full_path and candidate.is_file() and REACT_DIST_DIR in candidate.resolve().parents:
+        return FileResponse(str(candidate))
+    index = REACT_DIST_DIR / "index.html"
+    if index.exists():
+        return FileResponse(str(index), headers={"Cache-Control": "no-cache"})
+    return JSONResponse({"status": "UAI Lab Examinations API is running. Build the frontend (frontend-react → npm run build)."})
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host=SERVER_HOST, port=SERVER_PORT, ws_max_size=4 * 1024 * 1024)

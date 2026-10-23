@@ -1,0 +1,68 @@
+import React from 'react';
+import { Radio, Users, Wifi, CheckCircle2, Lock, AlertTriangle, ShieldAlert, CalendarClock, ArrowRight } from 'lucide-react';
+import { Stat, StatusBadge, Sev, Empty, useAsync, fmtTime, useDebounced } from '../common';
+import { facultyApi } from '../../../services/api';
+import { useLiveEvent, useLive } from '../../../hooks/useFacultySocket';
+
+export default function DashboardPage({ go }) {
+  const dash = useAsync(() => facultyApi.dashboard(), [], { interval: 15000 });
+  const recent = useAsync(() => facultyApi.telemetry({ min_severity: 'MEDIUM', limit: 60 }), []);
+  const { feed } = useLive();
+  const refresh = useDebounced(dash.reload, 1500);
+  useLiveEvent((m) => { if (m.event !== 'pong') refresh(); });
+  const d = dash.data || {};
+  const merged = [...feed.filter((t) => t.severity !== 'INFO' && t.severity !== 'LOW'), ...((recent.data?.telemetry) || [])];
+  const seen = new Set();
+  const events = merged.filter((t) => (seen.has(t.id) ? false : seen.add(t.id))).slice(0, 40);
+
+  return (
+    <div className="f-page">
+      <div className="f-page-head"><div><h1>Dashboard</h1><p>Live overview of every examination running right now.</p></div></div>
+      <div className="f-stats">
+        <Stat icon={Radio} label="Live exams" value={d.slots_live ?? '—'} tone="green" hint={`${d.slots_draft ?? 0} draft · ${d.slots_completed ?? 0} completed`} />
+        <Stat icon={Users} label="Candidates writing" value={d.candidates_live ?? '—'} tone="blue" />
+        <Stat icon={Wifi} label="Browsers online" value={d.candidates_online ?? '—'} tone="cyan" />
+        <Stat icon={CheckCircle2} label="Submitted (live exams)" value={d.submissions_live ?? '—'} tone="violet" />
+        <Stat icon={Lock} label="Locked workstations" value={d.locked_live ?? '—'} tone="red" />
+        <Stat icon={AlertTriangle} label="Anomalies (last hour)" value={d.anomalies_last_hour ?? '—'} tone="amber" hint={`${d.critical_last_hour ?? 0} critical`} />
+      </div>
+
+      <div className="f-two-col">
+        <section className="f-card">
+          <div className="f-card-head"><h3><CalendarClock size={17} /> Live exam slots</h3><button className="f-link" onClick={() => go('slots')}>All slots <ArrowRight size={14} /></button></div>
+          {(d.live_slots || []).length === 0 ? <Empty text="No exam is live right now." /> : (
+            <table className="f-table">
+              <thead><tr><th>Subject / Exam</th><th>Faculty in charge</th><th>Writing</th><th>Submitted</th><th>Anomalies</th><th /></tr></thead>
+              <tbody>
+                {d.live_slots.map((s) => (
+                  <tr key={s.id} className="clickable" onClick={() => go('slots', s.id, 'monitor')}>
+                    <td><b>{s.subject_name}</b><div className="f-sub mono">{s.exam_lab_id}</div></td>
+                    <td>{s.faculty_in_charge}</td>
+                    <td>{s.active_candidates}/{s.total_candidates}</td>
+                    <td>{s.submitted_candidates}</td>
+                    <td className={Number(s.total_violations) ? 'warn' : ''}>{s.total_violations}</td>
+                    <td><StatusBadge status={s.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+        <section className="f-card">
+          <div className="f-card-head"><h3><ShieldAlert size={17} /> Live anomaly feed</h3><button className="f-link" onClick={() => go('anomalies')}>Open radar <ArrowRight size={14} /></button></div>
+          {events.length === 0 ? <Empty text="No anomalies reported." /> : (
+            <div className="f-feed">
+              {events.map((t) => (
+                <div key={t.id} className="f-feed-item" onClick={() => go('slots', t.slot_id, 'monitor')}>
+                  <Sev s={t.severity} />
+                  <div><b>{t.roll_number}</b> {t.student_name && <span className="f-muted">{t.student_name}</span>}<div className="f-sub">{t.details?.label || t.event_type} — {t.details?.detail}</div></div>
+                  <span className="f-sub">{fmtTime(t.timestamp)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

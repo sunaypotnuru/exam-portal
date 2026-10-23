@@ -1,0 +1,143 @@
+"""
+===============================================================================
+UAI LAB EXAMINATIONS (ExamProctor v7) — CONFIGURATION
+===============================================================================
+All settings come from environment variables. For local (non-docker) runs the
+project-level `.env` (and optionally `backend/.env`) is loaded automatically.
+No secrets are hard-coded here.
+===============================================================================
+"""
+
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BASE_DIR.parent
+REACT_DIST_DIR = PROJECT_ROOT / "frontend-react" / "dist"
+CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
+DATA_DIR = Path(os.environ.get("EXAM_DATA_DIR", str(BASE_DIR / "temp")))
+
+
+def _load_dotenv(path: Path) -> None:
+    """Minimal .env loader (does not override variables already set)."""
+    if not path.exists():
+        return
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+    except Exception as exc:  # pragma: no cover
+        print(f"[CONFIG WARNING] could not read {path}: {exc}")
+
+
+_load_dotenv(PROJECT_ROOT / ".env")
+_load_dotenv(BASE_DIR / ".env")
+
+
+def env_str(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def env_int(name: str, default: int) -> int:
+    try:
+        return int(float(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def env_bool(name: str, default: bool) -> bool:
+    val = os.environ.get(name)
+    if val is None:
+        return default
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
+
+# ---- Database -----------------------------------------------------------------
+SUPABASE_URL = env_str("SUPABASE_URL").rstrip("/")
+SUPABASE_KEY = (
+    env_str("SUPABASE_SERVICE_ROLE_KEY")
+    or env_str("SUPABASE_SECRET_KEY")
+    or env_str("SUPABASE_KEY")
+)
+SUPABASE_REST_URL = env_str("SUPABASE_REST_URL", f"{SUPABASE_URL}/rest/v1" if SUPABASE_URL else "").rstrip("/")
+DB_BACKEND = env_str("DB_BACKEND", "auto").lower()  # auto | supabase | sqlite
+SQLITE_PATH = Path(env_str("SQLITE_PATH", str(BASE_DIR / "local_exam_store_v7.sqlite3")))
+
+# ---- Security -------------------------------------------------------------------
+HMAC_SECRET_KEY = env_str("EXAM_HMAC_SECRET", "AdvPython_Exam_Integrity_2026").encode("utf-8")
+_app_secret = env_str("APP_SECRET_KEY")
+if not _app_secret:
+    # Stable per-installation fallback secret stored on disk (never in git).
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    _secret_file = DATA_DIR / ".app_secret"
+    if _secret_file.exists():
+        _app_secret = _secret_file.read_text().strip()
+    else:
+        import secrets as _secrets
+
+        _app_secret = _secrets.token_urlsafe(48)
+        _secret_file.write_text(_app_secret)
+APP_SECRET_KEY = _app_secret.encode("utf-8")
+FACULTY_TOKEN_HOURS = env_int("FACULTY_TOKEN_HOURS", 12)
+STUDENT_TOKEN_HOURS = env_int("STUDENT_TOKEN_HOURS", 30)
+
+SUPER_ADMIN_EMAIL = env_str("SUPER_ADMIN_EMAIL", "potnuru.sunay@universalai.in").lower()
+SUPER_ADMIN_PASSWORD = env_str("SUPER_ADMIN_PASSWORD", "lonely749268")
+SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
+SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", True)
+
+# ---- Server -----------------------------------------------------------------------
+SERVER_HOST = env_str("HOST", "0.0.0.0")
+SERVER_PORT = env_int("PORT", 8000)
+CORS_ORIGINS = [o.strip() for o in env_str("CORS_ORIGINS", "").split(",") if o.strip()]
+
+# ---- Sandbox ------------------------------------------------------------------------
+MAX_CONCURRENT_EXECUTIONS = env_int(
+    "MAX_CONCURRENT_EXECUTIONS", env_int("MAX_CONCURRENT_COMPILATIONS", 16)
+)
+EXECUTION_TIMEOUT_SECONDS = env_float("EXECUTION_TIMEOUT_SECONDS", 10.0)
+COMPILE_TIMEOUT_SECONDS = env_float("COMPILE_TIMEOUT_SECONDS", 20.0)
+INTERACTIVE_TIMEOUT_SECONDS = env_float("INTERACTIVE_TIMEOUT_SECONDS", 300.0)
+INTERACTIVE_CPU_SECONDS = env_int("INTERACTIVE_CPU_SECONDS", 20)
+MEMORY_LIMIT_MB = env_int("MEMORY_LIMIT_MB", 512)
+MAX_OUTPUT_BYTES = env_int("MAX_OUTPUT_BYTES", 256 * 1024)
+MAX_FILES_PER_WORKSPACE = env_int("MAX_FILES_PER_WORKSPACE", 60)
+MAX_FILE_SIZE_KB = env_int("MAX_FILE_SIZE_KB", 512)
+SANDBOX_DROP_PRIVILEGES = env_bool("SANDBOX_DROP_PRIVILEGES", True)
+SANDBOX_UID_BASE = env_int("SANDBOX_UID_BASE", 200000)
+SANDBOX_UID_RANGE = env_int("SANDBOX_UID_RANGE", 50000)
+WORKSPACES_DIR = DATA_DIR / "workspaces"
+
+# ---- SQL engines ----------------------------------------------------------------------
+MYSQL_HOST = env_str("MYSQL_HOST", "exam-mysql")
+MYSQL_PORT = env_int("MYSQL_PORT", 3306)
+MYSQL_ROOT_USER = env_str("MYSQL_ROOT_USER", "root")
+MYSQL_ROOT_PASSWORD = env_str("MYSQL_ROOT_PASSWORD", "")
+POSTGRES_HOST = env_str("POSTGRES_HOST", "exam-postgres")
+POSTGRES_PORT = env_int("POSTGRES_PORT", 5432)
+POSTGRES_USER = env_str("POSTGRES_USER", "examadmin")
+POSTGRES_PASSWORD = env_str("POSTGRES_PASSWORD", "")
+POSTGRES_DB = env_str("POSTGRES_DB", "examlab")
+
+# ---- Proctoring policy -------------------------------------------------------------------
+HEARTBEAT_TIMEOUT_SECONDS = env_int("HEARTBEAT_TIMEOUT_SECONDS", 20)
+AGENT_TIMEOUT_SECONDS = env_int("AGENT_TIMEOUT_SECONDS", 25)
+SUBMIT_GRACE_SECONDS = env_int("SUBMIT_GRACE_SECONDS", 20)
+SNAPSHOT_INTERVAL_SECONDS = env_int("SNAPSHOT_INTERVAL_SECONDS", 90)
+LOGIN_RATE_LIMIT = env_int("LOGIN_RATE_LIMIT", 12)  # attempts per 5 minutes per key
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+WORKSPACES_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,54 @@
+:root {
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Ubuntu, sans-serif;
+  /* dark (student IDE) */
+  --d-bg: #0b1120; --d-panel: #111a2e; --d-panel-2: #16213a; --d-border: #23314f; --d-text: #e6edf7;
+  --d-muted: #8ea0bd; --d-accent: #38bdf8;
+  /* light (faculty) */
+  --l-bg: #f4f6fb; --l-card: #ffffff; --l-border: #e2e8f0; --l-text: #0f172a; --l-muted: #64748b;
+  --primary: #2563eb; --primary-600: #1d4ed8; --success: #059669; --danger: #dc2626; --warning: #d97706; --info: #0284c7;
+  --sev-critical: #b91c1c; --sev-high: #ea580c; --sev-medium: #d97706; --sev-low: #0284c7; --sev-info: #64748b;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #root { height: 100%; width: 100%; overflow: hidden; font-family: var(--font-sans); }
+body { background: var(--d-bg); color: var(--d-text); -webkit-font-smoothing: antialiased; }
+button { cursor: pointer; font-family: inherit; transition: background .15s, opacity .15s, border-color .15s; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+input, select, textarea { font-family: inherit; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .45); border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulseGlow { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+@keyframes slideIn { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+.pulse { animation: pulseGlow 1.4s infinite; }
+.spinner { width: 22px; height: 22px; border: 3px solid rgba(148,163,184,.35); border-top-color: var(--d-accent); border-radius: 50%; animation: spin 1s linear infinite; }
+
+/* ---------- shared badges ---------- */
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: .7rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; border: 1px solid transparent; }
+.badge-draft { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+.badge-launched { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+.badge-completed { background: #e2e8f0; color: #334155; border-color: #cbd5e1; }
+.badge-active { background: #dbeafe; color: #1e40af; border-color: #bfdbfe; }
+.badge-locked { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+.badge-paused { background: #ffedd5; color: #9a3412; border-color: #fed7aa; }
+.badge-submitted { background: #f3e8ff; color: #6b21a8; border-color: #e9d5ff; }
+.badge-registered { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
+.sev { font-weight: 800; font-size: .68rem; padding: 2px 7px; border-radius: 4px; color: #fff; letter-spacing: .04em; }
+.sev-CRITICAL { background: var(--sev-critical); } .sev-HIGH { background: var(--sev-high); } .sev-MEDIUM { background: var(--sev-medium); }
+.sev-LOW { background: var(--sev-low); } .sev-INFO { background: var(--sev-info); }
+.set-badge { padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: .72rem; letter-spacing: .04em; border: 1px solid; }
+.set-badge-a { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; } .set-badge-b { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+.set-badge-c { background: #fffbeb; color: #b45309; border-color: #fde68a; } .set-badge-d { background: #faf5ff; color: #7e22ce; border-color: #e9d5ff; }
+.set-badge-e { background: #fdf2f8; color: #be185d; border-color: #fbcfe8; } .set-badge-f { background: #f0fdfa; color: #0f766e; border-color: #99f6e4; }
+.set-badge-g { background: #fef2f2; color: #b91c1c; border-color: #fecaca; } .set-badge-h { background: #f7fee7; color: #4d7c0f; border-color: #d9f99d; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.dot-on { background: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.2); } .dot-off { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.18); } .dot-idle { background: #94a3b8; }
+
+/* ---------- Monaco extensions (Error Lens / indent rainbow) ---------- */
+.error-lens-line-error { background: rgba(239, 68, 68, .12) !important; border-left: 3px solid #ef4444 !important; }
+.error-lens-line-warning { background: rgba(245, 158, 11, .12) !important; border-left: 3px solid #f59e0b !important; }
+.error-lens-msg-error { color: #fca5a5 !important; font-size: .8rem !important; font-style: italic !important; padding-left: 12px; }
+.error-lens-msg-warning { color: #fde68a !important; font-size: .8rem !important; font-style: italic !important; padding-left: 12px; }

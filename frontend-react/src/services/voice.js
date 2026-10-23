@@ -1,0 +1,158 @@
+/**
+ * EXAMPROCTOR v6.0 CLOUD — SPEECH SYNTHESIS & AUDIBLE ALERT ANNOUNCER
+ * Speaks high-priority audible room warnings for invigilators and candidates,
+ * with Web Audio API chime fallback and Chrome autoplay unlock handlers.
+ */
+
+class VoiceAnnouncer {
+  constructor() {
+    this.synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+    this.audioCtx = null;
+    this.lastSpokenAt = 0;
+    this.minIntervalMs = 2500;
+    this.voices = [];
+    this.isUnlocked = false;
+
+    if (this.synth) {
+      this.loadVoices();
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.onvoiceschanged = () => {
+          this.loadVoices();
+        };
+      }
+    }
+  }
+
+  loadVoices() {
+    if (!this.synth) return;
+    try {
+      this.voices = this.synth.getVoices() || [];
+    } catch {
+      this.voices = [];
+    }
+  }
+
+  /**
+   * Must be called during a user gesture (e.g., clicking "Enter Examination")
+   * to unlock browser autoplay restrictions in Chrome / Edge.
+   */
+  unlockAudio() {
+    try {
+      if (!this.audioCtx && typeof window !== 'undefined') {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          this.audioCtx = new AudioContextClass();
+        }
+      }
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume();
+      }
+      if (this.synth) {
+        this.synth.resume();
+      }
+      this.isUnlocked = true;
+      this.playChime(660, 0.1);
+    } catch (e) {
+      console.warn('Audio unlock warning:', e);
+    }
+  }
+
+  /**
+   * Play an audible oscillator chime via Web Audio API.
+   */
+  playChime(frequency = 520, duration = 0.25, type = 'sine') {
+    try {
+      if (!this.audioCtx && typeof window !== 'undefined') {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) this.audioCtx = new AudioContextClass();
+      }
+      if (!this.audioCtx) return;
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume();
+      }
+
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(frequency, this.audioCtx.currentTime);
+
+      gain.gain.setValueAtTime(0.3, this.audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, this.audioCtx.currentTime + duration);
+
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+
+      osc.start();
+      osc.stop(this.audioCtx.currentTime + duration);
+    } catch (e) {
+      console.warn('Chime playback error:', e);
+    }
+  }
+
+  speak(text, priority = false, chimeFreq = 580) {
+    // 1. Play immediate attention chime
+    this.playChime(chimeFreq, 0.22, 'triangle');
+
+    if (!this.synth) return;
+    const now = Date.now();
+    if (!priority && now - this.lastSpokenAt < this.minIntervalMs) {
+      return;
+    }
+
+    try {
+      // Resume if browser suspended speech synthesis
+      this.synth.resume();
+      this.synth.cancel();
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+      utterance.volume = 1.0;
+
+      if (this.voices.length === 0) {
+        this.loadVoices();
+      }
+
+      const engVoice = this.voices.find(v =>
+        v.lang.startsWith('en') &&
+        (v.name.includes('Google') || v.name.includes('Natural') || v.name.includes('David') || v.name.includes('Zira') || v.name.includes('Samantha'))
+      ) || this.voices.find(v => v.lang.startsWith('en'));
+
+      if (engVoice) {
+        utterance.voice = engVoice;
+      }
+
+      this.synth.speak(utterance);
+      this.lastSpokenAt = now;
+    } catch (e) {
+      console.warn('Voice announcement error:', e);
+    }
+  }
+
+  announceExamStart(examTitle) {
+    this.speak(`Exam session initiated for ${examTitle}. Lockdown mode active. Do not switch tabs or exit fullscreen.`, true, 660);
+  }
+
+  announceFullscreenExit() {
+    this.speak("Warning! Fullscreen violation detected. Return to fullscreen immediately.", true, 880);
+  }
+
+  announceTabSwitch() {
+    this.speak("Warning! Tab switch detected. This incident has been logged to the invigilator.", true, 880);
+  }
+
+  announcePasteBlocked() {
+    this.speak("Action blocked! Pasting external code is strictly prohibited.", true, 740);
+  }
+
+  announceTenMinutesLeft() {
+    this.speak("Attention candidate: 10 minutes remaining in your examination session.", true, 520);
+  }
+
+  announceQuarantineLock() {
+    this.speak("Your exam session has been locked due to security policy violations. Contact the invigilator.", true, 920);
+  }
+}
+
+export const voiceAnnouncer = new VoiceAnnouncer();

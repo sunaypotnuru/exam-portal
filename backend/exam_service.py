@@ -1,0 +1,1215 @@
+"""
+===============================================================================
+UAI LAB EXAMINATIONS — EXAM DOMAIN SERVICE
+===============================================================================
+All business rules live here (the HTTP layer in main.py stays thin):
+
+  * slot lifecycle  DRAFT → LAUNCHED → COMPLETED (auto-seals every unsubmitted
+    candidate on completion — nothing is ever lost)
+  * candidate sessions with single-active-session enforcement
+  * server-authoritative timers (pause for viva, time extensions, auto-submit)
+  * workspace drafts with validation, periodic snapshots (code timeline)
+  * telemetry with a server-side severity catalogue and weighted auto-lock
+  * sealing (HMAC evidence), evaluation against test cases, similarity
+  * audit log of every faculty action
+===============================================================================
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from config import (
+    MAX_FILE_SIZE_KB,
+    MAX_FILES_PER_WORKSPACE,
+    SEED_DEMO_DATA,
+    SNAPSHOT_INTERVAL_SECONDS,
+    SUBMIT_GRACE_SECONDS,
+    SUPER_ADMIN_EMAIL,
+    SUPER_ADMIN_NAME,
+    SUPER_ADMIN_PASSWORD,
+)
+from database import DatabaseError, parse_ts, repo, utcnow
+from events import hub
+from evidence_packager import package_draft_files
+from grading import output_matches, public_view, sanitize_test_cases, similarity_report
+from polyglot_sandbox import LANGUAGES, detect_language, safe_rel_path
+from security import hash_password, verify_password
+from seed_content import DEMO_SETS, GENERIC_SET_TEMPLATE
+
+SET_LETTERS = "ABCDEFGH"
+YEARS = ["1st Year", "2nd Year", "3rd Year", "4th Year", "5th Year"]
+
+
+class ServiceError(Exception):
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:16]}"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def set_codes(n: int) -> List[str]:
+    return [f"SET_{SET_LETTERS[i]}" for i in range(max(1, min(int(n), len(SET_LETTERS))))]
+
+
+# =============================================================================
+# Telemetry catalogue: (severity, strike points, human label)
+# =============================================================================
+EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
+    # --- browser ---
+    "FULLSCREEN_EXIT": ("HIGH", 2, "Exited fullscreen"),
+    "TAB_SWITCH": ("HIGH", 2, "Switched tab / minimised window"),
+    "WINDOW_BLUR": ("MEDIUM", 1, "Exam window lost focus"),
+    "TAB_SWITCH_ATTEMPT": ("LOW", 1, "Blocked browser shortcut"),
+    "WINDOWS_KEY_ATTEMPT": ("LOW", 1, "Windows/Meta key pressed"),
+    "DEVTOOLS_ATTEMPT": ("HIGH", 2, "Tried to open developer tools"),
+    "DEVTOOLS_OPEN": ("CRITICAL", 4, "Developer tools detected open"),
+    "PASTE_BLOCKED": ("MEDIUM", 1, "Paste attempt blocked"),
+    "DROP_BLOCKED": ("MEDIUM", 1, "Drag-and-drop of external content blocked"),
+    "COPY_ATTEMPT": ("LOW", 0, "Copied text from editor"),
+    "BULK_INSERT": ("HIGH", 3, "Large block of code inserted at once"),
+    "MULTIPLE_MONITORS": ("CRITICAL", 4, "Multiple displays detected (browser)"),
+    "PRINT_ATTEMPT": ("MEDIUM", 1, "Print attempt"),
+    "NETWORK_OFFLINE": ("MEDIUM", 1, "Workstation went offline"),
+    "NETWORK_ONLINE": ("INFO", 0, "Workstation back online"),
+    "SCREEN_RESIZED": ("LOW", 0, "Window resized"),
+    "MOUSE_LEFT_WINDOW": ("INFO", 0, "Mouse left exam window"),
+    "PAGE_UNLOAD": ("MEDIUM", 1, "Tried to close / reload the exam page"),
+    "SUSPICIOUS_TYPING": ("MEDIUM", 1, "Unusual typing pattern"),
+    # --- OS watchdog agent ---
+    "WATCHDOG_AGENT_ONLINE": ("INFO", 0, "Security agent started"),
+    "AGENT_HEARTBEAT": ("INFO", 0, "Agent heartbeat"),
+    "BLACKLISTED_PROCESS_KILLED": ("CRITICAL", 3, "Prohibited application terminated"),
+    "MULTIPLE_MONITORS_DETECTED": ("CRITICAL", 4, "Multiple displays detected (agent)"),
+    "KEYBOARD_TRAP_BLOCKED": ("LOW", 1, "Blocked system shortcut"),
+    "SCREENSHOT_ATTEMPT_BLOCKED": ("HIGH", 2, "Screenshot attempt blocked"),
+    "CLIPBOARD_PASTE_BLOCKED": ("MEDIUM", 1, "Clipboard paste blocked (OS)"),
+    "FOREGROUND_APP_CHANGED": ("HIGH", 2, "Another application came to the foreground"),
+    "REMOTE_SESSION_DETECTED": ("CRITICAL", 5, "Remote desktop session detected"),
+    "VIRTUAL_MACHINE_DETECTED": ("CRITICAL", 5, "Virtual machine detected"),
+    "USB_STORAGE_CONNECTED": ("HIGH", 2, "USB storage device connected"),
+    "AGENT_TERMINATED": ("CRITICAL", 5, "Security agent was terminated"),
+    "AGENT_STOPPED_CLEANLY": ("INFO", 0, "Security agent stopped after exam"),
+    # --- server-side detections ---
+    "AGENT_OFFLINE": ("CRITICAL", 4, "Security agent heartbeat lost"),
+    "AGENT_ONLINE": ("INFO", 0, "Security agent connected"),
+    "HEARTBEAT_LOST": ("HIGH", 2, "Exam browser disconnected"),
+    "HEARTBEAT_RESTORED": ("INFO", 0, "Exam browser reconnected"),
+    "CONCURRENT_LOGIN": ("CRITICAL", 5, "Login from a second device while session active"),
+    "IP_CHANGED": ("HIGH", 2, "Client IP address changed"),
+    "FINGERPRINT_CHANGED": ("HIGH", 2, "Browser/device fingerprint changed"),
+    "SESSION_RESUMED": ("MEDIUM", 1, "Re-logged in during the exam"),
+    "INVALID_ASSISTANT_PASSWORD": ("MEDIUM", 1, "Wrong invigilator password entered"),
+    "ACTION_WHILE_LOCKED": ("MEDIUM", 1, "Attempted action while locked"),
+    "AUTO_LOCKED": ("CRITICAL", 0, "Auto-locked: violation threshold reached"),
+    "FACULTY_LOCK": ("HIGH", 0, "Locked by faculty"),
+    "FACULTY_UNLOCK": ("INFO", 0, "Unlocked by faculty"),
+    "VIVA_PAUSED": ("INFO", 0, "Paused for viva voce"),
+    "VIVA_RESUMED": ("INFO", 0, "Resumed after viva voce"),
+    "TIME_EXTENDED": ("INFO", 0, "Time extended"),
+    "EXAM_STARTED": ("INFO", 0, "Exam started"),
+    "EXAM_SUBMITTED": ("INFO", 0, "Exam submitted"),
+    "FORCE_SUBMITTED": ("HIGH", 0, "Force-submitted by faculty"),
+    "AUTO_SUBMITTED": ("INFO", 0, "Auto-submitted at deadline"),
+    "SESSION_RESET": ("INFO", 0, "Session reset by faculty"),
+    "MESSAGE_SENT": ("INFO", 0, "Message from invigilator"),
+}
+SEVERITY_ORDER = ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
+_EVENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,47}$")
+
+
+# =============================================================================
+# Service
+# =============================================================================
+class ExamService:
+    def __init__(self):
+        self._cand_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
+        self._slot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._locks: Dict[Tuple[str, str], threading.RLock] = {}
+        self._locks_guard = threading.Lock()
+        self._event_throttle: Dict[Tuple[str, str, str], float] = {}
+        self._last_snapshot: Dict[Tuple[str, str, str], Tuple[float, int]] = {}
+        self._submit_inflight: set = set()
+
+    # ------------------------------------------------------------------ utils
+    def lock_for(self, slot_id: str, roll: str) -> threading.RLock:
+        key = (slot_id, roll)
+        with self._locks_guard:
+            if key not in self._locks:
+                self._locks[key] = threading.RLock()
+            return self._locks[key]
+
+    def audit(self, actor: str, role: str, action: str, slot_id: str = "", target: str = "", details: Optional[Dict] = None, ip: str = "") -> None:
+        try:
+            repo.insert("audit_log", {"id": _id("a"), "actor": actor, "actor_role": role, "action": action, "slot_id": slot_id or "", "target": target or "", "details": details or {}, "ip": ip or "", "created_at": utcnow()})
+        except Exception as exc:
+            print(f"[AUDIT WARNING] {exc}")
+
+    # ------------------------------------------------------------------ seeding
+    def seed(self) -> None:
+        if not repo.select("faculty_users", {"email": SUPER_ADMIN_EMAIL}, limit=1):
+            repo.insert("faculty_users", {"email": SUPER_ADMIN_EMAIL, "password_hash": hash_password(SUPER_ADMIN_PASSWORD), "full_name": SUPER_ADMIN_NAME, "role": "SUPER_ADMIN", "department": "Computer Science & AI", "is_active": True, "token_version": 1, "created_by": "SYSTEM", "created_at": utcnow()})
+            print(f"[SEED] Super-admin {SUPER_ADMIN_EMAIL} created")
+        if repo.count("academic_subjects") == 0:
+            subjects = [
+                ("sub-001", "CS301", "Database Management Systems (DBMS) Laboratory"),
+                ("sub-002", "CS201", "Data Structures & Algorithms Laboratory"),
+                ("sub-003", "CS202", "Object Oriented Programming with Java Laboratory"),
+                ("sub-004", "CS302", "Web Technologies & Full-Stack Systems Laboratory"),
+                ("sub-005", "CS303", "Operating Systems & Linux Shell Laboratory"),
+                ("sub-006", "CS401", "Machine Learning & Artificial Intelligence Laboratory"),
+                ("sub-007", "CS204", "Advanced Python Programming Laboratory"),
+            ]
+            repo.upsert("academic_subjects", [{"id": i, "subject_code": c, "subject_name": n, "department": "Computer Science & AI", "created_at": utcnow()} for i, c, n in subjects], "subject_code")
+        if not SEED_DEMO_DATA:
+            return
+        if not repo.select("academic_students", {"roll_number": "UAI05BT12500"}, limit=1):
+            repo.insert("academic_students", {"id": "stu-test-001", "roll_number": "UAI05BT12500", "full_name": "Test Candidate", "year": "3rd Year", "department": "Computer Science & AI", "section": "A", "email": "", "password_hash": hash_password("exam2026"), "created_at": utcnow()})
+        if not repo.select("exam_slots", {"id": "slot-default"}, limit=1):
+            now = utcnow()
+            repo.insert("exam_slots", {
+                "id": "slot-default", "exam_lab_id": "UAIEXAM-2026-CS101", "exam_title": "Demo Lab Examination (Polyglot)",
+                "subject_id": "sub-001", "subject_code": "CS301", "subject_name": "Database Management Systems (DBMS) Laboratory",
+                "faculty_in_charge": SUPER_ADMIN_NAME, "faculty_email": SUPER_ADMIN_EMAIL, "created_by": SUPER_ADMIN_EMAIL,
+                "target_year": "3rd Year", "department": "Computer Science & AI", "room": "Lab 1",
+                "instructions": "Demo slot. Students: UAI05BT12500 / exam2026. Entry password exam2026.",
+                "entry_password": "exam2026", "viva_password": "viva2026", "finish_password": "finish2026",
+                "duration_mins": 180, "num_sets": 4, "allowed_languages": [], "sql_dialect": "mysql",
+                "require_agent": False, "auto_lock": True, "max_violations": 15, "allow_file_create": True,
+                "late_entry_mins": 0, "status": "LAUNCHED", "created_at": now, "launched_at": now, "updated_at": now,
+            })
+            for code in set_codes(4):
+                tpl = DEMO_SETS[code]
+                self._write_question_set("slot-default", code, tpl["title"], tpl["description"], tpl["files"], tpl["test_cases"])
+            repo.insert("candidates", self._new_candidate_row("slot-default", "UAI05BT12500", "Test Candidate", hash_password("exam2026"), "SET_A"))
+            print("[SEED] Demo slot UAIEXAM-2026-CS101 created (student UAI05BT12500 / exam2026)")
+
+    # ------------------------------------------------------------------ slots
+    def list_slots(self) -> List[Dict[str, Any]]:
+        rows = repo.select("v_slot_overview", order=[("created_at", True)])
+        for r in rows:
+            self._strip_slot_secrets_none(r)
+        return rows
+
+    @staticmethod
+    def _strip_slot_secrets_none(r):
+        if r.get("allowed_languages") is None:
+            r["allowed_languages"] = []
+
+    def get_slot(self, ident: str, use_cache: bool = False) -> Optional[Dict[str, Any]]:
+        ident = (ident or "").strip()
+        if not ident:
+            return None
+        if use_cache:
+            c = self._slot_cache.get(ident)
+            if c and time.time() - c[0] < 3:
+                return c[1]
+        rows = repo.select("exam_slots", {"id": ident}, limit=1)
+        if not rows:
+            rows = repo.select("exam_slots", {"exam_lab_id": ident.upper()}, limit=1)
+        slot = rows[0] if rows else None
+        if slot:
+            self._slot_cache[slot["id"]] = (time.time(), slot)
+            self._slot_cache[ident] = (time.time(), slot)
+        return slot
+
+    def require_slot(self, ident: str) -> Dict[str, Any]:
+        slot = self.get_slot(ident)
+        if not slot:
+            raise ServiceError(404, "Exam slot not found.")
+        return slot
+
+    def _invalidate_slot(self, slot: Dict[str, Any]) -> None:
+        for k in (slot.get("id"), slot.get("exam_lab_id")):
+            self._slot_cache.pop(k, None)
+
+    @staticmethod
+    def _clean_slot_input(data: Dict[str, Any]) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        str_fields = ["exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "sql_dialect"]
+        for f in str_fields:
+            if f in data and data[f] is not None:
+                out[f] = str(data[f]).strip()
+        for f, lo, hi in (("duration_mins", 5, 1440), ("num_sets", 1, 8), ("max_violations", 1, 1000), ("late_entry_mins", 0, 1440)):
+            if f in data and data[f] is not None:
+                try:
+                    out[f] = max(lo, min(hi, int(data[f])))
+                except (TypeError, ValueError):
+                    raise ServiceError(400, f"Invalid value for {f}")
+        for f in ("require_agent", "auto_lock", "allow_file_create"):
+            if f in data and data[f] is not None:
+                out[f] = bool(data[f])
+        if "allowed_languages" in data and data["allowed_languages"] is not None:
+            langs = [l for l in data["allowed_languages"] if l in LANGUAGES]
+            out["allowed_languages"] = langs
+        if "scheduled_start" in data:
+            ts = parse_ts(data.get("scheduled_start")) if data.get("scheduled_start") else None
+            out["scheduled_start"] = ts.isoformat() if ts else None
+        if out.get("sql_dialect") and out["sql_dialect"] not in ("mysql", "postgresql", "sqlite"):
+            raise ServiceError(400, "sql_dialect must be mysql, postgresql or sqlite")
+        return out
+
+    def create_slot(self, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+        lab_id = re.sub(r"[^A-Z0-9\-_]", "", str(data.get("exam_lab_id", "")).strip().upper())
+        if not lab_id:
+            raise ServiceError(400, "Exam Lab ID is required.")
+        if not lab_id.startswith("UAIEXAM-"):
+            lab_id = f"UAIEXAM-{lab_id}"
+        if repo.select("exam_slots", {"exam_lab_id": lab_id}, limit=1):
+            raise ServiceError(409, f"Exam Lab ID {lab_id} already exists. Choose a different ID.")
+        clean = self._clean_slot_input(data)
+        if not clean.get("exam_title"):
+            raise ServiceError(400, "Exam title is required.")
+        if not clean.get("faculty_in_charge"):
+            raise ServiceError(400, "Faculty in charge is required.")
+        for f in ("entry_password", "viva_password", "finish_password"):
+            if len(clean.get(f, "")) < 4:
+                raise ServiceError(400, f"{f.replace('_', ' ').title()} must be at least 4 characters.")
+        if len({clean["entry_password"], clean["viva_password"], clean["finish_password"]}) < 3:
+            raise ServiceError(400, "Entry, viva and finish passwords must all be different.")
+        if clean.get("subject_id") and not clean.get("subject_name"):
+            subj = repo.select("academic_subjects", {"id": clean["subject_id"]}, limit=1)
+            if subj:
+                clean["subject_name"] = subj[0]["subject_name"]
+                clean["subject_code"] = subj[0]["subject_code"]
+        now = utcnow()
+        slot_id = _id("slot")
+        row = {
+            "id": slot_id, "exam_lab_id": lab_id, "status": "DRAFT", "created_by": actor["email"],
+            "created_at": now, "updated_at": now, "duration_mins": 180, "num_sets": 4,
+            "allowed_languages": [], "sql_dialect": "mysql", "require_agent": False, "auto_lock": True,
+            "max_violations": 10, "allow_file_create": True, "late_entry_mins": 0,
+        }
+        row.update(clean)
+        repo.insert("exam_slots", row)
+        for code in set_codes(row["num_sets"]):
+            self._write_template_set(slot_id, code)
+        enrolled = 0
+        if data.get("auto_enroll", True) and row.get("target_year"):
+            enrolled = self.enroll_from_directory(slot_id, row["target_year"], actor, department=None, quiet=True)
+        self.audit(actor["email"], actor["role"], "SLOT_CREATED", slot_id, lab_id, {"enrolled": enrolled})
+        hub.publish_faculty("slot_changed", slot_id)
+        slot = self.require_slot(slot_id)
+        slot["enrolled"] = enrolled
+        return slot
+
+    def clone_slot(self, slot_id: str, new_lab_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        src = self.require_slot(slot_id)
+        data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "late_entry_mins")}
+        data["exam_lab_id"] = new_lab_id
+        data["auto_enroll"] = False
+        new_slot = self.create_slot(data, actor)
+        for qs in repo.select("question_sets", {"slot_id": src["id"]}):
+            self._write_question_set(new_slot["id"], qs["set_code"], qs["title"], qs["description"], qs["files"], qs["test_cases"])
+        return new_slot
+
+    def update_slot(self, slot_id: str, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        clean = self._clean_slot_input(data)
+        if slot["status"] == "LAUNCHED":
+            # Only operational fields may change during a live exam.
+            allowed = {"faculty_in_charge", "room", "instructions", "max_violations", "auto_lock", "require_agent", "late_entry_mins"}
+            blocked = [k for k in clean if k not in allowed and clean[k] != slot.get(k)]
+            if blocked:
+                raise ServiceError(409, f"Exam is LIVE — these fields are locked: {', '.join(blocked)}. Use 'Extend time' for duration changes.")
+        if slot["status"] == "COMPLETED":
+            raise ServiceError(409, "Completed exams cannot be edited.")
+        for f in ("entry_password", "viva_password", "finish_password"):
+            if f in clean and len(clean[f]) < 4:
+                raise ServiceError(400, f"{f} must be at least 4 characters.")
+        clean["updated_at"] = utcnow()
+        old_sets = slot["num_sets"]
+        repo.update("exam_slots", clean, {"id": slot["id"]})
+        self._invalidate_slot(slot)
+        new_sets = clean.get("num_sets", old_sets)
+        if new_sets != old_sets:
+            existing = {q["set_code"] for q in repo.select("question_sets", {"slot_id": slot["id"]}, columns="set_code")}
+            for code in set_codes(new_sets):
+                if code not in existing:
+                    self._write_template_set(slot["id"], code)
+            for code in existing - set(set_codes(new_sets)):
+                repo.delete("question_sets", {"slot_id": slot["id"], "set_code": code})
+            self.shuffle_sets(slot["id"], actor, mode="round_robin", quiet=True)
+        self.audit(actor["email"], actor["role"], "SLOT_UPDATED", slot["id"], slot["exam_lab_id"], {"fields": list(clean.keys())})
+        hub.publish_faculty("slot_changed", slot["id"])
+        return self.require_slot(slot["id"])
+
+    def launch_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        if slot["status"] == "LAUNCHED":
+            return slot
+        if slot["status"] == "COMPLETED":
+            raise ServiceError(409, "This exam is completed. Clone it to run again.")
+        if repo.count("candidates", {"slot_id": slot["id"]}) == 0:
+            raise ServiceError(409, "No candidates enrolled. Enroll students before launching.")
+        sets = repo.select("question_sets", {"slot_id": slot["id"]})
+        empty = [q["set_code"] for q in sets if not (q.get("description") or "").strip() and not q.get("files")]
+        if empty:
+            raise ServiceError(409, f"Question paper missing for: {', '.join(empty)}")
+        now = utcnow()
+        repo.update("exam_slots", {"status": "LAUNCHED", "launched_at": now, "updated_at": now}, {"id": slot["id"]})
+        self._invalidate_slot(slot)
+        self.audit(actor["email"], actor["role"], "SLOT_LAUNCHED", slot["id"], slot["exam_lab_id"])
+        hub.publish_faculty("slot_changed", slot["id"], status="LAUNCHED")
+        return self.require_slot(slot["id"])
+
+    def complete_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        if slot["status"] == "COMPLETED":
+            return {"slot": slot, "sealed": 0}
+        sealed = 0
+        failures = []
+        for cand in repo.select("candidates", {"slot_id": slot["id"]}):
+            if cand["status"] == "SUBMITTED":
+                continue
+            if cand["status"] == "REGISTERED" and repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}) == 0:
+                continue  # never started → nothing to seal (shown as ABSENT)
+            try:
+                self.seal_submission(slot, cand, mode="SLOT_COMPLETED", submitted_by=actor["email"])
+                sealed += 1
+            except Exception as exc:
+                failures.append(f"{cand['roll_number']}: {exc}")
+        now = utcnow()
+        repo.update("exam_slots", {"status": "COMPLETED", "completed_at": now, "updated_at": now}, {"id": slot["id"]})
+        self._invalidate_slot(slot)
+        hub.broadcast_slot(slot["id"], "exam_completed", message="The examination has been concluded by the faculty.")
+        self.audit(actor["email"], actor["role"], "SLOT_COMPLETED", slot["id"], slot["exam_lab_id"], {"sealed": sealed, "failures": failures})
+        hub.publish_faculty("slot_changed", slot["id"], status="COMPLETED")
+        return {"slot": self.require_slot(slot["id"]), "sealed": sealed, "failures": failures}
+
+    def reopen_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        if slot["status"] != "COMPLETED":
+            raise ServiceError(409, "Only completed exams can be re-opened.")
+        repo.update("exam_slots", {"status": "LAUNCHED", "completed_at": None, "updated_at": utcnow()}, {"id": slot["id"]})
+        self._invalidate_slot(slot)
+        self.audit(actor["email"], actor["role"], "SLOT_REOPENED", slot["id"], slot["exam_lab_id"])
+        hub.publish_faculty("slot_changed", slot["id"], status="LAUNCHED")
+        return self.require_slot(slot["id"])
+
+    def delete_slot(self, slot_id: str, actor: Dict[str, Any]) -> None:
+        slot = self.require_slot(slot_id)
+        if slot["status"] == "LAUNCHED":
+            raise ServiceError(409, "Conclude the live exam before deleting it.")
+        rolls = [c["roll_number"] for c in repo.select("candidates", {"slot_id": slot["id"]}, columns="roll_number")]
+        repo.delete("exam_slots", {"id": slot["id"]})  # cascades
+        self._invalidate_slot(slot)
+        from polyglot_sandbox import purge_workspace
+        from sql_engines import sql_engines
+
+        purge_workspace(slot["id"])
+        for r in rolls:
+            sql_engines.drop_candidate_everywhere(slot["id"], r)
+        self.audit(actor["email"], actor["role"], "SLOT_DELETED", slot["id"], slot["exam_lab_id"], {"candidates": len(rolls)})
+        hub.publish_faculty("slot_changed", slot["id"], status="DELETED")
+
+    # ------------------------------------------------------------------ question sets
+    def _write_template_set(self, slot_id: str, code: str) -> None:
+        letter = code.split("_")[1]
+        tpl = GENERIC_SET_TEMPLATE
+        files = [{"file_path": f["file_path"], "file_content": f["file_content"].replace("{L}", letter)} for f in tpl["files"]]
+        self._write_question_set(slot_id, code, tpl["title"].replace("{L}", letter), tpl["description"], files, tpl["test_cases"])
+
+    def _write_question_set(self, slot_id, code, title, description, files, test_cases) -> None:
+        clean_files = []
+        for f in files or []:
+            try:
+                path = safe_rel_path(f.get("file_path", ""))
+            except ValueError:
+                continue
+            clean_files.append({"file_path": path, "file_content": str(f.get("file_content", "")), "read_only": bool(f.get("read_only", False))})
+        tests = sanitize_test_cases(test_cases)
+        repo.upsert("question_sets", {
+            "id": f"{slot_id}:{code}", "slot_id": slot_id, "set_code": code, "title": str(title or code)[:200],
+            "description": str(description or ""), "files": clean_files, "test_cases": tests,
+            "total_marks": sum(t["marks"] for t in tests), "updated_at": utcnow(),
+        }, "id")
+
+    def get_question_sets(self, slot_id: str) -> List[Dict[str, Any]]:
+        rows = repo.select("question_sets", {"slot_id": slot_id}, order=[("set_code", False)])
+        return rows
+
+    def update_question_set(self, slot_id: str, code: str, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        code = code.strip().upper()
+        if code not in set_codes(slot["num_sets"]):
+            raise ServiceError(400, f"{code} is not part of this exam (sets: {', '.join(set_codes(slot['num_sets']))}).")
+        if slot["status"] == "LAUNCHED":
+            raise ServiceError(409, "Question papers are frozen while the exam is LIVE.")
+        existing = repo.select("question_sets", {"id": f"{slot['id']}:{code}"}, limit=1)
+        cur = existing[0] if existing else {}
+        if slot["status"] == "COMPLETED":
+            # After completion only test cases may change (for re-evaluation).
+            self._write_question_set(slot["id"], code, cur.get("title"), cur.get("description"), cur.get("files"), data.get("test_cases", cur.get("test_cases")))
+        else:
+            files = data.get("files", cur.get("files", []))
+            if len(files) > 30:
+                raise ServiceError(400, "At most 30 starter files per set.")
+            self._write_question_set(slot["id"], code, data.get("title", cur.get("title")), data.get("description", cur.get("description")), files, data.get("test_cases", cur.get("test_cases", [])))
+        self.audit(actor["email"], actor["role"], "PAPER_UPDATED", slot["id"], code)
+        return repo.select("question_sets", {"id": f"{slot['id']}:{code}"}, limit=1)[0]
+
+    def student_question_paper(self, slot: Dict[str, Any], cand: Dict[str, Any]) -> Dict[str, Any]:
+        rows = repo.select("question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1)
+        if not rows:
+            return {"set_code": cand["assigned_set"], "title": cand["assigned_set"], "description": "", "files": [], "test_cases": []}
+        q = rows[0]
+        return {
+            "set_code": q["set_code"], "title": q["title"], "description": q["description"],
+            "files": [{"file_path": f["file_path"], "read_only": f.get("read_only", False)} for f in q.get("files") or []],
+            "test_cases": public_view(q.get("test_cases") or []), "total_marks": q.get("total_marks", 0),
+        }
+
+    # ------------------------------------------------------------------ candidates
+    @staticmethod
+    def _new_candidate_row(slot_id, roll, name, pw_hash, set_code) -> Dict[str, Any]:
+        now = utcnow()
+        return {"id": _id("c"), "slot_id": slot_id, "roll_number": roll.upper(), "full_name": name, "password_hash": pw_hash,
+                "assigned_set": set_code, "status": "REGISTERED", "is_locked": False, "lock_reason": "", "is_paused": False,
+                "paused_total_secs": 0, "extra_mins": 0, "active_session_id": "", "login_count": 0, "last_ip": "",
+                "last_user_agent": "", "client_fingerprint": "", "agent_info": {}, "violation_points": 0, "keystrokes": 0,
+                "created_at": now, "updated_at": now}
+
+    def get_candidate(self, slot_id: str, roll: str, fresh: bool = False) -> Optional[Dict[str, Any]]:
+        key = (slot_id, roll.upper())
+        if not fresh:
+            c = self._cand_cache.get(key)
+            if c and time.time() - c[0] < 10:
+                return c[1]
+        rows = repo.select("candidates", {"slot_id": slot_id, "roll_number": roll.upper()}, limit=1)
+        cand = rows[0] if rows else None
+        if cand:
+            self._cand_cache[key] = (time.time(), cand)
+        else:
+            self._cand_cache.pop(key, None)
+        return cand
+
+    def _update_candidate(self, slot_id: str, roll: str, values: Dict[str, Any]) -> Dict[str, Any]:
+        values = dict(values)
+        values["updated_at"] = utcnow()
+        rows = repo.update("candidates", values, {"slot_id": slot_id, "roll_number": roll.upper()})
+        if not rows:
+            raise ServiceError(404, "Candidate not found.")
+        self._cand_cache[(slot_id, roll.upper())] = (time.time(), rows[0])
+        return rows[0]
+
+    def candidate_summaries(self, slot_id: str) -> List[Dict[str, Any]]:
+        rows = repo.select("v_candidate_summary", {"slot_id": slot_id}, order=[("roll_number", False)])
+        slot = self.get_slot(slot_id, use_cache=True)
+        now = _now()
+        from main_state import presence  # late import (runtime state)
+
+        for r in rows:
+            r["timing"] = self.timing(slot, r) if slot else {}
+            p = presence.get(slot_id, r["roll_number"])
+            r["online"] = p["browser_online"]
+            r["agent_online"] = p["agent_online"]
+            r["last_activity_secs"] = int((now - parse_ts(r["last_seen_at"])).total_seconds()) if r.get("last_seen_at") else None
+        return rows
+
+    def add_candidate(self, slot_id: str, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        if slot["status"] == "COMPLETED":
+            raise ServiceError(409, "Exam is completed.")
+        roll = re.sub(r"\s+", "", str(data.get("roll_number", "")).upper())
+        if not roll or len(roll) > 40:
+            raise ServiceError(400, "Valid roll number required.")
+        name = str(data.get("full_name") or "").strip()
+        password = str(data.get("password") or "").strip()
+        directory = repo.select("academic_students", {"roll_number": roll}, limit=1)
+        if directory:
+            name = name or directory[0]["full_name"]
+            pw_hash = hash_password(password) if password else directory[0]["password_hash"]
+        else:
+            if not password:
+                raise ServiceError(400, "Password required for students not in the directory.")
+            pw_hash = hash_password(password)
+        set_code = str(data.get("assigned_set") or "").upper() or self._least_loaded_set(slot)
+        if set_code not in set_codes(slot["num_sets"]):
+            raise ServiceError(400, f"Invalid set {set_code}.")
+        existing = self.get_candidate(slot["id"], roll, fresh=True)
+        if existing:
+            upd = {"full_name": name or existing["full_name"], "assigned_set": set_code}
+            if password:
+                upd["password_hash"] = pw_hash
+            cand = self._update_candidate(slot["id"], roll, upd)
+        else:
+            cand = repo.insert("candidates", self._new_candidate_row(slot["id"], roll, name or roll, pw_hash, set_code))[0]
+        self.audit(actor["email"], actor["role"], "CANDIDATE_ADDED", slot["id"], roll, {"set": set_code})
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll)
+        return cand
+
+    def _least_loaded_set(self, slot) -> str:
+        counts = {c: 0 for c in set_codes(slot["num_sets"])}
+        for row in repo.select("candidates", {"slot_id": slot["id"]}, columns="assigned_set"):
+            if row["assigned_set"] in counts:
+                counts[row["assigned_set"]] += 1
+        return min(counts, key=lambda k: (counts[k], k))
+
+    def enroll_from_directory(self, slot_id: str, year: str, actor: Dict[str, Any], department: Optional[str] = None, quiet: bool = False, rolls: Optional[List[str]] = None) -> int:
+        slot = self.require_slot(slot_id)
+        if slot["status"] == "COMPLETED":
+            raise ServiceError(409, "Exam is completed.")
+        where: Dict[str, Any] = {}
+        if rolls:
+            where["roll_number"] = [r.upper() for r in rolls]
+        elif year and year != "ALL":
+            where["year"] = year
+        if department:
+            where["department"] = department
+        students = repo.select("academic_students", where or None, order=[("roll_number", False)])
+        existing = {c["roll_number"] for c in repo.select("candidates", {"slot_id": slot["id"]}, columns="roll_number")}
+        codes = set_codes(slot["num_sets"])
+        new_rows = []
+        offset = len(existing)
+        for stu in students:
+            if stu["roll_number"] in existing:
+                continue
+            code = codes[(offset + len(new_rows)) % len(codes)]
+            new_rows.append(self._new_candidate_row(slot["id"], stu["roll_number"], stu["full_name"], stu["password_hash"], code))
+        for i in range(0, len(new_rows), 200):
+            repo.insert("candidates", new_rows[i : i + 200])
+        if not quiet:
+            self.audit(actor["email"], actor["role"], "CANDIDATES_ENROLLED", slot["id"], year or "", {"count": len(new_rows)})
+            hub.publish_faculty("candidate_changed", slot["id"])
+        return len(new_rows)
+
+    def remove_candidate(self, slot_id: str, roll: str, actor: Dict[str, Any]) -> None:
+        slot = self.require_slot(slot_id)
+        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        if not cand:
+            raise ServiceError(404, "Candidate not found.")
+        if slot["status"] == "LAUNCHED" and cand["status"] != "REGISTERED":
+            raise ServiceError(409, "Cannot remove a candidate who has started a live exam. Lock them instead.")
+        repo.delete("candidates", {"slot_id": slot["id"], "roll_number": roll.upper()})
+        self._cand_cache.pop((slot["id"], roll.upper()), None)
+        self.audit(actor["email"], actor["role"], "CANDIDATE_REMOVED", slot["id"], roll.upper())
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
+
+    def assign_set(self, slot_id: str, roll: str, set_code: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        set_code = set_code.upper()
+        if set_code not in set_codes(slot["num_sets"]):
+            raise ServiceError(400, "Invalid set.")
+        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        if not cand:
+            raise ServiceError(404, "Candidate not found.")
+        if cand["status"] != "REGISTERED":
+            raise ServiceError(409, "Set cannot be changed after the candidate has started.")
+        cand = self._update_candidate(slot["id"], roll, {"assigned_set": set_code})
+        self.audit(actor["email"], actor["role"], "SET_REASSIGNED", slot["id"], roll.upper(), {"set": set_code})
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
+        return cand
+
+    def shuffle_sets(self, slot_id: str, actor: Dict[str, Any], mode: str = "random", quiet: bool = False) -> int:
+        slot = self.require_slot(slot_id)
+        cands = [c for c in repo.select("candidates", {"slot_id": slot["id"]}, order=[("roll_number", False)]) if c["status"] == "REGISTERED"]
+        codes = set_codes(slot["num_sets"])
+        if mode == "random":
+            random.SystemRandom().shuffle(cands)
+        changed = 0
+        for i, c in enumerate(cands):
+            code = codes[i % len(codes)]
+            if c["assigned_set"] != code:
+                self._update_candidate(slot["id"], c["roll_number"], {"assigned_set": code})
+                changed += 1
+        if not quiet:
+            self.audit(actor["email"], actor["role"], "SETS_SHUFFLED", slot["id"], mode, {"changed": changed})
+            hub.publish_faculty("candidate_changed", slot["id"])
+        return changed
+
+    # ------------------------------------------------------------------ timing
+    def timing(self, slot: Dict[str, Any], cand: Dict[str, Any]) -> Dict[str, Any]:
+        total = int(slot.get("duration_mins", 180)) * 60 + int(cand.get("extra_mins") or 0) * 60
+        start = parse_ts(cand.get("start_time"))
+        paused = int(cand.get("paused_total_secs") or 0)
+        now = _now()
+        if cand.get("is_paused") and cand.get("pause_started_at"):
+            ps = parse_ts(cand["pause_started_at"])
+            if ps:
+                paused += max(0, int((now - ps).total_seconds()))
+        if not start:
+            return {"started": False, "total_seconds": total, "remaining_seconds": total, "elapsed_seconds": 0, "deadline": None, "paused_seconds": paused}
+        elapsed = max(0, int((now - start).total_seconds()) - paused)
+        remaining = max(0, total - elapsed)
+        deadline = start + timedelta(seconds=total + paused)
+        return {"started": True, "total_seconds": total, "remaining_seconds": remaining, "elapsed_seconds": elapsed, "deadline": deadline.isoformat(), "paused_seconds": paused}
+
+    def is_time_over(self, slot, cand, grace: int = 0) -> bool:
+        t = self.timing(slot, cand)
+        if not t["started"] or cand.get("is_paused"):
+            return False
+        if t["remaining_seconds"] > 0:
+            return False
+        deadline = parse_ts(t["deadline"])
+        return deadline is not None and (_now() - deadline).total_seconds() > grace
+
+    # ------------------------------------------------------------------ student auth
+    def student_login(self, lab_id: str, entry_password: str, roll: str, password: str, ip: str, user_agent: str, fingerprint: str) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+        slot = self.get_slot((lab_id or "").strip().upper())
+        if not slot:
+            raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
+        if not entry_password or entry_password.strip() != (slot.get("entry_password") or "").strip():
+            self.audit(roll.upper(), "STUDENT", "LOGIN_FAILED", slot["id"], roll.upper(), {"reason": "entry_password"}, ip)
+            raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
+        if slot["status"] == "DRAFT":
+            raise ServiceError(403, f"'{slot['exam_title']}' has not been launched yet. Please wait for the invigilator.")
+        if slot["status"] == "COMPLETED":
+            raise ServiceError(403, f"'{slot['exam_title']}' has concluded.")
+        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        if not cand or not verify_password(password or "", cand["password_hash"]):
+            self.audit(roll.upper(), "STUDENT", "LOGIN_FAILED", slot["id"], roll.upper(), {"reason": "credentials"}, ip)
+            raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
+        if cand["status"] == "SUBMITTED":
+            raise ServiceError(403, "You have already submitted this examination.")
+        if cand["status"] == "REGISTERED" and slot.get("late_entry_mins") and slot.get("launched_at"):
+            launched = parse_ts(slot["launched_at"])
+            if launched and (_now() - launched).total_seconds() > int(slot["late_entry_mins"]) * 60:
+                raise ServiceError(403, "Late entry window has closed. Contact the invigilator.")
+        if cand["status"] == "ACTIVE" and self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
+            raise ServiceError(403, "Your examination time is over. Your work has been submitted automatically.")
+
+        from main_state import presence
+
+        session_id = uuid.uuid4().hex
+        upd: Dict[str, Any] = {"active_session_id": session_id, "login_count": int(cand.get("login_count") or 0) + 1, "last_ip": ip, "last_user_agent": (user_agent or "")[:300], "last_seen_at": utcnow()}
+        if fingerprint:
+            upd["client_fingerprint"] = fingerprint[:120]
+        prev_session = cand.get("active_session_id")
+        events = []
+        if cand["status"] == "ACTIVE":
+            if prev_session and presence.get(slot["id"], cand["roll_number"])["browser_online"]:
+                events.append(("CONCURRENT_LOGIN", {"detail": "New login while the previous session was still connected — previous session terminated.", "new_ip": ip, "old_ip": cand.get("last_ip")}))
+            else:
+                events.append(("SESSION_RESUMED", {"detail": f"Re-login #{upd['login_count']}", "ip": ip}))
+            if cand.get("last_ip") and cand["last_ip"] != ip:
+                events.append(("IP_CHANGED", {"detail": f"{cand['last_ip']} → {ip}"}))
+            if fingerprint and cand.get("client_fingerprint") and cand["client_fingerprint"] != fingerprint[:120]:
+                events.append(("FINGERPRINT_CHANGED", {"detail": "Different browser/device fingerprint than earlier in this exam."}))
+        cand = self._update_candidate(slot["id"], cand["roll_number"], upd)
+        if prev_session and prev_session != session_id:
+            hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="You logged in on another device/window. This session has been closed.", session_id=prev_session)
+        for ev, det in events:
+            self.log_event(slot, cand, ev, det, source="SERVER", ip=ip)
+        self.audit(cand["roll_number"], "STUDENT", "LOGIN", slot["id"], cand["roll_number"], {"ip": ip}, ip)
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+        return slot, cand, session_id
+
+    def start_exam(self, slot, cand) -> Dict[str, Any]:
+        if cand["status"] == "SUBMITTED":
+            raise ServiceError(409, "Already submitted.")
+        if cand["status"] == "ACTIVE":
+            return cand
+        if slot.get("scheduled_start"):
+            st = parse_ts(slot["scheduled_start"])
+            if st and _now() < st:
+                raise ServiceError(403, f"The exam starts at {st.isoformat()}.")
+        if slot.get("require_agent"):
+            from main_state import presence
+
+            if not presence.get(slot["id"], cand["roll_number"])["agent_online"]:
+                raise ServiceError(412, "The UAI security agent is not running on this workstation. Run the kiosk launcher first.")
+        cand = self._update_candidate(slot["id"], cand["roll_number"], {"status": "ACTIVE", "start_time": utcnow()})
+        self.ensure_starter_files(slot, cand)
+        self.log_event(slot, cand, "EXAM_STARTED", {"detail": "Candidate started the exam."}, source="SERVER")
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+        return cand
+
+    def student_state(self, slot, cand) -> Dict[str, Any]:
+        langs = slot.get("allowed_languages") or []
+        return {
+            "roll_number": cand["roll_number"], "full_name": cand["full_name"], "assigned_set": cand["assigned_set"],
+            "status": cand["status"], "is_locked": cand["is_locked"], "lock_reason": cand.get("lock_reason", ""),
+            "is_paused": cand["is_paused"], "violation_points": cand.get("violation_points", 0),
+            "max_violations": slot.get("max_violations", 10), "timing": self.timing(slot, cand),
+            "slot": {
+                "id": slot["id"], "exam_lab_id": slot["exam_lab_id"], "exam_title": slot["exam_title"],
+                "subject_name": slot.get("subject_name", ""), "subject_code": slot.get("subject_code", ""),
+                "faculty_in_charge": slot.get("faculty_in_charge", ""), "duration_mins": slot["duration_mins"],
+                "instructions": slot.get("instructions", ""), "status": slot["status"], "room": slot.get("room", ""),
+                "allowed_languages": langs, "sql_dialect": slot.get("sql_dialect", "mysql"),
+                "require_agent": slot.get("require_agent", False), "allow_file_create": slot.get("allow_file_create", True),
+            },
+        }
+
+    # ------------------------------------------------------------------ guards
+    def assert_can_work(self, slot, cand, action: str = "edit") -> None:
+        if slot["status"] != "LAUNCHED":
+            raise ServiceError(403, "The examination is not live.")
+        if cand["status"] == "SUBMITTED":
+            raise ServiceError(403, "You have already submitted.")
+        if cand["status"] != "ACTIVE":
+            raise ServiceError(403, "Start the exam first.")
+        if cand["is_locked"]:
+            self.log_event(slot, cand, "ACTION_WHILE_LOCKED", {"detail": f"Tried to {action} while locked."}, source="SERVER")
+            raise ServiceError(423, "Your workstation is locked by the invigilator.")
+        if cand["is_paused"]:
+            raise ServiceError(423, "Your exam is paused for viva voce.")
+        if self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
+            raise ServiceError(410, "Examination time is over.")
+
+    # ------------------------------------------------------------------ drafts
+    def ensure_starter_files(self, slot, cand) -> None:
+        if repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}) > 0:
+            return
+        qs = repo.select("question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1)
+        files = (qs[0].get("files") if qs else None) or []
+        now = utcnow()
+        rows = []
+        for f in files:
+            try:
+                path = safe_rel_path(f["file_path"])
+            except (ValueError, KeyError):
+                continue
+            rows.append({"id": _id("d"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path, "file_content": f.get("file_content", ""), "is_directory": False, "updated_at": now})
+        if not rows:
+            rows.append({"id": _id("d"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": "solution.py", "file_content": "# Write your solution here\n", "is_directory": False, "updated_at": now})
+        repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
+
+    def get_drafts(self, slot_id: str, roll: str) -> List[Dict[str, Any]]:
+        return repo.select("code_drafts", {"slot_id": slot_id, "roll_number": roll.upper()}, order=[("file_path", False)])
+
+    def save_drafts(self, slot, cand, files: List[Dict[str, Any]], keystrokes: int = 0) -> Dict[str, Any]:
+        self.assert_can_work(slot, cand, "save files")
+        if not files:
+            return {"saved": 0}
+        if not slot.get("allow_file_create", True):
+            existing_paths = {d["file_path"] for d in self.get_drafts(slot["id"], cand["roll_number"])}
+        else:
+            existing_paths = None
+        read_only = self._read_only_paths(slot, cand)
+        rows, now = [], utcnow()
+        for f in files[:MAX_FILES_PER_WORKSPACE]:
+            try:
+                path = safe_rel_path(f.get("file_path", ""))
+            except ValueError as exc:
+                raise ServiceError(400, f"{f.get('file_path')}: {exc}")
+            if path in read_only:
+                continue
+            if existing_paths is not None and path not in existing_paths:
+                raise ServiceError(403, "Creating new files is disabled for this exam.")
+            content = f.get("file_content") or ""
+            if len(content.encode("utf-8")) > MAX_FILE_SIZE_KB * 1024:
+                raise ServiceError(413, f"{path} exceeds {MAX_FILE_SIZE_KB} KB.")
+            rows.append({"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path, "file_content": content, "is_directory": bool(f.get("is_directory", False)), "updated_at": now})
+        total = repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
+        if total + len(rows) > MAX_FILES_PER_WORKSPACE * 2:
+            raise ServiceError(400, "Too many files in workspace.")
+        # keep stable ids for existing rows
+        existing = {d["file_path"]: d["id"] for d in repo.select("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, columns="id,file_path")}
+        if len(set(existing) | {r["file_path"] for r in rows}) > MAX_FILES_PER_WORKSPACE:
+            raise ServiceError(400, f"Workspace file limit ({MAX_FILES_PER_WORKSPACE}) reached.")
+        for r in rows:
+            r["id"] = existing.get(r["file_path"]) or _id("d")
+        repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
+        self._maybe_snapshot(slot["id"], cand["roll_number"], rows)
+        upd = {"last_seen_at": now}
+        if keystrokes:
+            upd["keystrokes"] = int(cand.get("keystrokes") or 0) + max(0, min(int(keystrokes), 20000))
+        self._update_candidate(slot["id"], cand["roll_number"], upd)
+        return {"saved": len(rows), "saved_at": now}
+
+    def _read_only_paths(self, slot, cand) -> set:
+        qs = repo.select("question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1)
+        return {f["file_path"] for f in ((qs[0].get("files") if qs else None) or []) if f.get("read_only")}
+
+    def _maybe_snapshot(self, slot_id: str, roll: str, rows: List[Dict[str, Any]]) -> None:
+        now = time.time()
+        snaps = []
+        for r in rows:
+            if r.get("is_directory"):
+                continue
+            key = (slot_id, roll, r["file_path"])
+            last = self._last_snapshot.get(key)
+            size = len(r["file_content"])
+            if last and now - last[0] < SNAPSHOT_INTERVAL_SECONDS and abs(size - last[1]) < 400:
+                continue
+            if last and last[1] == size and now - last[0] < SNAPSHOT_INTERVAL_SECONDS * 4:
+                continue
+            self._last_snapshot[key] = (now, size)
+            snaps.append({"id": _id("s"), "slot_id": slot_id, "roll_number": roll, "file_path": r["file_path"], "file_content": r["file_content"], "size_chars": size, "created_at": utcnow()})
+        if snaps:
+            try:
+                repo.insert("code_snapshots", snaps)
+            except Exception as exc:
+                print(f"[SNAPSHOT WARNING] {exc}")
+
+    def delete_draft(self, slot, cand, path: str) -> None:
+        self.assert_can_work(slot, cand, "delete a file")
+        path = safe_rel_path(path)
+        if path in self._read_only_paths(slot, cand):
+            raise ServiceError(403, "This file is provided by the question paper and cannot be deleted.")
+        repo.delete("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path})
+        repo.delete("code_drafts", [("slot_id", "eq", slot["id"]), ("roll_number", "eq", cand["roll_number"]), ("file_path", "like", path + "/*")])
+
+    def rename_draft(self, slot, cand, old: str, new: str) -> None:
+        self.assert_can_work(slot, cand, "rename a file")
+        old, new = safe_rel_path(old), safe_rel_path(new)
+        if old in self._read_only_paths(slot, cand):
+            raise ServiceError(403, "Question-paper files cannot be renamed.")
+        drafts = self.get_drafts(slot["id"], cand["roll_number"])
+        paths = {d["file_path"] for d in drafts}
+        if new in paths:
+            raise ServiceError(409, f"{new} already exists.")
+        moved = []
+        for d in drafts:
+            p = d["file_path"]
+            if p == old or p.startswith(old + "/"):
+                np = new + p[len(old):]
+                moved.append({"id": _id("d"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": np, "file_content": d["file_content"], "is_directory": d["is_directory"], "updated_at": utcnow()})
+        if not moved:
+            raise ServiceError(404, f"{old} not found.")
+        repo.upsert("code_drafts", moved, "slot_id,roll_number,file_path")
+        repo.delete("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": old})
+        repo.delete("code_drafts", [("slot_id", "eq", slot["id"]), ("roll_number", "eq", cand["roll_number"]), ("file_path", "like", old + "/*")])
+
+    def snapshots(self, slot_id: str, roll: str, file_path: Optional[str] = None) -> List[Dict[str, Any]]:
+        where: List = [("slot_id", "eq", slot_id), ("roll_number", "eq", roll.upper())]
+        if file_path:
+            where.append(("file_path", "eq", file_path))
+        return repo.select("code_snapshots", where, order=[("created_at", False)], limit=600)
+
+    # ------------------------------------------------------------------ telemetry
+    def log_event(self, slot, cand, event_type: str, details: Any = None, source: str = "BROWSER", ip: str = "") -> Dict[str, Any]:
+        event_type = (event_type or "").strip().upper()
+        if not _EVENT_NAME.match(event_type):
+            event_type = "UNKNOWN_EVENT"
+        severity, points, label = EVENT_RULES.get(event_type, ("MEDIUM", 1, event_type.replace("_", " ").title()))
+        if not isinstance(details, dict):
+            details = {"detail": str(details)[:500] if details is not None else ""}
+        details = {k: (v if isinstance(v, (int, float, bool)) or v is None else str(v)[:500]) for k, v in list(details.items())[:20]}
+        details["label"] = label
+        roll = cand["roll_number"]
+        # Throttle identical client events (2 s) so a buggy/malicious page cannot flood.
+        tkey = (slot["id"], roll, event_type)
+        now = time.time()
+        if source != "SERVER" and now - self._event_throttle.get(tkey, 0) < 2.0:
+            return {"throttled": True, "is_locked": cand["is_locked"], "violation_points": cand.get("violation_points", 0)}
+        self._event_throttle[tkey] = now
+        # Strikes only count while the exam is actually running.
+        effective_points = points if (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused")) else 0
+        row = {"id": _id("t"), "slot_id": slot["id"], "roll_number": roll, "event_type": event_type, "severity": severity, "points": effective_points, "source": source[:20], "details": details, "client_ip": ip or "", "timestamp": utcnow()}
+        repo.insert("security_telemetry", row)
+        locked_now = False
+        with self.lock_for(slot["id"], roll):
+            fresh = self.get_candidate(slot["id"], roll)
+            new_points = int(fresh.get("violation_points") or 0) + effective_points
+            upd: Dict[str, Any] = {}
+            if effective_points:
+                upd["violation_points"] = new_points
+            if effective_points and slot.get("auto_lock", True) and not fresh["is_locked"] and new_points >= int(slot.get("max_violations", 10)):
+                upd.update({"is_locked": True, "lock_reason": f"Auto-locked after reaching {new_points} violation points."})
+                locked_now = True
+            if upd:
+                fresh = self._update_candidate(slot["id"], roll, upd)
+        row["student_name"] = cand.get("full_name", "")
+        row["assigned_set"] = cand.get("assigned_set", "")
+        if severity != "INFO" or event_type in ("EXAM_STARTED", "EXAM_SUBMITTED", "AGENT_ONLINE"):
+            hub.publish_faculty("telemetry", slot["id"], telemetry=row)
+        if locked_now:
+            self.log_event(slot, fresh, "AUTO_LOCKED", {"detail": fresh["lock_reason"]}, source="SERVER")
+            hub.send_student(slot["id"], roll, "locked", reason=fresh["lock_reason"])
+            hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll)
+        return {"is_locked": fresh["is_locked"], "violation_points": fresh.get("violation_points", 0), "max_violations": slot.get("max_violations", 10), "severity": severity}
+
+    def telemetry(self, slot_id: Optional[str] = None, roll: Optional[str] = None, limit: int = 500, since: Optional[str] = None, min_severity: Optional[str] = None) -> List[Dict[str, Any]]:
+        where: List = []
+        if slot_id:
+            where.append(("slot_id", "eq", slot_id))
+        if roll:
+            where.append(("roll_number", "eq", roll.upper()))
+        if since:
+            where.append(("timestamp", "gt", since))
+        if min_severity and min_severity in SEVERITY_ORDER:
+            where.append(("severity", "in", SEVERITY_ORDER[SEVERITY_ORDER.index(min_severity):]))
+        rows = repo.select("security_telemetry", where or None, order=[("timestamp", True)], limit=min(limit, 5000))
+        names: Dict[Tuple[str, str], Tuple[str, str]] = {}
+        slot_ids = {r["slot_id"] for r in rows}
+        for sid in slot_ids:
+            for c in repo.select("candidates", {"slot_id": sid}, columns="roll_number,full_name,assigned_set"):
+                names[(sid, c["roll_number"])] = (c["full_name"], c["assigned_set"])
+        for r in rows:
+            n = names.get((r["slot_id"], r["roll_number"]), ("", ""))
+            r["student_name"], r["assigned_set"] = n
+        return rows
+
+    # ------------------------------------------------------------------ faculty controls
+    def set_lock(self, slot_id: str, roll: str, locked: bool, actor: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        if not cand:
+            raise ServiceError(404, "Candidate not found.")
+        if locked:
+            cand = self._update_candidate(slot["id"], roll, {"is_locked": True, "lock_reason": reason or f"Locked by {actor['full_name']}"})
+            self.log_event(slot, cand, "FACULTY_LOCK", {"detail": cand["lock_reason"], "by": actor["email"]}, source="SERVER")
+            hub.send_student(slot["id"], cand["roll_number"], "locked", reason=cand["lock_reason"])
+        else:
+            cand = self._update_candidate(slot["id"], roll, {"is_locked": False, "lock_reason": "", "violation_points": 0, "strike_reset_at": utcnow()})
+            self.log_event(slot, cand, "FACULTY_UNLOCK", {"detail": f"Unlocked by {actor['full_name']}; strike counter reset (history kept).", "by": actor["email"]}, source="SERVER")
+            hub.send_student(slot["id"], cand["roll_number"], "unlocked")
+        self.audit(actor["email"], actor["role"], "CANDIDATE_LOCKED" if locked else "CANDIDATE_UNLOCKED", slot["id"], cand["roll_number"], {"reason": reason})
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+        return cand
+
+    def set_pause(self, slot, cand, paused: bool, by: str) -> Dict[str, Any]:
+        with self.lock_for(slot["id"], cand["roll_number"]):
+            cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True)
+            if cand["status"] != "ACTIVE":
+                raise ServiceError(409, "Exam is not active.")
+            if paused and not cand["is_paused"]:
+                cand = self._update_candidate(slot["id"], cand["roll_number"], {"is_paused": True, "pause_started_at": utcnow()})
+                self.log_event(slot, cand, "VIVA_PAUSED", {"detail": f"Paused by {by}"}, source="SERVER")
+                hub.send_student(slot["id"], cand["roll_number"], "paused")
+            elif not paused and cand["is_paused"]:
+                ps = parse_ts(cand.get("pause_started_at"))
+                extra = int((_now() - ps).total_seconds()) if ps else 0
+                cand = self._update_candidate(slot["id"], cand["roll_number"], {"is_paused": False, "pause_started_at": None, "paused_total_secs": int(cand.get("paused_total_secs") or 0) + max(0, extra)})
+                self.log_event(slot, cand, "VIVA_RESUMED", {"detail": f"Resumed by {by} after {extra // 60}m {extra % 60}s"}, source="SERVER")
+                hub.send_student(slot["id"], cand["roll_number"], "resumed", timing=self.timing(slot, cand))
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+        return cand
+
+    def extend_time(self, slot_id: str, minutes: int, actor: Dict[str, Any], roll: Optional[str] = None) -> int:
+        slot = self.require_slot(slot_id)
+        minutes = max(-120, min(240, int(minutes)))
+        targets = [self.get_candidate(slot["id"], roll, fresh=True)] if roll else repo.select("candidates", {"slot_id": slot["id"]})
+        n = 0
+        for cand in targets:
+            if not cand or cand["status"] == "SUBMITTED":
+                continue
+            new_extra = max(-int(slot["duration_mins"]) + 5, int(cand.get("extra_mins") or 0) + minutes)
+            cand = self._update_candidate(slot["id"], cand["roll_number"], {"extra_mins": new_extra})
+            self.log_event(slot, cand, "TIME_EXTENDED", {"detail": f"{minutes:+d} min by {actor['full_name']} (total extra {new_extra} min)"}, source="SERVER")
+            hub.send_student(slot["id"], cand["roll_number"], "time_updated", timing=self.timing(slot, cand), message=f"Your exam time was changed by {minutes:+d} minutes.")
+            n += 1
+        self.audit(actor["email"], actor["role"], "TIME_EXTENDED", slot["id"], roll or "ALL", {"minutes": minutes, "count": n})
+        hub.publish_faculty("candidate_changed", slot["id"])
+        return n
+
+    def reset_session(self, slot_id: str, roll: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        if not cand:
+            raise ServiceError(404, "Candidate not found.")
+        old = cand.get("active_session_id")
+        cand = self._update_candidate(slot["id"], roll, {"active_session_id": "", "client_fingerprint": ""})
+        if old:
+            hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="Your session was reset by the invigilator. Please log in again.", session_id=old)
+        self.log_event(slot, cand, "SESSION_RESET", {"detail": f"by {actor['full_name']}"}, source="SERVER")
+        self.audit(actor["email"], actor["role"], "SESSION_RESET", slot["id"], cand["roll_number"])
+        return cand
+
+    def send_message(self, slot_id: str, message: str, actor: Dict[str, Any], roll: Optional[str] = None) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        message = (message or "").strip()[:1000]
+        if not message:
+            raise ServiceError(400, "Message is empty.")
+        row = {"id": _id("m"), "slot_id": slot["id"], "roll_number": (roll or "").upper(), "message": message, "sender": actor["full_name"], "created_at": utcnow()}
+        repo.insert("broadcast_messages", row)
+        if roll:
+            hub.send_student(slot["id"], roll.upper(), "message", message=message, sender=actor["full_name"], id=row["id"])
+        else:
+            hub.broadcast_slot(slot["id"], "message", message=message, sender=actor["full_name"], id=row["id"])
+        self.audit(actor["email"], actor["role"], "MESSAGE_SENT", slot["id"], roll or "ALL", {"message": message[:200]})
+        return row
+
+    def messages_for(self, slot_id: str, roll: str) -> List[Dict[str, Any]]:
+        rows = repo.select("broadcast_messages", {"slot_id": slot_id}, order=[("created_at", False)], limit=200)
+        return [r for r in rows if not r["roll_number"] or r["roll_number"] == roll.upper()]
+
+    # ------------------------------------------------------------------ submission
+    def seal_submission(self, slot, cand, mode: str = "MANUAL", submitted_by: str = "") -> Dict[str, Any]:
+        key = (slot["id"], cand["roll_number"])
+        with self.lock_for(*key):
+            cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True)
+            if cand["status"] == "SUBMITTED":
+                existing = repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, limit=1)
+                if existing:
+                    return existing[0]
+            drafts = self.get_drafts(slot["id"], cand["roll_number"])
+            telemetry = repo.select("security_telemetry", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, order=[("timestamp", False)], limit=2000)
+            info = {
+                "roll_number": cand["roll_number"], "student_name": cand["full_name"], "assigned_set": cand["assigned_set"],
+                "exam_lab_id": slot["exam_lab_id"], "exam_title": slot["exam_title"], "subject": slot.get("subject_name", ""),
+                "faculty_in_charge": slot.get("faculty_in_charge", ""), "timestamp": utcnow(), "submit_mode": mode,
+                "violations": [{"t": t["timestamp"], "type": t["event_type"], "severity": t["severity"], "points": t["points"], "detail": (t.get("details") or {}).get("detail", "")} for t in telemetry],
+                "timing": self.timing(slot, cand), "violation_points": cand.get("violation_points", 0),
+                "login_count": cand.get("login_count", 0), "keystrokes": cand.get("keystrokes", 0),
+            }
+            evidence = package_draft_files(drafts, info)
+            row = {
+                "id": _id("f"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "exam_lab_id": slot["exam_lab_id"],
+                "student_name": cand["full_name"], "assigned_set": cand["assigned_set"], "total_files": evidence["total_files"],
+                "layer1_preview": evidence["layer1_preview"], "layer2_zip_b64": evidence["layer2_zip_b64"],
+                "metadata_json": evidence["metadata_json"], "hmac_signature": evidence["hmac_signature"],
+                "raw_container": evidence["raw_container"], "submit_mode": mode, "submitted_by": submitted_by,
+                "status": "VERIFIED", "evaluation": {}, "submitted_at": utcnow(),
+            }
+            saved = repo.upsert("final_submissions", row, "slot_id,roll_number")[0]
+            if cand.get("is_paused"):
+                self.set_pause(slot, cand, False, "system (submission)")
+            cand = self._update_candidate(slot["id"], cand["roll_number"], {"status": "SUBMITTED", "end_time": utcnow(), "is_paused": False})
+        ev = {"MANUAL": "EXAM_SUBMITTED", "TIMEOUT": "AUTO_SUBMITTED", "FORCED": "FORCE_SUBMITTED", "SLOT_COMPLETED": "AUTO_SUBMITTED"}[mode]
+        self.log_event(slot, cand, ev, {"detail": f"Sealed {evidence['total_files']} file(s); mode={mode}", "hmac": evidence["hmac_signature"][:16]}, source="SERVER")
+        hub.send_student(slot["id"], cand["roll_number"], "submitted", mode=mode, hmac_signature=evidence["hmac_signature"], total_files=evidence["total_files"])
+        hub.publish_faculty("submission", slot["id"], roll_number=cand["roll_number"], mode=mode)
+        self._schedule_evaluation(slot, cand["roll_number"])
+        return saved
+
+    def _schedule_evaluation(self, slot, roll: str) -> None:
+        """Auto-grade (incl. hidden tests) in the background right after sealing."""
+        import asyncio as _aio
+
+        try:
+            qs = repo.select("question_sets", {"slot_id": slot["id"]}, columns="test_cases")
+            if not any(q.get("test_cases") for q in qs) or hub.loop is None:
+                return
+            fut = _aio.run_coroutine_threadsafe(self.evaluate_submission(slot["id"], roll), hub.loop)
+            fut.add_done_callback(lambda f: f.exception() and print(f"[AUTO-EVALUATE WARNING] {roll}: {f.exception()}"))
+        except RuntimeError:
+            pass  # called from inside the event loop thread without a running loop handle
+        except Exception as exc:
+            print(f"[AUTO-EVALUATE WARNING] {roll}: {exc}")
+
+    def submissions(self, slot_id: str) -> List[Dict[str, Any]]:
+        return repo.select("final_submissions", {"slot_id": slot_id}, order=[("submitted_at", True)],
+                           columns="id,slot_id,roll_number,exam_lab_id,student_name,assigned_set,total_files,hmac_signature,submit_mode,submitted_by,status,evaluation,score,max_score,faculty_marks,faculty_remarks,submitted_at")
+
+    def grade_submission(self, slot_id: str, roll: str, marks: Optional[float], remarks: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        rows = repo.update("final_submissions", {"faculty_marks": marks, "faculty_remarks": (remarks or "")[:2000]}, {"slot_id": slot_id, "roll_number": roll.upper()})
+        if not rows:
+            raise ServiceError(404, "Submission not found.")
+        self.audit(actor["email"], actor["role"], "MARKS_ENTERED", slot_id, roll.upper(), {"marks": marks})
+        return rows[0]
+
+    # ------------------------------------------------------------------ evaluation
+    async def run_tests(self, slot, cand, files: List[Dict[str, Any]], include_hidden: bool, only_id: Optional[str] = None) -> Dict[str, Any]:
+        import asyncio as _aio
+
+        import polyglot_sandbox as sandbox
+        from sql_engines import sql_engines
+
+        qs = await _aio.to_thread(repo.select, "question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, None, 1)
+        tests = (qs[0].get("test_cases") if qs else None) or []
+        results = []
+        score = 0.0
+        max_score = 0.0
+        dialect = slot.get("sql_dialect", "mysql")
+        prog_env = await _aio.to_thread(sql_engines.program_env, dialect, slot["id"], cand["roll_number"]) if self._sql_enabled(slot) else {}
+
+        def factory(wdir):
+            return sql_engines.context(dialect, slot["id"], cand["roll_number"], wdir)
+
+        for tc in tests:
+            if only_id and tc["id"] != only_id:
+                continue
+            if tc.get("hidden") and not include_hidden:
+                continue
+            max_score += tc["marks"]
+            entry = tc.get("entry_file") or (files[0]["file_path"] if files else "")
+            res = await sandbox.execute(slot["id"], cand["roll_number"], files, entry, tc.get("stdin", ""), factory, extra_env=prog_env)
+            passed = bool(res.get("exit_code") == 0 and output_matches(res.get("stdout", ""), tc.get("expected_output", ""), tc.get("match", "exact")))
+            if passed:
+                score += tc["marks"]
+            item = {"id": tc["id"], "name": tc["name"], "passed": passed, "marks": tc["marks"], "hidden": tc.get("hidden", False), "exit_code": res.get("exit_code"), "duration": res.get("duration"), "phase": res.get("phase")}
+            if not tc.get("hidden") or include_hidden:
+                item.update({"stdin": tc.get("stdin", ""), "expected_output": tc.get("expected_output", ""), "actual_output": (res.get("stdout") or "")[:5000], "stderr": (res.get("stderr") or "")[:3000]})
+            if tc.get("hidden") and not include_hidden:
+                item.pop("stdin", None)
+            results.append(item)
+        return {"results": results, "score": score, "max_score": max_score, "evaluated_at": utcnow()}
+
+    async def evaluate_submission(self, slot_id: str, roll: str) -> Dict[str, Any]:
+        import asyncio as _aio
+        import base64
+        import io
+        import zipfile
+
+        slot = await _aio.to_thread(self.require_slot, slot_id)
+        cand = await _aio.to_thread(self.get_candidate, slot["id"], roll, True)
+        subs = await _aio.to_thread(repo.select, "final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()}, None, 1)
+        if subs and subs[0].get("layer2_zip_b64"):
+            files = []
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
+                for name in zf.namelist():
+                    files.append({"file_path": name, "file_content": zf.read(name).decode("utf-8", errors="replace")})
+        else:
+            files = await _aio.to_thread(self.get_drafts, slot["id"], roll)
+        result = await self.run_tests(slot, cand, files, include_hidden=True)
+        if subs:
+            await _aio.to_thread(repo.update, "final_submissions", {"evaluation": result, "score": result["score"], "max_score": result["max_score"]}, {"slot_id": slot["id"], "roll_number": roll.upper()})
+        hub.publish_faculty("evaluation", slot["id"], roll_number=roll.upper(), score=result["score"], max_score=result["max_score"])
+        return result
+
+    @staticmethod
+    def _sql_enabled(slot) -> bool:
+        langs = slot.get("allowed_languages") or []
+        return not langs or "sql" in langs
+
+    def language_allowed(self, slot, file_path: str) -> bool:
+        langs = slot.get("allowed_languages") or []
+        if not langs:
+            return True
+        return detect_language(file_path) in langs
+
+    # ------------------------------------------------------------------ similarity
+    def similarity(self, slot_id: str, threshold: float = 0.45) -> List[Dict[str, Any]]:
+        cands = {c["roll_number"]: c for c in repo.select("candidates", {"slot_id": slot_id})}
+        ws: Dict[str, Dict[str, Any]] = {}
+        for d in repo.select("code_drafts", {"slot_id": slot_id}, columns="roll_number,file_path,file_content,is_directory"):
+            if d.get("is_directory"):
+                continue
+            c = cands.get(d["roll_number"])
+            if not c:
+                continue
+            ws.setdefault(d["roll_number"], {"name": c["full_name"], "set": c["assigned_set"], "files": {}})["files"][d["file_path"]] = d["file_content"]
+        # Remove the untouched starter code so identical templates do not count as copying.
+        starters = {}
+        for q in repo.select("question_sets", {"slot_id": slot_id}):
+            for f in q.get("files") or []:
+                starters[(q["set_code"], f["file_path"])] = f.get("file_content", "")
+        for roll, w in ws.items():
+            for path in list(w["files"]):
+                if starters.get((w["set"], path), None) == w["files"][path]:
+                    del w["files"][path]
+        return similarity_report(ws, threshold)
+
+    # ------------------------------------------------------------------ dashboard
+    def dashboard(self) -> Dict[str, Any]:
+        slots = self.list_slots()
+        live = [s for s in slots if s["status"] == "LAUNCHED"]
+        since = (_now() - timedelta(hours=1)).isoformat()
+        recent = repo.select("security_telemetry", [("timestamp", "gt", since), ("points", "gt", 0)], order=[("timestamp", True)], limit=1000, columns="id,slot_id,severity")
+        from main_state import presence
+
+        return {
+            "slots_total": len(slots),
+            "slots_live": len(live),
+            "slots_draft": sum(1 for s in slots if s["status"] == "DRAFT"),
+            "slots_completed": sum(1 for s in slots if s["status"] == "COMPLETED"),
+            "candidates_live": sum(int(s.get("active_candidates") or 0) for s in live),
+            "candidates_online": presence.online_count(),
+            "submissions_live": sum(int(s.get("submitted_candidates") or 0) for s in live),
+            "locked_live": sum(int(s.get("locked_candidates") or 0) for s in live),
+            "anomalies_last_hour": len(recent),
+            "critical_last_hour": sum(1 for r in recent if r["severity"] == "CRITICAL"),
+            "live_slots": live,
+        }
+
+
+service = ExamService()

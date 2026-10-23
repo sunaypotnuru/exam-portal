@@ -1,0 +1,189 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import Editor from '@monaco-editor/react';
+import { Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw, Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw } from 'lucide-react';
+import { Drawer, CandidateStatus, SetBadge, Modal, Sev, useToast, fmtClock, fmtTime, fmtDateTime } from './common';
+import AnomalyTable from './AnomalyTable';
+import { facultyApi, downloadUrl } from '../../services/api';
+import { useLiveEvent } from '../../hooks/useFacultySocket';
+
+const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
+
+export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
+  const toast = useToast();
+  const [tab, setTab] = useState('code');
+  const [info, setInfo] = useState(null);
+  const [file, setFile] = useState(null);
+  const [telemetry, setTelemetry] = useState([]);
+  const [snaps, setSnaps] = useState([]);
+  const [snapIdx, setSnapIdx] = useState(0);
+  const [dialog, setDialog] = useState(null);
+  const [text, setText] = useState('');
+  const [evalRes, setEvalRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      const r = await facultyApi.candFiles(slot.id, roll);
+      setInfo(r);
+      setFile((f) => f || r.files.find((x) => !x.is_directory)?.file_path || null);
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const loadTelemetry = async () => { try { setTelemetry((await facultyApi.candTelemetry(slot.id, roll)).telemetry || []); } catch { /* ignore */ } };
+  useEffect(() => { load(); loadTelemetry(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [roll]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (tab !== 'timeline' || !file) return;
+    facultyApi.candSnapshots(slot.id, roll, file).then((r) => { setSnaps(r.snapshots || []); setSnapIdx(Math.max(0, (r.snapshots || []).length - 1)); }).catch(() => {});
+  }, [tab, file]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLiveEvent((m) => { if (m.slot_id === slot.id && m.roll_number === roll) { load(); if (m.event === 'telemetry') loadTelemetry(); } }, [roll]);
+
+  const c = info?.candidate;
+  const files = (info?.files || []).filter((f) => !f.is_directory);
+  const current = files.find((f) => f.file_path === file);
+  const timing = info?.timing;
+  const presence = info?.presence || {};
+  const live = slot.status === 'LAUNCHED' && c?.status === 'ACTIVE';
+
+  const run = async (action, body, msg) => {
+    setBusy(true);
+    try { await facultyApi.cand(slot.id, roll, action, body); toast(msg || `${action} done`, 'success'); setDialog(null); setText(''); await load(); onChanged && onChanged(); } catch (e) { toast(e.message, 'error', 7000); } finally { setBusy(false); }
+  };
+  const evaluate = async () => {
+    setBusy(true);
+    try { const r = await facultyApi.evaluate(slot.id, roll); setEvalRes(r); setTab('eval'); toast(`Score ${r.score}/${r.max_score}`, 'success'); onChanged && onChanged(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  const snap = snaps[snapIdx];
+  const agent = presence.agent_info || {};
+  const summary = useMemo(() => {
+    const by = {};
+    telemetry.filter((t) => t.points > 0).forEach((t) => { by[t.event_type] = (by[t.event_type] || 0) + 1; });
+    return Object.entries(by).sort((a, b) => b[1] - a[1]);
+  }, [telemetry]);
+
+  return (
+    <Drawer title={<span className="f-drawer-title"><span className={`dot ${presence.browser_online ? 'dot-on' : 'dot-off'}`} /> {c?.full_name || roll} <span className="mono f-muted">{roll}</span></span>}
+      subtitle={c ? <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><CandidateStatus c={c} /><SetBadge set={c.assigned_set} /> {timing?.started ? `${fmtClock(timing.remaining_seconds)} left` : 'not started'} · {c.violation_points} violation pts · login ×{c.login_count}</span> : 'Loading…'}
+      onClose={onClose} width={1040}
+      actions={c && (
+        <div className="f-btn-row">
+          {live && (c.is_locked
+            ? <button className="f-btn sm f-btn-success" disabled={busy} onClick={() => run('unlock', {}, 'Unlocked')}><Unlock size={14} /> Unlock</button>
+            : <button className="f-btn sm f-btn-danger" disabled={busy} onClick={() => { setText('Locked by invigilator'); setDialog('lock'); }}><Lock size={14} /> Lock</button>)}
+          {live && (c.is_paused
+            ? <button className="f-btn sm" disabled={busy} onClick={() => run('resume', {}, 'Resumed')}><PlayCircle size={14} /> Resume</button>
+            : <button className="f-btn sm" disabled={busy} onClick={() => run('pause', {}, 'Paused for viva')}><PauseCircle size={14} /> Viva pause</button>)}
+          {c.status !== 'SUBMITTED' && <button className="f-btn sm" onClick={() => { setText('10'); setDialog('extend'); }}><TimerReset size={14} /> Time</button>}
+          {slot.status === 'LAUNCHED' && <button className="f-btn sm" onClick={() => { setText(''); setDialog('message'); }}><MessageSquare size={14} /> Message</button>}
+          {live && <button className="f-btn sm" onClick={() => setDialog('reset')}><RotateCcw size={14} /> Reset session</button>}
+          {c.status === 'ACTIVE' && <button className="f-btn sm f-btn-ghost-danger" onClick={() => setDialog('force')}><Send size={14} /> Force submit</button>}
+          {c.status === 'SUBMITTED' && <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}><Download size={14} /> Evidence</a>}
+          {c.status !== 'REGISTERED' && <button className="f-btn sm" disabled={busy} onClick={evaluate}><FlaskConical size={14} /> Evaluate</button>}
+        </div>
+      )}>
+      <div className="f-tabs small">
+        {[['code', Code2, 'Live code'], ['timeline', History, 'Code timeline'], ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter((t) => t.points > 0).length})`], ['session', Info, 'Session & device'], ...(evalRes ? [['eval', FlaskConical, 'Evaluation']] : [])].map(([k, Icon, l]) => (
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon size={14} /> {l}</button>
+        ))}
+      </div>
+
+      {(tab === 'code' || tab === 'timeline') && (
+        <div className="f-code-view">
+          <div className="f-code-files">
+            {files.length === 0 && <div className="f-muted" style={{ padding: 10 }}>No files yet.</div>}
+            {files.map((f) => (
+              <button key={f.file_path} className={file === f.file_path ? 'on' : ''} onClick={() => setFile(f.file_path)}>
+                <span className="mono">{f.file_path}</span><small>{(f.file_content || '').length} ch · {fmtTime(f.updated_at)}</small>
+              </button>
+            ))}
+            <button className="f-link" style={{ padding: 10 }} onClick={load}><RefreshCw size={13} /> refresh (auto every 5 s)</button>
+          </div>
+          <div className="f-code-editor">
+            {tab === 'timeline' && (
+              <div className="f-timeline">
+                {snaps.length === 0 ? <span className="f-muted">No snapshots yet for this file (taken roughly every 90 s while typing).</span> : (
+                  <>
+                    <input type="range" min={0} max={snaps.length - 1} value={snapIdx} onChange={(e) => setSnapIdx(Number(e.target.value))} />
+                    <span className="mono">{snapIdx + 1}/{snaps.length} · {fmtDateTime(snap?.created_at)} · {snap?.size_chars} chars</span>
+                  </>
+                )}
+              </div>
+            )}
+            <Editor height="100%" theme="vs-dark" path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
+              value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
+              options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />
+          </div>
+        </div>
+      )}
+
+      {tab === 'anomalies' && (
+        <div>
+          {summary.length > 0 && <div className="f-chips" style={{ marginBottom: 10 }}>{summary.map(([k, n]) => <span key={k} className="f-chip on">{k} × {n}</span>)}</div>}
+          <AnomalyTable rows={telemetry} live={false} compact={false} />
+        </div>
+      )}
+
+      {tab === 'session' && c && (
+        <div className="f-kv-grid">
+          <div><span>Status</span><b><CandidateStatus c={c} /></b></div>
+          <div><span>Started</span><b>{fmtDateTime(c.start_time)}</b></div>
+          <div><span>Finished</span><b>{fmtDateTime(c.end_time)}</b></div>
+          <div><span>Time used / total</span><b>{timing ? `${fmtClock(timing.elapsed_seconds)} / ${fmtClock(timing.total_seconds)}` : '—'}</b></div>
+          <div><span>Extra time</span><b>{c.extra_mins} min</b></div>
+          <div><span>Viva pauses</span><b>{fmtClock(timing?.paused_seconds || 0)}</b></div>
+          <div><span>Browser</span><b>{presence.browser_online ? 'connected' : 'disconnected'}</b></div>
+          <div><span>Last activity</span><b>{fmtDateTime(c.last_seen_at)}</b></div>
+          <div><span>Client IP</span><b className="mono">{c.last_ip || '—'}</b></div>
+          <div><span>Logins</span><b>{c.login_count}</b></div>
+          <div><span>Keystrokes</span><b>{c.keystrokes}</b></div>
+          <div><span>Violation points</span><b>{c.violation_points} / {slot.max_violations}</b></div>
+          <div className="wide"><span>User agent</span><b className="mono small">{c.last_user_agent || '—'}</b></div>
+          <div><span>Security agent</span><b>{presence.agent_online ? 'online' : 'offline'}</b></div>
+          <div><span>Agent host</span><b>{agent.hostname || '—'}</b></div>
+          <div><span>Monitors</span><b>{agent.monitors ?? '—'}</b></div>
+          <div><span>Remote session</span><b>{agent.remote_session === undefined ? '—' : String(agent.remote_session)}</b></div>
+          <div><span>Foreground app</span><b className="mono">{agent.foreground || '—'}</b></div>
+          <div><span>VM check</span><b>{agent.vm || 'none detected'}</b></div>
+          <div className="wide"><span>Lock reason</span><b>{c.lock_reason || '—'}</b></div>
+        </div>
+      )}
+
+      {tab === 'eval' && evalRes && (
+        <div>
+          <div className="f-score">Auto score: <b>{evalRes.score}</b> / {evalRes.max_score}</div>
+          {evalRes.results.map((r) => (
+            <div key={r.id} className={`f-test ${r.passed ? 'pass' : 'fail'}`}>
+              <div className="f-test-head"><b>{r.name}</b>{r.hidden && <span className="f-tag">hidden</span>}<span>{r.passed ? 'PASS' : 'FAIL'} · {r.marks} mk · exit {r.exit_code}</span></div>
+              <div className="f-test-io"><div><small>Input</small><pre>{r.stdin}</pre></div><div><small>Expected</small><pre>{r.expected_output}</pre></div><div><small>Actual</small><pre>{r.actual_output}{r.stderr ? `\n${r.stderr}` : ''}</pre></div></div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {dialog === 'lock' && (
+        <Modal title={`Lock ${roll}`} subtitle="The student's screen is blocked instantly; their work is preserved." onClose={() => setDialog(null)} width={480}
+          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-danger" disabled={busy} onClick={() => run('lock', { reason: text }, 'Workstation locked')}>Lock now</button></>}>
+          <label className="f-field"><span>Reason (shown to the student)</span><input className="f-input" value={text} onChange={(e) => setText(e.target.value)} /></label>
+        </Modal>
+      )}
+      {dialog === 'extend' && (
+        <Modal title={`Change time for ${roll}`} subtitle="Positive adds minutes, negative removes." onClose={() => setDialog(null)} width={420}
+          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy} onClick={() => run('extend', { minutes: Number(text) }, `Time changed by ${text} min`)}>Apply</button></>}>
+          <div className="f-inline"><input className="f-input" type="number" value={text} onChange={(e) => setText(e.target.value)} style={{ width: 120 }} /> minutes</div>
+        </Modal>
+      )}
+      {dialog === 'message' && (
+        <Modal title={`Message ${roll}`} onClose={() => setDialog(null)} width={480}
+          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={() => run('message', { message: text }, 'Message delivered')}>Send</button></>}>
+          <textarea className="f-textarea" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+        </Modal>
+      )}
+      {dialog === 'reset' && (
+        <Modal title={`Reset session for ${roll}?`} subtitle="Use when a student must move to another workstation. Their current browser is signed out; work and timer are kept." onClose={() => setDialog(null)} width={500}
+          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy} onClick={() => run('reset-session', {}, 'Session reset')}>Reset session</button></>} />
+      )}
+      {dialog === 'force' && (
+        <Modal title={`Force-submit ${roll}?`} subtitle="Seals the latest saved workspace immediately and ends the candidate's exam." onClose={() => setDialog(null)} width={500}
+          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-danger" disabled={busy} onClick={() => run('force-submit', {}, 'Submission sealed')}>Seal & submit</button></>} />
+      )}
+    </Drawer>
+  );
+}

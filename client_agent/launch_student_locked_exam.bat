@@ -1,0 +1,18 @@
+@echo off
+:: =============================================================================
+:: UAI Lab Examinations - lab-PC shortcut launcher
+:: Asks for the exam server address once, then runs the main kiosk launcher
+:: (..\launch_exam_kiosk.bat), which prompts for Lab ID / roll number and
+:: registers the security agent with the exam entry password.
+:: =============================================================================
+title UAI Lab Examinations - Workstation Launcher
+set "SERVER_ADDR="
+set /p "SERVER_ADDR=Exam server URL [http://localhost:8000/]: "
+if "%SERVER_ADDR%"=="" set "SERVER_ADDR=http://localhost:8000/"
+if exist "%~dp0..\launch_exam_kiosk.bat" (
+    call "%~dp0..\launch_exam_kiosk.bat" "%SERVER_ADDR%"
+) else (
+    echo Downloading launcher from %SERVER_ADDR% ...
+    curl -s -f "%SERVER_ADDR%/api/kiosk/launcher.bat" -o "%TEMP%\UAI_Exam_Kiosk.bat"
+    call "%TEMP%\UAI_Exam_Kiosk.bat" "%SERVER_ADDR%"
+)

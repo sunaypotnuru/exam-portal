@@ -1,0 +1,355 @@
+"""
+===============================================================================
+UAI LAB EXAMINATIONS — SQL LABORATORY ENGINES
+===============================================================================
+Every candidate gets a PRIVATE database + user on the lab SQL servers that run
+next to the exam server in docker-compose:
+
+  * MySQL-compatible server (MariaDB 11 LTS image `exam-mysql`)
+  * PostgreSQL 16 (`exam-postgres`)
+  * SQLite (file inside the candidate workspace, no server needed)
+
+Users can only touch their own database (no access to other students' data),
+have connection and statement-time limits, and the faculty export ZIP contains
+a dump of every candidate database as evidence.
+===============================================================================
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+from config import (
+    MYSQL_HOST,
+    MYSQL_PORT,
+    MYSQL_ROOT_PASSWORD,
+    MYSQL_ROOT_USER,
+    POSTGRES_DB,
+    POSTGRES_HOST,
+    POSTGRES_PASSWORD,
+    POSTGRES_PORT,
+    POSTGRES_USER,
+)
+from security import derive_secret
+
+MYSQL_CLI = shutil.which("mariadb") or shutil.which("mysql")
+MYSQL_DUMP = shutil.which("mariadb-dump") or shutil.which("mysqldump")
+PSQL_CLI = shutil.which("psql")
+PG_DUMP = shutil.which("pg_dump")
+SQLITE_CLI = shutil.which("sqlite3")
+
+DIALECT_LABELS = {
+    "mysql": "MySQL (MariaDB 11 LTS server)",
+    "postgresql": "PostgreSQL 16",
+    "sqlite": "SQLite 3",
+}
+
+_SQLITE_FALLBACK_RUNNER = r"""
+import sqlite3, sys
+db = sqlite3.connect('lab_workspace.sqlite')
+cur = db.cursor()
+script = sys.stdin.read()
+buf = ''
+for line in script.splitlines(True):
+    buf += line
+    if not sqlite3.complete_statement(buf):
+        continue
+    stmt = buf.strip(); buf = ''
+    if not stmt or stmt == ';':
+        continue
+    print(stmt)
+    try:
+        cur.execute(stmt)
+        if cur.description:
+            cols = [d[0] for d in cur.description]
+            rows = cur.fetchall()
+            w = [max(len(str(c)), *(len(str(r[i])) for r in rows)) if rows else len(str(c)) for i, c in enumerate(cols)]
+            sep = '+' + '+'.join('-' * (x + 2) for x in w) + '+'
+            print(sep); print('| ' + ' | '.join(str(c).ljust(w[i]) for i, c in enumerate(cols)) + ' |'); print(sep)
+            for r in rows:
+                print('| ' + ' | '.join(str(v).ljust(w[i]) for i, v in enumerate(r)) + ' |')
+            print(sep); print(f'{len(rows)} row(s)')
+        else:
+            db.commit(); print(f'OK ({cur.rowcount if cur.rowcount >= 0 else 0} row(s) affected)')
+    except Exception as e:
+        print(f'Error: {e}', file=sys.stderr)
+    print()
+db.commit(); db.close()
+"""
+
+
+_ip_cache: Dict[str, str] = {}
+
+
+def _ip(host: str) -> str:
+    """Resolve once so sandboxed CLIs connect by IP (the sandbox has no DNS access)."""
+    if host not in _ip_cache:
+        try:
+            import socket
+
+            _ip_cache[host] = socket.gethostbyname(host)
+        except OSError:
+            return host
+    return _ip_cache[host]
+
+
+def _names(slot_id: str, roll: str) -> Tuple[str, str, str]:
+    digest = hashlib.sha1(f"{slot_id}|{roll.upper()}".encode()).hexdigest()
+    roll_part = re.sub(r"[^a-z0-9]", "", roll.lower())[:24]
+    db_name = f"lab_{roll_part}_{digest[:10]}"
+    user = f"u_{digest[:14]}"
+    password = derive_secret("sql", slot_id, roll.upper(), length=20)
+    return db_name, user, password
+
+
+class SqlEngines:
+    def __init__(self):
+        self._provisioned: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        self._status_cache: Dict[str, Tuple[float, bool, str]] = {}
+        self._lock = threading.Lock()
+        self._pg_hardened = False
+
+    # ------------------------------------------------------------------ status
+    def status(self, dialect: str, force: bool = False) -> Tuple[bool, str]:
+        now = time.time()
+        cached = self._status_cache.get(dialect)
+        if cached and not force and now - cached[0] < 20:
+            return cached[1], cached[2]
+        ok, msg = False, ""
+        try:
+            if dialect == "sqlite":
+                ok, msg = True, "SQLite " + ("CLI" if SQLITE_CLI else "embedded runner")
+            elif dialect == "mysql":
+                if not MYSQL_CLI:
+                    raise RuntimeError("mysql/mariadb client not installed")
+                conn = self._mysql_admin()
+                with conn.cursor() as cur:
+                    cur.execute("SELECT VERSION()")
+                    msg = str(cur.fetchone()[0])
+                conn.close()
+                ok = True
+            elif dialect == "postgresql":
+                if not PSQL_CLI:
+                    raise RuntimeError("psql client not installed")
+                conn = self._pg_admin()
+                cur = conn.cursor()
+                cur.execute("SHOW server_version")
+                msg = "PostgreSQL " + str(cur.fetchone()[0])
+                conn.close()
+                ok = True
+        except Exception as exc:
+            ok, msg = False, str(exc)[:200]
+        self._status_cache[dialect] = (now, ok, msg)
+        return ok, msg
+
+    # ------------------------------------------------------------------ admin connections
+    @staticmethod
+    def _mysql_admin():
+        import pymysql
+
+        return pymysql.connect(
+            host=MYSQL_HOST, port=MYSQL_PORT, user=MYSQL_ROOT_USER, password=MYSQL_ROOT_PASSWORD,
+            connect_timeout=5, read_timeout=30, write_timeout=30, autocommit=True, charset="utf8mb4",
+        )
+
+    @staticmethod
+    def _pg_admin(dbname: Optional[str] = None):
+        import psycopg2
+
+        conn = psycopg2.connect(
+            host=POSTGRES_HOST, port=POSTGRES_PORT, user=POSTGRES_USER, password=POSTGRES_PASSWORD,
+            dbname=dbname or POSTGRES_DB, connect_timeout=5,
+        )
+        conn.autocommit = True
+        return conn
+
+    # ------------------------------------------------------------------ provisioning
+    def provision(self, dialect: str, slot_id: str, roll: str) -> Dict[str, Any]:
+        key = (dialect, slot_id, roll.upper())
+        with self._lock:
+            if key in self._provisioned:
+                return self._provisioned[key]
+        db_name, user, password = _names(slot_id, roll)
+        if dialect == "mysql":
+            conn = self._mysql_admin()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+                    cur.execute("CREATE USER IF NOT EXISTS %s@'%%' IDENTIFIED BY %s", (user, password))
+                    cur.execute("ALTER USER %s@'%%' IDENTIFIED BY %s", (user, password))
+                    try:
+                        cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8 MAX_STATEMENT_TIME 15")
+                    except Exception:
+                        try:
+                            cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8")
+                        except Exception:
+                            pass
+                    cur.execute(f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO %s@'%%'", (user,))
+                    cur.execute("FLUSH PRIVILEGES")
+            finally:
+                conn.close()
+            creds = {"host": MYSQL_HOST, "port": MYSQL_PORT, "user": user, "password": password, "database": db_name}
+        elif dialect == "postgresql":
+            conn = self._pg_admin()
+            try:
+                cur = conn.cursor()
+                if not self._pg_hardened:
+                    for maint in (POSTGRES_DB, "postgres", "template1"):
+                        try:
+                            cur.execute(f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC')
+                        except Exception:
+                            pass
+                    self._pg_hardened = True
+                cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (user,))
+                if cur.fetchone():
+                    cur.execute(f'ALTER ROLE "{user}" WITH LOGIN PASSWORD %s', (password,))
+                else:
+                    cur.execute(f'CREATE ROLE "{user}" WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8', (password,))
+                cur.execute(f"ALTER ROLE \"{user}\" SET statement_timeout = '15s'")
+                cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db_name,))
+                if not cur.fetchone():
+                    cur.execute(f'CREATE DATABASE "{db_name}" OWNER "{user}"')
+                cur.execute(f'REVOKE ALL ON DATABASE "{db_name}" FROM PUBLIC')
+                cur.execute(f'GRANT ALL ON DATABASE "{db_name}" TO "{user}"')
+            finally:
+                conn.close()
+            creds = {"host": POSTGRES_HOST, "port": POSTGRES_PORT, "user": user, "password": password, "database": db_name}
+        else:
+            creds = {"host": "", "port": 0, "user": "", "password": "", "database": "lab_workspace.sqlite"}
+        with self._lock:
+            self._provisioned[key] = creds
+        return creds
+
+    def reset(self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None) -> None:
+        db_name, user, _ = _names(slot_id, roll)
+        if dialect == "mysql":
+            conn = self._mysql_admin()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(f"DROP DATABASE IF EXISTS `{db_name}`")
+            finally:
+                conn.close()
+        elif dialect == "postgresql":
+            conn = self._pg_admin()
+            try:
+                cur = conn.cursor()
+                cur.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s", (db_name,))
+                cur.execute(f'DROP DATABASE IF EXISTS "{db_name}"')
+            finally:
+                conn.close()
+        elif wdir is not None:
+            (wdir / "lab_workspace.sqlite").unlink(missing_ok=True)
+        with self._lock:
+            self._provisioned.pop((dialect, slot_id, roll.upper()), None)
+
+    def drop_candidate_everywhere(self, slot_id: str, roll: str) -> None:
+        db_name, user, _ = _names(slot_id, roll)
+        for dialect in ("mysql", "postgresql"):
+            try:
+                if not self.status(dialect)[0]:
+                    continue
+                self.reset(dialect, slot_id, roll)
+                if dialect == "mysql":
+                    conn = self._mysql_admin()
+                    with conn.cursor() as cur:
+                        cur.execute(f"DROP USER IF EXISTS '{user}'@'%'")
+                    conn.close()
+                else:
+                    conn = self._pg_admin()
+                    conn.cursor().execute(f'DROP ROLE IF EXISTS "{user}"')
+                    conn.close()
+            except Exception as exc:
+                print(f"[SQL] cleanup warning for {roll}: {exc}")
+
+    # ------------------------------------------------------------------ execution context
+    def context(self, dialect: str, slot_id: str, roll: str, wdir: Path) -> Dict[str, Any]:
+        banner = f"[SQL LAB] Engine: {DIALECT_LABELS.get(dialect, dialect)}"
+        if dialect == "mysql":
+            ok, msg = self.status("mysql")
+            if not ok:
+                raise RuntimeError(f"MySQL lab server is not reachable ({msg}). Inform the invigilator.")
+            c = self.provision("mysql", slot_id, roll)
+            cmd = [MYSQL_CLI, f"--host={_ip(c['host'])}", f"--port={c['port']}", f"--user={c['user']}", f"--database={c['database']}",
+                   "--table", "-vvv", "--force", "--show-warnings", "--default-character-set=utf8mb4", "--connect-timeout=5", "--skip-ssl"]
+            if "mariadb" not in (MYSQL_CLI or ""):
+                cmd.remove("--skip-ssl")
+            return {"cmd": cmd, "env": {"MYSQL_PWD": c["password"]}, "banner": f"{banner} | Database: {c['database']}"}
+        if dialect == "postgresql":
+            ok, msg = self.status("postgresql")
+            if not ok:
+                raise RuntimeError(f"PostgreSQL lab server is not reachable ({msg}). Inform the invigilator.")
+            c = self.provision("postgresql", slot_id, roll)
+            cmd = [PSQL_CLI, "-h", _ip(c["host"]), "-p", str(c["port"]), "-U", c["user"], "-d", c["database"], "-X", "-e",
+                   "-v", "ON_ERROR_STOP=0", "-P", "pager=off", "-f", "-"]
+            return {"cmd": cmd, "env": {"PGPASSWORD": c["password"], "PGCONNECT_TIMEOUT": "5"}, "banner": f"{banner} | Database: {c['database']}"}
+        # sqlite
+        if SQLITE_CLI:
+            cmd = [SQLITE_CLI, "-cmd", ".headers on", "-cmd", ".mode table", "-echo", str(wdir / "lab_workspace.sqlite")]
+        else:
+            from polyglot_sandbox import PYTHON_BIN
+
+            cmd = [PYTHON_BIN, "-c", _SQLITE_FALLBACK_RUNNER]
+        return {"cmd": cmd, "env": {}, "banner": f"{banner} | Database file: lab_workspace.sqlite"}
+
+    def program_env(self, dialect: str, slot_id: str, roll: str) -> Dict[str, str]:
+        """Connection details exposed to student programs (e.g. Python + MySQL labs)."""
+        try:
+            if dialect in ("mysql", "postgresql") and self.status(dialect)[0]:
+                c = self.provision(dialect, slot_id, roll)
+                return {
+                    "EXAM_DB_ENGINE": dialect,
+                    "EXAM_DB_HOST": _ip(str(c["host"])),
+                    "EXAM_DB_PORT": str(c["port"]),
+                    "EXAM_DB_USER": c["user"],
+                    "EXAM_DB_PASSWORD": c["password"],
+                    "EXAM_DB_NAME": c["database"],
+                }
+        except Exception:
+            pass
+        return {"EXAM_DB_ENGINE": "sqlite", "EXAM_DB_NAME": "lab_workspace.sqlite"}
+
+    def credentials_for_display(self, dialect: str, slot_id: str, roll: str) -> Dict[str, Any]:
+        if dialect == "sqlite":
+            return {"engine": dialect, "label": DIALECT_LABELS[dialect], "database": "lab_workspace.sqlite"}
+        ok, msg = self.status(dialect)
+        if not ok:
+            return {"engine": dialect, "label": DIALECT_LABELS.get(dialect, dialect), "available": False, "error": msg}
+        c = self.provision(dialect, slot_id, roll)
+        return {"engine": dialect, "label": DIALECT_LABELS[dialect], "available": True, "host": c["host"],
+                "port": c["port"], "user": c["user"], "password": c["password"], "database": c["database"]}
+
+    # ------------------------------------------------------------------ evidence
+    def dump(self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None) -> Optional[bytes]:
+        db_name, user, password = _names(slot_id, roll)
+        try:
+            if dialect == "mysql" and MYSQL_DUMP and self.status("mysql")[0]:
+                res = subprocess.run(
+                    [MYSQL_DUMP, f"--host={MYSQL_HOST}", f"--port={MYSQL_PORT}", f"--user={MYSQL_ROOT_USER}",
+                     "--routines", "--triggers", "--events", "--skip-comments", "--databases", db_name],
+                    env={"MYSQL_PWD": MYSQL_ROOT_PASSWORD, "PATH": "/usr/bin:/bin:/usr/local/bin"},
+                    capture_output=True, timeout=60,
+                )
+                return res.stdout if res.returncode == 0 and res.stdout else None
+            if dialect == "postgresql" and PG_DUMP and self.status("postgresql")[0]:
+                res = subprocess.run(
+                    [PG_DUMP, "-h", POSTGRES_HOST, "-p", str(POSTGRES_PORT), "-U", POSTGRES_USER, "--no-owner", db_name],
+                    env={"PGPASSWORD": POSTGRES_PASSWORD, "PATH": "/usr/bin:/bin:/usr/local/bin"},
+                    capture_output=True, timeout=60,
+                )
+                return res.stdout if res.returncode == 0 and res.stdout else None
+            if dialect == "sqlite" and wdir is not None:
+                f = wdir / "lab_workspace.sqlite"
+                return f.read_bytes() if f.exists() else None
+        except Exception as exc:
+            print(f"[SQL] dump failed for {roll}: {exc}")
+        return None
+
+
+sql_engines = SqlEngines()

@@ -1,0 +1,17 @@
+# secrets
+.env
+backend/.env
+# runtime data
+backend/temp/
+backend/*.sqlite3*
+data/
+_claude_tmp/
+_to_delete/
+# python / node
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend-react/node_modules/
+*.log
+_backup_*/
+.mcp.json.local

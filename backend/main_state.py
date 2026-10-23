@@ -1,0 +1,73 @@
+"""
+Runtime (in-memory) state shared by the API, WebSockets and the background
+proctoring monitor: browser / agent presence per candidate.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any, Dict, Tuple
+
+from config import AGENT_TIMEOUT_SECONDS, HEARTBEAT_TIMEOUT_SECONDS
+
+BOOT_TIME = time.time()
+
+
+class Presence:
+    def __init__(self):
+        self._browser: Dict[Tuple[str, str], float] = {}
+        self._browser_conns: Dict[Tuple[str, str], int] = {}
+        self._agent: Dict[Tuple[str, str], float] = {}
+        self._agent_info: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self._lock = threading.Lock()
+        # last reported state, used by the monitor to emit transitions once
+        self.reported_browser: Dict[Tuple[str, str], bool] = {}
+        self.reported_agent: Dict[Tuple[str, str], bool] = {}
+
+    def browser_seen(self, slot_id: str, roll: str) -> None:
+        with self._lock:
+            self._browser[(slot_id, roll)] = time.time()
+
+    def browser_connected(self, slot_id: str, roll: str, delta: int) -> None:
+        with self._lock:
+            key = (slot_id, roll)
+            self._browser_conns[key] = max(0, self._browser_conns.get(key, 0) + delta)
+            self._browser[key] = time.time()
+
+    def agent_seen(self, slot_id: str, roll: str, info: Dict[str, Any]) -> None:
+        with self._lock:
+            self._agent[(slot_id, roll)] = time.time()
+            self._agent_info[(slot_id, roll)] = info
+
+    def agent_gone(self, slot_id: str, roll: str) -> None:
+        with self._lock:
+            self._agent.pop((slot_id, roll), None)
+
+    def get(self, slot_id: str, roll: str) -> Dict[str, Any]:
+        now = time.time()
+        key = (slot_id, roll)
+        with self._lock:
+            b = self._browser.get(key, 0)
+            conns = self._browser_conns.get(key, 0)
+            a = self._agent.get(key, 0)
+            info = self._agent_info.get(key, {})
+        return {
+            "browser_online": conns > 0 and now - b < HEARTBEAT_TIMEOUT_SECONDS,
+            "browser_last_seen": b or None,
+            "agent_online": now - a < AGENT_TIMEOUT_SECONDS,
+            "agent_last_seen": a or None,
+            "agent_info": info,
+        }
+
+    def online_count(self) -> int:
+        now = time.time()
+        with self._lock:
+            return sum(1 for k, t in self._browser.items() if self._browser_conns.get(k, 0) > 0 and now - t < HEARTBEAT_TIMEOUT_SECONDS)
+
+    def keys(self):
+        with self._lock:
+            return set(self._browser.keys()) | set(self._agent.keys())
+
+
+presence = Presence()

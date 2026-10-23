@@ -1,0 +1,48 @@
+#!/bin/sh
+# =============================================================================
+# UAI Lab Examinations — container entrypoint
+# Installs an egress firewall for the per-student sandbox uids: student programs
+# may ONLY reach the SQL lab servers (by IP). Everything else — internet,
+# Supabase, the exam API itself — is rejected. Requires cap_add: NET_ADMIN.
+# =============================================================================
+set -u
+BASE="${SANDBOX_UID_BASE:-200000}"
+RANGE="${SANDBOX_UID_RANGE:-50000}"
+END=$((BASE + RANGE - 1))
+
+setup_firewall() {
+    command -v iptables >/dev/null 2>&1 || { echo "[FIREWALL] iptables missing - sandbox network isolation DISABLED"; return; }
+    if ! iptables -L OUTPUT -n >/dev/null 2>&1; then
+        echo "[FIREWALL] no NET_ADMIN capability - sandbox network isolation DISABLED (add cap_add: NET_ADMIN)"
+        return
+    fi
+    iptables -N UAI_SANDBOX 2>/dev/null || iptables -F UAI_SANDBOX
+    iptables -A UAI_SANDBOX -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    for spec in "${MYSQL_HOST:-exam-mysql}:${MYSQL_PORT:-3306}" "${POSTGRES_HOST:-exam-postgres}:${POSTGRES_PORT:-5432}"; do
+        host="${spec%:*}"; port="${spec##*:}"
+        i=0
+        ip=""
+        while [ $i -lt 30 ] && [ -z "$ip" ]; do
+            ip=$(getent hosts "$host" | awk '{print $1; exit}')
+            [ -z "$ip" ] && sleep 1
+            i=$((i + 1))
+        done
+        if [ -n "$ip" ]; then
+            iptables -A UAI_SANDBOX -d "$ip" -p tcp --dport "$port" -j ACCEPT
+            echo "[FIREWALL] sandbox -> $host ($ip:$port) allowed"
+        fi
+    done
+    iptables -A UAI_SANDBOX -j REJECT
+    iptables -D OUTPUT -m owner --uid-owner "$BASE-$END" -j UAI_SANDBOX 2>/dev/null
+    iptables -A OUTPUT -m owner --uid-owner "$BASE-$END" -j UAI_SANDBOX
+    if command -v ip6tables >/dev/null 2>&1 && ip6tables -L OUTPUT -n >/dev/null 2>&1; then
+        ip6tables -D OUTPUT -m owner --uid-owner "$BASE-$END" -j REJECT 2>/dev/null
+        ip6tables -A OUTPUT -m owner --uid-owner "$BASE-$END" -j REJECT
+    fi
+    echo "[FIREWALL] sandbox uids $BASE-$END isolated"
+}
+
+setup_firewall
+mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
+chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null
+exec "$@"

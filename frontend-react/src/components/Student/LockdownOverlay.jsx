@@ -1,0 +1,83 @@
+import React from 'react';
+import UAILogo from '../Common/UAILogo';
+import { AlertOctagon, Clock, Key, Maximize2, PhoneCall, ShieldAlert, WifiOff, Hourglass } from 'lucide-react';
+
+/** Full-screen blocking overlays. Order = priority. */
+export default function LockdownOverlay({ state, isFullscreen, connected, disconnectedSecs, agentOnline, timeOver, onReenterFullscreen, onResumeViva }) {
+  if (state.is_locked) {
+    return (
+      <div className="ovl ovl-red">
+        <div className="ovl-card">
+          <UAILogo size={44} showText={false} />
+          <AlertOctagon size={60} color="#fca5a5" style={{ margin: '14px 0' }} />
+          <h1>WORKSTATION LOCKED</h1>
+          <p>{state.lock_reason || 'Your exam has been locked by the invigilator.'}</p>
+          <div className="ovl-note"><PhoneCall size={17} /> Raise your hand and wait for the invigilator. Your work is saved; the lock is lifted remotely.</div>
+        </div>
+      </div>
+    );
+  }
+  if (timeOver) {
+    return (
+      <div className="ovl">
+        <div className="ovl-card">
+          <Hourglass size={54} color="#fbbf24" style={{ margin: '10px 0' }} />
+          <h2>Time is over</h2>
+          <p>Your work has been saved and is being sealed automatically. Please stay seated.</p>
+          <div className="spinner" style={{ margin: '12px auto 0' }} />
+        </div>
+      </div>
+    );
+  }
+  if (state.is_paused) {
+    return (
+      <div className="ovl ovl-amber">
+        <div className="ovl-card" style={{ borderColor: '#d97706' }}>
+          <UAILogo size={44} showText={false} />
+          <Clock size={46} color="#f59e0b" style={{ margin: '12px 0' }} />
+          <h2 style={{ color: '#fef3c7' }}>VIVA VOCE IN PROGRESS</h2>
+          <span className="ovl-pill">Examination timer paused</span>
+          <p>Your workspace is locked while you attend the viva. The lab assistant enters the viva password to resume.</p>
+          <button className="stu-btn stu-btn-primary" onClick={onResumeViva}><Key size={16} /> Resume examination</button>
+        </div>
+      </div>
+    );
+  }
+  if (state.slot?.require_agent && !agentOnline) {
+    return (
+      <div className="ovl ovl-red">
+        <div className="ovl-card">
+          <ShieldAlert size={54} color="#fca5a5" style={{ margin: '10px 0' }} />
+          <h2>Security agent not running</h2>
+          <p>The Windows security agent on this workstation stopped responding. This has been reported. Re-run the kiosk launcher or call the invigilator.</p>
+        </div>
+      </div>
+    );
+  }
+  if (!connected && disconnectedSecs > 12) {
+    return (
+      <div className="ovl">
+        <div className="ovl-card">
+          <WifiOff size={50} color="#f87171" style={{ margin: '10px 0' }} />
+          <h2>Connection to the exam server lost</h2>
+          <p>Reconnecting automatically… Do not close this window. Unsaved changes are kept in this browser and will be uploaded when the connection returns.</p>
+          <div className="spinner" style={{ margin: '12px auto 0' }} />
+        </div>
+      </div>
+    );
+  }
+  if (!isFullscreen) {
+    return (
+      <div className="ovl">
+        <div className="ovl-card" style={{ borderColor: '#f59e0b' }}>
+          <UAILogo size={44} showText={false} />
+          <ShieldAlert size={52} color="#f59e0b" style={{ margin: '12px 0' }} />
+          <h2>FULLSCREEN REQUIRED</h2>
+          <p>The exam must run in fullscreen. Leaving fullscreen has been reported to the invigilator.</p>
+          <button className="stu-btn stu-btn-warning" onClick={onReenterFullscreen}><Maximize2 size={18} /> Re-enter fullscreen</button>
+        </div>
+      </div>
+    );
+  }
+  return null;
+}

@@ -1,0 +1,140 @@
+/**
+ * UAI LAB EXAMINATIONS — API & WEBSOCKET CLIENT
+ * Every request carries a bearer token (student or faculty). Tokens live in
+ * sessionStorage so they die with the kiosk browser window.
+ */
+
+const API = '/api';
+
+const store = {
+  get(key) { try { return sessionStorage.getItem(key); } catch { return null; } },
+  set(key, val) { try { val == null ? sessionStorage.removeItem(key) : sessionStorage.setItem(key, val); } catch { /* ignore */ } },
+};
+
+export const tokens = {
+  student: () => store.get('uai_student_token'),
+  setStudent: (t) => store.set('uai_student_token', t),
+  faculty: () => store.get('uai_faculty_token') || (() => { try { return localStorage.getItem('uai_faculty_token'); } catch { return null; } })(),
+  setFaculty: (t, remember = true) => {
+    store.set('uai_faculty_token', t);
+    try { if (remember && t) localStorage.setItem('uai_faculty_token', t); else localStorage.removeItem('uai_faculty_token'); } catch { /* ignore */ }
+  },
+};
+
+export class ApiError extends Error {
+  constructor(status, detail) { super(detail); this.status = status; }
+}
+
+async function request(kind, method, path, body, opts = {}) {
+  const token = kind === 'student' ? tokens.student() : kind === 'faculty' ? tokens.faculty() : null;
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let payload;
+  if (body instanceof FormData) payload = body;
+  else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  let res;
+  try {
+    res = await fetch(`${API}${path}`, { method, headers, body: payload, signal: opts.signal, keepalive: opts.keepalive });
+  } catch (e) {
+    throw new ApiError(0, 'Network error — cannot reach the exam server.');
+  }
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
+  if (!res.ok) {
+    const detail = (data && (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))) || res.statusText;
+    if (res.status === 401) window.dispatchEvent(new CustomEvent(`uai:${kind}-unauthorized`, { detail }));
+    throw new ApiError(res.status, detail);
+  }
+  return data;
+}
+
+const s = (m, p, b, o) => request('student', m, p, b, o);
+const f = (m, p, b, o) => request('faculty', m, p, b, o);
+const enc = encodeURIComponent;
+
+export function wsUrl(path, params = {}) {
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  const qs = new URLSearchParams(params).toString();
+  return `${proto}://${window.location.host}${path}${qs ? `?${qs}` : ''}`;
+}
+
+export function downloadUrl(path) {
+  const t = tokens.faculty();
+  return `${API}${path}${path.includes('?') ? '&' : '?'}token=${enc(t || '')}`;
+}
+
+export const studentApi = {
+  login: (body) => request(null, 'POST', '/student/login', body),
+  state: () => s('GET', '/student/state'),
+  start: () => s('POST', '/student/start'),
+  paper: () => s('GET', '/student/paper'),
+  files: () => s('GET', '/student/files'),
+  save: (files, keystrokes = 0) => s('PUT', '/student/files', { files, keystrokes }),
+  remove: (file_path) => s('POST', '/student/files/delete', { file_path }),
+  rename: (old_path, new_path) => s('POST', '/student/files/rename', { old_path, new_path }),
+  run: (entry_file, stdin, files) => s('POST', '/student/run', { entry_file, stdin, files }),
+  tests: (test_id, files) => s('POST', '/student/tests/run', { test_id, files }),
+  telemetry: (event_type, details) => s('POST', '/student/telemetry', { event_type, details }, { keepalive: true }),
+  viva: (action, password) => s('POST', '/student/viva', { action, password }),
+  submit: (password, files) => s('POST', '/student/submit', { password, files }),
+  messages: () => s('GET', '/student/messages'),
+  sqlInfo: () => s('GET', '/student/sql-info'),
+  sqlReset: () => s('POST', '/student/sql/reset'),
+  kioskUrl: () => `${API}/student/kiosk-launcher?token=${enc(tokens.student() || '')}`,
+};
+
+export const facultyApi = {
+  login: (email, password) => request(null, 'POST', '/faculty/login', { email, password }),
+  me: () => f('GET', '/faculty/me'),
+  changePassword: (current_password, new_password) => f('POST', '/faculty/me/password', { current_password, new_password }),
+  dashboard: () => f('GET', '/faculty/dashboard'),
+  system: () => f('GET', '/faculty/system'),
+  slots: () => f('GET', '/faculty/slots'),
+  createSlot: (body) => f('POST', '/faculty/slots', body),
+  slot: (id) => f('GET', `/faculty/slots/${enc(id)}`),
+  updateSlot: (id, body) => f('PUT', `/faculty/slots/${enc(id)}`, body),
+  launch: (id) => f('POST', `/faculty/slots/${enc(id)}/launch`),
+  complete: (id) => f('POST', `/faculty/slots/${enc(id)}/complete`),
+  reopen: (id) => f('POST', `/faculty/slots/${enc(id)}/reopen`),
+  clone: (id, exam_lab_id) => f('POST', `/faculty/slots/${enc(id)}/clone`, { exam_lab_id }),
+  deleteSlot: (id) => f('DELETE', `/faculty/slots/${enc(id)}`),
+  candidates: (id) => f('GET', `/faculty/slots/${enc(id)}/candidates`),
+  addCandidate: (id, body) => f('POST', `/faculty/slots/${enc(id)}/candidates`, body),
+  enroll: (id, body) => f('POST', `/faculty/slots/${enc(id)}/candidates/enroll`, body),
+  removeCandidate: (id, roll) => f('DELETE', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}`),
+  cand: (id, roll, action, body = {}) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/${action}`, body),
+  candFiles: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/files`),
+  candSnapshots: (id, roll, file) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshots${file ? `?file_path=${enc(file)}` : ''}`),
+  candTelemetry: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/telemetry`),
+  evaluate: (id, roll) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/evaluate`),
+  marks: (id, roll, faculty_marks, faculty_remarks) => f('PUT', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/marks`, { faculty_marks, faculty_remarks }),
+  shuffle: (id, mode) => f('POST', `/faculty/slots/${enc(id)}/shuffle`, { mode }),
+  extendAll: (id, minutes) => f('POST', `/faculty/slots/${enc(id)}/extend`, { minutes }),
+  broadcast: (id, message) => f('POST', `/faculty/slots/${enc(id)}/message`, { message }),
+  messages: (id) => f('GET', `/faculty/slots/${enc(id)}/messages`),
+  papers: (id) => f('GET', `/faculty/slots/${enc(id)}/papers`),
+  savePaper: (id, set, body) => f('PUT', `/faculty/slots/${enc(id)}/papers/${enc(set)}`, body),
+  testPaper: (id, set, files) => f('POST', `/faculty/slots/${enc(id)}/papers/${enc(set)}/test-run`, { files }),
+  slotTelemetry: (id, params = {}) => f('GET', `/faculty/slots/${enc(id)}/telemetry?${new URLSearchParams(params)}`),
+  telemetry: (params = {}) => f('GET', `/faculty/telemetry?${new URLSearchParams(params)}`),
+  submissions: (id) => f('GET', `/faculty/slots/${enc(id)}/submissions`),
+  evaluateAll: (id) => f('POST', `/faculty/slots/${enc(id)}/evaluate-all`),
+  similarity: (id, threshold) => f('GET', `/faculty/slots/${enc(id)}/similarity?threshold=${threshold}`),
+  slotAudit: (id) => f('GET', `/faculty/slots/${enc(id)}/audit`),
+  audit: (limit = 300) => f('GET', `/faculty/audit?limit=${limit}`),
+  verifyEvidence: (file) => { const fd = new FormData(); fd.append('file', file); return f('POST', '/faculty/verify-evidence', fd); },
+  subjects: () => f('GET', '/faculty/subjects'),
+  addSubject: (body) => f('POST', '/faculty/subjects', body),
+  deleteSubject: (id) => f('DELETE', `/faculty/subjects/${enc(id)}`),
+  students: (year) => f('GET', `/faculty/students${year && year !== 'ALL' ? `?year=${enc(year)}` : ''}`),
+  addStudent: (body) => f('POST', '/faculty/students', body),
+  bulkStudents: (students) => f('POST', '/faculty/students/bulk', { students }),
+  uploadStudents: (file, target_year) => { const fd = new FormData(); fd.append('file', file); fd.append('target_year', target_year); return f('POST', '/faculty/students/upload', fd); },
+  deleteStudent: (roll) => f('DELETE', `/faculty/students/${enc(roll)}`),
+  studentPassword: (roll, password) => f('POST', `/faculty/students/${enc(roll)}/password`, { password }),
+  users: () => f('GET', '/faculty/users'),
+  addUser: (body) => f('POST', '/faculty/users', body),
+  setUserActive: (email, is_active) => f('PATCH', `/faculty/users/${enc(email)}`, { is_active }),
+  deleteUser: (email) => f('DELETE', `/faculty/users/${enc(email)}`),
+};
