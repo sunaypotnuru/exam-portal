@@ -48,7 +48,14 @@ export default function useFacultySocket(enabled) {
       ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
     };
     connect();
-    return () => { stop = true; clearInterval(ping); clearTimeout(timer); try { ws && ws.close(); } catch { /* ignore */ } };
+    return () => {
+      stop = true;
+      clearInterval(ping);
+      clearTimeout(timer);
+      try {
+        if (ws) ws.close();
+      } catch { /* ignore */ }
+    };
   }, [enabled]);
 
   return { connected, subscribe, feed, setFeed };
@@ -58,6 +65,10 @@ export default function useFacultySocket(enabled) {
 export function useLiveEvent(handler, deps = []) {
   const { subscribe } = useLive();
   const h = useRef(handler);
-  h.current = handler;
-  useEffect(() => subscribe((m) => h.current(m)), [subscribe, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    h.current = handler;
+  });
+  useEffect(() => subscribe((m) => {
+    if (h.current) h.current(m);
+  }), [subscribe, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
 }

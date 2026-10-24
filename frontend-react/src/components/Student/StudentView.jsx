@@ -51,7 +51,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [newName, setNewName] = useState(null);
   const [renaming, setRenaming] = useState(null);
   const [disconnectedSecs, setDisconnectedSecs] = useState(0);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const editorRef = useRef(null);
   const monacoRef = useRef(null);
   const termRef = useRef(null);
@@ -61,10 +61,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const clipRef = useRef('');
   const internalEditRef = useRef(false);
   const savingRef = useRef(false);
-  const timingRef = useRef({ remaining: state.timing?.remaining_seconds ?? 0, at: Date.now() });
   const announcedRef = useRef({});
-  contentsRef.current = contents;
-  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    contentsRef.current = contents;
+    dirtyRef.current = dirty;
+  }, [contents, dirty]);
 
   const toast = useCallback((text, kind = 'warn') => {
     const id = Math.random().toString(36).slice(2);
@@ -74,10 +76,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   const workable = state.status === 'ACTIVE' && !state.is_locked && !state.is_paused && state.slot?.status === 'LAUNCHED';
 
-  // ---- server timer (re-synced on every tick/state change) --------------------
-  useEffect(() => { timingRef.current = { remaining: state.timing?.remaining_seconds ?? 0, at: Date.now() }; }, [state.timing?.remaining_seconds, state.timing?.paused_seconds, state.timing?.total_seconds]);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  const remaining = state.is_paused ? timingRef.current.remaining : Math.max(0, timingRef.current.remaining - (now - timingRef.current.at) / 1000);
+  // ---- server timer (local countdown anchored to server tick) --------------------
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const anchor = state.timing?.localAnchor || now;
+  const remaining = state.is_paused
+    ? (state.timing?.remaining_seconds ?? 0)
+    : Math.max(0, (state.timing?.remaining_seconds ?? 0) - (now - anchor) / 1000);
   const timeOver = state.timing?.started && remaining <= 0 && !state.is_paused;
 
   useEffect(() => {
@@ -89,12 +97,17 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         toast(`${m} minute${m > 1 ? 's' : ''} remaining`, 'info');
       }
     }
-  }, [Math.ceil(remaining / 60)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [remaining, toast]);
 
   useEffect(() => {
-    if (connected) { setDisconnectedSecs(0); return undefined; }
-    const t = setInterval(() => setDisconnectedSecs((s) => s + 1), 1000);
-    return () => clearInterval(t);
+    if (!connected) {
+      const t = setInterval(() => setDisconnectedSecs((s) => s + 1), 1000);
+      return () => {
+        clearInterval(t);
+        setDisconnectedSecs(0);
+      };
+    }
+    return undefined;
   }, [connected]);
 
   // ---- initial load ---------------------------------------------------------------
@@ -283,6 +296,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     if (!window.confirm(`Delete ${p}? This cannot be undone.`)) return;
     try {
       await studentApi.remove(p);
+      const monaco = monacoRef.current;
+      if (monaco) {
+        const oldModel = monaco.editor.getModels().find((m) => m.uri.path === p || m.uri.path.endsWith(`/${p}`));
+        if (oldModel) oldModel.dispose();
+      }
       setFiles((f) => f.filter((x) => x.file_path !== p));
       setContents((c) => { const n = { ...c }; delete n[p]; return n; });
       setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
@@ -298,6 +316,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     try {
       await saveAll();
       await studentApi.rename(from, to.trim());
+      const monaco = monacoRef.current;
+      if (monaco) {
+        const oldModel = monaco.editor.getModels().find((m) => m.uri.path === from || m.uri.path.endsWith(`/${from}`));
+        if (oldModel) oldModel.dispose();
+      }
       setContents((c) => { const n = { ...c, [to.trim()]: c[from] }; delete n[from]; return n; });
       setFiles((f) => f.map((x) => (x.file_path === from ? { file_path: to.trim() } : x)).sort((a, b) => a.file_path.localeCompare(b.file_path)));
       setTabs((t) => t.map((x) => (x === from ? to.trim() : x)));
@@ -309,7 +332,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   // ---- actions ---------------------------------------------------------------------------
   const runTests = async (id) => {
     await saveAll();
-    return studentApi.tests(id || null);
+    const allDrafts = Object.keys(contentsRef.current).map((p) => ({
+      file_path: p,
+      file_content: contentsRef.current[p] ?? '',
+    }));
+    return studentApi.tests(id || null, allDrafts);
   };
   const reenterFs = async () => { try { await document.documentElement.requestFullscreen(); } catch { /* ignore */ } };
   const confirmAssistant = async (pw) => {
@@ -329,8 +356,20 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
 
   const unreadMsgs = messages.filter((m) => m.fresh).length;
-  useEffect(() => { if (side === 'messages' && unreadMsgs) setMessages((ms) => ms.map((m) => ({ ...m, fresh: false }))); }, [side, unreadMsgs, setMessages]);
-  useEffect(() => { if (unreadMsgs) { const m = messages[messages.length - 1]; toast(`Invigilator: ${m.message}`, 'info'); } }, [unreadMsgs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lastToastedMsgIdRef = useRef(null);
+  useEffect(() => {
+    if (side === 'messages' && unreadMsgs) setMessages((ms) => ms.map((m) => ({ ...m, fresh: false })));
+  }, [side, unreadMsgs, setMessages]);
+  useEffect(() => {
+    const freshList = messages.filter((m) => m.fresh);
+    if (freshList.length > 0) {
+      const latest = freshList[freshList.length - 1];
+      if (latest.id !== lastToastedMsgIdRef.current) {
+        lastToastedMsgIdRef.current = latest.id;
+        toast(`Invigilator: ${latest.message}`, 'info');
+      }
+    }
+  }, [messages, toast]);
 
   const isHtml = ['html', 'htm'].includes(ext(activeFile));
   const canRun = !!runLang(activeFile) && workable && !timeOver;

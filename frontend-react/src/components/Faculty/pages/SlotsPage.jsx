@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search, CalendarClock, Users, AlertTriangle, CheckCircle2, Radio, UserCheck, Clock, MapPin } from 'lucide-react';
-import { StatusBadge, Empty, useAsync, fmtDateTime, useDebounced } from '../common';
+import { StatusBadge, Empty } from '../common';
+import { useAsync, fmtDateTime, useDebounced } from '../facultyUtils';
 import SlotFormModal from '../SlotFormModal';
 import { facultyApi } from '../../../services/api';
 import { useLiveEvent } from '../../../hooks/useFacultySocket';
@@ -16,10 +17,11 @@ export default function SlotsPage({ go, user }) {
   const refresh = useDebounced(reload, 1200);
   useLiveEvent((m) => { if (['slot_changed', 'candidate_changed', 'submission', 'telemetry'].includes(m.event)) refresh(); });
 
-  const slots = data?.slots || [];
-  const years = useMemo(() => Array.from(new Set(slots.map((s) => s.target_year).filter(Boolean))).sort(), [slots]);
-  const shown = slots.filter((s) => (filter === 'ALL' || s.status === filter) && (year === 'ALL' || s.target_year === year) && (!q || `${s.exam_lab_id} ${s.exam_title} ${s.subject_name} ${s.subject_code} ${s.faculty_in_charge} ${s.room}`.toLowerCase().includes(q.toLowerCase())));
-  const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'ALL' ? slots.length : slots.filter((s) => s.status === k).length]));
+  const slots = data?.slots;
+  const years = useMemo(() => Array.from(new Set((slots || []).map((s) => s.target_year).filter(Boolean))).sort(), [slots]);
+  const slotList = slots || [];
+  const shown = slotList.filter((s) => (filter === 'ALL' || s.status === filter) && (year === 'ALL' || s.target_year === year) && (!q || `${s.exam_lab_id} ${s.exam_title} ${s.subject_name} ${s.subject_code} ${s.faculty_in_charge} ${s.room}`.toLowerCase().includes(q.toLowerCase())));
+  const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'ALL' ? slotList.length : slotList.filter((s) => s.status === k).length]));
 
   return (
     <div className="f-page">
@@ -28,7 +30,7 @@ export default function SlotsPage({ go, user }) {
           <h1>Exam Slots</h1>
           <p>All laboratory examinations with their subject and faculty in charge. Open a slot to monitor it live.</p>
         </div>
-        {user.role !== 'INVIGILATOR' && <button className="f-btn f-btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> Create exam slot</button>}
+        {user?.role !== 'INVIGILATOR' && <button className="f-btn f-btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> Create exam slot</button>}
       </div>
 
       <div className="f-toolbar">
@@ -43,8 +45,8 @@ export default function SlotsPage({ go, user }) {
 
       {error && <div className="f-alert">{error}</div>}
       {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : shown.length === 0 ? (
-        <Empty icon={CalendarClock} text={slots.length ? 'No slots match the filters.' : 'No exam slots yet. Create the first one.'}>
-          {!slots.length && user.role !== 'INVIGILATOR' && <button className="f-btn f-btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> Create exam slot</button>}
+        <Empty icon={CalendarClock} text={slotList.length ? 'No slots match the filters.' : 'No exam slots yet. Create the first one.'}>
+          {!slotList.length && user?.role !== 'INVIGILATOR' && <button className="f-btn f-btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> Create exam slot</button>}
         </Empty>
       ) : (
         <div className="f-slot-grid">

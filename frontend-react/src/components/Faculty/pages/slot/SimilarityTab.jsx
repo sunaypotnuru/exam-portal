@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
 import { GitCompare } from 'lucide-react';
-import { SetBadge, Empty, Modal, useAsync, useToast } from '../../common';
+import { SetBadge, Empty, Modal } from '../../common';
+import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 
 export default function SimilarityTab({ slot }) {
@@ -13,9 +14,11 @@ export default function SimilarityTab({ slot }) {
   const open = async (p, file) => {
     try {
       const [a, b] = await Promise.all([facultyApi.candFiles(slot.id, p.roll_a), facultyApi.candFiles(slot.id, p.roll_b)]);
+      const aFiles = a?.files || [];
+      const bFiles = b?.files || [];
       const target = file || p.files?.[0]?.file;
-      const fa = a.files.find((f) => f.file_path === target) || a.files[0];
-      const fb = b.files.find((f) => f.file_path === (fa?.file_path)) || b.files[0];
+      const fa = aFiles.find((f) => f.file_path === target) || aFiles[0];
+      const fb = bFiles.find((f) => f.file_path === (fa?.file_path)) || bFiles[0];
       setCompare({ p, file: fa?.file_path, a: fa?.file_content || '', b: fb?.file_content || '' });
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -42,7 +45,7 @@ export default function SimilarityTab({ slot }) {
                   <td style={{ width: 180 }}><div className="f-bar"><i style={{ width: `${Math.round(p.score * 100)}%`, background: p.score > 0.8 ? '#dc2626' : p.score > 0.6 ? '#ea580c' : '#d97706' }} /></div><b>{Math.round(p.score * 100)}%</b></td>
                   <td><b className="mono">{p.roll_a}</b> <SetBadge set={p.set_a} /><div className="f-sub">{p.name_a}</div></td>
                   <td><b className="mono">{p.roll_b}</b> <SetBadge set={p.set_b} /><div className="f-sub">{p.name_b}</div></td>
-                  <td>{p.files.slice(0, 3).map((f) => <button key={f.file} className="f-chip" onClick={() => open(p, f.file)}>{f.file} · {Math.round(f.score * 100)}%</button>)}</td>
+                  <td>{(p.files || []).slice(0, 3).map((f) => <button key={f.file} className="f-chip" onClick={() => open(p, f.file)}>{f.file} · {Math.round(f.score * 100)}%</button>)}</td>
                   <td><button className="f-btn sm" onClick={() => open(p)}>Compare</button></td>
                 </tr>
               ))}

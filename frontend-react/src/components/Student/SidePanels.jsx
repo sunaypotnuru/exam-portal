@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { BookOpen, CheckCircle2, XCircle, FlaskConical, Database, RefreshCw, MessageSquare, EyeOff, Lock } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
@@ -75,11 +75,17 @@ export function DatabasePanel({ dialect }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const load = async () => {
+  const load = useCallback(async () => {
     setError('');
     try { setInfo(await studentApi.sqlInfo()); } catch (e) { setError(e.message); }
-  };
-  React.useEffect(() => { load(); }, []);
+  }, []);
+  useEffect(() => {
+    let active = true;
+    studentApi.sqlInfo()
+      .then((data) => { if (active) setInfo(data); })
+      .catch((e) => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, []);
   const reset = async () => {
     if (!window.confirm('Drop ALL tables in your private database and start fresh? This cannot be undone.')) return;
     setBusy(true);

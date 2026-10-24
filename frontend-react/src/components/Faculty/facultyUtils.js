@@ -1,0 +1,88 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+
+// ---------------------------------------------------------------- toast context & hook
+export const ToastCtx = createContext(() => {});
+export const useToast = () => useContext(ToastCtx);
+
+// ---------------------------------------------------------------- formatting
+export const timeAgo = (iso) => {
+  if (!iso) return '—';
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return `${Math.floor(s)}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
+};
+
+export const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—');
+export const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+export const fmtClock = (secs) => {
+  if (secs == null) return '—';
+  const s = Math.max(0, Math.floor(secs));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+// ---------------------------------------------------------------- data hooks
+export function useAsync(fn, deps = [], { interval } = {}) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const fnRef = useRef(fn);
+  const activeRef = useRef(true);
+
+  useEffect(() => {
+    fnRef.current = fn;
+  });
+
+  const reload = useCallback(async () => {
+    try {
+      const d = await fnRef.current();
+      if (!activeRef.current) return;
+      setData(d);
+      setError('');
+    } catch (e) {
+      if (!activeRef.current) return;
+      setError(e.message);
+    } finally {
+      if (activeRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    activeRef.current = true;
+    reload();
+    if (!interval) {
+      return () => { activeRef.current = false; };
+    }
+    const t = setInterval(reload, interval);
+    return () => {
+      activeRef.current = false;
+      clearInterval(t);
+    };
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return { data, error, loading, reload, setData };
+}
+
+export function useDebounced(fn, ms = 600) {
+  const t = useRef(null);
+  const f = useRef(fn);
+  useEffect(() => {
+    f.current = fn;
+  });
+  return useCallback(() => {
+    clearTimeout(t.current);
+    t.current = setTimeout(() => {
+      if (f.current) f.current();
+    }, ms);
+  }, [ms]);
+}
+
+export const SEVERITIES = ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+export const YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'];
+export const LANGUAGE_OPTIONS = [
+  ['python', 'Python'], ['c', 'C'], ['cpp', 'C++'], ['java', 'Java'], ['javascript', 'JavaScript'], ['typescript', 'TypeScript'],
+  ['go', 'Go'], ['rust', 'Rust'], ['php', 'PHP'], ['ruby', 'Ruby'], ['r', 'R'], ['bash', 'Bash'], ['sql', 'SQL'],
+];

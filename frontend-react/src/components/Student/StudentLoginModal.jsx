@@ -2,18 +2,7 @@ import React, { useState } from 'react';
 import { Key, User, Hash, Lock, AlertCircle, ArrowRight } from 'lucide-react';
 import UAILogo from '../Common/UAILogo';
 import { voiceAnnouncer } from '../../services/voice';
-import { studentApi } from '../../services/api';
-
-/** Stable, privacy-light device fingerprint (detects a change of machine/browser mid-exam). */
-export function deviceFingerprint() {
-  const parts = [
-    navigator.userAgent, navigator.language, navigator.platform, navigator.hardwareConcurrency,
-    screen.width, screen.height, screen.colorDepth, Intl.DateTimeFormat().resolvedOptions().timeZone,
-  ].join('|');
-  let h = 0x811c9dc5;
-  for (let i = 0; i < parts.length; i += 1) { h ^= parts.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return `fp${h.toString(16)}${parts.length.toString(16)}`;
-}
+import { studentApi, deviceFingerprint } from '../../services/api';
 
 function requestFullscreen() {
   try {

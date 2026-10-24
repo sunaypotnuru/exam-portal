@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserPlus, Users, Shuffle, Trash2, Search } from 'lucide-react';
-import { CandidateStatus, SetBadge, Empty, Modal, Field, useAsync, useToast, YEARS } from '../../common';
+import { CandidateStatus, SetBadge, Empty, Modal, Field } from '../../common';
+import { useAsync, useToast, YEARS } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 
 export default function CandidatesTab({ slot, editor }) {
@@ -12,7 +13,7 @@ export default function CandidatesTab({ slot, editor }) {
   const [form, setForm] = useState({ roll_number: '', full_name: '', password: '', assigned_set: '' });
   const [enroll, setEnroll] = useState({ year: slot.target_year || '3rd Year', rolls: '' });
   const cands = (data?.candidates || []).filter((c) => !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase()));
-  const codes = slot.set_codes || [];
+  const codes = (slot.set_codes && slot.set_codes.length) ? slot.set_codes : Array.from({ length: slot.num_sets || 1 }, (_, i) => `SET_${String.fromCharCode(65 + i)}`);
   const locked = slot.status === 'COMPLETED';
 
   const act = async (fn, msg) => { try { const r = await fn(); toast(typeof msg === 'function' ? msg(r) : msg, 'success'); setDialog(null); reload(); } catch (e) { toast(e.message, 'error', 7000); } };
@@ -37,7 +38,7 @@ export default function CandidatesTab({ slot, editor }) {
       </div>
 
       {cands.length === 0 ? <Empty text="No candidates enrolled yet. Use “Enroll from directory” or “Add candidate”." /> : view === 'sets' ? (
-        <div className="f-set-columns" style={{ gridTemplateColumns: `repeat(${Math.min(codes.length, 4)}, minmax(220px, 1fr))` }}>
+        <div className="f-set-columns" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(codes.length, 4))}, minmax(220px, 1fr))` }}>
           {codes.map((code) => {
             const inSet = cands.filter((c) => c.assigned_set === code);
             return (

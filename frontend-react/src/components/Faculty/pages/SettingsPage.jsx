@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2, XCircle } from 'lucide-react';
-import { Empty, Field, Toggle, useAsync, useToast, fmtDateTime } from '../common';
+import { Empty, Field, Toggle } from '../common';
+import { useAsync, useToast, fmtDateTime } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 
 const SECTIONS = [['profile', User, 'Profile'], ['security', KeyRound, 'Password'], ['notifications', Bell, 'Alerts'], ['access', Users, 'Faculty access'], ['verify', FileCheck2, 'Verify evidence'], ['system', Server, 'System health']];
@@ -10,8 +11,8 @@ function Profile({ user, onLogout }) {
     <section className="f-card">
       <div className="f-card-head"><h3>Your profile</h3></div>
       <div className="f-kv-grid">
-        <div><span>Name</span><b>{user.full_name}</b></div><div><span>Email</span><b>{user.email}</b></div>
-        <div><span>Role</span><b>{user.role.replace('_', ' ')}</b></div><div><span>Department</span><b>{user.department || '—'}</b></div>
+        <div><span>Name</span><b>{user?.full_name || '—'}</b></div><div><span>Email</span><b>{user?.email || '—'}</b></div>
+        <div><span>Role</span><b>{(user?.role || 'FACULTY').replace('_', ' ')}</b></div><div><span>Department</span><b>{user?.department || '—'}</b></div>
       </div>
       <button className="f-btn f-btn-ghost-danger" style={{ marginTop: 16 }} onClick={onLogout}><LogOut size={15} /> Sign out of this device</button>
     </section>
@@ -53,7 +54,7 @@ function Access({ user }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.users(), []);
   const [f, setF] = useState({ email: '', full_name: '', password: '', role: 'FACULTY', department: 'Computer Science & AI' });
-  const admin = user.role === 'SUPER_ADMIN';
+  const admin = user?.role === 'SUPER_ADMIN';
   const add = async (e) => { e.preventDefault(); try { setData(await facultyApi.addUser(f)); toast('Access granted', 'success'); setF({ ...f, email: '', full_name: '', password: '' }); } catch (ex) { toast(ex.message, 'error'); } };
   const toggle = async (u) => { try { setData(await facultyApi.setUserActive(u.email, !u.is_active)); } catch (e) { toast(e.message, 'error'); } };
   const del = async (u) => { if (!window.confirm(`Revoke access for ${u.email}?`)) return; try { setData(await facultyApi.deleteUser(u.email)); } catch (e) { toast(e.message, 'error'); } };
@@ -64,11 +65,11 @@ function Access({ user }) {
         {(data?.users || []).length === 0 ? <Empty /> : (
           <table className="f-table">
             <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last login</th><th>Status</th><th /></tr></thead>
-            <tbody>{data.users.map((u) => (
+            <tbody>{(data?.users || []).map((u) => (
               <tr key={u.email}>
                 <td><b>{u.full_name}</b></td><td>{u.email}</td><td><span className="f-tag">{u.role}</span></td><td className="nowrap">{fmtDateTime(u.last_login_at)}</td>
                 <td>{u.is_active ? <span className="badge badge-launched">active</span> : <span className="badge badge-locked">disabled</span>}</td>
-                <td className="nowrap">{admin && u.email !== user.email && <><button className="f-btn sm" onClick={() => toggle(u)}>{u.is_active ? 'Disable' : 'Enable'}</button><button className="f-icon-btn danger" onClick={() => del(u)}><Trash2 size={14} /></button></>}</td>
+                <td className="nowrap">{admin && u.email !== user?.email && <><button className="f-btn sm" onClick={() => toggle(u)}>{u.is_active ? 'Disable' : 'Enable'}</button><button className="f-icon-btn danger" onClick={() => del(u)}><Trash2 size={14} /></button></>}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -122,21 +123,21 @@ function System() {
       <section className="f-card">
         <div className="f-card-head"><h3>Platform</h3><button className="f-btn sm" onClick={reload}>Refresh</button></div>
         <div className="f-kv-grid">
-          <div><span>Version</span><b>{data.version}</b></div>
+          <div><span>Version</span><b>{data.version || '6.0'}</b></div>
           <div><span>Database</span><b>{data.database === 'supabase' ? 'Supabase (cloud PostgreSQL)' : 'Local SQLite (offline mode)'}</b></div>
-          <div><span>Sandbox isolation</span><b>{data.sandbox.privilege_drop ? 'per-student UID + rlimits' : 'rlimits only (not root / Windows)'}</b></div>
-          <div><span>Uptime</span><b>{Math.floor(data.uptime_seconds / 3600)}h {Math.floor((data.uptime_seconds % 3600) / 60)}m</b></div>
-          <div><span>Browsers online</span><b>{data.candidates_online}</b></div>
+          <div><span>Sandbox isolation</span><b>{data.sandbox?.privilege_drop ? 'per-student UID + rlimits' : 'rlimits only (not root / Windows)'}</b></div>
+          <div><span>Uptime</span><b>{Math.floor((data.uptime_seconds || 0) / 3600)}h {Math.floor(((data.uptime_seconds || 0) % 3600) / 60)}m</b></div>
+          <div><span>Browsers online</span><b>{data.candidates_online ?? 0}</b></div>
         </div>
         <div className="f-section-title">SQL laboratory engines</div>
-        {Object.entries(data.sql_engines).map(([k, e]) => (
+        {Object.entries(data.sql_engines || {}).map(([k, e]) => (
           <div key={k} className="f-health">{e.available ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}<b>{e.label}</b><span className="f-sub">{e.detail}</span></div>
         ))}
       </section>
       <section className="f-card">
         <div className="f-card-head"><h3>Language toolchains</h3></div>
-        {data.languages.map((l) => (
-          <div key={l.id} className="f-health">{l.available ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}<b>{l.label}</b><span className="f-sub mono">{l.extensions.join(' ')}</span></div>
+        {(data.languages || []).map((l) => (
+          <div key={l.id} className="f-health">{l.available ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}<b>{l.label}</b><span className="f-sub mono">{(l.extensions || []).join(' ')}</span></div>
         ))}
       </section>
     </div>

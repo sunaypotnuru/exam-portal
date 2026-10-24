@@ -24,9 +24,13 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
     setBusy(true);
     try {
       const el = document.documentElement;
-      if (!document.fullscreenElement && el.requestFullscreen) {
+      const requestFs = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (!document.fullscreenElement && requestFs) {
         // Never let a browser that stalls the fullscreen promise block the exam start; the lockdown overlay re-requests it.
-        await Promise.race([el.requestFullscreen().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1500))]);
+        await Promise.race([
+          Promise.resolve(requestFs.call(el)).catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
       }
       voiceAnnouncer.unlockAudio();
       const st = await studentApi.start();
@@ -54,7 +58,7 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
           <div><span>Candidate</span><b>{state.full_name}</b></div>
           <div><span>Roll number</span><b className="mono" style={{ color: '#38bdf8' }}>{state.roll_number}</b></div>
           <div><span>Question set</span><b style={{ color: '#34d399' }}>{state.assigned_set?.replace('_', ' ')}</b></div>
-          <div><span>Duration</span><b style={{ color: '#fbbf24' }}><Clock size={13} /> {Math.round((state.timing?.total_seconds || slot.duration_mins * 60) / 60)} min</b></div>
+          <div><span>Duration</span><b style={{ color: '#fbbf24' }}><Clock size={13} /> {Math.round((state.timing?.total_seconds || (slot.duration_mins ? slot.duration_mins * 60 : 0)) / 60)} min</b></div>
         </div>
 
         {slot.instructions && <div className="stu-instructions">{slot.instructions}</div>}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList } from 'lucide-react';
-import { Empty, Modal, Field, useAsync, useToast, YEARS } from '../common';
+import { Empty, Modal, Field } from '../common';
+import { useAsync, useToast, YEARS } from '../facultyUtils';
 import { facultyApi, downloadUrl } from '../../../services/api';
 
 export default function StudentsPage({ user }) {
@@ -13,7 +14,7 @@ export default function StudentsPage({ user }) {
   const [bulk, setBulk] = useState('');
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
-  const editor = user.role !== 'INVIGILATOR';
+  const editor = user?.role !== 'INVIGILATOR';
   const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email}`.toLowerCase().includes(q.toLowerCase()));
 
   const act = async (fn, msg) => { setBusy(true); try { const r = await fn(); toast(typeof msg === 'function' ? msg(r) : msg, 'success', 6000); setDialog(null); reload(); } catch (e) { toast(e.message, 'error', 7000); } finally { setBusy(false); } };
@@ -23,9 +24,9 @@ export default function StudentsPage({ user }) {
       const [roll_number, full_name, password, section] = l.split(/[,\t]/).map((x) => (x || '').trim());
       return { roll_number, full_name: full_name || roll_number, password: password || 'exam2026', section, year: year === 'ALL' ? '1st Year' : year };
     });
-    return act(() => facultyApi.bulkStudents(students), (r) => `${r.enrolled_count} saved${r.errors.length ? `, ${r.errors.length} error(s)` : ''}`);
+    return act(() => facultyApi.bulkStudents(students), (r) => `${r.enrolled_count} saved${r.errors?.length ? `, ${r.errors.length} error(s)` : ''}`);
   };
-  const upload = () => act(() => facultyApi.uploadStudents(file, year === 'ALL' ? '1st Year' : year), (r) => `Imported ${r.enrolled_count} student(s)${r.errors.length ? ` · ${r.errors.length} row error(s)` : ''}`);
+  const upload = () => act(() => facultyApi.uploadStudents(file, year === 'ALL' ? '1st Year' : year), (r) => `Imported ${r.enrolled_count} student(s)${r.errors?.length ? ` · ${r.errors.length} row error(s)` : ''}`);
   const resetPw = (s) => { const pw = window.prompt(`New password for ${s.roll_number}:`, 'exam2026'); if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)'); };
   const del = (s) => window.confirm(`Remove ${s.roll_number} from the directory? (existing exam records are kept)`) && act(() => facultyApi.deleteStudent(s.roll_number), 'Removed');
 

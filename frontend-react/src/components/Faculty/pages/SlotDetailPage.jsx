@@ -3,7 +3,8 @@ import {
   ArrowLeft, Rocket, Flag, Pencil, Copy, Trash2, Download, FileSpreadsheet, Eye, EyeOff, RotateCcw, UserCheck, MapPin, Clock, Layers, Activity,
   Users, FileText, ShieldAlert, Award, GitCompare, ScrollText,
 } from 'lucide-react';
-import { StatusBadge, Modal, useAsync, useToast, fmtDateTime, useDebounced } from '../common';
+import { StatusBadge, Modal } from '../common';
+import { useAsync, useToast, fmtDateTime, useDebounced } from '../facultyUtils';
 import SlotFormModal from '../SlotFormModal';
 import MonitorTab from './slot/MonitorTab';
 import CandidatesTab from './slot/CandidatesTab';
@@ -37,7 +38,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const [busy, setBusy] = useState(false);
   const refresh = useDebounced(reload, 1500);
   useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'candidate_changed'].includes(m.event)) refresh(); }, [slotId]);
-  const editor = user.role !== 'INVIGILATOR';
+  const editor = user?.role !== 'INVIGILATOR';
 
   if (error) return <div className="f-page"><button className="f-link" onClick={() => go('slots')}><ArrowLeft size={14} /> Back to slots</button><div className="f-alert" style={{ marginTop: 12 }}>{error}</div></div>;
   if (!slot) return <div className="f-center-pad"><div className="spinner" /></div>;
@@ -47,7 +48,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
     try { const r = await fn(); toast(msg(r), 'success', 6000); setConfirm(null); reload(); return r; } catch (e) { toast(e.message, 'error', 7000); return null; } finally { setBusy(false); }
   };
   const doLaunch = () => act(() => facultyApi.launch(slot.id), () => `${slot.exam_lab_id} is LIVE. Students can log in now.`);
-  const doComplete = () => act(() => facultyApi.complete(slot.id), (r) => `Exam concluded. ${r.sealed} unsubmitted workspace(s) sealed automatically.`);
+  const doComplete = () => act(() => facultyApi.complete(slot.id), (r) => `Exam concluded. ${r?.sealed ?? 0} unsubmitted workspace(s) sealed automatically.`);
   const doReopen = () => act(() => facultyApi.reopen(slot.id), () => 'Exam re-opened.');
   const doDelete = async () => { const r = await act(() => facultyApi.deleteSlot(slot.id), () => 'Slot deleted.'); if (r) go('slots'); };
   const doClone = async () => {
@@ -119,7 +120,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         {tab === 'activity' && <ActivityTab slot={slot} />}
       </div>
 
-      {editing && <SlotFormModal slot={slot} user={user} onClose={() => setEditing(false)} onSaved={(s) => { setEditing(false); setData(s); reload(); }} />}
+      {editing && <SlotFormModal slot={slot} user={user} onClose={() => setEditing(false)} onSaved={(s) => { setEditing(false); setData(s.slot || s); reload(); }} />}
       {confirm === 'launch' && (
         <Modal title={`Launch ${slot.exam_lab_id}?`} onClose={() => setConfirm(null)} width={520}
           footer={<><button className="f-btn" onClick={() => setConfirm(null)}>Cancel</button><button className="f-btn f-btn-success" disabled={busy} onClick={doLaunch}><Rocket size={15} /> Launch now</button></>}>

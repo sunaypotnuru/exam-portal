@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { Modal, Field, Toggle, YEARS, LANGUAGE_OPTIONS, useToast } from './common';
+import { Modal, Field, Toggle } from './common';
+import { YEARS, LANGUAGE_OPTIONS, useToast } from './facultyUtils';
 import { facultyApi } from '../../services/api';
 
 const randomPw = (prefix) => `${prefix}${Math.random().toString(36).slice(2, 7)}`;
@@ -18,8 +19,8 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     subject_id: slot?.subject_id || '',
     subject_code: slot?.subject_code || '',
     subject_name: slot?.subject_name || '',
-    faculty_in_charge: slot?.faculty_in_charge || user.full_name || '',
-    faculty_email: slot?.faculty_email || user.email || '',
+    faculty_in_charge: slot?.faculty_in_charge || user?.full_name || '',
+    faculty_email: slot?.faculty_email || user?.email || '',
     target_year: slot?.target_year || '3rd Year',
     department: slot?.department || 'Computer Science & AI',
     room: slot?.room || '',
@@ -69,7 +70,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');
-        onSaved(res);
+        onSaved(res.slot || res);
       } else {
         res = await facultyApi.createSlot(body);
         toast(`Created ${res.slot.exam_lab_id}${res.enrolled ? ` — ${res.enrolled} students enrolled & distributed across sets` : ''}.`, 'success', 7000);

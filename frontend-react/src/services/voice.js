@@ -109,6 +109,9 @@ class VoiceAnnouncer {
       utterance.rate = 1.0;
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
+      this.currentUtterance = utterance;
+      utterance.onend = () => { if (this.currentUtterance === utterance) this.currentUtterance = null; };
+      utterance.onerror = () => { if (this.currentUtterance === utterance) this.currentUtterance = null; };
 
       if (this.voices.length === 0) {
         this.loadVoices();

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Lock, Eye, Download } from 'lucide-react';
-import { Sev, SetBadge, Empty, fmtTime, SEVERITIES } from './common';
+import { Sev, SetBadge, Empty } from './common';
+import { fmtTime, SEVERITIES } from './facultyUtils';
 
 function toCsv(rows) {
   const head = ['Time', 'Exam', 'Roll', 'Name', 'Set', 'Event', 'Severity', 'Points', 'Source', 'Detail', 'IP'];
@@ -13,17 +14,19 @@ export default function AnomalyTable({ rows, showSlot = false, onLock, onView, l
   const [type, setType] = useState('ALL');
   const [source, setSource] = useState('ALL');
   const [q, setQ] = useState('');
-  const types = useMemo(() => Array.from(new Set(rows.map((r) => r.event_type))).sort(), [rows]);
+  const types = useMemo(() => Array.from(new Set(rows.map((r) => r.event_type).filter(Boolean))).sort(), [rows]);
   const minIdx = SEVERITIES.indexOf(minSev);
   const shown = rows.filter((t) => SEVERITIES.indexOf(t.severity) >= minIdx && (type === 'ALL' || t.event_type === type) && (source === 'ALL' || t.source === source)
     && (!q || `${t.roll_number} ${t.student_name} ${t.details?.detail} ${t.event_type} ${t.exam_lab_id || ''}`.toLowerCase().includes(q.toLowerCase())));
 
   const exportCsv = () => {
     const blob = new Blob([toCsv(shown)], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = `anomalies_${new Date().toISOString().slice(0, 19)}.csv`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -45,8 +48,8 @@ export default function AnomalyTable({ rows, showSlot = false, onLock, onView, l
           <table className="f-table">
             <thead><tr><th>Time</th>{showSlot && <th>Exam</th>}<th>Candidate</th><th>Set</th><th>Event</th><th>Severity</th><th>Pts</th><th>Source</th>{!compact && <th>Detail</th>}<th /></tr></thead>
             <tbody>
-              {shown.slice(0, 800).map((t) => (
-                <tr key={t.id} className={`sev-row-${t.severity}`}>
+              {shown.slice(0, 800).map((t, idx) => (
+                <tr key={t.id || `${t.timestamp || ''}-${t.roll_number || ''}-${t.event_type || ''}-${idx}`} className={`sev-row-${t.severity}`}>
                   <td className="mono nowrap">{fmtTime(t.timestamp)}</td>
                   {showSlot && <td><span className="mono">{t.exam_lab_id}</span><div className="f-sub">{t.subject_name}</div></td>}
                   <td><b className="mono">{t.roll_number}</b><div className="f-sub">{t.student_name}</div></td>

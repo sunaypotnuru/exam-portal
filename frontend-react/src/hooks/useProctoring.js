@@ -8,7 +8,9 @@ import { voiceAnnouncer } from '../services/voice';
  */
 export default function useProctoring({ enabled, onFullscreenChange, onServerResult, onBlocked }) {
   const cb = useRef({ onFullscreenChange, onServerResult, onBlocked });
-  cb.current = { onFullscreenChange, onServerResult, onBlocked };
+  useEffect(() => {
+    cb.current = { onFullscreenChange, onServerResult, onBlocked };
+  });
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -18,14 +20,14 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       if (now - (last[type] || 0) < 1500) return;
       last[type] = now;
       studentApi.telemetry(type, { detail, ...extra, url: window.location.pathname })
-        .then((r) => cb.current.onServerResult && cb.current.onServerResult(r))
+        .then((r) => { if (cb.current.onServerResult) cb.current.onServerResult(r); })
         .catch(() => {});
     };
-    const blocked = (msg) => cb.current.onBlocked && cb.current.onBlocked(msg);
+    const blocked = (msg) => { if (cb.current.onBlocked) cb.current.onBlocked(msg); };
 
     const onFs = () => {
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      cb.current.onFullscreenChange && cb.current.onFullscreenChange(fs);
+      if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
       if (!fs) { voiceAnnouncer.announceFullscreenExit(); report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode'); }
     };
     const onVis = () => {

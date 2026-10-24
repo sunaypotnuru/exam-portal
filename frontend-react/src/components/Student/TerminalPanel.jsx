@@ -18,7 +18,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   const modeRef = useRef({ pty: true, line: '' });
   const [running, setRunning] = useState(false);
 
-  const setRun = (v) => { setRunning(v); onRunningChange && onRunningChange(v); };
+  const setRun = (v) => { setRunning(v); if (onRunningChange) onRunningChange(v); };
 
   useEffect(() => {
     const term = new Terminal({
@@ -62,7 +62,13 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       } catch { /* ignore */ }
     });
     ro.observe(hostRef.current);
-    return () => { ro.disconnect(); term.dispose(); try { wsRef.current && wsRef.current.close(); } catch { /* ignore */ } };
+    return () => {
+      ro.disconnect();
+      term.dispose();
+      try {
+        if (wsRef.current) wsRef.current.close();
+      } catch { /* ignore */ }
+    };
   }, []);
 
   const restRun = async (term, file) => {
@@ -70,7 +76,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     if (res.stdout) term.write(res.stdout.replace(/\r?\n/g, '\r\n'));
     if (res.stderr) term.write(`\x1b[31m${res.stderr.replace(/\r?\n/g, '\r\n')}\x1b[0m`);
     term.writeln(`\r\n\x1b[${res.exit_code === 0 ? '32' : '31'}m[Process exited with code ${res.exit_code}${res.duration != null ? ` in ${res.duration}s` : ''}]\x1b[0m`);
-    onDiagnostics && onDiagnostics(res.diagnostics || [], file);
+    if (onDiagnostics) onDiagnostics(res.diagnostics || [], file);
   };
 
   const run = async () => {
@@ -85,7 +91,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       return;
     }
     term.writeln(`\r\n\x1b[33m▶ ${entryFile}\x1b[0m`);
-    onDiagnostics && onDiagnostics([], entryFile);
+    if (onDiagnostics) onDiagnostics([], entryFile);
     modeRef.current = { pty: true, line: '' };
     let opened = false;
     const ws = new WebSocket(wsUrl('/ws/run', { token: tokens.student() || '', entry_file: entryFile, cols: term.cols, rows: term.rows }));
@@ -100,10 +106,10 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       else if (m.type === 'compile_error') {
         term.writeln('\x1b[1;31m✖ Compilation failed\x1b[0m');
         term.write(`\x1b[31m${(m.stderr || '').replace(/\r?\n/g, '\r\n')}\x1b[0m\r\n`);
-        onDiagnostics && onDiagnostics(m.diagnostics || [], entryFile);
+        if (onDiagnostics) onDiagnostics(m.diagnostics || [], entryFile);
       } else if (m.type === 'exit') {
         term.writeln(`\r\n\x1b[${m.exit_code === 0 ? '32' : '31'}m[Process exited with code ${m.exit_code}${m.duration != null ? ` in ${m.duration}s` : ''}]\x1b[0m`);
-        if (m.diagnostics && m.diagnostics.length) onDiagnostics && onDiagnostics(m.diagnostics, entryFile);
+        if (m.diagnostics && m.diagnostics.length && onDiagnostics) onDiagnostics(m.diagnostics, entryFile);
       } else if (m.type === 'error') term.writeln(`\r\n\x1b[31m${m.data}\x1b[0m`);
     };
     ws.onclose = () => { wsRef.current = null; setRun(false); };
@@ -116,12 +122,12 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   };
 
   const stop = () => { const ws = wsRef.current; if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'kill' })); };
-  const clear = () => { termRef.current && termRef.current.clear(); };
+  const clear = () => { if (termRef.current) termRef.current.clear(); };
 
-  useImperativeHandle(ref, () => ({ run, stop, clear, write: (t) => termRef.current && termRef.current.writeln(t) }));
+  useImperativeHandle(ref, () => ({ run, stop, clear, write: (t) => { if (termRef.current) termRef.current.writeln(t); } }));
 
   return (
-    <div className="term">
+    <div className="term" data-allow-paste="true">
       <div className="term-head">
         <span><TerminalIcon size={14} color="#38bdf8" /> TERMINAL {entryFile ? <em>— {entryFile}</em> : null}</span>
         <div>
@@ -131,7 +137,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
           <button className="stu-mini" onClick={clear}><Trash2 size={12} /> Clear</button>
         </div>
       </div>
-      <div ref={hostRef} className="term-body" />
+      <div ref={hostRef} className="term-body" data-allow-paste="true" />
     </div>
   );
 });

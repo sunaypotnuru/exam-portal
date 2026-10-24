@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search, Megaphone, TimerReset, Lock, Unlock, ShieldCheck, ShieldOff, Wifi, WifiOff, AlertTriangle, Users, Radio, CheckCircle2, UserX } from 'lucide-react';
-import { CandidateStatus, SetBadge, Stat, Empty, Modal, useAsync, useToast, fmtClock, timeAgo, useDebounced } from '../../common';
+import { CandidateStatus, SetBadge, Stat, Empty, Modal } from '../../common';
+import { useAsync, useToast, fmtClock, timeAgo, useDebounced } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
@@ -10,23 +11,29 @@ const risk = (c) => (c.is_locked ? 1000 : 0) + (c.critical_violations || 0) * 50
 export default function MonitorTab({ slot, focusRoll, go }) {
   const toast = useToast();
   const { data, reload, loading } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 10000 });
-  const [fetchedAt, setFetchedAt] = useState(Date.now());
-  const [now, setNow] = useState(Date.now());
+  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('ALL');
   const [set, setSet] = useState('ALL');
   const [sort, setSort] = useState('risk');
-  const [open, setOpen] = useState(focusRoll || null);
+  const [open, setOpen] = useState(null);
+  const activeRoll = open ?? focusRoll ?? null;
   const [broadcast, setBroadcast] = useState(false);
   const [msg, setMsg] = useState('');
   const [extendAll, setExtendAll] = useState(false);
   const [mins, setMins] = useState(10);
   const [flash, setFlash] = useState({});
-  const refresh = useDebounced(reload, 700);
+  const refresh = useDebounced(async () => {
+    await reload();
+    setFetchedAt(Date.now());
+  }, 700);
 
-  useEffect(() => { setFetchedAt(Date.now()); }, [data]);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  useEffect(() => { if (focusRoll) setOpen(focusRoll); }, [focusRoll]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
   useLiveEvent((m) => {
     if (m.slot_id !== slot.id) return;
     if (m.event === 'telemetry' && m.telemetry && m.telemetry.points > 0) {
@@ -36,7 +43,7 @@ export default function MonitorTab({ slot, focusRoll, go }) {
     if (['telemetry', 'presence', 'candidate_changed', 'submission', 'evaluation'].includes(m.event)) refresh();
   }, [slot.id]);
 
-  const cands = data?.candidates || [];
+  const cands = useMemo(() => data?.candidates || [], [data?.candidates]);
   const elapsed = (now - fetchedAt) / 1000;
   const list = useMemo(() => {
     const f = cands.filter((c) => {
@@ -134,7 +141,7 @@ export default function MonitorTab({ slot, focusRoll, go }) {
         </div>
       )}
 
-      {open && <CandidateDrawer slot={slot} roll={open} onClose={() => { setOpen(null); if (focusRoll) go('slots', slot.id, 'monitor'); }} onChanged={reload} />}
+      {activeRoll && <CandidateDrawer slot={slot} roll={activeRoll} onClose={() => { setOpen(null); if (focusRoll) go('slots', slot.id, 'monitor'); }} onChanged={reload} />}
       {broadcast && (
         <Modal title="Message every candidate" subtitle="Appears instantly on all screens in this exam and is read aloud." onClose={() => setBroadcast(false)} width={520}
           footer={<><button className="f-btn" onClick={() => setBroadcast(false)}>Cancel</button><button className="f-btn f-btn-primary" disabled={!msg.trim()} onClick={sendBroadcast}><Megaphone size={14} /> Send</button></>}>

@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import AnomalyTable from '../AnomalyTable';
-import { useAsync, useToast } from '../common';
+import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import { useLiveEvent } from '../../../hooks/useFacultySocket';
 
@@ -9,15 +9,26 @@ export default function AnomaliesPage({ go }) {
   const toast = useToast();
   const { data, error, loading } = useAsync(() => facultyApi.telemetry({ limit: 1500 }), []);
   const { data: slotsData } = useAsync(() => facultyApi.slots(), []);
-  const [rows, setRows] = useState([]);
-  useEffect(() => { if (data) setRows(data.telemetry || []); }, [data]);
-  const slotMap = Object.fromEntries((slotsData?.slots || []).map((s) => [s.id, s]));
+  const [liveEvents, setLiveEvents] = useState([]);
+
+  const slotMap = useMemo(() => Object.fromEntries((slotsData?.slots || []).map((s) => [s.id, s])), [slotsData]);
+
   useLiveEvent((m) => {
     if (m.event === 'telemetry' && m.telemetry) {
       const s = slotMap[m.telemetry.slot_id] || {};
-      setRows((r) => [{ ...m.telemetry, exam_lab_id: s.exam_lab_id, subject_name: s.subject_name }, ...r].slice(0, 3000));
+      setLiveEvents((r) => [{ ...m.telemetry, exam_lab_id: s.exam_lab_id, subject_name: s.subject_name }, ...r].slice(0, 1500));
     }
-  }, [slotsData]);
+  }, [slotMap]);
+
+  const rows = useMemo(() => {
+    const initial = data?.telemetry || [];
+    if (!liveEvents.length) return initial;
+    const seen = new Set();
+    return [...liveEvents, ...initial].filter((t) => {
+      const id = t.id || `${t.timestamp}-${t.roll_number}-${t.event_type}`;
+      return seen.has(id) ? false : seen.add(id);
+    });
+  }, [data, liveEvents]);
 
   const lock = async (t) => {
     const reason = window.prompt(`Lock ${t.roll_number}? Reason (shown to the student):`, `Locked for ${t.details?.label || t.event_type}`);

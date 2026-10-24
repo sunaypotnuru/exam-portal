@@ -10,14 +10,27 @@ import StudentsPage from './pages/StudentsPage';
 import SubjectsPage from './pages/SubjectsPage';
 import AuditPage from './pages/AuditPage';
 import SettingsPage from './pages/SettingsPage';
-import { ToastProvider, useToast } from './common';
+import { ToastProvider } from './ToastContext';
+import { useToast } from './facultyUtils';
 import useFacultySocket, { LiveContext, useLiveEvent } from '../../hooks/useFacultySocket';
 import { facultyApi, tokens } from '../../services/api';
 import '../../styles/faculty.css';
 
 /** Hash router: #/dashboard, #/slots, #/slots/<id>/<tab>, #/anomalies, #/students, #/subjects, #/audit, #/settings/<section> */
 function useHashRoute() {
-  const parse = () => (window.location.hash.replace(/^#\/?/, '') || 'slots').split('/').map(decodeURIComponent);
+  const parse = () => {
+    try {
+      return (window.location.hash.replace(/^#\/?/, '') || 'slots').split('/').map((p) => {
+        try {
+          return decodeURIComponent(p);
+        } catch {
+          return p;
+        }
+      });
+    } catch {
+      return ['slots'];
+    }
+  };
   const [route, setRoute] = useState(parse);
   useEffect(() => {
     const on = () => setRoute(parse());

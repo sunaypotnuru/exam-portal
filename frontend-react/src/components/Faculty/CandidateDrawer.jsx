@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw, Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw } from 'lucide-react';
-import { Drawer, CandidateStatus, SetBadge, Modal, Sev, useToast, fmtClock, fmtTime, fmtDateTime } from './common';
+import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
+import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
 import { facultyApi, downloadUrl } from '../../services/api';
 import { useLiveEvent } from '../../hooks/useFacultySocket';
@@ -25,16 +26,44 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
     try {
       const r = await facultyApi.candFiles(slot.id, roll);
       setInfo(r);
-      setFile((f) => f || r.files.find((x) => !x.is_directory)?.file_path || null);
+      setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
     } catch (e) { toast(e.message, 'error'); }
   };
   const loadTelemetry = async () => { try { setTelemetry((await facultyApi.candTelemetry(slot.id, roll)).telemetry || []); } catch { /* ignore */ } };
-  useEffect(() => { load(); loadTelemetry(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [roll]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    let active = true;
+    const fetchInfo = async () => {
+      try {
+        const r = await facultyApi.candFiles(slot.id, roll);
+        if (!active) return;
+        setInfo(r);
+        setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
+      } catch (e) {
+        if (active) toast(e.message, 'error');
+      }
+    };
+    const fetchTelem = async () => {
+      try {
+        const r = await facultyApi.candTelemetry(slot.id, roll);
+        if (active) setTelemetry(r.telemetry || []);
+      } catch { /* ignore */ }
+    };
+    fetchInfo();
+    fetchTelem();
+    const t = setInterval(fetchInfo, 5000);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, [slot.id, roll, toast]);
+
   useEffect(() => {
     if (tab !== 'timeline' || !file) return;
     facultyApi.candSnapshots(slot.id, roll, file).then((r) => { setSnaps(r.snapshots || []); setSnapIdx(Math.max(0, (r.snapshots || []).length - 1)); }).catch(() => {});
-  }, [tab, file]); // eslint-disable-line react-hooks/exhaustive-deps
-  useLiveEvent((m) => { if (m.slot_id === slot.id && m.roll_number === roll) { load(); if (m.event === 'telemetry') loadTelemetry(); } }, [roll]);
+  }, [tab, file, slot.id, roll]);
+
+  useLiveEvent((m) => { if (m.slot_id === slot.id && m.roll_number === roll) { load(); if (m.event === 'telemetry') loadTelemetry(); } }, [slot.id, roll]);
 
   const c = info?.candidate;
   const files = (info?.files || []).filter((f) => !f.is_directory);
@@ -45,11 +74,32 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
 
   const run = async (action, body, msg) => {
     setBusy(true);
-    try { await facultyApi.cand(slot.id, roll, action, body); toast(msg || `${action} done`, 'success'); setDialog(null); setText(''); await load(); onChanged && onChanged(); } catch (e) { toast(e.message, 'error', 7000); } finally { setBusy(false); }
+    try {
+      await facultyApi.cand(slot.id, roll, action, body);
+      toast(msg || `${action} done`, 'success');
+      setDialog(null);
+      setText('');
+      await load();
+      if (onChanged) onChanged();
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+    } finally {
+      setBusy(false);
+    }
   };
   const evaluate = async () => {
     setBusy(true);
-    try { const r = await facultyApi.evaluate(slot.id, roll); setEvalRes(r); setTab('eval'); toast(`Score ${r.score}/${r.max_score}`, 'success'); onChanged && onChanged(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+    try {
+      const r = await facultyApi.evaluate(slot.id, roll);
+      setEvalRes(r);
+      setTab('eval');
+      toast(`Score ${r.score}/${r.max_score}`, 'success');
+      if (onChanged) onChanged();
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
   };
   const snap = snaps[snapIdx];
   const agent = presence.agent_info || {};
@@ -149,7 +199,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
       {tab === 'eval' && evalRes && (
         <div>
           <div className="f-score">Auto score: <b>{evalRes.score}</b> / {evalRes.max_score}</div>
-          {evalRes.results.map((r) => (
+          {(evalRes.results || []).map((r) => (
             <div key={r.id} className={`f-test ${r.passed ? 'pass' : 'fail'}`}>
               <div className="f-test-head"><b>{r.name}</b>{r.hidden && <span className="f-tag">hidden</span>}<span>{r.passed ? 'PASS' : 'FAIL'} · {r.marks} mk · exit {r.exit_code}</span></div>
               <div className="f-test-io"><div><small>Input</small><pre>{r.stdin}</pre></div><div><small>Expected</small><pre>{r.expected_output}</pre></div><div><small>Actual</small><pre>{r.actual_output}{r.stderr ? `\n${r.stderr}` : ''}</pre></div></div>

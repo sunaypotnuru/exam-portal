@@ -18,7 +18,15 @@ const area = () => (IS_KIOSK ? localStorage : sessionStorage);
 
 const store = {
   get(key) { try { return area().getItem(key); } catch { return null; } },
-  set(key, val) { try { val == null ? area().removeItem(key) : area().setItem(key, val); } catch { /* ignore */ } },
+  set(key, val) {
+    try {
+      if (val == null) {
+        area().removeItem(key);
+      } else {
+        area().setItem(key, val);
+      }
+    } catch { /* ignore */ }
+  },
 };
 
 export const draftStore = {
@@ -37,6 +45,23 @@ export const tokens = {
   },
 };
 
+/** Stable, privacy-light device fingerprint (detects a change of machine/browser mid-exam). */
+export function deviceFingerprint() {
+  const parts = [
+    typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    typeof navigator !== 'undefined' ? navigator.language : '',
+    typeof navigator !== 'undefined' ? navigator.platform : '',
+    typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : '',
+    typeof screen !== 'undefined' ? screen.width : '',
+    typeof screen !== 'undefined' ? screen.height : '',
+    typeof screen !== 'undefined' ? screen.colorDepth : '',
+    typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '',
+  ].join('|');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < parts.length; i += 1) { h ^= parts.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return `fp${h.toString(16)}${parts.length.toString(16)}`;
+}
+
 export class ApiError extends Error {
   constructor(status, detail) { super(detail); this.status = status; }
 }
@@ -52,6 +77,7 @@ async function request(kind, method, path, body, opts = {}) {
   try {
     res = await fetch(`${API}${path}`, { method, headers, body: payload, signal: opts.signal, keepalive: opts.keepalive });
   } catch (e) {
+    if (e && e.name === 'AbortError') throw e;
     throw new ApiError(0, 'Network error — cannot reach the exam server.');
   }
   const text = await res.text();
@@ -90,7 +116,7 @@ export const studentApi = {
   remove: (file_path) => s('POST', '/student/files/delete', { file_path }),
   rename: (old_path, new_path) => s('POST', '/student/files/rename', { old_path, new_path }),
   run: (entry_file, stdin, files) => s('POST', '/student/run', { entry_file, stdin, files }),
-  tests: (test_id, files) => s('POST', '/student/tests/run', { test_id, files }),
+  tests: (test_id, files) => s('POST', '/student/tests/run', { test_id, ...(files ? { files } : {}) }),
   telemetry: (event_type, details) => s('POST', '/student/telemetry', { event_type, details }, { keepalive: true }),
   viva: (action, password) => s('POST', '/student/viva', { action, password }),
   submit: (password, files) => s('POST', '/student/submit', { password, files }),

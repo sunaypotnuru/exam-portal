@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Download, FlaskConical, FileSpreadsheet, ShieldCheck, ShieldX, Upload, Eye, Search } from 'lucide-react';
-import { CandidateStatus, SetBadge, Empty, Modal, useAsync, useToast, fmtDateTime } from '../../common';
+import { CandidateStatus, SetBadge, Empty, Modal } from '../../common';
+import { useAsync, useToast, fmtDateTime } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
 import { facultyApi, downloadUrl } from '../../../../services/api';
 
@@ -20,7 +21,17 @@ export default function ResultsTab({ slot, editor }) {
 
   const evaluateAll = async () => {
     setBusy(true);
-    try { const r = await facultyApi.evaluateAll(slot.id); toast(`Evaluated ${Object.keys(r.results).length} submission(s).`, 'success'); reload(); subs.reload(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+    try {
+      const r = await facultyApi.evaluateAll(slot.id);
+      const count = r?.results ? Object.keys(r.results).length : 0;
+      toast(`Evaluated ${count} submission(s).`, 'success');
+      reload();
+      subs.reload();
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
   };
   const saveMarks = async (c) => {
     const m = marks[c.roll_number];
@@ -66,7 +77,7 @@ export default function ResultsTab({ slot, editor }) {
                     <td>{c.score != null ? <b>{Number(c.score)}/{Number(c.max_score)}</b> : '—'}</td>
                     <td>{s && editor ? <input className="f-input sm" type="number" step="0.5" value={m.marks ?? (c.faculty_marks ?? '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, marks: e.target.value } })} style={{ width: 80 }} /> : (c.faculty_marks ?? '—')}</td>
                     <td>{s && editor ? <input className="f-input sm" value={m.remarks ?? (s.faculty_remarks || '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, remarks: e.target.value } })} /> : (s?.faculty_remarks || '—')}</td>
-                    <td className="mono f-sub" title={s?.hmac_signature}>{s ? `${s.hmac_signature.slice(0, 10)}…` : '—'}</td>
+                    <td className="mono f-sub" title={s?.hmac_signature}>{s?.hmac_signature ? `${s.hmac_signature.slice(0, 10)}…` : '—'}</td>
                     <td className="nowrap">
                       {s && editor && (m.marks !== undefined || m.remarks !== undefined) && <button className="f-btn sm f-btn-primary" onClick={() => saveMarks(c)}>Save</button>}
                       {c.status !== 'REGISTERED' && <button className="f-icon-btn" title="Open" onClick={() => setOpen(c.roll_number)}><Eye size={15} /></button>}

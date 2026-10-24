@@ -23,15 +23,23 @@ export default function StudentApp() {
   const [agentOnline, setAgentOnline] = useState(false);
   const wsRef = useRef(null);
   const stateRef = useRef(null);
-  stateRef.current = state;
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
-  const applyPatch = useCallback((patch) => setState((prev) => (prev ? { ...prev, ...patch } : prev)), []);
+  const withAnchor = (st) => (st ? { ...st, timing: st.timing ? { ...st.timing, localAnchor: Date.now() } : st.timing } : st);
+
+  const applyPatch = useCallback((patch) => setState((prev) => {
+    if (!prev) return prev;
+    const nextTiming = patch.timing ? { ...patch.timing, localAnchor: Date.now() } : prev.timing;
+    return { ...prev, ...patch, ...(patch.timing ? { timing: nextTiming } : {}) };
+  }), []);
 
   // Restore a session after an accidental reload.
   useEffect(() => {
     if (!tokens.student()) return;
     studentApi.state()
-      .then((st) => { setState(st); setAgentOnline(!!st.agent_online); })
+      .then((st) => { setState(withAnchor(st)); setAgentOnline(!!st.agent_online); })
       .catch(() => tokens.setStudent(null))
       .finally(() => setBooting(false));
   }, []);
@@ -68,7 +76,7 @@ export default function StudentApp() {
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
         switch (msg.type) {
-          case 'state': setState(msg.state); setAgentOnline(!!msg.state.agent_online); break;
+          case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); break;
           case 'tick': applyPatch({ timing: msg.timing, is_locked: msg.is_locked, is_paused: msg.is_paused, status: msg.status, violation_points: msg.violation_points }); setAgentOnline(!!msg.agent_online); break;
           case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
           case 'unlocked': applyPatch({ is_locked: false, lock_reason: '' }); voiceAnnouncer.speak('Your workstation has been unlocked. You may continue.', true); break;
@@ -97,9 +105,17 @@ export default function StudentApp() {
       closedByUs = true;
       clearInterval(hbTimer);
       clearTimeout(reconnectTimer);
-      try { wsRef.current && wsRef.current.close(); } catch { /* ignore */ }
+      try {
+        if (wsRef.current) wsRef.current.close();
+      } catch { /* ignore */ }
     };
   }, [state?.roll_number, revoked, applyPatch]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (state?.status === 'SUBMITTED' && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, [state?.status]);
 
   useEffect(() => {
     if (state && state.status !== 'REGISTERED') {
@@ -111,7 +127,7 @@ export default function StudentApp() {
     tokens.setStudent(data.token);
     setRevoked('');
     setSubmission(null);
-    setState(data.state);
+    setState(withAnchor(data.state));
     setAgentOnline(!!data.state.agent_online);
   };
 

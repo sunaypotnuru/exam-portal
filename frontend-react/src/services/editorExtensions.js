@@ -72,12 +72,8 @@ export function setupErrorLens(editor, monaco) {
       if (!isError && !isWarning) continue;
 
       const line = marker.startLineNumber;
-      const lineContent = model.getLineContent(line);
       const msg = marker.message.replace(/\r?\n/g, ' ');
-
       const icon = isError ? '❌' : '⚠️';
-      const bgColor = isError ? 'rgba(239, 68, 68, 0.15)' : 'rgba(245, 158, 11, 0.15)';
-      const textColor = isError ? '#fca5a5' : '#fde68a';
 
       newDecorations.push({
         range: new monaco.Range(line, 1, line, model.getLineMaxColumn(line)),
@@ -129,7 +125,7 @@ export function setupAutoCloseTag(editor, monaco) {
     const beforeCursor = lineText.substring(0, position.column - 1);
 
     // Regex to match opening tag: <tag (with optional attributes), but not self-closing or closing tags
-    const match = beforeCursor.match(/<([_a-zA-Z0-9\-]+)(?:\s+[^<>]*)?$/);
+    const match = beforeCursor.match(/<([_a-zA-Z0-9-]+)(?:\s+[^<>]*)?$/);
     if (!match) return;
 
     const tagName = match[1];
@@ -249,8 +245,8 @@ export function registerPylanceIntelliSense(monaco) {
             '        for neighbor, weight in graph[current_node].items():',
             '            dist = current_dist + weight',
             '            if dist < distances[neighbor]:',
-            '            distances[neighbor] = dist',
-            '            heapq.heappush(pq, (dist, neighbor))',
+            '                distances[neighbor] = dist',
+            '                heapq.heappush(pq, (dist, neighbor))',
             '    return distances'
           ].join('\n'),
           insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,

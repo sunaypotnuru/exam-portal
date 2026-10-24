@@ -1,6 +1,7 @@
 import React from 'react';
 import { Radio, Users, Wifi, CheckCircle2, Lock, AlertTriangle, ShieldAlert, CalendarClock, ArrowRight } from 'lucide-react';
-import { Stat, StatusBadge, Sev, Empty, useAsync, fmtTime, useDebounced } from '../common';
+import { Stat, StatusBadge, Sev, Empty } from '../common';
+import { useAsync, fmtTime, useDebounced } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import { useLiveEvent, useLive } from '../../../hooks/useFacultySocket';
 
@@ -13,7 +14,7 @@ export default function DashboardPage({ go }) {
   const d = dash.data || {};
   const merged = [...feed.filter((t) => t.severity !== 'INFO' && t.severity !== 'LOW'), ...((recent.data?.telemetry) || [])];
   const seen = new Set();
-  const events = merged.filter((t) => (seen.has(t.id) ? false : seen.add(t.id))).slice(0, 40);
+  const events = merged.filter((t) => (t.id ? (seen.has(t.id) ? false : seen.add(t.id)) : true)).slice(0, 40);
 
   return (
     <div className="f-page">
@@ -52,8 +53,8 @@ export default function DashboardPage({ go }) {
           <div className="f-card-head"><h3><ShieldAlert size={17} /> Live anomaly feed</h3><button className="f-link" onClick={() => go('anomalies')}>Open radar <ArrowRight size={14} /></button></div>
           {events.length === 0 ? <Empty text="No anomalies reported." /> : (
             <div className="f-feed">
-              {events.map((t) => (
-                <div key={t.id} className="f-feed-item" onClick={() => go('slots', t.slot_id, 'monitor')}>
+              {events.map((t, idx) => (
+                <div key={t.id || `${t.timestamp || ''}-${t.roll_number || ''}-${idx}`} className="f-feed-item" onClick={() => go('slots', t.slot_id, 'monitor')}>
                   <Sev s={t.severity} />
                   <div><b>{t.roll_number}</b> {t.student_name && <span className="f-muted">{t.student_name}</span>}<div className="f-sub">{t.details?.label || t.event_type} — {t.details?.detail}</div></div>
                   <span className="f-sub">{fmtTime(t.timestamp)}</span>
