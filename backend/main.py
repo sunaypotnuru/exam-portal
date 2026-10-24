@@ -607,10 +607,21 @@ def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     return {"success": True}
 
 
+def public_base_url(request: Request) -> str:
+    """Server URL as the student's browser sees it (https when a trusted proxy terminates TLS)."""
+    base = str(request.base_url).rstrip("/") + "/"
+    peer = request.client.host if request.client else ""
+    if TRUST_PROXY_HEADERS and _is_private_peer(peer):
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+        if proto in ("http", "https") and not base.startswith(proto + "://"):
+            base = proto + "://" + base.split("://", 1)[1]
+    return base
+
+
 def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
     tpl_path = PROJECT_ROOT / "launch_exam_kiosk.bat"
     content = tpl_path.read_text(encoding="utf-8", errors="replace")
-    base = str(request.base_url).rstrip("/") + "/"
+    base = public_base_url(request)
     for k, v in (("__SERVER_URL__", base), ("__LAB_ID__", lab_id), ("__ROLL__", roll), ("__SLOT_ID__", slot_id), ("__AGENT_KEY__", key)):
         content = content.replace(k, v)
     return content.replace("\r\n", "\n").replace("\n", "\r\n")
@@ -634,6 +645,15 @@ def download_agent():
     if not path.exists():
         raise HTTPException(404, "Agent not found on server.")
     return FileResponse(str(path), media_type="text/x-python", filename="proctor_agent.py")
+
+
+@app.get("/api/kiosk/uai_proctor_agent.exe")
+def download_agent_exe():
+    """Single-file Windows agent (built by build_agent_exe.bat). 404 -> launcher falls back to Python."""
+    path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+    if not path.is_file():
+        raise HTTPException(404, "Agent executable has not been built on this server.")
+    return FileResponse(str(path), media_type="application/octet-stream", filename="uai_proctor_agent.exe")
 
 
 # =============================================================================

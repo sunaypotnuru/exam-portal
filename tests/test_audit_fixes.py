@@ -196,3 +196,37 @@ def test_directory_symlink_cannot_escape_workspace(tmp_path, monkeypatch):
     os.symlink(victim, wdir / "link")
     ps.prepare_workspace("slotX", "rollX", [{"file_path": "link/main.py", "file_content": "PWNED"}])
     assert (victim / "main.py").read_text() == "SAFE"
+
+
+def test_public_base_url_follows_trusted_proxy_proto():
+    from unittest.mock import Mock
+    import main
+    req = Mock()
+    req.base_url = "http://10.0.0.5/"
+    req.headers = {"x-forwarded-proto": "https"}
+    req.client = Mock(host="172.18.0.3")
+    main.TRUST_PROXY_HEADERS = False
+    assert main.public_base_url(req) == "http://10.0.0.5/"
+    main.TRUST_PROXY_HEADERS = True
+    try:
+        assert main.public_base_url(req) == "https://10.0.0.5/"
+        req.client = Mock(host="8.8.8.8")
+        assert main.public_base_url(req) == "http://10.0.0.5/"
+    finally:
+        main.TRUST_PROXY_HEADERS = False
+
+
+def test_agent_exe_endpoint(client, tmp_path, monkeypatch):
+    import main
+    monkeypatch.setattr(main, "CLIENT_AGENT_DIR", tmp_path)
+    assert client.get("/api/kiosk/uai_proctor_agent.exe").status_code == 404
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "uai_proctor_agent.exe").write_bytes(b"MZ" + b"0" * 100)
+    r = client.get("/api/kiosk/uai_proctor_agent.exe")
+    assert r.status_code == 200 and r.content.startswith(b"MZ")
+
+
+def test_kiosk_launcher_supports_exe_and_ca(client):
+    bat = client.get("/api/kiosk/download").text
+    assert "uai_proctor_agent.exe" in bat and "server_ca.crt" in bat and "%AGENT_CMD%" in bat
+    assert "%PY% \"%STATE_DIR%\\proctor_agent.py\" --server" not in bat

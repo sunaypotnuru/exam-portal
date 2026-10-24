@@ -1,0 +1,31 @@
+# HTTPS add-on. Start with deploy_server_https.bat (needs Docker Compose >= 2.24).
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+# Port 8000 is then reachable only from this laptop; students use https://<PUBLIC_HOST>/ (port 443).
+name: uai-exam
+
+services:
+  uai-exam-server:
+    environment:
+      TRUST_PROXY_HEADERS: "true"      # the real client IP is read from the proxy's header
+    ports: !override
+      - "127.0.0.1:8000:8000"
+
+  caddy:
+    image: caddy:2
+    container_name: uai-exam-caddy
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST to the server IP or DNS name}
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - uai-exam-server
+
+volumes:
+  caddy_data:
+  caddy_config:

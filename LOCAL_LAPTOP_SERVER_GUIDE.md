@@ -167,3 +167,35 @@ Switch back to `DB_BACKEND=auto` (or `supabase`) for cloud mode. Offline data is
 * Download the **Archive ZIP** for every test slot (*Exam Slots → slot → Archive ZIP*).
 * Delete test slots you don't need. Concluded slots can be deleted from the slot page.
 * `docker compose down` when done. The data stays until you run `down -v`.
+
+---
+
+## 11. HTTPS (optional, recommended beyond a closed lab network)
+
+On an isolated exam LAN, HTTP is acceptable. Use HTTPS when students reach the server over a shared or campus network.
+
+1. Make sure Docker Desktop is up to date (Compose 2.24 or newer).
+2. Double-click **`deploy_server_https.bat`** and type the server's IP or DNS name (the address students will type, e.g. `192.168.1.25`).
+3. It starts the normal stack plus a **Caddy** front door and writes **`server_ca.crt`** next to the project.
+4. Copy `server_ca.crt` next to `UAI_Exam_Kiosk.bat` on each lab PC. The launcher installs it as a trusted root certificate automatically (it already runs as Administrator). On a PC where the launcher is not used, double-click the file and install it into *Trusted Root Certification Authorities*.
+5. Students open `https://<server-ip>/`, faculty open `https://<server-ip>/faculty`. Port 8000 is then reachable only from the server laptop itself, and the server reads real student IPs from the proxy.
+
+To go back to plain HTTP, run `deploy_server.bat` again.
+
+## 12. Security agent as a single `.exe` (no Python on student PCs)
+
+1. On **one** Windows PC that has Python 3, double-click **`build_agent_exe.bat`**. It creates `client_agent\dist\uai_proctor_agent.exe`.
+2. Nothing else is needed: the folder is mounted into the server, so the exe is served immediately (no Docker rebuild).
+3. The kiosk launcher downloads the exe first; if the server has none, it falls back to Python plus the script as before.
+
+## 13. Capacity (measured)
+
+In-process load test: all students log in, start, autosave, run code, send events and submit at the same time, on the offline SQLite database.
+
+| Students | Total time | Slowest student |
+|---|---|---|
+| 60 | 14 s | about 5 s |
+| 150 | 19 s | 6.5 s |
+| 300 | 39 s | 6.9 s |
+
+All sealed correctly with unique signatures and correct violation counts. This does **not** include real network latency, Supabase round trips or live WebSocket traffic, so keep a 2x margin and confirm with a dry run on your hardware. To repeat inside the container: `docker exec -e STRESS_STUDENTS=100 -it uai-exam-server python -m pytest /app/tests/test_stress_concurrency.py -q`.

@@ -52,16 +52,24 @@ set "STATE_DIR=%ProgramData%\UAIExam"
 set "PROFILE_DIR=%STATE_DIR%\kiosk_profile"
 if not exist "%STATE_DIR%" mkdir "%STATE_DIR%" >nul 2>&1
 
-:: ---- 2. Python + agent ---------------------------------------------------------------
+:: ---- 2. Security agent: single .exe if the server has one, otherwise Python + script --------
+set "AGENT_CMD="
+rem Trust the exam server's HTTPS certificate if the administrator supplied server_ca.crt next to this file.
+if exist "%~dp0server_ca.crt" certutil -addstore -f Root "%~dp0server_ca.crt" >nul 2>&1
+echo [SETUP] Downloading the latest security agent from the exam server...
+del /q "%STATE_DIR%\uai_proctor_agent.exe" >nul 2>&1
+curl -s -f "%SERVER_URL%api/kiosk/uai_proctor_agent.exe" -o "%STATE_DIR%\uai_proctor_agent.exe"
+if exist "%STATE_DIR%\uai_proctor_agent.exe" for %%F in ("%STATE_DIR%\uai_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\uai_proctor_agent.exe""
+if defined AGENT_CMD goto :agent_ready
+
 set "PY="
 where python >nul 2>&1 && set "PY=python"
 if not defined PY ( where py >nul 2>&1 && set "PY=py -3" )
 if not defined PY (
-    echo [ERROR] Python 3 is required for the security agent. Ask the lab administrator.
+    echo [ERROR] The agent .exe is not on the server and Python 3 is not installed. Ask the lab administrator.
     pause
     exit /b 1
 )
-echo [SETUP] Downloading the latest security agent from the exam server...
 curl -s -f "%SERVER_URL%api/kiosk/proctor_agent.py" -o "%STATE_DIR%\proctor_agent.py"
 if not exist "%STATE_DIR%\proctor_agent.py" (
     if exist "%~dp0client_agent\proctor_agent.py" copy /y "%~dp0client_agent\proctor_agent.py" "%STATE_DIR%\proctor_agent.py" >nul
@@ -71,6 +79,8 @@ if not exist "%STATE_DIR%\proctor_agent.py" (
     pause
     exit /b 1
 )
+set "AGENT_CMD=%PY% "%STATE_DIR%\proctor_agent.py""
+:agent_ready
 
 if not defined ROLL (
     set /p "LAB_ID=Exam Lab ID (e.g. UAIEXAM-2026-CS101): "
@@ -94,9 +104,9 @@ reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v PrintingEnabled /t REG_DWORD 
 :: ---- 5. Start agent ------------------------------------------------------------------------
 echo [AGENT] Starting the OS security agent...
 if defined AGENT_KEY (
-    start "UAI Exam Security Agent" /min %PY% "%STATE_DIR%\proctor_agent.py" --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%"
+    start "UAI Exam Security Agent" /min %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%"
 ) else (
-    start "UAI Exam Security Agent" %PY% "%STATE_DIR%\proctor_agent.py" --server "%SERVER_URL%" --roll "%ROLL%" --lab "%LAB_ID%" --state-dir "%STATE_DIR%"
+    start "UAI Exam Security Agent" %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --lab "%LAB_ID%" --state-dir "%STATE_DIR%"
     echo [AGENT] Complete the registration in the agent window, then press any key here.
     pause >nul
 )
