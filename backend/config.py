@@ -90,6 +90,11 @@ if not _app_secret:
 
         _app_secret = _secrets.token_urlsafe(48)
         _secret_file.write_text(_app_secret)
+    if hasattr(os, "chmod") and os.name != "nt" and _secret_file.exists():
+        try:
+            os.chmod(_secret_file, 0o600)
+        except Exception:
+            pass
 APP_SECRET_KEY = _app_secret.encode("utf-8")
 FACULTY_TOKEN_HOURS = env_int("FACULTY_TOKEN_HOURS", 12)
 STUDENT_TOKEN_HOURS = env_int("STUDENT_TOKEN_HOURS", 30)
@@ -103,6 +108,7 @@ SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", True)
 SERVER_HOST = env_str("HOST", "0.0.0.0")
 SERVER_PORT = env_int("PORT", 8000)
 CORS_ORIGINS = [o.strip() for o in env_str("CORS_ORIGINS", "").split(",") if o.strip()]
+TRUST_PROXY_HEADERS = env_bool("TRUST_PROXY_HEADERS", True)
 
 # ---- Sandbox ------------------------------------------------------------------------
 MAX_CONCURRENT_EXECUTIONS = env_int(

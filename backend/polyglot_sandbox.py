@@ -113,6 +113,7 @@ def _which(*names: str) -> Optional[str]:
 
 
 _C_STD_CACHE: Dict[str, List[str]] = {}
+_CPP_STD_CACHE: Dict[str, List[str]] = {}
 
 
 def _c_std_flags(cc: str) -> List[str]:
@@ -130,8 +131,28 @@ def _c_std_flags(cc: str) -> List[str]:
                 flags = [f"-std={std}"]
                 break
         except Exception:
-            break
+            continue
     _C_STD_CACHE[cc] = flags
+    return flags
+
+
+def _cpp_std_flags(cxx: str) -> List[str]:
+    """Return the newest -std flag the C++ compiler accepts (c++20 -> c++17 -> c++14 -> c++11).
+    Probe once and cache."""
+    if cxx in _CPP_STD_CACHE:
+        return _CPP_STD_CACHE[cxx]
+    import subprocess
+    flags: List[str] = []
+    for std in ("c++20", "c++17", "c++14", "c++11"):
+        try:
+            r = subprocess.run([cxx, f"-std={std}", "-x", "c++", "-fsyntax-only", "-"], input=b"int uai_probe;\n",
+                               capture_output=True, timeout=20)
+            if r.returncode == 0:
+                flags = [f"-std={std}"]
+                break
+        except Exception:
+            continue
+    _CPP_STD_CACHE[cxx] = flags
     return flags
 
 
@@ -629,7 +650,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.run_cmd = [exe]
     elif lang == "cpp":
         others = [s for s in _sources(wdir, [".cpp", ".cc", ".cxx"]) if s != entry_rel and not _has_main(wdir / s)]
-        plan.compile_cmds = [[spec["bin"], "-std=c++17", "-O2", "-Wall", "-pipe", "-o", exe, entry, *[str(wdir / o) for o in others], "-lm"]]
+        plan.compile_cmds = [[spec["bin"], *(_cpp_std_flags(spec["bin"]) or ["-std=c++17"]), "-O2", "-Wall", "-pipe", "-o", exe, entry, *[str(wdir / o) for o in others], "-lm"]]
         plan.run_cmd = [exe]
     elif lang == "java":
         out_dir = str(wdir / ".build" / "java")

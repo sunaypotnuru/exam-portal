@@ -50,6 +50,7 @@ from config import (
     STUDENT_TOKEN_HOURS,
     SUBMIT_GRACE_SECONDS,
     SUPER_ADMIN_PASSWORD,
+    TRUST_PROXY_HEADERS,
 )
 from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
@@ -124,7 +125,14 @@ async def security_headers(request: Request, call_next):
 
 
 def client_ip(request: Request) -> str:
-    return request.client.host if request.client else ""
+    if TRUST_PROXY_HEADERS and request:
+        xfwd = request.headers.get("x-forwarded-for")
+        if xfwd:
+            return xfwd.split(",")[0].strip()
+        xreal = request.headers.get("x-real-ip")
+        if xreal:
+            return xreal.strip()
+    return request.client.host if (request and request.client) else ""
 
 
 def _token_from(request: Request, allow_query: bool = False) -> Optional[str]:

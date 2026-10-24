@@ -45,4 +45,5 @@ setup_firewall() {
 setup_firewall
 mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
 chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null
+chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3 "${EXAM_DATA_DIR:-/app/data}"/.app_secret 2>/dev/null || true
 exec "$@"

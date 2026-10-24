@@ -19,16 +19,50 @@ def test_posix_rel_path():
     assert ps._posix_rel("sub\\run.sh") == "sub/run.sh"
 
 
-def test_c_std_flag_probe_falls_back(tmp_path):
-    fake = tmp_path / "cc.py"
-    fake.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(1 if any(a in ('-std=c17',) for a in sys.argv) else 0)\n")
+def _make_fake_compiler(tmp_path, name, reject_flags):
+    import sys
+    py_code = f"import sys\nsys.exit(1 if any(a in {reject_flags!r} for a in sys.argv) else 0)\n"
+    if os.name == "nt":
+        script = tmp_path / f"{name}_script.py"
+        script.write_text(py_code)
+        wrapper = tmp_path / f"{name}.cmd"
+        wrapper.write_text(f'@"{sys.executable}" "{script}" %*\n')
+        return str(wrapper)
+    fake = tmp_path / f"{name}.py"
+    fake.write_text(f"#!/usr/bin/env python3\n{py_code}")
     fake.chmod(0o755)
-    ps._C_STD_CACHE.pop(str(fake), None)
-    assert ps._c_std_flags(str(fake)) == ["-std=c11"]
-    broken = tmp_path / "none.py"
-    broken.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(1 if any(a.startswith('-std=') for a in sys.argv) else 0)\n")
-    broken.chmod(0o755)
-    assert ps._c_std_flags(str(broken)) == []
+    return str(fake)
+
+
+def _make_broken_compiler(tmp_path, name):
+    import sys
+    py_code = "import sys\nsys.exit(1 if any(a.startswith('-std=') for a in sys.argv) else 0)\n"
+    if os.name == "nt":
+        script = tmp_path / f"{name}_script.py"
+        script.write_text(py_code)
+        wrapper = tmp_path / f"{name}.cmd"
+        wrapper.write_text(f'@"{sys.executable}" "{script}" %*\n')
+        return str(wrapper)
+    fake = tmp_path / f"{name}.py"
+    fake.write_text(f"#!/usr/bin/env python3\n{py_code}")
+    fake.chmod(0o755)
+    return str(fake)
+
+
+def test_c_std_flag_probe_falls_back(tmp_path):
+    fake = _make_fake_compiler(tmp_path, "cc", ("-std=c17",))
+    ps._C_STD_CACHE.pop(fake, None)
+    assert ps._c_std_flags(fake) == ["-std=c11"]
+    broken = _make_broken_compiler(tmp_path, "none")
+    assert ps._c_std_flags(broken) == []
+
+
+def test_cpp_std_flag_probe_falls_back(tmp_path):
+    fake = _make_fake_compiler(tmp_path, "cxx", ("-std=c++20",))
+    ps._CPP_STD_CACHE.pop(fake, None)
+    assert ps._cpp_std_flags(fake) == ["-std=c++17"]
+    broken = _make_broken_compiler(tmp_path, "cxx_none")
+    assert ps._cpp_std_flags(broken) == []
 
 
 def test_java_sibling_lookup(tmp_path):
@@ -64,3 +98,36 @@ def test_dump_env_has_real_path():
     from sql_engines import _tool_env
     env = _tool_env({"X": "1"})
     assert env["PATH"] == os.environ.get("PATH", os.defpath) and env["X"] == "1"
+
+
+def test_client_ip_headers():
+    from unittest.mock import Mock
+    from main import client_ip
+
+    req1 = Mock()
+    req1.headers = {"x-forwarded-for": "203.0.113.195, 10.0.0.1"}
+    req1.client = Mock(host="127.0.0.1")
+    assert client_ip(req1) == "203.0.113.195"
+
+    req2 = Mock()
+    req2.headers = {"x-real-ip": "198.51.100.4"}
+    req2.client = Mock(host="127.0.0.1")
+    assert client_ip(req2) == "198.51.100.4"
+
+    req3 = Mock()
+    req3.headers = {}
+    req3.client = Mock(host="192.168.1.50")
+    assert client_ip(req3) == "192.168.1.50"
+
+
+def test_sqlite_update_conflict_raises_conflict_error(tmp_path):
+    from database import SQLiteBackend, ConflictError
+    db_file = tmp_path / "test.db"
+    db = SQLiteBackend(str(db_file))
+    db.insert("academic_subjects", [
+        {"id": "sub1", "subject_code": "CS101", "subject_name": "CS 1"},
+        {"id": "sub2", "subject_code": "CS102", "subject_name": "CS 2"},
+    ])
+    with pytest.raises(ConflictError):
+        db.update("academic_subjects", {"subject_code": "CS101"}, where=[("id", "eq", "sub2")])
+

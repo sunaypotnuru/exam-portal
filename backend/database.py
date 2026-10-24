@@ -22,6 +22,7 @@ blocked by network I/O.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -356,6 +357,11 @@ class SQLiteBackend:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA synchronous=NORMAL")
+        if hasattr(os, "chmod") and os.name != "nt" and os.path.isfile(self.path):
+            try:
+                os.chmod(self.path, 0o600)
+            except Exception:
+                pass
         self._init_schema()
 
     def _init_schema(self):
@@ -486,11 +492,18 @@ class SQLiteBackend:
         vals = [self._encode(c, v) for c, v in values.items()]
         w, params = self._where_sql(where)
         with self._lock:
-            cur = self.conn.execute(
-                f"UPDATE {_check_ident(table)} SET {sets}{w} RETURNING *", vals + params
-            )
-            rows = [self._decode_row(r) for r in cur.fetchall()]
-            self.conn.commit()
+            try:
+                cur = self.conn.execute(
+                    f"UPDATE {_check_ident(table)} SET {sets}{w} RETURNING *", vals + params
+                )
+                rows = [self._decode_row(r) for r in cur.fetchall()]
+                self.conn.commit()
+            except sqlite3.IntegrityError as exc:
+                self.conn.rollback()
+                raise ConflictError(f"SQLite integrity error: {exc}") from exc
+            except Exception:
+                self.conn.rollback()
+                raise
         return rows
 
     def delete(self, table, where) -> int:
@@ -498,9 +511,16 @@ class SQLiteBackend:
             raise ValueError("delete() requires a filter")
         w, params = self._where_sql(where)
         with self._lock:
-            cur = self.conn.execute(f"DELETE FROM {_check_ident(table)}{w}", params)
-            self.conn.commit()
-            return cur.rowcount
+            try:
+                cur = self.conn.execute(f"DELETE FROM {_check_ident(table)}{w}", params)
+                self.conn.commit()
+                return cur.rowcount
+            except sqlite3.IntegrityError as exc:
+                self.conn.rollback()
+                raise ConflictError(f"SQLite integrity error: {exc}") from exc
+            except Exception:
+                self.conn.rollback()
+                raise
 
     def ping(self) -> bool:
         with self._lock:
