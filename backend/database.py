@@ -482,6 +482,9 @@ class SQLiteBackend:
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
                 raise ConflictError(f"SQLite integrity error: {exc}") from exc
+            except sqlite3.Error as exc:
+                self.conn.rollback()
+                raise DatabaseError(f"SQLite write error: {exc}") from exc
             except Exception:
                 self.conn.rollback()
                 raise
@@ -510,6 +513,9 @@ class SQLiteBackend:
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
                 raise ConflictError(f"SQLite integrity error: {exc}") from exc
+            except sqlite3.Error as exc:
+                self.conn.rollback()
+                raise DatabaseError(f"SQLite update error: {exc}") from exc
             except Exception:
                 self.conn.rollback()
                 raise
@@ -527,6 +533,9 @@ class SQLiteBackend:
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
                 raise ConflictError(f"SQLite integrity error: {exc}") from exc
+            except sqlite3.Error as exc:
+                self.conn.rollback()
+                raise DatabaseError(f"SQLite delete error: {exc}") from exc
             except Exception:
                 self.conn.rollback()
                 raise
