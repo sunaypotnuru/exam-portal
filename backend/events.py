@@ -75,7 +75,11 @@ class EventHub:
         try:
             sub.queue.put_nowait(msg)
         except asyncio.QueueFull:
-            pass
+            try:
+                sub.queue.get_nowait()
+                sub.queue.put_nowait(msg)
+            except Exception:
+                pass
 
     def _dispatch(self, fn, *args) -> None:
         if self.loop is None:

@@ -52,12 +52,23 @@ def detect_language(path: str) -> str:
         ".c": "C",
         ".h": "C/C++ Header",
         ".java": "Java",
+        ".js": "JavaScript",
+        ".mjs": "JavaScript",
+        ".cjs": "JavaScript",
+        ".ts": "TypeScript",
+        ".go": "Go",
+        ".rs": "Rust",
+        ".php": "PHP",
+        ".rb": "Ruby",
+        ".r": "R",
+        ".R": "R",
+        ".sh": "Bash/Shell",
+        ".bash": "Bash/Shell",
         ".txt": "Text",
         ".md": "Markdown",
         ".json": "JSON",
         ".html": "HTML",
         ".css": "CSS",
-        ".js": "JavaScript",
         ".sql": "SQL",
     }
     return mapping.get(ext, "Generic Source")
@@ -76,9 +87,12 @@ def package_draft_files(
 
     # 1. Filter and prepare entries
     for item in draft_files:
-        if item.get("is_directory"):
+        if not isinstance(item, dict) or item.get("is_directory"):
             continue
-        rel_path = item["file_path"].replace("\\", "/").lstrip("/")
+        raw_path = str(item.get("file_path") or "").replace("\\", "/").strip().lstrip("/")
+        if not raw_path or ".." in raw_path.split("/") or ":" in raw_path:
+            continue
+        rel_path = raw_path
         ext = os.path.splitext(rel_path)[1].lower()
         if (
             ext in EXCLUDED_EXTENSIONS

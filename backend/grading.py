@@ -28,9 +28,12 @@ def _norm_lines(text: str) -> List[str]:
 
 
 def output_matches(actual: str, expected: str, mode: str = "exact") -> bool:
-    mode = (mode or "exact").lower()
+    mode = (mode or "exact").lower().replace("-", "_")
     if mode == "contains":
-        return (expected or "").strip() in (actual or "")
+        exp = (expected or "").strip()
+        if not exp:
+            return (actual or "").strip() == ""
+        return exp in (actual or "")
     if mode == "regex":
         try:
             return re.search(expected or "", actual or "", re.M | re.S) is not None

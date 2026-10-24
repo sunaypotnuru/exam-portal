@@ -414,8 +414,10 @@ class ExamService:
         self._invalidate_slot(slot)
         from polyglot_sandbox import purge_workspace
         from sql_engines import sql_engines
+        from main_state import presence
 
         purge_workspace(slot["id"])
+        presence.clear_slot(slot["id"])
         for r in rolls:
             sql_engines.drop_candidate_everywhere(slot["id"], r)
         self.audit(actor["email"], actor["role"], "SLOT_DELETED", slot["id"], slot["exam_lab_id"], {"candidates": len(rolls)})
@@ -522,7 +524,8 @@ class ExamService:
             p = presence.get(slot_id, r["roll_number"])
             r["online"] = p["browser_online"]
             r["agent_online"] = p["agent_online"]
-            r["last_activity_secs"] = int((now - parse_ts(r["last_seen_at"])).total_seconds()) if r.get("last_seen_at") else None
+            ts = parse_ts(r.get("last_seen_at"))
+            r["last_activity_secs"] = int((now - ts).total_seconds()) if ts else None
         return rows
 
     def add_candidate(self, slot_id: str, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
@@ -606,6 +609,8 @@ class ExamService:
             raise ServiceError(409, "Cannot remove a candidate who has started a live exam. Lock them instead.")
         repo.delete("candidates", {"slot_id": slot["id"], "roll_number": roll.upper()})
         self._cand_cache.pop((slot["id"], roll.upper()), None)
+        from main_state import presence
+        presence.clear_candidate(slot["id"], roll.upper())
         self.audit(actor["email"], actor["role"], "CANDIDATE_REMOVED", slot["id"], roll.upper())
         hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
 
@@ -643,7 +648,8 @@ class ExamService:
 
     # ------------------------------------------------------------------ timing
     def timing(self, slot: Dict[str, Any], cand: Dict[str, Any]) -> Dict[str, Any]:
-        total = int(slot.get("duration_mins", 180)) * 60 + int(cand.get("extra_mins") or 0) * 60
+        duration = int((slot.get("duration_mins") if slot else 180) or 180)
+        total = duration * 60 + int(cand.get("extra_mins") or 0) * 60
         start = parse_ts(cand.get("start_time"))
         paused = int(cand.get("paused_total_secs") or 0)
         now = _now()
@@ -920,7 +926,8 @@ class ExamService:
             upd: Dict[str, Any] = {}
             if effective_points:
                 upd["violation_points"] = new_points
-            if effective_points and slot.get("auto_lock", True) and not fresh["is_locked"] and new_points >= int(slot.get("max_violations", 10)):
+            max_v = int(slot.get("max_violations") or 10) if slot else 10
+            if effective_points and slot.get("auto_lock", True) and not fresh["is_locked"] and new_points >= max_v:
                 upd.update({"is_locked": True, "lock_reason": f"Auto-locked after reaching {new_points} violation points."})
                 locked_now = True
             if upd:
@@ -933,7 +940,7 @@ class ExamService:
             self.log_event(slot, fresh, "AUTO_LOCKED", {"detail": fresh["lock_reason"]}, source="SERVER")
             hub.send_student(slot["id"], roll, "locked", reason=fresh["lock_reason"])
             hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll)
-        return {"is_locked": fresh["is_locked"], "violation_points": fresh.get("violation_points", 0), "max_violations": slot.get("max_violations", 10), "severity": severity}
+        return {"is_locked": fresh["is_locked"], "violation_points": fresh.get("violation_points", 0), "max_violations": int(slot.get("max_violations") or 10) if slot else 10, "severity": severity}
 
     def telemetry(self, slot_id: Optional[str] = None, roll: Optional[str] = None, limit: int = 500, since: Optional[str] = None, min_severity: Optional[str] = None) -> List[Dict[str, Any]]:
         where: List = []
@@ -1131,7 +1138,7 @@ class ExamService:
             max_score += tc["marks"]
             entry = tc.get("entry_file")
             if not entry and files:
-                runnable = [f["file_path"] for f in files if sandbox.detect_language(f["file_path"])]
+                runnable = [f["file_path"] for f in files if sandbox.detect_language(f["file_path"]) != "unknown"]
                 entry = runnable[0] if runnable else files[0]["file_path"]
             res = await sandbox.execute(slot["id"], cand["roll_number"], files, entry or "", tc.get("stdin", ""), factory, extra_env=prog_env)
             passed = bool(res.get("exit_code") == 0 and output_matches(res.get("stdout", ""), tc.get("expected_output", ""), tc.get("match", "exact")))
@@ -1153,6 +1160,8 @@ class ExamService:
 
         slot = await _aio.to_thread(self.require_slot, slot_id)
         cand = await _aio.to_thread(self.get_candidate, slot["id"], roll, True)
+        if not cand:
+            raise ServiceError(404, f"Candidate '{roll}' not found in slot.")
         subs = await _aio.to_thread(repo.select, "final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()}, None, 1)
         if subs and subs[0].get("layer2_zip_b64"):
             files = []

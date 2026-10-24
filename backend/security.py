@@ -76,9 +76,11 @@ def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
         return None
     try:
         body = json.loads(_b64d(raw))
-    except (ValueError, json.JSONDecodeError):
-        return None
-    if body.get("k") != kind or int(body.get("exp", 0)) < time.time():
+        if not isinstance(body, dict):
+            return None
+        if body.get("k") != kind or int(body.get("exp", 0)) < time.time():
+            return None
+    except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
         return None
     return body
 

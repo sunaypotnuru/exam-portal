@@ -64,12 +64,18 @@ if IS_POSIX:
     import termios
 
 _semaphore: Optional[asyncio.Semaphore] = None
+_sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 def _sem() -> asyncio.Semaphore:
-    global _semaphore
-    if _semaphore is None:
+    global _semaphore, _sem_loop
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if _semaphore is None or _sem_loop is not loop:
         _semaphore = asyncio.Semaphore(MAX_CONCURRENT_EXECUTIONS)
+        _sem_loop = loop
     return _semaphore
 
 
@@ -357,8 +363,12 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
         if rel not in current:
             try:
                 _unlink_symlink_parents(wdir, rel)
-                if _contained(wdir, (wdir / rel).parent):
-                    (wdir / rel).unlink()
+                t_del = wdir / rel
+                if _contained(wdir, t_del.parent):
+                    if t_del.is_dir() and not t_del.is_symlink():
+                        shutil.rmtree(t_del, ignore_errors=True)
+                    elif t_del.exists() or t_del.is_symlink():
+                        t_del.unlink()
             except (OSError, ValueError):
                 pass
     manifest_file.write_text(json.dumps(current))
@@ -686,6 +696,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.run_cmd = [exe]
     elif lang == "java":
         out_dir = str(wdir / ".build" / "java")
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
         all_java = [str(wdir / s) for s in _sources(wdir, [".java"])]
         plan.compile_cmds = [[spec["bin"], "-encoding", "UTF-8", "-d", out_dir, *all_java]]
         src = Path(entry).read_text(encoding="utf-8", errors="replace")
@@ -701,6 +712,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.limit_memory = False
     elif lang == "typescript":
         out_dir = str(wdir / ".build" / "ts")
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
         cmd = [spec["bin"], "--outDir", out_dir, "--target", "es2020", "--module", "commonjs", "--skipLibCheck", "--pretty", "false"]
         if TS_TYPE_ROOTS:
             cmd += ["--typeRoots", TS_TYPE_ROOTS, "--types", "node"]

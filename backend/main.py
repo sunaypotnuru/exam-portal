@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import csv
+import hmac
 import io
 import json
 import time
@@ -557,7 +558,8 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
     pw = req.password.strip()
     if pw == SUPER_ADMIN_PASSWORD:
         raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's viva password.")
-    if pw != (ctx.slot.get("viva_password") or "").strip():
+    configured = (ctx.slot.get("viva_password") or "").strip()
+    if not configured or pw != configured:  # an unset viva password must not let a student pause their own timer
         service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": f"Wrong viva password for {action}"}, source="SERVER")
         raise HTTPException(401, "Invalid viva password. Ask your lab assistant.")
     cand = service.set_pause(ctx.slot, ctx.cand, action in ("PAUSE", "PAUSE_VIVA"), "lab assistant (workstation)")
@@ -574,6 +576,9 @@ def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
         service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at submission"}, source="SERVER")
         raise HTTPException(401, "Invalid finish password. The invigilator must authorise submission.")
     if req.files and not ctx.cand["is_locked"]:
+        for f in req.files:
+            if not f.is_directory and sandbox.detect_language(f.file_path) != "unknown" and not service.language_allowed(ctx.slot, f.file_path):
+                raise HTTPException(403, f"{f.file_path}: this language is not permitted in this exam.")
         try:
             if ctx.cand["is_paused"]:
                 service.set_pause(ctx.slot, ctx.cand, False, "submission")
@@ -659,9 +664,13 @@ def download_agent_exe():
 # =============================================================================
 # Agent API
 # =============================================================================
+def _agent_key_ok(slot_id: str, roll: str, key: str) -> bool:
+    return hmac.compare_digest(agent_key(slot_id, roll.strip().upper()).encode(), (key or "").encode("utf-8", "replace"))
+
+
 def _agent_ctx(slot_id: str, roll: str, key: str):
     roll = roll.strip().upper()
-    if not agent_key(slot_id, roll) == key:
+    if not _agent_key_ok(slot_id, roll, key):
         raise HTTPException(401, "Invalid agent key.")
     slot = service.get_slot(slot_id, use_cache=True)
     cand = service.get_candidate(slot_id, roll) if slot else None
@@ -690,7 +699,13 @@ def agent_register(req: AgentRegister, request: Request):
 
 @app.post("/api/agent/heartbeat")
 def agent_heartbeat(req: AgentBeat, request: Request):
-    if not agent_limiter.hit(f"{req.slot_id}|{req.roll_number}"):
+    # Check the key BEFORE charging the per-candidate limiter: otherwise anyone on the LAN could spam beats with
+    # a wrong key for a classmate's slot/roll, get that candidate's real agent rate-limited and trigger AGENT_OFFLINE.
+    if not _agent_key_ok(req.slot_id, req.roll_number, req.agent_key):
+        if not agent_limiter.hit(f"badkey|{client_ip(request)}"):
+            raise HTTPException(429, "Slow down.")
+        raise HTTPException(401, "Invalid agent key.")
+    if not agent_limiter.hit(f"{req.slot_id}|{req.roll_number.strip().upper()}"):
         raise HTTPException(429, "Slow down.")
     slot, cand = _agent_ctx(req.slot_id, req.roll_number, req.agent_key)
     info = {k: (v if isinstance(v, (int, float, bool)) else str(v)[:200]) for k, v in list((req.info or {}).items())[:25]}
@@ -706,11 +721,11 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         service.log_event(slot, cand, str(ev.get("event_type", "")), ev.get("details") or {}, source="AGENT", ip=client_ip(request))
     cand = service.get_candidate(slot["id"], cand["roll_number"])
     command = "continue"
-    if cand["status"] == "SUBMITTED" or slot["status"] == "COMPLETED":
+    if not cand or cand["status"] == "SUBMITTED" or slot["status"] == "COMPLETED":
         command = "exit"
     elif cand["is_locked"]:
         command = "locked"
-    return {"command": command, "status": cand["status"], "server_time": utcnow()}
+    return {"command": command, "status": cand["status"] if cand else "REMOVED", "server_time": utcnow()}
 
 
 # =============================================================================
@@ -748,9 +763,11 @@ async def ws_student(websocket: WebSocket):
         while True:
             msg = await websocket.receive_json()
             presence.browser_seen(slot_id, roll)
-            if msg.get("type") == "hb" and time.time() - last_state > 15:
+            if msg.get("type") == "ping":
+                await websocket.send_json({"type": "pong", "at": utcnow()})
+            elif msg.get("type") == "hb" and time.time() - last_state > 15:
                 last_state = time.time()
-                slot = service.get_slot(slot_id, use_cache=True)
+                slot = await run_in_threadpool(service.get_slot, slot_id, True)  # may hit the database: keep it off the event loop
                 cand = await run_in_threadpool(service.get_candidate, slot_id, roll)
                 if cand and cand.get("active_session_id") != sid:
                     await websocket.send_json({"type": "session_revoked", "message": "Session replaced by a newer login."})
@@ -767,6 +784,7 @@ async def ws_student(websocket: WebSocket):
     finally:
         for t in tasks:
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         hub.unsubscribe_student(slot_id, roll, sub)
         presence.browser_connected(slot_id, roll, -1)
 
@@ -794,8 +812,16 @@ async def ws_run(websocket: WebSocket):
     files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
     env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
     try:
+        cols = max(20, min(300, int(q.get("cols") or 120)))
+    except (ValueError, TypeError):
+        cols = 120
+    try:
+        rows = max(5, min(100, int(q.get("rows") or 30)))
+    except (ValueError, TypeError):
+        rows = 30
+    try:
         await sandbox.interactive_session(websocket, ctx.slot["id"], ctx.cand["roll_number"], files, entry, _sql_factory(ctx.slot, ctx.cand["roll_number"]),
-                                          cols=int(q.get("cols", 120) or 120), rows=int(q.get("rows", 30) or 30), extra_env=env)
+                                          cols=cols, rows=rows, extra_env=env)
     except WebSocketDisconnect:
         pass
     except Exception as exc:
@@ -1583,6 +1609,7 @@ async def ws_faculty(websocket: WebSocket):
     finally:
         for t in tasks:
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         hub.unsubscribe_faculty(sub)
 
 
@@ -1609,9 +1636,13 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         slot_id, roll = key
         slot = service.get_slot(slot_id, use_cache=True)
         if not slot or slot["status"] != "LAUNCHED":
+            if slot and slot["status"] == "COMPLETED":
+                presence.clear_slot(slot_id)
             continue
         cand = service.get_candidate(slot_id, roll)
         if not cand or cand["status"] != "ACTIVE":
+            if cand and cand["status"] == "SUBMITTED":
+                presence.clear_candidate(slot_id, roll)
             continue
         p = presence.get(slot_id, roll)
         prev_b = presence.reported_browser.get(key, True)

@@ -112,6 +112,11 @@ if not SUPER_ADMIN_PASSWORD:
     else:
         SUPER_ADMIN_PASSWORD = _pw_secrets.token_urlsafe(12)
         _admin_pw_file.write_text(SUPER_ADMIN_PASSWORD)
+    if hasattr(os, "chmod") and os.name != "nt" and _admin_pw_file.exists():
+        try:
+            os.chmod(_admin_pw_file, 0o600)
+        except Exception:
+            pass
     print(f"[CONFIG WARNING] SUPER_ADMIN_PASSWORD is not set; generated one stored in {_admin_pw_file}. Set it in .env.")
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", True)

@@ -285,6 +285,8 @@ class SupabaseBackend:
     def update(self, table: str, values: Dict[str, Any], where: Where) -> List[Dict[str, Any]]:
         if not where:
             raise ValueError("update() requires a filter")
+        if not values:
+            return self.select(table, where=where)
         resp = self._request(
             "PATCH",
             _check_ident(table),
@@ -341,10 +343,12 @@ def _pg_schema_to_sqlite(sql: str) -> List[str]:
         stmt = re.sub(r"DEFAULT TRUE", "DEFAULT 1", stmt)
         stmt = re.sub(r"DEFAULT FALSE", "DEFAULT 0", stmt)
         stmt = re.sub(r"\bNOW\(\)", "(strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))", stmt)
-        if upper.startswith("CREATE OR REPLACE VIEW"):
-            name = re.match(r"CREATE OR REPLACE VIEW\s+(\w+)", stmt).group(1)
+        view_match = re.search(r"CREATE\s+OR\s+REPLACE\s+VIEW\s+(\w+)", stmt, re.IGNORECASE)
+        if view_match:
+            name = view_match.group(1)
             statements.append(f"DROP VIEW IF EXISTS {name}")
-            stmt = stmt.replace("CREATE OR REPLACE VIEW", "CREATE VIEW", 1)
+            stmt = re.sub(r"CREATE\s+OR\s+REPLACE\s+VIEW\s+", f"CREATE VIEW {name} ", stmt, count=1, flags=re.IGNORECASE)
+            stmt = re.sub(rf"CREATE VIEW {name}\s+{name}\b", f"CREATE VIEW {name}", stmt, count=1)
         statements.append(stmt)
     return statements
 
@@ -430,7 +434,7 @@ class SQLiteBackend:
 
     # ---- API ----------------------------------------------------------------
     def select(self, table, where=None, order=None, limit=None, offset=None, columns="*"):
-        cols = "*" if columns == "*" else ",".join(_check_ident(c.strip()) for c in columns.split(","))
+        cols = "*" if columns == "*" else ",".join(_check_ident(c.strip()) for c in columns.split(",") if c.strip())
         w, params = self._where_sql(where)
         sql = f"SELECT {cols} FROM {_check_ident(table)}{w}"
         if order:
@@ -500,6 +504,8 @@ class SQLiteBackend:
     def update(self, table, values, where):
         if not where:
             raise ValueError("update() requires a filter")
+        if not values:
+            return self.select(table, where=where)
         sets = ",".join(f"{_check_ident(c)} = ?" for c in values.keys())
         vals = [self._encode(c, v) for c, v in values.items()]
         w, params = self._where_sql(where)

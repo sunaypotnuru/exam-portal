@@ -254,7 +254,8 @@ class SqlEngines:
             finally:
                 conn.close()
         elif wdir is not None:
-            (wdir / "lab_workspace.sqlite").unlink(missing_ok=True)
+            for ext in ("", "-wal", "-shm"):
+                (wdir / f"lab_workspace.sqlite{ext}").unlink(missing_ok=True)
         with self._lock:
             self._provisioned.pop((dialect, slot_id, roll.upper()), None)
 
@@ -355,7 +356,16 @@ class SqlEngines:
                 return res.stdout if res.returncode == 0 and res.stdout else None
             if dialect == "sqlite" and wdir is not None:
                 f = wdir / "lab_workspace.sqlite"
-                return f.read_bytes() if (f.is_file() and not f.is_symlink()) else None
+                if f.is_file() and not f.is_symlink():
+                    try:
+                        import sqlite3
+                        c = sqlite3.connect(str(f), timeout=5)
+                        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                        c.close()
+                    except Exception:
+                        pass
+                    return f.read_bytes()
+                return None
         except Exception as exc:
             print(f"[SQL] dump failed for {roll}: {exc}")
         return None

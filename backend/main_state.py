@@ -42,7 +42,31 @@ class Presence:
 
     def agent_gone(self, slot_id: str, roll: str) -> None:
         with self._lock:
-            self._agent.pop((slot_id, roll), None)
+            key = (slot_id, roll)
+            self._agent.pop(key, None)
+            self._agent_info.pop(key, None)
+            self.reported_agent.pop(key, None)
+
+    def clear_candidate(self, slot_id: str, roll: str) -> None:
+        with self._lock:
+            key = (slot_id, roll)
+            self._browser.pop(key, None)
+            self._browser_conns.pop(key, None)
+            self._agent.pop(key, None)
+            self._agent_info.pop(key, None)
+            self.reported_browser.pop(key, None)
+            self.reported_agent.pop(key, None)
+
+    def clear_slot(self, slot_id: str) -> None:
+        with self._lock:
+            keys_to_del = [k for k in set(self._browser.keys()) | set(self._agent.keys()) | set(self._browser_conns.keys()) if k[0] == slot_id]
+            for k in keys_to_del:
+                self._browser.pop(k, None)
+                self._browser_conns.pop(k, None)
+                self._agent.pop(k, None)
+                self._agent_info.pop(k, None)
+                self.reported_browser.pop(k, None)
+                self.reported_agent.pop(k, None)
 
     def get(self, slot_id: str, roll: str) -> Dict[str, Any]:
         now = time.time()
