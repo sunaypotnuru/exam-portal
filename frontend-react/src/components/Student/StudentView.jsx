@@ -11,7 +11,7 @@ import AssistantModal from './AssistantModal';
 import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel } from './SidePanels';
 import UAILogo from '../Common/UAILogo';
 import useProctoring from '../../hooks/useProctoring';
-import { studentApi } from '../../services/api';
+import { studentApi, draftStore } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
 import { registerJellyFishTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
 
@@ -108,7 +108,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         fres.files.filter((f) => !f.is_directory).forEach((f) => { map[f.file_path] = f.file_content || ''; });
         let restoredDirty = {};
         try {
-          const backup = JSON.parse(sessionStorage.getItem(backupKey) || '{}');
+          const backup = JSON.parse(draftStore.get(backupKey) || '{}');
           Object.entries(backup).forEach(([p, c]) => { if (map[p] !== c) { map[p] = c; restoredDirty[p] = true; } });
         } catch { restoredDirty = {}; }
         const list = Object.keys(map).sort().map((p) => ({ file_path: p }));
@@ -141,7 +141,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       if (payload.length) await studentApi.save(payload, ks);
       keystrokesRef.current -= ks;
       setDirty((d) => { const n = { ...d }; paths.forEach((p) => { if (n[p] && contentsRef.current[p] === payload.find((x) => x.file_path === p)?.file_content) delete n[p]; }); return n; });
-      try { sessionStorage.removeItem(backupKey); } catch { /* ignore */ }
+      draftStore.remove(backupKey);
       setSaveStatus('saved');
       setLastSaved(new Date());
       return true;
@@ -168,7 +168,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   useEffect(() => {
     const d = Object.keys(dirty).filter((p) => dirty[p]);
     try {
-      if (d.length) sessionStorage.setItem(backupKey, JSON.stringify(Object.fromEntries(d.map((p) => [p, contents[p]]))));
+      if (d.length) draftStore.set(backupKey, JSON.stringify(Object.fromEntries(d.map((p) => [p, contents[p]]))));
     } catch { /* ignore */ }
   }, [contents, dirty, backupKey]);
 
@@ -316,7 +316,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     if (assistant === 'SUBMIT') {
       const all = Object.keys(contentsRef.current).filter((p) => !readOnly.includes(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] }));
       const res = await studentApi.submit(pw, all);
-      try { sessionStorage.removeItem(backupKey); } catch { /* ignore */ }
+      draftStore.remove(backupKey);
       setAssistant(null);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       onSubmitted(res);

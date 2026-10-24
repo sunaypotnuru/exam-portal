@@ -71,6 +71,10 @@ class DatabaseError(RuntimeError):
     """Raised when the active database backend cannot complete a request."""
 
 
+class ConflictError(DatabaseError):
+    """Unique / duplicate-key violation (HTTP 409, Postgres 23505, SQLite IntegrityError)."""
+
+
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -179,6 +183,8 @@ class SupabaseBackend:
                 if resp.status_code in (408, 429, 500, 502, 503, 504) and attempt < 3:
                     time.sleep(0.25 * (attempt + 1) ** 2)
                     continue
+                if resp.status_code == 409 or (resp.status_code >= 400 and '"23505"' in resp.text[:400]):
+                    raise ConflictError(f"Duplicate record [{resp.status_code}]: {resp.text[:300]}")
                 if resp.status_code >= 400:
                     raise DatabaseError(
                         f"Supabase {method} {path} failed [{resp.status_code}]: {resp.text[:400]}"
@@ -460,7 +466,7 @@ class SQLiteBackend:
                 self.conn.commit()
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
-                raise DatabaseError(f"SQLite integrity error: {exc}") from exc
+                raise ConflictError(f"SQLite integrity error: {exc}") from exc
             except Exception:
                 self.conn.rollback()
                 raise

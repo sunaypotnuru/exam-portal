@@ -115,9 +115,10 @@ set /a LAUNCHES=0
 
 :launch
 set /a LAUNCHES+=1
-if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
+rem Wipe the isolated profile only before the FIRST launch; relaunches keep the draft backup and session.
+if !LAUNCHES! equ 1 if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
 echo [KIOSK] Opening the exam in locked full-screen mode (launch !LAUNCHES!)...
-start "" /wait "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --inprivate --incognito "%KIOSK_URL%"
+start "" /wait "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking "%KIOSK_URL%"
 if exist "%STATE_DIR%\finished_%ROLL%.flag" goto :cleanup
 echo [KIOSK] The exam window was closed before submission - reopening (this is logged).
 timeout /t 2 >nul

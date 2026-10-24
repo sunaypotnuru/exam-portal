@@ -86,13 +86,16 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
     // Docked DevTools / screen-extension heuristics
     let devOpen = false;
+    let multiMon = false;
     const poll = setInterval(() => {
       const w = window.outerWidth - window.innerWidth;
       const h = window.outerHeight - window.innerHeight;
       const open = w > 240 || h > 240;
       if (open && !devOpen) report('DEVTOOLS_OPEN', `Viewport shrunk by ${w}x${h}px — developer tools likely docked`);
       devOpen = open;
-      if (window.screen && window.screen.isExtended) report('MULTIPLE_MONITORS', 'Browser reports an extended (multi-monitor) desktop');
+      const extended = !!(window.screen && window.screen.isExtended);
+      if (extended && !multiMon) report('MULTIPLE_MONITORS', 'Browser reports an extended (multi-monitor) desktop');
+      multiMon = extended; // report only on the transition, not every poll
     }, 3000);
 
     document.addEventListener('fullscreenchange', onFs);

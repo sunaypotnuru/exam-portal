@@ -907,7 +907,7 @@ class ExamService:
         repo.insert("security_telemetry", row)
         locked_now = False
         with self.lock_for(slot["id"], roll):
-            fresh = self.get_candidate(slot["id"], roll)
+            fresh = self.get_candidate(slot["id"], roll, fresh=True) or cand
             new_points = int(fresh.get("violation_points") or 0) + effective_points
             upd: Dict[str, Any] = {}
             if effective_points:

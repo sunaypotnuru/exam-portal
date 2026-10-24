@@ -6,9 +6,25 @@
 
 const API = '/api';
 
+// Inside the kiosk launcher the browser profile is private to the exam and wiped before the
+// first launch, so the student session and unsaved-draft backup survive a kiosk relaunch.
+const IS_KIOSK = (() => {
+  try {
+    if (new URLSearchParams(window.location.search).get('kiosk') === '1') localStorage.setItem('uai_kiosk', '1');
+    return localStorage.getItem('uai_kiosk') === '1';
+  } catch { return false; }
+})();
+const area = () => (IS_KIOSK ? localStorage : sessionStorage);
+
 const store = {
-  get(key) { try { return sessionStorage.getItem(key); } catch { return null; } },
-  set(key, val) { try { val == null ? sessionStorage.removeItem(key) : sessionStorage.setItem(key, val); } catch { /* ignore */ } },
+  get(key) { try { return area().getItem(key); } catch { return null; } },
+  set(key, val) { try { val == null ? area().removeItem(key) : area().setItem(key, val); } catch { /* ignore */ } },
+};
+
+export const draftStore = {
+  get: (key) => store.get(key),
+  set: (key, val) => store.set(key, val),
+  remove: (key) => store.set(key, null),
 };
 
 export const tokens = {

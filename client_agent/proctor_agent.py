@@ -147,6 +147,8 @@ VK = {"TAB": 0x09, "RETURN": 0x0D, "ESCAPE": 0x1B, "SPACE": 0x20, "LWIN": 0x5B, 
 
 _agent: Optional["Watchdog"] = None
 _hook_handle = None
+_hook_thread_id = 0
+WM_QUIT = 0x0012
 
 if IS_WINDOWS:
     class KBDLLHOOKSTRUCT(ctypes.Structure):
@@ -161,7 +163,43 @@ if IS_WINDOWS:
     user32.SetWindowsHookExW.restype = ctypes.c_void_p
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.GetLogicalDrives.argtypes = []
+    kernel32.GetLogicalDrives.restype = wintypes.DWORD
+    kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+    kernel32.GetDriveTypeW.restype = wintypes.UINT
+    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.SetConsoleCtrlHandler.restype = wintypes.BOOL
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+    user32.GetMessageW.restype = ctypes.c_int
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.TranslateMessage.restype = wintypes.BOOL
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.DispatchMessageW.restype = LRESULT
+    user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+    user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+    user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostThreadMessageW.restype = wintypes.BOOL
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
 
 
@@ -406,9 +444,10 @@ class Watchdog:
             time.sleep(1.0)
 
     def keyboard_loop(self) -> None:
-        global _hook_handle
+        global _hook_handle, _hook_thread_id
         if not IS_WINDOWS:
             return
+        _hook_thread_id = int(kernel32.GetCurrentThreadId())
         self._proc_ref = HOOKPROC(_keyboard_proc)
         _hook_handle = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc_ref, kernel32.GetModuleHandleW(None), 0)
         if not _hook_handle:
@@ -416,9 +455,18 @@ class Watchdog:
             return
         print("[HOOK] Keyboard hook installed.")
         msg = wintypes.MSG()
-        while self.running and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
+        try:
+            while self.running and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            # Unhook on the thread that installed the hook.
+            if _hook_handle:
+                try:
+                    user32.UnhookWindowsHookEx(_hook_handle)
+                except Exception:
+                    pass
+                _hook_handle = None
 
     # ---- lifecycle -------------------------------------------------------------
     def start(self) -> None:
@@ -453,6 +501,12 @@ class Watchdog:
     def stop(self) -> None:
         self.running = False
         self.enforcing = False
+        if IS_WINDOWS and _hook_thread_id:
+            try:  # wake GetMessageW so the hook thread exits and unhooks itself
+                user32.PostThreadMessageW(_hook_thread_id, WM_QUIT, 0, 0)
+            except Exception:
+                pass
+            time.sleep(0.2)
         if IS_WINDOWS and _hook_handle:
             try:
                 user32.UnhookWindowsHookEx(_hook_handle)

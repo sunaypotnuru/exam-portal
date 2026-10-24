@@ -18,6 +18,7 @@ a dump of every candidate database as evidence.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -98,6 +99,14 @@ def _ip(host: str) -> str:
         except OSError:
             return host
     return _ip_cache[host]
+
+
+def _tool_env(extra: Dict[str, str]) -> Dict[str, str]:
+    """Minimal environment for dump tools: real PATH (and Windows system vars), no server secrets."""
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "TEMP", "TMP") if k in os.environ}
+    env.setdefault("PATH", os.defpath)
+    env.update(extra)
+    return env
 
 
 def _names(slot_id: str, roll: str) -> Tuple[str, str, str]:
@@ -333,14 +342,14 @@ class SqlEngines:
                 res = subprocess.run(
                     [MYSQL_DUMP, f"--host={MYSQL_HOST}", f"--port={MYSQL_PORT}", f"--user={MYSQL_ROOT_USER}",
                      "--routines", "--triggers", "--events", "--skip-comments", "--databases", db_name],
-                    env={"MYSQL_PWD": MYSQL_ROOT_PASSWORD, "PATH": "/usr/bin:/bin:/usr/local/bin"},
+                    env=_tool_env({"MYSQL_PWD": MYSQL_ROOT_PASSWORD}),
                     capture_output=True, timeout=60,
                 )
                 return res.stdout if res.returncode == 0 and res.stdout else None
             if dialect == "postgresql" and PG_DUMP and self.status("postgresql")[0]:
                 res = subprocess.run(
                     [PG_DUMP, "-h", POSTGRES_HOST, "-p", str(POSTGRES_PORT), "-U", POSTGRES_USER, "--no-owner", db_name],
-                    env={"PGPASSWORD": POSTGRES_PASSWORD, "PATH": "/usr/bin:/bin:/usr/local/bin"},
+                    env=_tool_env({"PGPASSWORD": POSTGRES_PASSWORD}),
                     capture_output=True, timeout=60,
                 )
                 return res.stdout if res.returncode == 0 and res.stdout else None

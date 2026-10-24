@@ -51,7 +51,7 @@ from config import (
     SUBMIT_GRACE_SECONDS,
     SUPER_ADMIN_PASSWORD,
 )
-from database import DatabaseError, parse_ts, repo, utcnow
+from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
 from evidence_packager import verify_and_unpack
 from exam_service import EVENT_RULES, YEARS, ServiceError, service, set_codes
@@ -87,6 +87,11 @@ agent_limiter = RateLimiter(30, 60)
 @app.exception_handler(ServiceError)
 async def _service_error(_: Request, exc: ServiceError):
     return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
+
+
+@app.exception_handler(ConflictError)
+async def _conflict_error(_: Request, exc: ConflictError):
+    return JSONResponse(status_code=409, content={"detail": "That record already exists (duplicate). Refresh and try again."})
 
 
 @app.exception_handler(DatabaseError)

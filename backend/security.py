@@ -103,17 +103,31 @@ class RateLimiter:
     def __init__(self, limit: int, window: float = 300.0):
         self.limit = limit
         self.window = window
-        self._hits: Dict[str, deque] = defaultdict(deque)
+        self._hits: Dict[str, deque] = {}
         self._lock = threading.Lock()
+        self._calls = 0
+
+    def _sweep(self, now: float) -> None:
+        for k in [k for k, q in self._hits.items() if not q or now - q[-1] > self.window]:
+            del self._hits[k]
 
     def hit(self, key: str) -> bool:
         now = time.time()
         with self._lock:
-            q = self._hits[key]
-            while q and now - q[0] > self.window:
-                q.popleft()
-            if len(q) >= self.limit:
+            self._calls += 1
+            if self._calls % 200 == 0:
+                self._sweep(now)
+            q = self._hits.get(key)
+            if q is not None:
+                while q and now - q[0] > self.window:
+                    q.popleft()
+                if not q:
+                    del self._hits[key]
+                    q = None
+            if q is not None and len(q) >= self.limit:
                 return False
+            if q is None:
+                q = self._hits[key] = deque()
             q.append(now)
             return True
 

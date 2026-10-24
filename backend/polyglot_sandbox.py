@@ -112,6 +112,50 @@ def _which(*names: str) -> Optional[str]:
     return None
 
 
+_C_STD_CACHE: Dict[str, List[str]] = {}
+
+
+def _c_std_flags(cc: str) -> List[str]:
+    """Return the newest -std flag the C compiler accepts (c17 -> c11 -> gnu11 -> none).
+    Old MinGW/GCC builds on Windows reject -std=c17, so probe once and cache."""
+    if cc in _C_STD_CACHE:
+        return _C_STD_CACHE[cc]
+    import subprocess
+    flags: List[str] = []
+    for std in ("c17", "c11", "gnu11", "c99"):
+        try:
+            r = subprocess.run([cc, f"-std={std}", "-x", "c", "-fsyntax-only", "-"], input=b"int uai_probe;\n",
+                               capture_output=True, timeout=20)
+            if r.returncode == 0:
+                flags = [f"-std={std}"]
+                break
+        except Exception:
+            break
+    _C_STD_CACHE[cc] = flags
+    return flags
+
+
+def _sibling_binary(bin_path: str, name: str) -> Optional[str]:
+    """Find `name` (java) next to `bin_path` (javac), adding .exe on Windows."""
+    base = os.path.dirname(os.path.realpath(bin_path))
+    cands = [name + ".exe", name] if os.name == "nt" else [name]
+    for c in cands:
+        p = os.path.join(base, c)
+        if os.path.isfile(p):
+            return p
+    return _which(name)
+
+
+def _posix_rel(rel: str) -> str:
+    """Workspace-relative path with forward slashes (safe for bash on Windows)."""
+    return str(rel).replace("\\", "/")
+
+
+def normalize_stdin(text: str) -> str:
+    """Terminal input: CRLF / CR (Enter) -> a single LF."""
+    return str(text).replace("\r\n", "\n").replace("\r", "\n")
+
+
 PYTHON_BIN = _which("python3", "python") or sys.executable
 if os.name == "nt":
     PYTHON_BIN = sys.executable
@@ -581,7 +625,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.run_cmd = [spec["bin"], "-u", entry]
     elif lang == "c":
         others = [s for s in _sources(wdir, [".c"]) if s != entry_rel and not _has_main(wdir / s)]
-        plan.compile_cmds = [[spec["bin"], "-std=c17", "-O2", "-Wall", "-pipe", "-o", exe, entry, *[str(wdir / o) for o in others], "-lm"]]
+        plan.compile_cmds = [[spec["bin"], *_c_std_flags(spec["bin"]), "-O2", "-Wall", "-pipe", "-o", exe, entry, *[str(wdir / o) for o in others], "-lm"]]
         plan.run_cmd = [exe]
     elif lang == "cpp":
         others = [s for s in _sources(wdir, [".cpp", ".cc", ".cxx"]) if s != entry_rel and not _has_main(wdir / s)]
@@ -595,9 +639,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         pkg = _JAVA_PKG.search(src)
         cls = stem
         main_cls = f"{pkg.group(1)}.{cls}" if pkg else cls
-        java_bin = os.path.join(os.path.dirname(os.path.realpath(spec["bin"])), "java")
-        if not os.path.exists(java_bin):
-            java_bin = _which("java") or "java"
+        java_bin = _sibling_binary(spec["bin"], "java") or "java"
         plan.run_cmd = [java_bin, f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m", "-Xss64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", out_dir, main_cls]
         plan.limit_memory = False
     elif lang == "javascript":
@@ -629,7 +671,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.run_cmd = [spec["bin"], "--vanilla", entry]
         plan.limit_memory = False
     elif lang == "bash":
-        plan.run_cmd = [spec["bin"], entry]
+        plan.run_cmd = [spec["bin"], _posix_rel(entry_rel)]  # cwd is the workspace; avoids C:\\ paths in bash
     elif lang == "sql":
         if not sql_ctx:
             raise RuntimeError("SQL engine context missing")
@@ -848,7 +890,7 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
                 return
             mtype = msg.get("type")
             if mtype == "stdin" and plan.stdin_file is None:
-                data = str(msg.get("data", "")).replace("\r", "\n")
+                data = normalize_stdin(msg.get("data", ""))
                 try:
                     proc.stdin.write(data.encode("utf-8"))
                     await proc.stdin.drain()
