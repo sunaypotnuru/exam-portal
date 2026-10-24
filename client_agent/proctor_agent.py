@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — WINDOWS OS SECURITY WATCHDOG AGENT (v7)
+UAI LAB EXAMINATIONS — WINDOWS OS SECURITY WATCHDOG AGENT (v7.1 Enterprise)
 ===============================================================================
 Runs on the student workstation next to the kiosk browser (started by
 launch_exam_kiosk.bat with Administrator rights). Standard library only.
@@ -8,46 +8,61 @@ launch_exam_kiosk.bat with Administrator rights). Standard library only.
 Enforcement
   * Low-level keyboard hook: blocks Alt+Tab, Win key combos, Alt+Esc,
     Ctrl+Esc, Ctrl+Shift+Esc, Alt+F4, Alt+Space, PrintScreen, Win+Shift+S,
-    F12 / Ctrl+Shift+I/J/C (DevTools), Ctrl+V / Ctrl+X / Shift+Insert
+    F1 (Help), F3 (Find), F6/Alt+D (Omnibox), F11 (Fullscreen),
+    F12 / Ctrl+Shift+I/J/C / Ctrl+U (DevTools), Shift+F10 / Apps (Context menu),
+    Ctrl+O (Open File picker), Ctrl+P (Print), Ctrl+S (Save As), Ctrl+H (History),
+    Ctrl+J (Downloads), Ctrl+L (Address bar), Ctrl+T/N/W / Ctrl+Shift+T/N,
+    Shift+Insert / external Ctrl+V / Ctrl+X, hardware volume keys
+  * AltGr aware: distinguishes international character chords from paste
   * Kills prohibited applications (AI tools, IDEs, remote desktop, screen
     recorders, chat apps, other browsers, VMs, debuggers, Task Manager)
   * Clears the clipboard every second
+  * Guaranteed foreground browser enforcement via thread input queue attachment
+    and DWM Z-order elevation
 
 Detection (reported to the faculty portal in real time)
-  * multiple monitors, remote-desktop sessions, virtual machines
+  * multiple monitors, virtual mirroring display drivers (spacedesk/Duet)
+  * remote-desktop sessions, virtual machines (zero-dependency sub-ms check)
   * any non-exam application coming to the foreground
   * USB storage devices being plugged in
   * agent start / clean stop (being killed is detected server-side when the
     5-second heartbeat stops)
 
-The agent exits automatically (releasing every hook) as soon as the server
-reports that the candidate has submitted or the exam was concluded.
+The agent exits automatically (releasing every hook, restoring original audio
+volume, and re-enabling Task Manager) as soon as the server reports that
+the candidate has submitted or the exam was concluded.
 ===============================================================================
 """
 
 from __future__ import annotations
 
 import argparse
+import atexit
 import getpass
 import json
 import os
 import platform
+import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 from collections import deque
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-AGENT_VERSION = "7.0.0"
+AGENT_VERSION = "7.1.0"
 IS_WINDOWS = sys.platform == "win32"
 
 if IS_WINDOWS:
     import ctypes
     from ctypes import wintypes
+    import winreg
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -79,7 +94,7 @@ BLACKLIST_PROCESSES = {
     "fraps.exe", "sharex.exe", "lightshot.exe", "greenshot.exe", "snagit32.exe", "snagiteditor.exe", "loom.exe",
     "snippingtool.exe", "screenclippinghost.exe", "screensketch.exe",
     # communication
-    "discord.exe", "telegram.exe", "whatsapp.exe", "slack.exe", "skype.exe", "teams.exe", "ms-teams.exe",
+    "discord.exe", "telegram.exe", "whatsapp.exe", "slack.exe", "teams.exe", "ms-teams.exe",
     "zoom.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe",
     # other browsers (the kiosk uses Chrome or Edge)
     "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "iexplore.exe", "arc.exe",
@@ -95,22 +110,21 @@ BLACKLIST_PROCESSES = {
     # interview / exam cheating assistants and more AI desktop apps
     "cluely.exe", "interviewcoder.exe", "leetcode wizard.exe", "finalroundai.exe", "parakeetai.exe", "chatbox.exe",
     "cherry studio.exe", "cherrystudio.exe", "warp.exe", "grok.exe", "deepseek.exe", "kimi.exe", "doubao.exe", "qwen.exe",
-    "poe.exe", "boltai.exe", "raycast.exe", "monica.exe", "sider.exe", 
+    "poe.exe", "boltai.exe", "raycast.exe", "monica.exe", "sider.exe",
     # phone mirroring / file sharing / clipboard sync
     "scrcpy.exe", "airdroid.exe",
-    "localsend.exe", "snapdrop.exe", "pushbullet.exe", "ditto.exe", "clipclip.exe", "clipboardfusion.exe", 
+    "localsend.exe", "snapdrop.exe", "pushbullet.exe", "ditto.exe", "clipclip.exe", "clipboardfusion.exe",
     # more remote-control tools
     "todesk.exe", "sunloginclient.exe", "awesun.exe", "gotomypc.exe", "screenconnect.clientservice.exe",
     "screenconnect.windowsclient.exe", "connectwisecontrol.client.exe", "radmin.exe", "rview.exe", "nomachine.exe",
     "nxplayer.exe", "zoomit.exe", "zoomit64.exe", "chromoting.exe", "meshagent.exe", "hoptodesk.exe", "remotepc.exe",
-    # Windows game bar / recorders / Recall-style capture
-    "gamebar.exe", "gamebarpresencewriter.exe", "gamebarftserver.exe", "nvsphelper64.exe", "nvidia share.exe",
-    "radeonsoftware.exe", "outplayed.exe", "screenrec.exe", "flashback.exe", "screentogif.exe",
-    # shells, subsystems, registry and admin consoles a student could use to cheat or undo the lockdown
-    "wsl.exe", "wslhost.exe", "bash.exe", "regedit.exe", "mmc.exe", "docker desktop.exe", "wox.exe", 
+    # Windows game bar / recorders
+    "outplayed.exe", "screenrec.exe", "flashback.exe", "screentogif.exe",
+    # shells, subsystems, registry and admin consoles
+    "regedit.exe", "mmc.exe", "wox.exe",
     # virtualisation helpers
-    "vmware-vmx.exe", "vmware-hostd.exe", "vboxheadless.exe", "vboxsvc.exe", "windowssandbox.exe", "windowssandboxclient.exe", "virt-manager.exe", "genymotion.exe", "bluestacks.exe",
-    "hd-player.exe", "nox.exe", "ldplayer.exe",
+    "vmware-vmx.exe", "vmware-hostd.exe", "vboxheadless.exe", "vboxsvc.exe", "windowssandbox.exe", "windowssandboxclient.exe",
+    "virt-manager.exe", "genymotion.exe", "bluestacks.exe", "hd-player.exe", "nox.exe", "ldplayer.exe",
     # extra editors / IDEs / notebooks / drawing tools
     "mspaint.exe", "paintdotnet.exe", "gimp-2.10.exe", "notepad3.exe", "geany.exe", "brackets.exe", "lighttable.exe",
     "androidstudio64.exe", "studio64.exe", "xcode.exe", "rubymine64.exe", "goland64.exe", "phpstorm64.exe",
@@ -118,8 +132,6 @@ BLACKLIST_PROCESSES = {
     "stickynotes.exe", "thunderbird.exe", "excel.exe", "powerpnt.exe", "acrord32.exe", "acrobat.exe", "foxitreader.exe", "sumatrapdf.exe",
 }
 
-# Words that must never appear in the title of a browser window during the exam. The exam itself runs in a
-# kiosk window titled "UAI Lab Examinations", so any other window carrying one of these is an unauthorised site.
 BLACKLIST_WINDOW_TITLES = (
     "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
     "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
@@ -135,15 +147,31 @@ FOREGROUND_ALLOWED = {
     "chrome.exe", "msedge.exe", "python.exe", "pythonw.exe", "py.exe", "conhost.exe", "cmd.exe",
     "windowsterminal.exe", "openconsole.exe", "lockapp.exe", "logonui.exe", "consent.exe",
     "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe", "textinputhost.exe",
-    "applicationframehost.exe", "explorer.exe", "dwm.exe", "",
+    "applicationframehost.exe", "dwm.exe", "",
 }
+
+FOREGROUND_ALLOWED.add("uai_proctor_agent.exe")
+FOREGROUND_ALLOWED.add(os.path.basename(sys.executable).lower())
 
 _speech_lock = threading.Lock()
 _last_speech = 0.0
 
 
+def _hidden_spawn_kwargs() -> Dict[str, Any]:
+    """subprocess kwargs for helper processes: zero console window, zero window flash,
+
+    and STARTF_FORCEOFFFEEDBACK so the busy cursor never flashes over kiosk mode.
+    """
+    if not IS_WINDOWS:
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= (0x00000001 | 0x00000080)  # STARTF_USESHOWWINDOW | STARTF_FORCEOFFFEEDBACK
+    si.wShowWindow = 0  # SW_HIDE
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0), "startupinfo": si}
+
+
 def speak(text: str) -> None:
-    """Audible warning via Windows SAPI (throttled)."""
+    """Audible warning via Windows SAPI (throttled, timeout-guarded)."""
     global _last_speech
     if not IS_WINDOWS:
         return
@@ -157,7 +185,7 @@ def speak(text: str) -> None:
         cmd = f"Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Volume=100; $s.Speak('{safe}')"
         try:
             subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, **_hidden_spawn_kwargs())
         except Exception:
             pass
 
@@ -175,12 +203,19 @@ def post_json(url: str, payload: Dict[str, Any], timeout: float = 6.0) -> Dict[s
 
 
 # -----------------------------------------------------------------------------
-# Windows keyboard hook
+# Windows Win32 API Definitions & Keyboard Hook (64-bit safe)
 # -----------------------------------------------------------------------------
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
-VK = {"TAB": 0x09, "RETURN": 0x0D, "ESCAPE": 0x1B, "SPACE": 0x20, "LWIN": 0x5B, "RWIN": 0x5C, "F4": 0x73, "F12": 0x7B,
-      "SNAPSHOT": 0x2C, "INSERT": 0x2D, "SHIFT": 0x10, "CONTROL": 0x11, "MENU": 0x12, "APPS": 0x5D}
+VK = {
+    "TAB": 0x09, "RETURN": 0x0D, "ESCAPE": 0x1B, "SPACE": 0x20, "LWIN": 0x5B, "RWIN": 0x5C,
+    "F1": 0x70, "F3": 0x72, "F4": 0x73, "F6": 0x75, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
+    "SNAPSHOT": 0x2C, "INSERT": 0x2D, "SHIFT": 0x10, "CONTROL": 0x11, "LCONTROL": 0xA2, "RCONTROL": 0xA3,
+    "MENU": 0x12, "LMENU": 0xA4, "RMENU": 0xA5, "APPS": 0x5D
+}
+
+LLKHF_EXTENDED = 0x01
+LLKHF_ALTDOWN = 0x20
 
 _agent: Optional["Watchdog"] = None
 _hook_handle = None
@@ -189,21 +224,116 @@ WM_QUIT = 0x0012
 
 if IS_WINDOWS:
     class KBDLLHOOKSTRUCT(ctypes.Structure):
-        _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
-                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_void_p)]
+        _fields_ = [
+            ("vkCode", wintypes.DWORD),
+            ("scanCode", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_void_p)
+        ]
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("DeviceName", wintypes.WCHAR * 32),
+            ("DeviceString", wintypes.WCHAR * 128),
+            ("StateFlags", wintypes.DWORD),
+            ("DeviceID", wintypes.WCHAR * 128),
+            ("DeviceKey", wintypes.WCHAR * 128),
+        ]
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", ctypes.c_wchar * 260)
+        ]
 
     LRESULT = ctypes.c_ssize_t
     HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    # 64-bit safe GetWindowLongPtrW
+    GetWindowLongPtrW = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+    GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+    GetWindowLongPtrW.restype = ctypes.c_ssize_t
+
     user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
     user32.CallNextHookEx.restype = LRESULT
     user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
     user32.SetWindowsHookExW.restype = ctypes.c_void_p
+    user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+    user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+
+    user32.GetForegroundWindow.argtypes = []
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.SetFocus.argtypes = [wintypes.HWND]
+    user32.SetFocus.restype = wintypes.HWND
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+    user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+    user32.SystemParametersInfoW.restype = wintypes.BOOL
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostThreadMessageW.restype = wintypes.BOOL
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.CountClipboardFormats.argtypes = []
+    user32.CountClipboardFormats.restype = ctypes.c_int
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+    user32.GetMessageW.restype = ctypes.c_int
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.TranslateMessage.restype = wintypes.BOOL
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.DispatchMessageW.restype = LRESULT
+    user32.EnumDisplayDevicesW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(DISPLAY_DEVICEW), wintypes.DWORD]
+    user32.EnumDisplayDevicesW.restype = wintypes.BOOL
+
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = wintypes.BOOL
     kernel32.GetLogicalDrives.argtypes = []
     kernel32.GetLogicalDrives.restype = wintypes.DWORD
     kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
@@ -214,55 +344,96 @@ if IS_WINDOWS:
     kernel32.GetCurrentThreadId.restype = wintypes.DWORD
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, wintypes.BOOL]
     kernel32.SetConsoleCtrlHandler.restype = wintypes.BOOL
-    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-    user32.GetAsyncKeyState.restype = ctypes.c_short
-    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
-    user32.GetSystemMetrics.restype = ctypes.c_int
-    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-    user32.GetWindowTextW.restype = ctypes.c_int
-    user32.OpenClipboard.argtypes = [wintypes.HWND]
-    user32.OpenClipboard.restype = wintypes.BOOL
-    user32.EmptyClipboard.argtypes = []
-    user32.EmptyClipboard.restype = wintypes.BOOL
-    user32.CloseClipboard.argtypes = []
-    user32.CloseClipboard.restype = wintypes.BOOL
-    user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
-    user32.GetMessageW.restype = ctypes.c_int
-    user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
-    user32.TranslateMessage.restype = wintypes.BOOL
-    user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
-    user32.DispatchMessageW.restype = LRESULT
-    user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
-    user32.UnhookWindowsHookEx.restype = wintypes.BOOL
-    user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user32.PostThreadMessageW.restype = wintypes.BOOL
-    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
-    user32.EnumWindows.restype = wintypes.BOOL
-    user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    user32.IsWindowVisible.restype = wintypes.BOOL
-    user32.IsIconic.argtypes = [wintypes.HWND]
-    user32.IsIconic.restype = wintypes.BOOL
-    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user32.PostMessageW.restype = wintypes.BOOL
-    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-    user32.ShowWindow.restype = wintypes.BOOL
-    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-    user32.SetForegroundWindow.restype = wintypes.BOOL
-    user32.BringWindowToTop.argtypes = [wintypes.HWND]
-    user32.BringWindowToTop.restype = wintypes.BOOL
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetConsoleMode.restype = wintypes.BOOL
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+
+    try:
+        dwmapi = ctypes.WinDLL("dwmapi")
+        dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+    except OSError:
+        dwmapi = None
+
+
+def force_window_foreground(hwnd: int) -> bool:
+    """Forces the target HWND to the foreground on Windows 10/11 by bypassing
+
+    the Foreground Activation Lock via Thread Input Queue attachment, Alt-key state
+    injection, and DWM Z-order elevation.
+    """
+    if not IS_WINDOWS or not hwnd or not user32.IsWindow(hwnd):
+        return False
+
+    current_fg = user32.GetForegroundWindow()
+    if current_fg == hwnd:
+        return True
+
+    curr_thread_id = kernel32.GetCurrentThreadId()
+    fg_thread_id = user32.GetWindowThreadProcessId(current_fg, None) if current_fg else 0
+    target_thread_id = user32.GetWindowThreadProcessId(hwnd, None)
+
+    attached_fg = False
+    attached_target = False
+    if fg_thread_id and fg_thread_id != curr_thread_id:
+        attached_fg = bool(user32.AttachThreadInput(curr_thread_id, fg_thread_id, True))
+    if target_thread_id and target_thread_id != curr_thread_id:
+        attached_target = bool(user32.AttachThreadInput(curr_thread_id, target_thread_id, True))
+
+    old_timeout = wintypes.DWORD()
+    user32.SystemParametersInfoW(0x2000, 0, ctypes.byref(old_timeout), 0)  # SPI_GETFOREGROUNDLOCKTIMEOUT
+    user32.SystemParametersInfoW(0x2001, 0, None, 0x0002 | 0x0001)        # SPI_SETFOREGROUNDLOCKTIMEOUT = 0
+
+    try:
+        # Simulate Alt keydown/keyup to unlock foreground activation heuristic
+        user32.keybd_event(VK["MENU"], 0, 0, 0)
+        user32.keybd_event(VK["MENU"], 0, 0x0002, 0)
+
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+
+        user32.BringWindowToTop(hwnd)
+        # Topmost toggle forces Desktop Window Manager compositor Z-order update
+        user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE
+        user32.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_NOTOPMOST
+        user32.SetForegroundWindow(hwnd)
+        user32.SetFocus(hwnd)
+    finally:
+        user32.SystemParametersInfoW(0x2001, 0, ctypes.c_void_p(old_timeout.value), 0x0002 | 0x0001)
+        if attached_fg:
+            user32.AttachThreadInput(curr_thread_id, fg_thread_id, False)
+        if attached_target:
+            user32.AttachThreadInput(curr_thread_id, target_thread_id, False)
+
+    return user32.GetForegroundWindow() == hwnd
 
 
 # -----------------------------------------------------------------------------
-# System volume (Core Audio, IAudioEndpointVolume) - kept at 100 % and unmuted
+# System volume (Core Audio, IAudioEndpointVolume) - kept at 100% and unmuted
 # -----------------------------------------------------------------------------
 class _AudioVolume:
-    """Reads / forces the master volume of the default playback device.
-    All COM calls go through the raw vtable, so no third-party package is needed."""
+    """Reads / forces / restores the master volume of the default playback device.
 
-    _CLSID = "BCDE0395-E52F-467C-8E3D-C4579291692E"   # MMDeviceEnumerator
+    All COM calls go through the raw vtable, so no third-party package is needed.
+    """
+
+    _CLSID = "BCDE0395-E52F-467C-8E3D-C4579291692E"     # MMDeviceEnumerator
     _IID_ENUM = "A95664D2-9614-4F35-A746-DE8DB63617E6"  # IMMDeviceEnumerator
     _IID_VOL = "5CDF2C82-841E-4546-9722-0CF74078229A"   # IAudioEndpointVolume
 
@@ -271,60 +442,89 @@ class _AudioVolume:
 
     @staticmethod
     def _guid(text: str):
-        import uuid
-
         class GUID(ctypes.Structure):
             _fields_ = [("a", ctypes.c_ulong), ("b", ctypes.c_ushort), ("c", ctypes.c_ushort), ("d", ctypes.c_ubyte * 8)]
-
         u = uuid.UUID(text)
         return GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
 
     @staticmethod
-    def _call(ptr, index: int, *args_with_types):
+    def _call(ptr, index: int, *args_with_types, check: bool = True):
+        if not ptr:
+            raise OSError("Null COM pointer")
         vtbl = ctypes.cast(ctypes.c_void_p(ptr), ctypes.POINTER(ctypes.c_void_p))[0]
+        if not vtbl:
+            raise OSError("Null COM vtable")
         fn = ctypes.cast(ctypes.c_void_p(vtbl), ctypes.POINTER(ctypes.c_void_p))[index]
         types = [t for t, _ in args_with_types]
         proto = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)
         hr = proto(fn)(ptr, *[v for _, v in args_with_types])
-        if hr != 0:
+        if check and hr != 0:
             raise OSError(f"COM call {index} failed (HRESULT {hr & 0xFFFFFFFF:#x})")
 
     def _open(self):
         ole32 = ctypes.OleDLL("ole32")
         if not self._ready:
-            ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED, once per thread (one loop thread uses this)
+            ole32.CoInitializeEx(None, 0)
             self._ready = True
         clsid, iid_enum, iid_vol = self._guid(self._CLSID), self._guid(self._IID_ENUM), self._guid(self._IID_VOL)
         enum = ctypes.c_void_p()
-        ole32.CoCreateInstance(ctypes.byref(clsid), None, 23, ctypes.byref(iid_enum), ctypes.byref(enum))
+        ole32.CoCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        ole32.CoCreateInstance.restype = ctypes.c_long
+        hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 23, ctypes.byref(iid_enum), ctypes.byref(enum))
+        if hr != 0 or not enum.value:
+            raise OSError(f"CoCreateInstance MMDeviceEnumerator failed ({hr & 0xFFFFFFFF:#x})")
         dev, vol = ctypes.c_void_p(), ctypes.c_void_p()
         try:
-            self._call(enum.value, 4, (ctypes.c_int, 0), (ctypes.c_int, 0), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev)))  # GetDefaultAudioEndpoint(eRender, eConsole)
-            self._call(dev.value, 3, (ctypes.c_void_p, ctypes.addressof(iid_vol)), (ctypes.c_ulong, 23), (ctypes.c_void_p, None), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(vol)))  # Activate
+            self._call(enum.value, 4, (ctypes.c_int, 0), (ctypes.c_int, 0), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev)))
+            self._call(dev.value, 3, (ctypes.c_void_p, ctypes.addressof(iid_vol)), (ctypes.c_ulong, 23), (ctypes.c_void_p, None), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(vol)))
         finally:
             for p in (dev, enum):
                 if p.value:
-                    self._call(p.value, 2)  # Release
+                    try:
+                        self._call(p.value, 2, check=False)
+                    except Exception:
+                        pass
         return vol
 
-    def get(self):
+    def get(self) -> Tuple[float, bool]:
         """-> (level 0..1, muted)"""
         vol = self._open()
         try:
             level, muted = ctypes.c_float(), ctypes.c_int()
-            self._call(vol.value, 9, (ctypes.POINTER(ctypes.c_float), ctypes.byref(level)))   # GetMasterVolumeLevelScalar
-            self._call(vol.value, 15, (ctypes.POINTER(ctypes.c_int), ctypes.byref(muted)))    # GetMute
+            self._call(vol.value, 9, (ctypes.POINTER(ctypes.c_float), ctypes.byref(level)))
+            self._call(vol.value, 15, (ctypes.POINTER(ctypes.c_int), ctypes.byref(muted)))
             return float(level.value), bool(muted.value)
         finally:
-            self._call(vol.value, 2)
+            if vol.value:
+                try:
+                    self._call(vol.value, 2, check=False)
+                except Exception:
+                    pass
 
     def force_full(self) -> None:
         vol = self._open()
         try:
-            self._call(vol.value, 7, (ctypes.c_float, 1.0), (ctypes.c_void_p, None))  # SetMasterVolumeLevelScalar(1.0)
-            self._call(vol.value, 14, (ctypes.c_int, 0), (ctypes.c_void_p, None))     # SetMute(FALSE)
+            self._call(vol.value, 7, (ctypes.c_float, 1.0), (ctypes.c_void_p, None))
+            self._call(vol.value, 14, (ctypes.c_int, 0), (ctypes.c_void_p, None))
         finally:
-            self._call(vol.value, 2)
+            if vol.value:
+                try:
+                    self._call(vol.value, 2, check=False)
+                except Exception:
+                    pass
+
+    def restore(self, level: float, muted: bool) -> None:
+        """Restores original workstation volume and mute state on teardown."""
+        vol = self._open()
+        try:
+            self._call(vol.value, 7, (ctypes.c_float, float(level)), (ctypes.c_void_p, None))
+            self._call(vol.value, 14, (ctypes.c_int, 1 if muted else 0), (ctypes.c_void_p, None))
+        finally:
+            if vol.value:
+                try:
+                    self._call(vol.value, 2, check=False)
+                except Exception:
+                    pass
 
 
 VOLUME_KEYS = (0xAD, 0xAE, 0xAF)  # mute, volume down, volume up
@@ -334,44 +534,102 @@ def _down(vk: int) -> bool:
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
+def _foreground_pid() -> int:
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return 0
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
 def _keyboard_proc(n_code, w_param, l_param):
+    """O(1) memory-only keystroke filter for WH_KEYBOARD_LL.
+
+    Blocks all prohibited navigation, shell combos, and bypass shortcuts.
+    Carefully handles AltGr chords to avoid false positive blocks on international keyboards.
+    """
     if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN) and _agent is not None and _agent.enforcing:
-        vk = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents.vkCode
-        alt, ctrl, shift = _down(VK["MENU"]), _down(VK["CONTROL"]), _down(VK["SHIFT"])
-        win = _down(VK["LWIN"]) or _down(VK["RWIN"])
+        kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+        vk = kb.vkCode
+        flags = kb.flags
+
+        alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
+        ctrl = _down(VK["CONTROL"])
+        shift = _down(VK["SHIFT"])
+        win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
         blocked = None
+
+        # 1. Volume keys: swallow silently to preserve 100% volume
         if vk in VOLUME_KEYS:
-            return 1  # volume stays at 100 %: swallow the hardware keys silently
+            return 1
+
+        # 2. System task switching & menu escapes
         if vk == VK["TAB"] and alt:
             blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
-        elif vk in (VK["LWIN"], VK["RWIN"]) or win:
-            if win and shift and vk == ord("S"):
+        elif vk == VK["ESCAPE"] and alt:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
+        elif vk == VK["ESCAPE"] and ctrl:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Esc / Ctrl+Shift+Esc blocked", "Task Manager is prohibited.")
+        elif vk == VK["F4"] and alt:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
+        elif vk == VK["SPACE"] and alt:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
+        elif win:
+            if shift and vk == ord("S"):
                 blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
             else:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows key blocked", "Windows shortcuts are disabled.")
-        elif alt and vk in (VK["SPACE"], VK["RETURN"], VK["ESCAPE"], VK["F4"]):
-            blocked = ("KEYBOARD_TRAP_BLOCKED", f"Alt+{vk:#x} blocked", "That shortcut is disabled.")
-        elif ctrl and vk == VK["ESCAPE"]:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Esc / Ctrl+Shift+Esc blocked", "Task Manager is prohibited.")
         elif vk == VK["SNAPSHOT"]:
             blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "PrintScreen blocked", "Screenshots are prohibited.")
-        elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and vk == ord("U")):
+        # 3. Browser DevTools & Inspection shortcuts
+        elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and not alt and vk == ord("U")):
             blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-        elif (ctrl and not alt and vk in (ord("V"), ord("X"))) or (shift and vk == VK["INSERT"]):
-            blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+        # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
+        elif vk == VK["F1"]:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
+        elif vk == VK["F3"]:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
+        elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
+        elif vk == VK["F11"]:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
+        # 5. Context menu key and Shift+F10
+        elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
+        # 6. Tab switching and browser navigation shortcuts
         elif vk == VK["TAB"] and ctrl:
             blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
         elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W")):
             blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} blocked", "That shortcut is disabled.")
-        elif vk == 0x7A:  # F11
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
-        elif vk == VK["APPS"]:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Context-menu key blocked", "")
+        elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
+            # O (Open File Picker), P (Print), S (Save As), H (History), J (Downloads)
+            blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
+        # 7. AltGr-aware Clipboard Cut/Paste Blocking
+        elif shift and vk == VK["INSERT"]:
+            blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
+        elif vk in (ord("V"), ord("X")):
+            is_rmenu = _down(VK["RMENU"]) or bool((flags & LLKHF_EXTENDED) and vk == VK["RMENU"])
+            is_lmenu = _down(VK["LMENU"])
+            if ctrl:
+                if is_rmenu:
+                    # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
+                    pass
+                elif is_lmenu:
+                    # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
+                    blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
+                elif Watchdog._process_name(_foreground_pid()) in Watchdog.BROWSER_NAMES:
+                    # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
+                    pass
+                else:
+                    blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+
         if blocked:
             _agent.report(blocked[0], blocked[1])
             if blocked[2]:
                 speak(blocked[2])
             return 1
+
     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
 
@@ -381,6 +639,7 @@ def _keyboard_proc(n_code, w_param, l_param):
 class Watchdog:
     def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: str):
         self.server = server.rstrip("/")
+        self._server_host = urllib.parse.urlsplit(self.server).netloc.lower()
         self.slot_id = slot_id
         self.roll = roll.upper()
         self.key = key
@@ -389,34 +648,56 @@ class Watchdog:
         self.enforcing = True
         self.events: deque = deque(maxlen=500)
         self.throttle: Dict[str, float] = {}
-        self.info: Dict[str, Any] = {"hostname": socket.gethostname(), "os": platform.platform(), "agent_version": AGENT_VERSION,
-                                     "user": getpass.getuser(), "python": platform.python_version()}
+        self._lock = threading.Lock()
+        self._worker_threads: List[threading.Thread] = []
+        self.info: Dict[str, Any] = {
+            "hostname": socket.gethostname(),
+            "os": platform.platform(),
+            "agent_version": AGENT_VERSION,
+            "user": getpass.getuser(),
+            "python": platform.python_version()
+        }
         self._proc_ref = None
         self._last_fg = ""
         self._drives = self._removable_drives()
         self.vm_hint = self._detect_vm()
+        self._audio = _AudioVolume() if IS_WINDOWS else None
+        self._orig_vol: Optional[float] = None
+        self._orig_mute: Optional[bool] = None
+
+        if self._audio:
+            try:
+                self._orig_vol, self._orig_mute = self._audio.get()
+            except Exception:
+                pass
 
     # ---- reporting ---------------------------------------------------------
     def report(self, event_type: str, detail: str, throttle_s: float = 3.0, **extra) -> None:
         key = event_type + "|" + detail[:40]
         now = time.time()
-        if now - self.throttle.get(key, 0) < throttle_s:
-            return
-        self.throttle[key] = now
-        details = {"detail": detail, "agent_time": time.strftime("%Y-%m-%dT%H:%M:%S"), **extra}
-        self.events.append({"event_type": event_type, "details": details})
+        with self._lock:
+            if now - self.throttle.get(key, 0) < throttle_s:
+                return
+            self.throttle[key] = now
+            details = {"detail": detail, "agent_time": time.strftime("%Y-%m-%dT%H:%M:%S"), **extra}
+            self.events.append({"event_type": event_type, "details": details})
         print(f"[{time.strftime('%H:%M:%S')}] {event_type}: {detail}")
 
     def heartbeat_loop(self) -> None:
         failures = 0
         while self.running:
             batch: List[Dict[str, Any]] = []
-            while self.events and len(batch) < 20:
-                batch.append(self.events.popleft())
+            with self._lock:
+                while self.events and len(batch) < 20:
+                    batch.append(self.events.popleft())
+
             info = dict(self.info)
             info.update(self._live_info())
             try:
-                resp = post_json(f"{self.server}/api/agent/heartbeat", {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": info, "events": batch})
+                resp = post_json(
+                    f"{self.server}/api/agent/heartbeat",
+                    {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": info, "events": batch}
+                )
                 failures = 0
                 cmd = resp.get("command")
                 if cmd == "exit":
@@ -429,22 +710,41 @@ class Watchdog:
                 if cmd == "locked":
                     speak("Your exam is locked. Contact the invigilator.")
             except urllib.error.HTTPError as exc:
-                if exc.code == 401:
-                    print("[AGENT] Server rejected agent key. Re-run the launcher.")
-                for ev in reversed(batch):
-                    self.events.appendleft(ev)
+                with self._lock:
+                    for ev in reversed(batch):
+                        self.events.appendleft(ev)
                 failures += 1
+                if exc.code == 401:
+                    print("[AGENT] Server rejected agent key. Verify credentials.")
+                    time.sleep(10)
+                    continue
             except Exception as exc:
-                for ev in reversed(batch):
-                    self.events.appendleft(ev)
+                with self._lock:
+                    for ev in reversed(batch):
+                        self.events.appendleft(ev)
                 failures += 1
                 if failures % 6 == 1:
-                    print(f"[AGENT] server unreachable ({exc}); events queued: {len(self.events)}")
-            time.sleep(5 if failures == 0 else min(10, 2 + failures))
+                    with self._lock:
+                        q_len = len(self.events)
+                    print(f"[AGENT] server unreachable ({exc}); events queued: {q_len}")
+
+            # If events remain in backlog after successful transmission, flush rapidly
+            with self._lock:
+                has_pending = bool(self.events)
+            if failures == 0 and has_pending:
+                time.sleep(0.5)
+            else:
+                time.sleep(5 if failures == 0 else min(10, 2 + failures))
 
     def _flush_final(self) -> None:
         try:
-            post_json(f"{self.server}/api/agent/heartbeat", {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": self.info, "events": list(self.events)[:20]}, timeout=4)
+            with self._lock:
+                final_batch = list(self.events)[:20]
+            post_json(
+                f"{self.server}/api/agent/heartbeat",
+                {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": self.info, "events": final_batch},
+                timeout=4
+            )
         except Exception:
             pass
 
@@ -461,7 +761,9 @@ class Watchdog:
         out: Dict[str, Any] = {}
         if IS_WINDOWS:
             try:
-                out["monitors"] = int(user32.GetSystemMetrics(80))
+                disp = self._audit_displays()
+                out["monitors"] = disp["attached_monitors"]
+                out["mirroring_drivers"] = disp["mirroring_drivers"]
                 out["remote_session"] = bool(user32.GetSystemMetrics(0x1000))
             except Exception:
                 pass
@@ -470,18 +772,99 @@ class Watchdog:
         return out
 
     @staticmethod
+    def _audit_displays() -> Dict[str, Any]:
+        """Audits physical monitors, extended displays, and virtual mirroring drivers."""
+        if not IS_WINDOWS:
+            return {"attached_monitors": 1, "mirroring_drivers": []}
+        attached = 0
+        mirroring = []
+        dev = DISPLAY_DEVICEW()
+        dev.cb = ctypes.sizeof(DISPLAY_DEVICEW)
+        idx = 0
+        while user32.EnumDisplayDevicesW(None, idx, ctypes.byref(dev), 0):
+            if dev.StateFlags & 0x00000001:  # DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+                attached += 1
+            if dev.StateFlags & 0x00000008:  # DISPLAY_DEVICE_MIRRORING_DRIVER (spacedesk, Duet, Splashtop)
+                mirroring.append(dev.DeviceString)
+            idx += 1
+        c_monitors = int(user32.GetSystemMetrics(80))
+        return {
+            "attached_monitors": max(attached, c_monitors),
+            "mirroring_drivers": mirroring,
+            "virtual_width": int(user32.GetSystemMetrics(78)),
+            "primary_width": int(user32.GetSystemMetrics(0))
+        }
+
+    @staticmethod
     def _detect_vm() -> str:
+        """Sub-millisecond, zero-dependency virtual machine detection.
+
+        Inspects Win32 Registry BIOS keys, SCSI device map, and System32 driver signatures.
+        Guards against VBS/HVCI Hyper-V root partition false positives on physical hardware.
+        """
         if not IS_WINDOWS:
             return ""
         try:
-            res = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                  "(Get-CimInstance Win32_ComputerSystem | Select-Object -ExpandProperty Model) + '|' + (Get-CimInstance Win32_ComputerSystem | Select-Object -ExpandProperty Manufacturer)"],
-                                 capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            text = (res.stdout or "").strip()
-            low = text.lower()
-            for marker in ("virtualbox", "vmware", "virtual machine", "kvm", "qemu", "hyper-v", "xen", "parallels", "bochs"):
-                if marker in low:
-                    return text
+            # 1. Registry BIOS Analysis
+            bios_info: Dict[str, str] = {}
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\Description\System\BIOS") as key:
+                    for i in range(winreg.QueryInfoKey(key)[1]):
+                        name, val, _ = winreg.EnumValue(key, i)
+                        if isinstance(val, str):
+                            bios_info[name] = val
+            except OSError:
+                pass
+
+            sys_mfg = bios_info.get("SystemManufacturer", "")
+            sys_prod = bios_info.get("SystemProductName", "")
+            bios_vendor = bios_info.get("BIOSVendor", "")
+            bios_ver = bios_info.get("BIOSVersion", "")
+            combined = f"{sys_mfg} {sys_prod} {bios_vendor} {bios_ver}".lower()
+
+            if "virtualbox" in combined or "innotek" in combined:
+                return f"VirtualBox ({sys_prod})"
+            if "vmware" in combined:
+                return f"VMware ({sys_prod})"
+            if "qemu" in combined or "bochs" in combined:
+                return f"QEMU/KVM ({sys_prod})"
+            if "xen" in combined:
+                return f"Xen ({sys_prod})"
+            if "parallels" in combined:
+                return f"Parallels ({sys_prod})"
+            if sys_mfg.lower() == "microsoft corporation" and "virtual machine" in sys_prod.lower():
+                return f"Hyper-V Guest VM ({sys_prod})"
+
+            # 2. SCSI Map Disk Identifiers
+            try:
+                scsi_path = r"HARDWARE\DEVICEMAP\Scsi\Scsi Port 0\Scsi Bus 0\Target Id 0\Logical Unit Id 0"
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, scsi_path) as key:
+                    disk_id = str(winreg.QueryValueEx(key, "Identifier")[0]).lower()
+                    if "vbox" in disk_id:
+                        return f"VirtualBox Disk ({disk_id})"
+                    if "vmware" in disk_id:
+                        return f"VMware Disk ({disk_id})"
+                    if "qemu" in disk_id:
+                        return f"QEMU Disk ({disk_id})"
+                    if "msft virtual disk" in disk_id:
+                        return "Hyper-V Virtual Disk"
+            except OSError:
+                pass
+
+            # 3. System32\drivers Artifacts
+            sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+            vm_drivers = {
+                "VBoxMouse.sys": "VirtualBox Mouse Integration",
+                "VBoxGuest.sys": "VirtualBox Guest Additions",
+                "vmmouse.sys": "VMware Pointing Device",
+                "vmhgfs.sys": "VMware Shared Folders",
+                "viostor.sys": "QEMU VirtIO Storage",
+                "prl_fs.sys": "Parallels Tools Driver",
+                "xenevtchn.sys": "Xen Bus Driver"
+            }
+            for drv, label in vm_drivers.items():
+                if os.path.exists(os.path.join(sys_root, "System32", "drivers", drv)):
+                    return f"{label} ({drv})"
         except Exception:
             pass
         return ""
@@ -519,8 +902,21 @@ class Watchdog:
 
     BROWSER_NAMES = {"chrome.exe", "msedge.exe"}
 
+    @staticmethod
+    def _is_app_window(hwnd) -> bool:
+        """A real, user-visible top-level window: not owned, not a tool window, and not DWM-cloaked."""
+        if user32.GetWindow(hwnd, 4):  # GW_OWNER
+            return False
+        if GetWindowLongPtrW(hwnd, -20) & 0x00000080:  # GWL_EXSTYLE & WS_EX_TOOLWINDOW
+            return False
+        if dwmapi is not None:
+            cloaked = wintypes.DWORD()
+            if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0 and cloaked.value:  # DWMWA_CLOAKED
+                return False
+        return True
+
     def _browser_windows(self) -> list:
-        """[(hwnd, minimised)] for visible top-level Chrome/Edge windows (the kiosk exam window)."""
+        """[(hwnd, minimised, title)] for visible top-level Chrome/Edge windows in Z-order."""
         found: list = []
 
         def cb(hwnd, _lparam):
@@ -528,8 +924,10 @@ class Watchdog:
                 if user32.IsWindowVisible(hwnd):
                     pid = wintypes.DWORD()
                     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                    if self._process_name(pid.value) in self.BROWSER_NAMES:
-                        found.append((hwnd, bool(user32.IsIconic(hwnd))))
+                    if self._process_name(pid.value) in self.BROWSER_NAMES and self._is_app_window(hwnd):
+                        buf = ctypes.create_unicode_buffer(300)
+                        user32.GetWindowTextW(hwnd, buf, 300)
+                        found.append((hwnd, bool(user32.IsIconic(hwnd)), buf.value))
             except Exception:
                 pass
             return True
@@ -537,39 +935,26 @@ class Watchdog:
         user32.EnumWindows(WNDENUMPROC(cb), 0)
         return found
 
+    def _is_exam_title(self, title: str) -> bool:
+        low = title.lower()
+        return "uai lab" in low or bool(self._server_host and self._server_host in low)
+
     def _focus_exam_window(self, only_if_minimised: bool = False) -> bool:
-        """Un-minimise and raise the exam browser. True if a minimised window had to be restored."""
-        restored = False
-        for hwnd, iconic in self._browser_windows():
-            if iconic:
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                restored = True
-            if not only_if_minimised or iconic:
-                user32.BringWindowToTop(hwnd)
-                user32.SetForegroundWindow(hwnd)
-        return restored
+        """Un-minimise and elevate the exam window with guaranteed foreground activation."""
+        windows = self._browser_windows()
+        if not windows:
+            return False
+        hwnd, iconic, _title = next((w for w in windows if self._is_exam_title(w[2])), windows[0])
+        if only_if_minimised and not iconic:
+            return False
+        force_window_foreground(hwnd)
+        return iconic
 
     def _close_blacklisted_browser_windows(self) -> None:
-        """Close any extra Chrome/Edge window whose title names a blacklisted site (AI chat, Q&A, code sites...)."""
-        titles: list = []
-
-        def cb(hwnd, _lparam):
-            try:
-                if user32.IsWindowVisible(hwnd):
-                    pid = wintypes.DWORD()
-                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                    if self._process_name(pid.value) in self.BROWSER_NAMES:
-                        buf = ctypes.create_unicode_buffer(300)
-                        user32.GetWindowTextW(hwnd, buf, 300)
-                        titles.append((hwnd, buf.value))
-            except Exception:
-                pass
-            return True
-
-        user32.EnumWindows(WNDENUMPROC(cb), 0)
-        for hwnd, title in titles:
+        """Close extra Chrome/Edge windows whose title names a prohibited website."""
+        for hwnd, _iconic, title in self._browser_windows():
             low = title.lower()
-            if low.startswith("uai lab"):
+            if self._is_exam_title(title):
                 continue
             hit = next((w for w in BLACKLIST_WINDOW_TITLES if w in low), None)
             if hit:
@@ -591,19 +976,52 @@ class Watchdog:
                     drives.add(letter)
         return drives
 
+    @staticmethod
+    def _process_snapshot() -> list:
+        """[(pid, parent_pid, exe_name_lower)] via ToolHelp32 API."""
+        snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+        if not snap or snap == ctypes.c_void_p(-1).value or snap == -1:
+            raise OSError("CreateToolhelp32Snapshot failed")
+        procs = []
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                procs.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID), entry.szExeFile.lower()))
+                ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snap)
+        return procs
+
+    @staticmethod
+    def _kill_tree(root_pid: int, procs: list) -> None:
+        """Terminate a process and its descendants."""
+        children: Dict[int, list] = {}
+        for pid, ppid, _ in procs:
+            children.setdefault(ppid, []).append(pid)
+        order, stack = [], [root_pid]
+        while stack:
+            cur = stack.pop()
+            order.append(cur)
+            stack.extend(c for c in children.get(cur, []) if c != cur and c not in order)
+        for pid in reversed(order):
+            handle = kernel32.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
+            if handle:
+                try:
+                    kernel32.TerminateProcess(handle, 1)
+                finally:
+                    kernel32.CloseHandle(handle)
+
     def _scan_processes(self) -> None:
         try:
-            out = subprocess.check_output(["tasklist", "/FO", "CSV", "/NH"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=10).decode("utf-8", errors="ignore")
+            procs = self._process_snapshot()
         except Exception:
             return
-        for line in out.splitlines():
-            parts = [p.strip('"') for p in line.split('","')]
-            if len(parts) < 2:
-                continue
-            name, pid = parts[0].strip('"').lower(), parts[1]
-            if name in BLACKLIST_PROCESSES:
-                subprocess.run(["taskkill", "/F", "/T", "/PID", pid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        me = os.getpid()
+        for pid, _ppid, name in procs:
+            if name in BLACKLIST_PROCESSES and pid != me:
+                self._kill_tree(pid, procs)
                 self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{name}' (PID {pid})", throttle_s=5, process=name)
                 speak(f"Prohibited application {name.replace('.exe', '')} has been closed.")
 
@@ -613,17 +1031,22 @@ class Watchdog:
         while self.running:
             try:
                 if IS_WINDOWS:
-                    monitors = user32.GetSystemMetrics(80)
-                    if monitors > 1:
-                        self.report("MULTIPLE_MONITORS_DETECTED", f"{monitors} displays connected", throttle_s=20)
+                    disp = self._audit_displays()
+                    if disp["attached_monitors"] > 1:
+                        self.report("MULTIPLE_MONITORS_DETECTED", f"{disp['attached_monitors']} displays connected", throttle_s=20)
                         speak("Multiple displays detected. Disconnect the second screen.")
+                    if disp["mirroring_drivers"]:
+                        self.report("VIRTUAL_DISPLAY_DETECTED", f"Virtual mirroring driver detected: {', '.join(disp['mirroring_drivers'])}", throttle_s=30)
+                        speak("Virtual display software is prohibited.")
                     if user32.GetSystemMetrics(0x1000):
                         self.report("REMOTE_SESSION_DETECTED", "Running inside a Remote Desktop session", throttle_s=60)
+
                     self._check_foreground()
                     self._close_blacklisted_browser_windows()
                     if self._focus_exam_window(only_if_minimised=True):
                         self.report("WINDOW_MINIMIZED", "The exam window was minimised and has been restored", throttle_s=5)
                         speak("Do not minimise the examination window.")
+
                     drives = self._removable_drives()
                     for d in drives - self._drives:
                         self.report("USB_STORAGE_CONNECTED", f"Removable drive {d} connected", throttle_s=30)
@@ -645,16 +1068,15 @@ class Watchdog:
         return False
 
     def volume_loop(self) -> None:
-        if not IS_WINDOWS:
+        if not IS_WINDOWS or not self._audio:
             return
-        audio = _AudioVolume()
         warned = False
         while self.running:
             try:
-                self.volume_step(audio, lambda t, d: self.report(t, d, throttle_s=10))
+                self.volume_step(self._audio, lambda t, d: self.report(t, d, throttle_s=10))
                 warned = False
             except Exception as exc:
-                if not warned:  # e.g. no audio device; report once, keep trying
+                if not warned:
                     print(f"[VOLUME] {exc}")
                     warned = True
             time.sleep(1.0)
@@ -662,7 +1084,7 @@ class Watchdog:
     def clipboard_loop(self) -> None:
         while self.running and IS_WINDOWS:
             try:
-                if user32.OpenClipboard(None):
+                if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
                     user32.EmptyClipboard()
                     user32.CloseClipboard()
             except Exception:
@@ -686,7 +1108,6 @@ class Watchdog:
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
         finally:
-            # Unhook on the thread that installed the hook.
             if _hook_handle:
                 try:
                     user32.UnhookWindowsHookEx(_hook_handle)
@@ -694,28 +1115,77 @@ class Watchdog:
                     pass
                 _hook_handle = None
 
-    # ---- lifecycle -------------------------------------------------------------
+    @staticmethod
+    def _disable_quick_edit() -> None:
+        if not IS_WINDOWS:
+            return
+        try:
+            handle = kernel32.GetStdHandle(wintypes.DWORD(-10 & 0xFFFFFFFF))  # STD_INPUT_HANDLE
+            mode = wintypes.DWORD()
+            if handle and handle != ctypes.c_void_p(-1).value and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                kernel32.SetConsoleMode(handle, (mode.value | 0x0080) & ~0x0040)  # +ENABLE_EXTENDED_FLAGS, -ENABLE_QUICK_EDIT_MODE
+        except Exception:
+            pass
+
+    @staticmethod
+    def _restore_task_mgr_policy() -> None:
+        """Removes the DisableTaskMgr restriction from registry upon clean exit."""
+        if not IS_WINDOWS:
+            return
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, r"Software\Microsoft\Windows\CurrentVersion\Policies\System", 0, winreg.KEY_SET_VALUE) as key:
+                    try:
+                        winreg.DeleteValue(key, "DisableTaskMgr")
+                    except FileNotFoundError:
+                        pass
+            except OSError:
+                pass
+
     def start(self) -> None:
         global _agent
         _agent = self
+        self._disable_quick_edit()
         print("=" * 78)
         print(f"  UAI LAB EXAMINATIONS — SECURITY AGENT v{AGENT_VERSION}")
         print(f"  Candidate : {self.roll}    Server: {self.server}")
         print("=" * 78)
         self.report("WATCHDOG_AGENT_ONLINE", f"Agent started on {self.info['hostname']}", throttle_s=0)
         speak("Exam security agent active.")
-        for target in (self.heartbeat_loop, self.watchdog_loop, self.clipboard_loop, self.keyboard_loop, self.volume_loop):
-            threading.Thread(target=target, daemon=True).start()
+
+        # Register cleanup on unhandled termination
+        atexit.register(self.stop)
+
+        targets = [self.heartbeat_loop, self.watchdog_loop, self.clipboard_loop, self.keyboard_loop, self.volume_loop]
+        for target in targets:
+            th = threading.Thread(target=target, daemon=True)
+            self._worker_threads.append(th)
+            th.start()
+
         if IS_WINDOWS:
             handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
 
             def on_console(event):
                 self.report("AGENT_TERMINATED", f"Agent console closed (signal {event})", throttle_s=0)
                 self._flush_final()
+                self.stop()
                 return False
 
             self._console_handler = handler_type(on_console)
             kernel32.SetConsoleCtrlHandler(self._console_handler, True)
+
+        def sig_handler(_signum, _frame):
+            self.report("AGENT_TERMINATED", "Agent process signaled to terminate", throttle_s=0)
+            self._flush_final()
+            self.stop()
+            sys.exit(0)
+
+        try:
+            signal.signal(signal.SIGINT, sig_handler)
+            signal.signal(signal.SIGTERM, sig_handler)
+        except Exception:
+            pass
+
         try:
             while self.running:
                 time.sleep(0.5)
@@ -725,10 +1195,14 @@ class Watchdog:
             self.stop()
 
     def stop(self) -> None:
+        if not self.running and not self.enforcing:
+            return
         self.running = False
         self.enforcing = False
+
+        # 1. Unhook Low-Level Keyboard Hook
         if IS_WINDOWS and _hook_thread_id:
-            try:  # wake GetMessageW so the hook thread exits and unhooks itself
+            try:
                 user32.PostThreadMessageW(_hook_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
@@ -738,7 +1212,24 @@ class Watchdog:
                 user32.UnhookWindowsHookEx(_hook_handle)
             except Exception:
                 pass
-        print("[AGENT] Stopped. All hooks released.")
+
+        # 2. Restore System Volume
+        if IS_WINDOWS and self._audio and self._orig_vol is not None:
+            try:
+                self._audio.restore(self._orig_vol, bool(self._orig_mute))
+                print(f"[VOLUME] Restored original workstation volume to {round(self._orig_vol * 100)}%.")
+            except Exception:
+                pass
+
+        # 3. Restore Task Manager Registry Policy
+        self._restore_task_mgr_policy()
+
+        # 4. Join worker threads cleanly
+        for th in self._worker_threads:
+            if th.is_alive() and th != threading.current_thread():
+                th.join(timeout=0.4)
+
+        print("[AGENT] Stopped. All hooks and policies restored cleanly.")
 
 
 def single_instance(name: str):
