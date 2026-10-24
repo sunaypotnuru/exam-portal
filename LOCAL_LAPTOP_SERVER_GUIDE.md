@@ -199,3 +199,11 @@ In-process load test: all students log in, start, autosave, run code, send event
 | 300 | 39 s | 6.9 s |
 
 All sealed correctly with unique signatures and correct violation counts. This does **not** include real network latency, Supabase round trips or live WebSocket traffic, so keep a 2x margin and confirm with a dry run on your hardware. To repeat inside the container: `docker exec -e STRESS_STUDENTS=100 -it uai-exam-server python -m pytest /app/tests/test_stress_concurrency.py -q`.
+
+## 14. Mandatory kiosk launcher, volume and window lock
+
+* **New exam slots require the security agent by default** (`REQUIRE_AGENT_DEFAULT=true`). A student can sign in and read the briefing, but the *Begin* button stays on "WAITING FOR SECURITY AGENT" and the server refuses to start the exam (HTTP 412) until the launcher (`UAI_Exam_Kiosk.bat`, downloaded from the briefing page and run as Administrator) has started the agent on that PC. If the agent stops mid-exam, the exam locks again.
+* **Existing slots keep their old setting.** Open the slot, choose *Edit* and switch on *Require Windows security agent*. For a test on a non-Windows laptop, switch it off for that slot.
+* **Volume:** the agent forces the system volume to 100 % and unmutes it every second, and swallows the keyboard volume keys. Each restore is logged as VOLUME_RESTORED (no penalty points).
+* **No minimising:** the Windows key (so Win+D, Win+M, Win+Tab), Alt+Tab, Alt+Space, Ctrl+Tab, Ctrl+T/N/W, F11 and Task Manager shortcuts are blocked at keyboard level, Task Manager is disabled by policy for the exam, and if the exam window is minimised by any other means the agent restores it within 1.5 seconds (WINDOW_MINIMIZED, 2 strike points).
+* Ctrl+Alt+Del cannot be blocked by any program; with Task Manager disabled it only offers lock / sign out / switch user, and the agent restores the window afterwards. Physical invigilation still applies.

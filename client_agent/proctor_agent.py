@@ -200,7 +200,95 @@ if IS_WINDOWS:
     user32.UnhookWindowsHookEx.restype = wintypes.BOOL
     user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.PostThreadMessageW.restype = wintypes.BOOL
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+
+
+# -----------------------------------------------------------------------------
+# System volume (Core Audio, IAudioEndpointVolume) - kept at 100 % and unmuted
+# -----------------------------------------------------------------------------
+class _AudioVolume:
+    """Reads / forces the master volume of the default playback device.
+    All COM calls go through the raw vtable, so no third-party package is needed."""
+
+    _CLSID = "BCDE0395-E52F-467C-8E3D-C4579291692E"   # MMDeviceEnumerator
+    _IID_ENUM = "A95664D2-9614-4F35-A746-DE8DB63617E6"  # IMMDeviceEnumerator
+    _IID_VOL = "5CDF2C82-841E-4546-9722-0CF74078229A"   # IAudioEndpointVolume
+
+    def __init__(self) -> None:
+        self._ready = False
+
+    @staticmethod
+    def _guid(text: str):
+        import uuid
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_ulong), ("b", ctypes.c_ushort), ("c", ctypes.c_ushort), ("d", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID(text)
+        return GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+
+    @staticmethod
+    def _call(ptr, index: int, *args_with_types):
+        vtbl = ctypes.cast(ctypes.c_void_p(ptr), ctypes.POINTER(ctypes.c_void_p))[0]
+        fn = ctypes.cast(ctypes.c_void_p(vtbl), ctypes.POINTER(ctypes.c_void_p))[index]
+        types = [t for t, _ in args_with_types]
+        proto = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)
+        hr = proto(fn)(ptr, *[v for _, v in args_with_types])
+        if hr != 0:
+            raise OSError(f"COM call {index} failed (HRESULT {hr & 0xFFFFFFFF:#x})")
+
+    def _open(self):
+        ole32 = ctypes.OleDLL("ole32")
+        if not self._ready:
+            ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED, once per thread (one loop thread uses this)
+            self._ready = True
+        clsid, iid_enum, iid_vol = self._guid(self._CLSID), self._guid(self._IID_ENUM), self._guid(self._IID_VOL)
+        enum = ctypes.c_void_p()
+        ole32.CoCreateInstance(ctypes.byref(clsid), None, 23, ctypes.byref(iid_enum), ctypes.byref(enum))
+        dev, vol = ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            self._call(enum.value, 4, (ctypes.c_int, 0), (ctypes.c_int, 0), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev)))  # GetDefaultAudioEndpoint(eRender, eConsole)
+            self._call(dev.value, 3, (ctypes.c_void_p, ctypes.addressof(iid_vol)), (ctypes.c_ulong, 23), (ctypes.c_void_p, None), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(vol)))  # Activate
+        finally:
+            for p in (dev, enum):
+                if p.value:
+                    self._call(p.value, 2)  # Release
+        return vol
+
+    def get(self):
+        """-> (level 0..1, muted)"""
+        vol = self._open()
+        try:
+            level, muted = ctypes.c_float(), ctypes.c_int()
+            self._call(vol.value, 9, (ctypes.POINTER(ctypes.c_float), ctypes.byref(level)))   # GetMasterVolumeLevelScalar
+            self._call(vol.value, 15, (ctypes.POINTER(ctypes.c_int), ctypes.byref(muted)))    # GetMute
+            return float(level.value), bool(muted.value)
+        finally:
+            self._call(vol.value, 2)
+
+    def force_full(self) -> None:
+        vol = self._open()
+        try:
+            self._call(vol.value, 7, (ctypes.c_float, 1.0), (ctypes.c_void_p, None))  # SetMasterVolumeLevelScalar(1.0)
+            self._call(vol.value, 14, (ctypes.c_int, 0), (ctypes.c_void_p, None))     # SetMute(FALSE)
+        finally:
+            self._call(vol.value, 2)
+
+
+VOLUME_KEYS = (0xAD, 0xAE, 0xAF)  # mute, volume down, volume up
 
 
 def _down(vk: int) -> bool:
@@ -213,6 +301,8 @@ def _keyboard_proc(n_code, w_param, l_param):
         alt, ctrl, shift = _down(VK["MENU"]), _down(VK["CONTROL"]), _down(VK["SHIFT"])
         win = _down(VK["LWIN"]) or _down(VK["RWIN"])
         blocked = None
+        if vk in VOLUME_KEYS:
+            return 1  # volume stays at 100 %: swallow the hardware keys silently
         if vk == VK["TAB"] and alt:
             blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
         elif vk in (VK["LWIN"], VK["RWIN"]) or win:
@@ -230,6 +320,12 @@ def _keyboard_proc(n_code, w_param, l_param):
             blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
         elif (ctrl and not alt and vk in (ord("V"), ord("X"))) or (shift and vk == VK["INSERT"]):
             blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+        elif vk == VK["TAB"] and ctrl:
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
+        elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W")):
+            blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} blocked", "That shortcut is disabled.")
+        elif vk == 0x7A:  # F11
+            blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
         elif vk == VK["APPS"]:
             blocked = ("KEYBOARD_TRAP_BLOCKED", "Context-menu key blocked", "")
         if blocked:
@@ -380,6 +476,39 @@ class Watchdog:
         if name not in FOREGROUND_ALLOWED:
             self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title_buf.value[:80]})", throttle_s=8, process=name)
             speak("Return to the examination window.")
+            self._focus_exam_window()
+
+    BROWSER_NAMES = {"chrome.exe", "msedge.exe"}
+
+    def _browser_windows(self) -> list:
+        """[(hwnd, minimised)] for visible top-level Chrome/Edge windows (the kiosk exam window)."""
+        found: list = []
+
+        def cb(hwnd, _lparam):
+            try:
+                if user32.IsWindowVisible(hwnd):
+                    pid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if self._process_name(pid.value) in self.BROWSER_NAMES:
+                        found.append((hwnd, bool(user32.IsIconic(hwnd))))
+            except Exception:
+                pass
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
+        return found
+
+    def _focus_exam_window(self, only_if_minimised: bool = False) -> bool:
+        """Un-minimise and raise the exam browser. True if a minimised window had to be restored."""
+        restored = False
+        for hwnd, iconic in self._browser_windows():
+            if iconic:
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                restored = True
+            if not only_if_minimised or iconic:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+        return restored
 
     @staticmethod
     def _removable_drives() -> set:
@@ -423,6 +552,9 @@ class Watchdog:
                     if user32.GetSystemMetrics(0x1000):
                         self.report("REMOTE_SESSION_DETECTED", "Running inside a Remote Desktop session", throttle_s=60)
                     self._check_foreground()
+                    if self._focus_exam_window(only_if_minimised=True):
+                        self.report("WINDOW_MINIMIZED", "The exam window was minimised and has been restored", throttle_s=5)
+                        speak("Do not minimise the examination window.")
                     drives = self._removable_drives()
                     for d in drives - self._drives:
                         self.report("USB_STORAGE_CONNECTED", f"Removable drive {d} connected", throttle_s=30)
@@ -432,6 +564,31 @@ class Watchdog:
             except Exception as exc:
                 print(f"[WATCHDOG] {exc}")
             time.sleep(1.5)
+
+    @staticmethod
+    def volume_step(audio, report) -> bool:
+        """One enforcement pass. True if the volume had to be restored."""
+        level, muted = audio.get()
+        if muted or level < 0.99:
+            audio.force_full()
+            report("VOLUME_RESTORED", f"Volume was {'muted' if muted else str(round(level * 100)) + '%'}; set back to 100%")
+            return True
+        return False
+
+    def volume_loop(self) -> None:
+        if not IS_WINDOWS:
+            return
+        audio = _AudioVolume()
+        warned = False
+        while self.running:
+            try:
+                self.volume_step(audio, lambda t, d: self.report(t, d, throttle_s=10))
+                warned = False
+            except Exception as exc:
+                if not warned:  # e.g. no audio device; report once, keep trying
+                    print(f"[VOLUME] {exc}")
+                    warned = True
+            time.sleep(1.0)
 
     def clipboard_loop(self) -> None:
         while self.running and IS_WINDOWS:
@@ -478,7 +635,7 @@ class Watchdog:
         print("=" * 78)
         self.report("WATCHDOG_AGENT_ONLINE", f"Agent started on {self.info['hostname']}", throttle_s=0)
         speak("Exam security agent active.")
-        for target in (self.heartbeat_loop, self.watchdog_loop, self.clipboard_loop, self.keyboard_loop):
+        for target in (self.heartbeat_loop, self.watchdog_loop, self.clipboard_loop, self.keyboard_loop, self.volume_loop):
             threading.Thread(target=target, daemon=True).start()
         if IS_WINDOWS:
             handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)

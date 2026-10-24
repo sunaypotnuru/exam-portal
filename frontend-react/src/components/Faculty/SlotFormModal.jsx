@@ -31,7 +31,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     num_sets: slot?.num_sets || 4,
     allowed_languages: slot?.allowed_languages || [],
     sql_dialect: slot?.sql_dialect || 'mysql',
-    require_agent: slot?.require_agent ?? false,
+    require_agent: slot?.require_agent ?? true,
     auto_lock: slot?.auto_lock ?? true,
     max_violations: slot?.max_violations || 10,
     allow_file_create: slot?.allow_file_create ?? true,

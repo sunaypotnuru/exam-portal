@@ -20,6 +20,7 @@ os.environ["DB_BACKEND"] = "sqlite"
 os.environ["SQLITE_PATH"] = os.path.join(_TMP, "test.sqlite3")
 os.environ["EXAM_DATA_DIR"] = os.path.join(_TMP, "data")
 os.environ["SEED_DEMO_DATA"] = "true"
+os.environ.setdefault("REQUIRE_AGENT_DEFAULT", "false")  # most tests have no Windows agent; agent tests opt in
 os.environ.setdefault("LOGIN_RATE_LIMIT", "1000")
 os.environ.setdefault("SUBMIT_GRACE_SECONDS", "1")
 for key in ("TEST_MYSQL_HOST", "TEST_POSTGRES_HOST"):

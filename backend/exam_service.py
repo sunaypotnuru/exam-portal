@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from config import (
     MAX_FILE_SIZE_KB,
+    REQUIRE_AGENT_DEFAULT,
     MAX_FILES_PER_WORKSPACE,
     SEED_DEMO_DATA,
     SNAPSHOT_INTERVAL_SECONDS,
@@ -100,6 +101,8 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "SCREENSHOT_ATTEMPT_BLOCKED": ("HIGH", 2, "Screenshot attempt blocked"),
     "CLIPBOARD_PASTE_BLOCKED": ("MEDIUM", 1, "Clipboard paste blocked (OS)"),
     "FOREGROUND_APP_CHANGED": ("HIGH", 2, "Another application came to the foreground"),
+    "WINDOW_MINIMIZED": ("HIGH", 2, "Exam window was minimised (restored by the agent)"),
+    "VOLUME_RESTORED": ("LOW", 0, "Volume was lowered or muted (restored to 100%)"),
     "REMOTE_SESSION_DETECTED": ("CRITICAL", 5, "Remote desktop session detected"),
     "VIRTUAL_MACHINE_DETECTED": ("CRITICAL", 5, "Virtual machine detected"),
     "USB_STORAGE_CONNECTED": ("HIGH", 2, "USB storage device connected"),
@@ -190,7 +193,7 @@ class ExamService:
                 "instructions": "Demo slot. Students: UAI05BT12500 / exam2026. Entry password exam2026.",
                 "entry_password": "exam2026", "viva_password": "viva2026", "finish_password": "finish2026",
                 "duration_mins": 180, "num_sets": 4, "allowed_languages": [], "sql_dialect": "mysql",
-                "require_agent": False, "auto_lock": True, "max_violations": 15, "allow_file_create": True,
+                "require_agent": REQUIRE_AGENT_DEFAULT, "auto_lock": True, "max_violations": 15, "allow_file_create": True,
                 "late_entry_mins": 0, "status": "LAUNCHED", "created_at": now, "launched_at": now, "updated_at": now,
             })
             for code in set_codes(4):
@@ -292,7 +295,7 @@ class ExamService:
         row = {
             "id": slot_id, "exam_lab_id": lab_id, "status": "DRAFT", "created_by": actor["email"],
             "created_at": now, "updated_at": now, "duration_mins": 180, "num_sets": 4,
-            "allowed_languages": [], "sql_dialect": "mysql", "require_agent": False, "auto_lock": True,
+            "allowed_languages": [], "sql_dialect": "mysql", "require_agent": REQUIRE_AGENT_DEFAULT, "auto_lock": True,
             "max_violations": 10, "allow_file_create": True, "late_entry_mins": 0,
         }
         row.update(clean)

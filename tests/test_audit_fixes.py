@@ -230,3 +230,64 @@ def test_kiosk_launcher_supports_exe_and_ca(client):
     bat = client.get("/api/kiosk/download").text
     assert "uai_proctor_agent.exe" in bat and "server_ca.crt" in bat and "%AGENT_CMD%" in bat
     assert "%PY% \"%STATE_DIR%\\proctor_agent.py\" --server" not in bat
+
+
+def _agent_module():
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location("proctor_agent_under_test", pathlib.Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _FakeAudio:
+    def __init__(self, level, muted):
+        self.level, self.muted, self.forced = level, muted, 0
+
+    def get(self):
+        return self.level, self.muted
+
+    def force_full(self):
+        self.level, self.muted, self.forced = 1.0, False, self.forced + 1
+
+
+def test_volume_is_forced_to_full_and_unmuted():
+    agent = _agent_module()
+    events = []
+    for level, muted in ((0.3, False), (1.0, True), (0.0, True)):
+        a = _FakeAudio(level, muted)
+        assert agent.Watchdog.volume_step(a, lambda t, d: events.append(t)) is True
+        assert (a.level, a.muted, a.forced) == (1.0, False, 1)
+    full = _FakeAudio(1.0, False)
+    assert agent.Watchdog.volume_step(full, lambda t, d: events.append(t)) is False and full.forced == 0
+    assert events == ["VOLUME_RESTORED"] * 3
+
+
+def test_agent_blocks_window_switching_and_volume_keys():
+    src = open(_agent_module().__file__, encoding="utf-8").read()
+    for needle in ("Alt+Tab blocked", "Windows key blocked", "Ctrl+Tab blocked", "F11 blocked", "VOLUME_KEYS", "WINDOW_MINIMIZED", "ShowWindow(hwnd, 9)"):
+        assert needle in src, needle
+
+
+def test_kiosk_disables_task_manager_and_restores():
+    bat = open(__import__("pathlib").Path(__file__).resolve().parent.parent / "launch_exam_kiosk.bat", encoding="utf-8").read()
+    assert "DisableTaskMgr /t REG_DWORD /d 1" in bat and "reg delete" in bat and "DisableTaskMgr /f" in bat
+
+
+def test_agent_required_blocks_start_until_agent_online(client, fac):
+    from main_state import presence
+    client.post("/api/faculty/students", headers=fac, json={"roll_number": "AGTEST01", "full_name": "Agent Tester", "year": "1st Year", "password": "pw-test"})
+    r = client.post("/api/faculty/slots", headers=fac, json={
+        "exam_lab_id": "UAIEXAM-AGENT-REQ", "exam_title": "Agent required", "subject_id": "sub-002", "faculty_in_charge": "Dr. T",
+        "target_year": "1st Year", "entry_password": "enter-1", "viva_password": "viva-1", "finish_password": "finish-1",
+        "duration_mins": 30, "num_sets": 1, "require_agent": True})
+    assert r.status_code == 200, r.text
+    slot = r.json()["slot"]
+    assert slot["require_agent"] is True
+    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
+    from conftest import auth, student_login
+    h = auth(student_login(client, "UAIEXAM-AGENT-REQ", "AGTEST01", "pw-test", entry="enter-1"))
+    r = client.post("/api/student/start", headers=h)
+    assert r.status_code == 412 and "agent" in r.text.lower()
+    presence.agent_seen(slot["id"], "AGTEST01", {"hostname": "lab-pc"})  # the kiosk launcher's agent reports in
+    assert client.post("/api/student/start", headers=h).json()["status"] == "ACTIVE"

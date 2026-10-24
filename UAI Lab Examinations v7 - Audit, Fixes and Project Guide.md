@@ -4,7 +4,7 @@ Oct 25, 2026
 
 ## Status
 
-The code is finished and committed, but the system has not yet run on your own hardware: all 65 automated tests pass in a Linux test environment, while the Docker build and the Windows lab PCs are still untested.
+The code is finished and committed, but the system has not yet run on your own hardware: all 68 automated tests pass in a Linux test environment, while the Docker build and the Windows lab PCs are still untested.
 
 Nothing is left for the developers to build. What remains must be done by you, because it needs your machines or accounts:
 
@@ -18,7 +18,7 @@ Nothing is left for the developers to build. What remains must be done by you, b
 | 6 | Dry run with 3-5 student laptops, including one Windows PC with the agent | Checklist in section 8 of the guide |
 | 7 | Push to GitHub | Double-click `push_to_github.bat` |
 
-Optional later: a 100-student load test on the real server, packaging the agent as an `.exe`, HTTPS for networks beyond a closed lab LAN, and importing the real student list. Physical invigilation is still required; software cannot see phones or a second person.
+One more step was added with the extras: run `build_agent_exe.bat` once on a Windows PC with Python, so student PCs need no Python. HTTPS (`deploy_server_https.bat`), the load test and the agent .exe build script are done; the optional items still open are backups (download each slot's Archive ZIP) and importing the real student list. Physical invigilation is still required; software cannot see phones or a second person.
 
 ## What the project is
 
@@ -71,6 +71,13 @@ The existing v6 project was upgraded in place (file names kept) rather than rewr
 
 **Round 3: final review.** Removed the old project copy, reviewed your team's four commits, and tested every language and both SQL servers. This found and fixed the issues in the next two sections, plus a bug where a student could be marked "browser disconnected" (2 strike points) a fraction of a second after pressing Start, and a harmless error when a cancelled grading job finished.
 
+**Round 4: the optional extras, now built.**
+
+- **Load test.** 150 simultaneous student journeys finish in 18.6 s and 300 in 39.1 s, all sealed with correct violation counts. This used the offline SQLite database, so it excludes network latency and live WebSocket traffic; keep a 2x margin.
+- **Agent as a single .exe.** `build_agent_exe.bat` builds `client_agent\dist\uai_proctor_agent.exe` once on any Windows PC with Python. The server serves it immediately (the folder is mounted, so no Docker rebuild), and the kiosk launcher downloads it first and falls back to Python only if it is missing, so student PCs need no Python.
+- **HTTPS.** `deploy_server_https.bat` adds a Caddy front door with its own private certificate authority, exports `server_ca.crt`, and the launcher trusts that certificate automatically when the file sits next to it. Port 8000 is then limited to the server laptop, real client IPs come from the proxy, and the kiosk launcher is generated with an `https://` address.
+- **Documentation.** `REMAINING_WORK.md` and the laptop-server guide (sections 11 to 13) were updated, and one bug in the launcher's line endings was fixed.
+
 ## Issues in the team's changes
 
 Your team's three commits (`a863a78`, `132401b`, `707cc86`) fixed several real problems, but they also introduced or left behind three security gaps, one false-passing test and several report claims the code does not support. All have been corrected except the report itself, which is theirs to amend.
@@ -95,7 +102,7 @@ A note on method: the team's report said "49 of 49 pass", yet its own symlink te
 
 ## Verification
 
-All 65 automated tests pass: 12 languages, MySQL and PostgreSQL labs, SQLite, security rules, evidence sealing, exports, and a 60-student concurrent exam. They ran on Linux with real MariaDB 11 and PostgreSQL 16 servers.
+All 68 automated tests pass: 12 languages, MySQL and PostgreSQL labs, SQLite, security rules, evidence sealing, exports, and a 60-student concurrent exam. They ran on Linux with real MariaDB 11 and PostgreSQL 16 servers.
 
 | Area | Tested | Result |
 | --- | --- | --- |
@@ -105,7 +112,9 @@ All 65 automated tests pass: 12 languages, MySQL and PostgreSQL labs, SQLite, se
 | Load | 60 students log in, start, autosave, run, send events and submit at once | Pass |
 | Frontend | Production build | Builds without errors |
 
-**Not tested, and why.** The Docker image build and the three-container stack (no Docker access here). The Windows-only parts: keyboard hook, app killer, kiosk relaunch, MinGW compilers and Windows Java and Bash. The live Supabase connection (the test environment could not reach it; it was emulated with PostgREST). Real students on real Wi-Fi.
+**Load at scale.** Students all logging in, starting, saving, running code, sending events and submitting at once: 60 students in 14 s, 150 in 18.6 s, 300 in 39.1 s (slowest single student under 7 s), on the offline database.
+
+**Not tested, and why.** The Docker image build, the three-container stack and the HTTPS front door (no Docker access here). The Windows build of the agent .exe (a Linux build of the same script was verified). The Windows-only parts: keyboard hook, app killer, kiosk relaunch, MinGW compilers and Windows Java and Bash. The live Supabase connection (the test environment could not reach it; it was emulated with PostgREST). Real students on real Wi-Fi.
 
 **Behaviour to know.** SQL labs keep running after a failed statement and show the error, but the run still counts as exit code 0, so SQL test cases are judged on output only. Because of these gaps, the dry run on real Windows PCs is the one step that cannot be skipped.
 
