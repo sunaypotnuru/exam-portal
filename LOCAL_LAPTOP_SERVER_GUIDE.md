@@ -85,7 +85,7 @@ Tips:
 ### Faculty portal
 | Role | Email | Password |
 |---|---|---|
-| Super admin | `potnuru.sunay@universalai.in` | `lonely749268` |
+| Super admin | `potnuru.sunay@universalai.in` | the value of `SUPER_ADMIN_PASSWORD` in `.env` |
 
 To add invigilators for the test, go to *Settings → Faculty access → Grant access*. Choose the **Invigilator** role: they can monitor, lock, pause and message, but cannot edit papers.
 

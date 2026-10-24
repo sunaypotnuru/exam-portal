@@ -24,7 +24,10 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
     setBusy(true);
     try {
       const el = document.documentElement;
-      if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen().catch(() => {});
+      if (!document.fullscreenElement && el.requestFullscreen) {
+        // Never let a browser that stalls the fullscreen promise block the exam start; the lockdown overlay re-requests it.
+        await Promise.race([el.requestFullscreen().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1500))]);
+      }
       voiceAnnouncer.unlockAudio();
       const st = await studentApi.start();
       voiceAnnouncer.announceExamStart(slot.exam_title || 'examination');

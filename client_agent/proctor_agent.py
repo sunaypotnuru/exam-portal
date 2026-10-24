@@ -92,7 +92,44 @@ BLACKLIST_PROCESSES = {
     "vmware.exe", "vmplayer.exe", "virtualbox.exe", "virtualboxvm.exe", "qemu-system-x86_64.exe",
     # virtual displays / cameras
     "spacedesk.exe", "spacedeskservice.exe", "duetdisplay.exe", "splashtopwiredxdisplay.exe",
+    # interview / exam cheating assistants and more AI desktop apps
+    "cluely.exe", "interviewcoder.exe", "leetcode wizard.exe", "finalroundai.exe", "parakeetai.exe", "chatbox.exe",
+    "cherry studio.exe", "cherrystudio.exe", "warp.exe", "grok.exe", "deepseek.exe", "kimi.exe", "doubao.exe", "qwen.exe",
+    "poe.exe", "boltai.exe", "raycast.exe", "monica.exe", "sider.exe", 
+    # phone mirroring / file sharing / clipboard sync
+    "scrcpy.exe", "airdroid.exe",
+    "localsend.exe", "snapdrop.exe", "pushbullet.exe", "ditto.exe", "clipclip.exe", "clipboardfusion.exe", 
+    # more remote-control tools
+    "todesk.exe", "sunloginclient.exe", "awesun.exe", "gotomypc.exe", "screenconnect.clientservice.exe",
+    "screenconnect.windowsclient.exe", "connectwisecontrol.client.exe", "radmin.exe", "rview.exe", "nomachine.exe",
+    "nxplayer.exe", "zoomit.exe", "zoomit64.exe", "chromoting.exe", "meshagent.exe", "hoptodesk.exe", "remotepc.exe",
+    # Windows game bar / recorders / Recall-style capture
+    "gamebar.exe", "gamebarpresencewriter.exe", "gamebarftserver.exe", "nvsphelper64.exe", "nvidia share.exe",
+    "radeonsoftware.exe", "outplayed.exe", "screenrec.exe", "flashback.exe", "screentogif.exe",
+    # shells, subsystems, registry and admin consoles a student could use to cheat or undo the lockdown
+    "wsl.exe", "wslhost.exe", "bash.exe", "regedit.exe", "mmc.exe", "docker desktop.exe", "wox.exe", 
+    # virtualisation helpers
+    "vmware-vmx.exe", "vmware-hostd.exe", "vboxheadless.exe", "vboxsvc.exe", "windowssandbox.exe", "windowssandboxclient.exe", "virt-manager.exe", "genymotion.exe", "bluestacks.exe",
+    "hd-player.exe", "nox.exe", "ldplayer.exe",
+    # extra editors / IDEs / notebooks / drawing tools
+    "mspaint.exe", "paintdotnet.exe", "gimp-2.10.exe", "notepad3.exe", "geany.exe", "brackets.exe", "lighttable.exe",
+    "androidstudio64.exe", "studio64.exe", "xcode.exe", "rubymine64.exe", "goland64.exe", "phpstorm64.exe",
+    "jupyter.exe", "rstudio.exe", "matlab.exe", "mathematica.exe", "wolframalpha.exe", "photomath.exe", "geogebra.exe",
+    "stickynotes.exe", "thunderbird.exe", "excel.exe", "powerpnt.exe", "acrord32.exe", "acrobat.exe", "foxitreader.exe", "sumatrapdf.exe",
 }
+
+# Words that must never appear in the title of a browser window during the exam. The exam itself runs in a
+# kiosk window titled "UAI Lab Examinations", so any other window carrying one of these is an unauthorised site.
+BLACKLIST_WINDOW_TITLES = (
+    "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
+    "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
+    "stack overflow", "stackoverflow", "geeksforgeeks", "w3schools", "leetcode", "hackerrank", "codeforces",
+    "programiz", "tutorialspoint", "javatpoint", "github", "gitlab", "replit", "onlinegdb", "jdoodle", "codepen",
+    "jsfiddle", "godbolt", "quora", "chegg", "coursehero", "brainly", "whatsapp", "telegram web", "discord",
+    "google drive", "google docs", "onedrive", "dropbox", "pastebin", "gist.github", "colab", "kaggle", "jupyter",
+    "google search", "- google search", "bing", "duckduckgo", "youtube", "reddit", "instagram", "facebook", "twitter",
+    "mail -", "gmail", "outlook", "extensions", "developer tools", "devtools", "incognito", "inprivate",
+)
 
 FOREGROUND_ALLOWED = {
     "chrome.exe", "msedge.exe", "python.exe", "pythonw.exe", "py.exe", "conhost.exe", "cmd.exe",
@@ -207,6 +244,8 @@ if IS_WINDOWS:
     user32.IsWindowVisible.restype = wintypes.BOOL
     user32.IsIconic.argtypes = [wintypes.HWND]
     user32.IsIconic.restype = wintypes.BOOL
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
     user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.ShowWindow.restype = wintypes.BOOL
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
@@ -510,6 +549,35 @@ class Watchdog:
                 user32.SetForegroundWindow(hwnd)
         return restored
 
+    def _close_blacklisted_browser_windows(self) -> None:
+        """Close any extra Chrome/Edge window whose title names a blacklisted site (AI chat, Q&A, code sites...)."""
+        titles: list = []
+
+        def cb(hwnd, _lparam):
+            try:
+                if user32.IsWindowVisible(hwnd):
+                    pid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if self._process_name(pid.value) in self.BROWSER_NAMES:
+                        buf = ctypes.create_unicode_buffer(300)
+                        user32.GetWindowTextW(hwnd, buf, 300)
+                        titles.append((hwnd, buf.value))
+            except Exception:
+                pass
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
+        for hwnd, title in titles:
+            low = title.lower()
+            if low.startswith("uai lab"):
+                continue
+            hit = next((w for w in BLACKLIST_WINDOW_TITLES if w in low), None)
+            if hit:
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed prohibited browser window ('{hit}'): {title[:60]}", throttle_s=5, process="browser-window")
+                speak("Prohibited website closed.")
+                self._focus_exam_window()
+
     @staticmethod
     def _removable_drives() -> set:
         if not IS_WINDOWS:
@@ -552,6 +620,7 @@ class Watchdog:
                     if user32.GetSystemMetrics(0x1000):
                         self.report("REMOTE_SESSION_DETECTED", "Running inside a Remote Desktop session", throttle_s=60)
                     self._check_foreground()
+                    self._close_blacklisted_browser_windows()
                     if self._focus_exam_window(only_if_minimised=True):
                         self.report("WINDOW_MINIMIZED", "The exam window was minimised and has been restored", throttle_s=5)
                         speak("Do not minimise the examination window.")

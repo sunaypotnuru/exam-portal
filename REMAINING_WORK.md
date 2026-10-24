@@ -13,7 +13,7 @@ What is left cannot be done by the developers: it needs your machines, your acco
 | 3 | Rotate the Supabase keys (they were shared in chat) | Supabase dashboard > API keys > roll, paste into `.env`, rerun `deploy_server.bat`. |
 | 4 | Change default passwords | Settings > Password; edit demo slot passwords, or set `SEED_DEMO_DATA=false`. |
 | 5 | Open port 8000 (or 443 for HTTPS) in the Windows firewall | Command in `LOCAL_LAPTOP_SERVER_GUIDE.md` section 2. |
-| 6 | Build the agent exe (once) | Double-click `build_agent_exe.bat` on any Windows PC with Python. A Linux build was verified; the Windows build needs Windows. |
+| 6 | Agent exe | Already built for Windows (`client_agent/dist/uai_proctor_agent.exe`, git-ignored; rerun `build_agent_exe.bat` after editing the agent). |
 | 7 | Dry run with 3-5 student laptops, including one Windows PC with the agent | Guide section 8. First real test of the keyboard hook, app killer and kiosk relaunch. |
 | 8 | Push to GitHub | Double-click `push_to_github.bat`. |
 
@@ -33,3 +33,11 @@ What is left cannot be done by the developers: it needs your machines, your acco
 * If the server restarts mid-exam, students reconnect and keep their work and timers; a 30-second grace period applies.
 * `DB_BACKEND=auto` chooses the database only at start-up.
 * SQL labs keep running after a failed statement and show the error; the run still counts as exit code 0, so SQL test cases are judged on output only.
+
+## Changes in the 25 Oct 2026 hardening pass
+
+* No hard-coded admin password any more: set `SUPER_ADMIN_PASSWORD` in `.env` (otherwise a random one is generated into the data folder).
+* Agent blacklist extended (AI cheating tools, phone mirroring, more remote tools, recorders, WSL/regedit/mmc, VMs, emulators, IDEs, Office/PDF apps) and the agent now closes Chrome/Edge windows whose title names an AI chat, Q&A or code site.
+* Kiosk launcher also blocks incognito/InPrivate, Chrome Gemini/AI mode and the Edge Copilot sidebar for the duration of the exam.
+* Demo slot now requires the security agent; `REQUIRE_AGENT_DEFAULT=true` is explicit in `.env`.
+* Background auto-start apps (OneDrive, Phone Link, PowerToys) are deliberately NOT blacklisted: killing them repeatedly would auto-lock innocent students (3 violation points per kill).

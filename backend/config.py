@@ -100,7 +100,19 @@ FACULTY_TOKEN_HOURS = env_int("FACULTY_TOKEN_HOURS", 12)
 STUDENT_TOKEN_HOURS = env_int("STUDENT_TOKEN_HOURS", 30)
 
 SUPER_ADMIN_EMAIL = env_str("SUPER_ADMIN_EMAIL", "potnuru.sunay@universalai.in").lower()
-SUPER_ADMIN_PASSWORD = env_str("SUPER_ADMIN_PASSWORD", "lonely749268")
+SUPER_ADMIN_PASSWORD = env_str("SUPER_ADMIN_PASSWORD")
+if not SUPER_ADMIN_PASSWORD:
+    # No hard-coded default: generate a one-off password and keep it beside the data directory.
+    import secrets as _pw_secrets
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    _admin_pw_file = DATA_DIR / ".initial_admin_password"
+    if _admin_pw_file.exists():
+        SUPER_ADMIN_PASSWORD = _admin_pw_file.read_text().strip()
+    else:
+        SUPER_ADMIN_PASSWORD = _pw_secrets.token_urlsafe(12)
+        _admin_pw_file.write_text(SUPER_ADMIN_PASSWORD)
+    print(f"[CONFIG WARNING] SUPER_ADMIN_PASSWORD is not set; generated one stored in {_admin_pw_file}. Set it in .env.")
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", True)
 

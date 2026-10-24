@@ -16,3 +16,5 @@ frontend-react/node_modules/
 _backup_*/
 .mcp.json.local
 Claude outputs/
+
+client_agent/dist/*.exe

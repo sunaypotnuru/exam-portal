@@ -23,7 +23,7 @@ def test_health_and_languages(client):
 def test_faculty_endpoints_require_auth(client):
     for path in ("/api/faculty/slots", "/api/faculty/dashboard", "/api/faculty/students", "/api/faculty/users", "/api/faculty/telemetry"):
         assert client.get(path).status_code == 401, path
-    assert client.post("/api/faculty/login", json={"email": "potnuru.sunay@universalai.in", "password": "wrong"}).status_code == 401
+    assert client.post("/api/faculty/login", json={"email": "admin@example.test", "password": "wrong"}).status_code == 401
 
 
 def test_student_endpoints_require_token(client):
@@ -239,7 +239,7 @@ def test_faculty_ws_receives_anomalies(client, fac, live_slot):
 def test_viva_pause_freezes_timer(client, live_slot):
     h = auth(student_login(client, live_slot["exam_lab_id"], "UAITEST001", "pw-test", entry="enter-1"))
     assert client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "wrong"}).status_code == 401
-    assert client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "lonely749268"}).status_code == 401
+    assert client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "TestAdmin#2026"}).status_code == 401
     st = client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "viva-1"}).json()
     assert st["is_paused"]
     rem1 = st["timing"]["remaining_seconds"]

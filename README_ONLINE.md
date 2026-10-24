@@ -47,7 +47,7 @@ on `127.0.0.1`, otherwise use the SQLite dialect.
 
 | Role | Login | Password |
 |---|---|---|
-| Super admin (faculty) | `potnuru.sunay@universalai.in` | `lonely749268` (from `.env`) |
+| Super admin (faculty) | `potnuru.sunay@universalai.in` | the value of `SUPER_ADMIN_PASSWORD` in `.env` (from `.env`) |
 | Demo slot | `UAIEXAM-2026-CS101`, entry `exam2026`, viva `viva2026`, finish `finish2026` | slot id `slot-default` |
 | Demo student | `UAI05BT12500` | `exam2026` |
 

@@ -122,7 +122,7 @@ All 68 automated tests pass: 12 languages, MySQL and PostgreSQL labs, SQLite, se
 
 **Run it.** Start Docker Desktop, then double-click `deploy_server.bat` in `C:\PROJECTS\Online_Exam_Deployment`. Students open `http://<server-ip>:8000/` and faculty open `/faculty`. `LOCAL_LAPTOP_SERVER_GUIDE.md` has the full laptop-server setup, firewall command, offline mode and a 12-step dry-run checklist.
 
-**Test credentials (change before a real exam).** Faculty super admin `potnuru.sunay@universalai.in` with password `lonely749268`. Demo exam `UAIEXAM-2026-CS101`, entry password `exam2026`, viva `viva2026`, finish `finish2026`, student `UAI05BT12500` with `exam2026`. Twenty test students `UAITEST001` to `UAITEST020` use `test1234` (import `testing/test_students.csv`).
+**Test credentials (change before a real exam).** Faculty super admin `potnuru.sunay@universalai.in` with the password from `SUPER_ADMIN_PASSWORD` in `.env`. Demo exam `UAIEXAM-2026-CS101`, entry password `exam2026`, viva `viva2026`, finish `finish2026`, student `UAI05BT12500` with `exam2026`. Twenty test students `UAITEST001` to `UAITEST020` use `test1234` (import `testing/test_students.csv`).
 
 **Run the tests.** `cd backend` then `python -m pytest ../tests -q`. For SQL engines set `MYSQL_HOST`, `MYSQL_ROOT_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_USER` and `POSTGRES_PASSWORD`; without them those tests skip. Inside Docker: `docker exec -it uai-exam-server python -m pytest /app/tests -q`.
 

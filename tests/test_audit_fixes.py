@@ -193,7 +193,10 @@ def test_directory_symlink_cannot_escape_workspace(tmp_path, monkeypatch):
     (victim / "main.py").write_text("SAFE")
     wdir = ps.workspace_dir("slotX", "rollX") if hasattr(ps, "workspace_dir") else tmp_path / "slotX_rollX"
     wdir.mkdir(parents=True, exist_ok=True)
-    os.symlink(victim, wdir / "link")
+    try:
+        os.symlink(victim, wdir / "link")
+    except OSError:
+        pytest.skip("creating symlinks needs elevated privileges on this Windows account")
     ps.prepare_workspace("slotX", "rollX", [{"file_path": "link/main.py", "file_content": "PWNED"}])
     assert (victim / "main.py").read_text() == "SAFE"
 

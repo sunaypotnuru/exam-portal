@@ -20,6 +20,8 @@ os.environ["DB_BACKEND"] = "sqlite"
 os.environ["SQLITE_PATH"] = os.path.join(_TMP, "test.sqlite3")
 os.environ["EXAM_DATA_DIR"] = os.path.join(_TMP, "data")
 os.environ["SEED_DEMO_DATA"] = "true"
+os.environ["SUPER_ADMIN_PASSWORD"] = "TestAdmin#2026"  # isolated test DB only
+os.environ["SUPER_ADMIN_EMAIL"] = "admin@example.test"
 os.environ.setdefault("REQUIRE_AGENT_DEFAULT", "false")  # most tests have no Windows agent; agent tests opt in
 os.environ.setdefault("LOGIN_RATE_LIMIT", "1000")
 os.environ.setdefault("SUBMIT_GRACE_SECONDS", "1")
@@ -35,8 +37,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
 
-ADMIN_EMAIL = os.environ.get("SUPER_ADMIN_EMAIL", "potnuru.sunay@universalai.in")
-ADMIN_PASSWORD = os.environ.get("SUPER_ADMIN_PASSWORD", "lonely749268")
+ADMIN_EMAIL = os.environ["SUPER_ADMIN_EMAIL"]
+ADMIN_PASSWORD = os.environ["SUPER_ADMIN_PASSWORD"]
 
 
 @pytest.fixture(scope="session")
