@@ -79,6 +79,26 @@ def _sem() -> asyncio.Semaphore:
 _BAD_CHARS = re.compile(r'[<>:"|?*\x00-\x1f]')
 
 
+def _contained(root: Path, path: Path) -> bool:
+    """True if `path` really resolves (symlinks followed) to somewhere inside `root`."""
+    r = os.path.realpath(root)
+    p = os.path.realpath(path)
+    return p == r or p.startswith(r + os.sep)
+
+
+def _unlink_symlink_parents(wdir: Path, rel: str) -> None:
+    """The server writes workspaces as root, so a student-made directory symlink
+    (e.g. `ln -s /app/backend link`) must never be followed. Remove such links."""
+    cur = wdir
+    for part in rel.split("/")[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            try:
+                cur.unlink()
+            except OSError:
+                pass
+
+
 def safe_rel_path(path: str) -> str:
     """Normalise a workspace-relative path; raise ValueError if unsafe."""
     if path is None:
@@ -315,10 +335,13 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
         except ValueError:
             continue
         target = wdir / rel
+        _unlink_symlink_parents(wdir, rel)
         if item.get("is_directory"):
             target.mkdir(parents=True, exist_ok=True)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
+        if not _contained(wdir, target.parent):
+            continue  # never write outside the candidate workspace (symlink escape)
         content = item.get("file_content") or ""
         data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
         if target.is_symlink():
@@ -333,8 +356,10 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
     for rel in previous:
         if rel not in current:
             try:
-                (wdir / rel).unlink()
-            except OSError:
+                _unlink_symlink_parents(wdir, rel)
+                if _contained(wdir, (wdir / rel).parent):
+                    (wdir / rel).unlink()
+            except (OSError, ValueError):
                 pass
     manifest_file.write_text(json.dumps(current))
 

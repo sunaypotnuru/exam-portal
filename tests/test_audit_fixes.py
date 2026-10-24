@@ -104,10 +104,19 @@ def test_client_ip_headers():
     from unittest.mock import Mock
     from main import client_ip
 
+    import main
+    req0 = Mock()
+    req0.headers = {"x-forwarded-for": "1.2.3.4"}
+    req0.client = Mock(host="192.168.1.50")
+    main.TRUST_PROXY_HEADERS = False
+    assert client_ip(req0) == "192.168.1.50"  # default: forged headers are ignored
+    main.TRUST_PROXY_HEADERS = True
     req1 = Mock()
-    req1.headers = {"x-forwarded-for": "203.0.113.195, 10.0.0.1"}
+    req1.headers = {"x-forwarded-for": "9.9.9.9, 203.0.113.195"}
     req1.client = Mock(host="127.0.0.1")
-    assert client_ip(req1) == "203.0.113.195"
+    assert client_ip(req1) == "203.0.113.195"  # last hop = appended by our proxy
+    pub = Mock(); pub.headers = {"x-forwarded-for": "1.2.3.4"}; pub.client = Mock(host="8.8.8.8")
+    assert client_ip(pub) == "8.8.8.8"  # untrusted peer cannot forge
 
     req2 = Mock()
     req2.headers = {"x-real-ip": "198.51.100.4"}
@@ -118,6 +127,7 @@ def test_client_ip_headers():
     req3.headers = {}
     req3.client = Mock(host="192.168.1.50")
     assert client_ip(req3) == "192.168.1.50"
+    main.TRUST_PROXY_HEADERS = False
 
 
 def test_sqlite_update_conflict_raises_conflict_error(tmp_path):
@@ -151,7 +161,7 @@ def test_prepare_workspace_symlink_defense(tmp_path, monkeypatch):
     outside = tmp_path / "outside.txt"
     outside.write_text("critical data")
 
-    ws = tmp_path / "slot1_roll1"
+    ws = ps.workspace_dir("slot1", "roll1")
     ws.mkdir(parents=True)
     sym = ws / "attack.txt"
     if hasattr(os, "symlink"):
@@ -162,7 +172,7 @@ def test_prepare_workspace_symlink_defense(tmp_path, monkeypatch):
             assert sym.read_text() == "overwrite"
             assert not sym.is_symlink()
         except OSError:
-            pass
+            pytest.skip("symlinks not permitted on this platform")
 
 
 def test_java_public_class_matching(tmp_path):
@@ -174,3 +184,15 @@ def test_java_public_class_matching(tmp_path):
     assert any("com.example.CustomClassName" in arg for arg in plan.run_cmd)
 
 
+
+
+def test_directory_symlink_cannot_escape_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(ps, "WORKSPACES_DIR", tmp_path)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "main.py").write_text("SAFE")
+    wdir = ps.workspace_dir("slotX", "rollX") if hasattr(ps, "workspace_dir") else tmp_path / "slotX_rollX"
+    wdir.mkdir(parents=True, exist_ok=True)
+    os.symlink(victim, wdir / "link")
+    ps.prepare_workspace("slotX", "rollX", [{"file_path": "link/main.py", "file_content": "PWNED"}])
+    assert (victim / "main.py").read_text() == "SAFE"

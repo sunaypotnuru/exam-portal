@@ -108,7 +108,9 @@ SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", True)
 SERVER_HOST = env_str("HOST", "0.0.0.0")
 SERVER_PORT = env_int("PORT", 8000)
 CORS_ORIGINS = [o.strip() for o in env_str("CORS_ORIGINS", "").split(",") if o.strip()]
-TRUST_PROXY_HEADERS = env_bool("TRUST_PROXY_HEADERS", True)
+# Only enable behind a reverse proxy you control (and block direct access to port 8000);
+# otherwise any client could forge X-Forwarded-For to dodge rate limits and IP-change detection.
+TRUST_PROXY_HEADERS = env_bool("TRUST_PROXY_HEADERS", False)
 
 # ---- Sandbox ------------------------------------------------------------------------
 MAX_CONCURRENT_EXECUTIONS = env_int(

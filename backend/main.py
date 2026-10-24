@@ -82,6 +82,8 @@ if CORS_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)
+# Per-IP ceiling across all roll numbers (stops cycling rolls to guess the shared entry password).
+ip_limiter = RateLimiter(max(LOGIN_RATE_LIMIT * 25, 300), 300)
 agent_limiter = RateLimiter(30, 60)
 
 
@@ -124,11 +126,21 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+def _is_private_peer(host: str) -> bool:
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(host)
+        return a.is_private or a.is_loopback
+    except ValueError:
+        return False
+
+
 def client_ip(request: Request) -> str:
-    if TRUST_PROXY_HEADERS and request:
+    peer = request.client.host if (request and request.client) else ""
+    if TRUST_PROXY_HEADERS and request and _is_private_peer(peer):
         xfwd = request.headers.get("x-forwarded-for")
         if xfwd:
-            return xfwd.split(",")[0].strip()
+            return xfwd.split(",")[-1].strip()  # entry appended by our own proxy, not client-supplied
         xreal = request.headers.get("x-real-ip")
         if xreal:
             return xreal.strip()
@@ -430,7 +442,7 @@ def _student_payload(slot, cand) -> Dict[str, Any]:
 def student_login(req: StudentLogin, request: Request):
     ip = client_ip(request)
     key = f"{ip}|{req.roll_number.strip().upper()}"
-    if not login_limiter.hit(key):
+    if not login_limiter.hit(key) or not ip_limiter.hit(f"stu|{ip}"):
         raise HTTPException(429, "Too many login attempts. Wait 5 minutes or contact the invigilator.")
     slot, cand, sid = service.student_login(req.exam_lab_id, req.entry_password, req.roll_number, req.password, ip, request.headers.get("user-agent", ""), req.fingerprint or "")
     login_limiter.reset(key)
@@ -642,7 +654,7 @@ def _agent_ctx(slot_id: str, roll: str, key: str):
 def agent_register(req: AgentRegister, request: Request):
     ip = client_ip(request)
     limiter_key = f"agent|{ip}|{req.roll_number.strip().upper()}"
-    if not login_limiter.hit(limiter_key):
+    if not login_limiter.hit(limiter_key) or not ip_limiter.hit(f"agent|{ip}"):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
     if not slot or req.entry_password.strip() != slot.get("entry_password"):

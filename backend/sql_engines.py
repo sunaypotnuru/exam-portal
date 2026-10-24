@@ -355,7 +355,7 @@ class SqlEngines:
                 return res.stdout if res.returncode == 0 and res.stdout else None
             if dialect == "sqlite" and wdir is not None:
                 f = wdir / "lab_workspace.sqlite"
-                return f.read_bytes() if f.exists() else None
+                return f.read_bytes() if (f.is_file() and not f.is_symlink()) else None
         except Exception as exc:
             print(f"[SQL] dump failed for {roll}: {exc}")
         return None
