@@ -59,7 +59,12 @@ def test_full_lab_concurrently(client, fac, stress_slot):
     total = time.time() - t0
     cands = client.get(f"/api/faculty/slots/{stress_slot['id']}/candidates", headers=fac).json()["candidates"]
     assert sum(1 for c in cands if c["status"] == "SUBMITTED") == N
-    assert all(c["total_violations"] == 2 for c in cands)
+    odd = [c for c in cands if c["total_violations"] != 2]
+    if odd:
+        from database import repo
+        rows = repo.select("security_telemetry", {"slot_id": stress_slot["id"], "roll_number": odd[0]["roll_number"]})
+        print("ODD", odd[0]["roll_number"], [(t["event_type"], t["source"], t["points"], t["timestamp"][-15:]) for t in rows])
+    assert not odd, sorted({c["total_violations"] for c in cands})
     subs = client.get(f"/api/faculty/slots/{stress_slot['id']}/submissions", headers=fac).json()["submissions"]
     assert len({s["hmac_signature"] for s in subs}) == N
     print(f"\n{N} full student journeys in {total:.1f}s (slowest {max(durations):.1f}s, mean {sum(durations) / N:.1f}s)")

@@ -1085,7 +1085,7 @@ class ExamService:
             if not any(q.get("test_cases") for q in qs) or hub.loop is None:
                 return
             fut = _aio.run_coroutine_threadsafe(self.evaluate_submission(slot["id"], roll), hub.loop)
-            fut.add_done_callback(lambda f: f.exception() and print(f"[AUTO-EVALUATE WARNING] {roll}: {f.exception()}"))
+            fut.add_done_callback(lambda f: (not f.cancelled()) and f.exception() and print(f"[AUTO-EVALUATE WARNING] {roll}: {f.exception()}"))
         except RuntimeError:
             pass  # called from inside the event loop thread without a running loop handle
         except Exception as exc:

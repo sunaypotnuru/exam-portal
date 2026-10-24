@@ -1595,6 +1595,10 @@ def _monitor_tick(scan_deadlines: bool) -> None:
             continue
         p = presence.get(slot_id, roll)
         prev_b = presence.reported_browser.get(key, True)
+        started = parse_ts(cand.get("start_time"))
+        just_started = bool(started) and (datetime.now(timezone.utc) - started).total_seconds() < HEARTBEAT_TIMEOUT_SECONDS
+        if just_started and not p["browser_online"]:
+            continue  # the exam page is still opening its live connection; do not penalise
         if p["browser_online"] != prev_b and not boot_grace:
             presence.reported_browser[key] = p["browser_online"]
             if not p["browser_online"]:
@@ -1623,9 +1627,11 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                         service.seal_submission(slot, cand, mode="TIMEOUT", submitted_by="system-deadline")
                     except Exception as exc:
                         print(f"[AUTO-SUBMIT WARNING] {cand['roll_number']}: {exc}")
-            for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, columns="roll_number"):
+            for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, columns="roll_number,start_time"):
                 key = (sid, cand["roll_number"])
-                if key not in presence.keys() and not boot_grace:
+                started = parse_ts(cand.get("start_time"))
+                just_started = bool(started) and (datetime.now(timezone.utc) - started).total_seconds() < HEARTBEAT_TIMEOUT_SECONDS + 15
+                if key not in presence.keys() and not boot_grace and not just_started:
                     # Active candidate with no live connection at all (e.g. never reconnected after a restart):
                     # register an offline presence entry so the next tick raises HEARTBEAT_LOST.
                     presence.browser_connected(sid, cand["roll_number"], 0)
