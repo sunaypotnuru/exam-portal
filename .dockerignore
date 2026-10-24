@@ -6,6 +6,10 @@ frontend-react/dist
 backend/temp
 backend/*.sqlite3*
 **/__pycache__
+**/.pytest_cache
+**/.venv
+**/venv
+server_ca.crt
 _claude_tmp
 _to_delete
 *.log

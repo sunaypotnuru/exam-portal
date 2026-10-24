@@ -1,9 +1,11 @@
 # secrets
 .env
 backend/.env
+server_ca.crt
 # runtime data
 backend/temp/
 backend/*.sqlite3*
+*.sqlite3*
 data/
 _claude_tmp/
 _to_delete/
@@ -11,6 +13,8 @@ _to_delete/
 __pycache__/
 *.pyc
 .pytest_cache/
+.venv/
+venv/
 frontend-react/node_modules/
 *.log
 _backup_*/

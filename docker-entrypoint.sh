@@ -5,25 +5,26 @@
 # may ONLY reach the SQL lab servers (by IP). Everything else — internet,
 # Supabase, the exam API itself — is rejected. Requires cap_add: NET_ADMIN.
 # =============================================================================
-set -u
+set -eu
 BASE="${SANDBOX_UID_BASE:-200000}"
 RANGE="${SANDBOX_UID_RANGE:-50000}"
 END=$((BASE + RANGE - 1))
 
 setup_firewall() {
-    command -v iptables >/dev/null 2>&1 || { echo "[FIREWALL] iptables missing - sandbox network isolation DISABLED"; return; }
+    command -v iptables >/dev/null 2>&1 || { echo "[FIREWALL] iptables missing - sandbox network isolation DISABLED"; return 0; }
     if ! iptables -L OUTPUT -n >/dev/null 2>&1; then
         echo "[FIREWALL] no NET_ADMIN capability - sandbox network isolation DISABLED (add cap_add: NET_ADMIN)"
-        return
+        return 0
     fi
-    iptables -N UAI_SANDBOX 2>/dev/null || iptables -F UAI_SANDBOX
+    iptables -N UAI_SANDBOX 2>/dev/null || true
+    iptables -F UAI_SANDBOX
     iptables -A UAI_SANDBOX -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     for spec in "${MYSQL_HOST:-exam-mysql}:${MYSQL_PORT:-3306}" "${POSTGRES_HOST:-exam-postgres}:${POSTGRES_PORT:-5432}"; do
         host="${spec%:*}"; port="${spec##*:}"
         i=0
         ip=""
         while [ $i -lt 30 ] && [ -z "$ip" ]; do
-            ip=$(getent hosts "$host" | awk '{print $1; exit}')
+            ip=$(getent hosts "$host" 2>/dev/null | awk '{print $1; exit}') || true
             [ -z "$ip" ] && sleep 1
             i=$((i + 1))
         done
@@ -33,17 +34,17 @@ setup_firewall() {
         fi
     done
     iptables -A UAI_SANDBOX -j REJECT
-    iptables -D OUTPUT -m owner --uid-owner "$BASE-$END" -j UAI_SANDBOX 2>/dev/null
+    while iptables -D OUTPUT -m owner --uid-owner "$BASE-$END" -j UAI_SANDBOX 2>/dev/null; do :; done
     iptables -A OUTPUT -m owner --uid-owner "$BASE-$END" -j UAI_SANDBOX
     if command -v ip6tables >/dev/null 2>&1 && ip6tables -L OUTPUT -n >/dev/null 2>&1; then
-        ip6tables -D OUTPUT -m owner --uid-owner "$BASE-$END" -j REJECT 2>/dev/null
+        while ip6tables -D OUTPUT -m owner --uid-owner "$BASE-$END" -j REJECT 2>/dev/null; do :; done
         ip6tables -A OUTPUT -m owner --uid-owner "$BASE-$END" -j REJECT
     fi
     echo "[FIREWALL] sandbox uids $BASE-$END isolated"
 }
 
-setup_firewall
+setup_firewall || echo "[FIREWALL] Warning: firewall setup returned non-zero"
 mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
-chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null
-chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3 "${EXAM_DATA_DIR:-/app/data}"/.app_secret 2>/dev/null || true
+chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null || true
+chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3* "${EXAM_DATA_DIR:-/app/data}"/.app_secret "${EXAM_DATA_DIR:-/app/data}"/.initial_admin_password 2>/dev/null || true
 exec "$@"

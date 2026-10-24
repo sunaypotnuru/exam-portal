@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS public.candidates (
 CREATE INDEX IF NOT EXISTS idx_candidates_slot ON public.candidates(slot_id);
 CREATE INDEX IF NOT EXISTS idx_candidates_roll ON public.candidates(roll_number);
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON public.candidates(status);
+CREATE INDEX IF NOT EXISTS idx_candidates_slot_roll ON public.candidates(slot_id, roll_number);
 
 -- -----------------------------------------------------------------------------
 -- Live workspace drafts (autosaved)
@@ -166,6 +167,7 @@ CREATE TABLE IF NOT EXISTS public.code_drafts (
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_code_drafts_owner ON public.code_drafts(slot_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_code_drafts_slot_roll_file ON public.code_drafts(slot_id, roll_number, file_path);
 
 -- Periodic snapshots of every file (code timeline / replay for faculty)
 CREATE TABLE IF NOT EXISTS public.code_snapshots (
@@ -201,6 +203,7 @@ CREATE TABLE IF NOT EXISTS public.security_telemetry (
 CREATE INDEX IF NOT EXISTS idx_telemetry_slot_time ON public.security_telemetry(slot_id, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_telemetry_owner ON public.security_telemetry(slot_id, roll_number);
 CREATE INDEX IF NOT EXISTS idx_telemetry_time ON public.security_telemetry(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_telemetry_owner_time ON public.security_telemetry(slot_id, roll_number, timestamp DESC);
 
 -- -----------------------------------------------------------------------------
 -- Sealed final submissions (dual-layer HMAC evidence containers)
@@ -232,6 +235,7 @@ CREATE TABLE IF NOT EXISTS public.final_submissions (
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_submissions_slot ON public.final_submissions(slot_id);
+CREATE INDEX IF NOT EXISTS idx_submissions_slot_roll ON public.final_submissions(slot_id, roll_number);
 
 -- -----------------------------------------------------------------------------
 -- Faculty → student broadcast messages

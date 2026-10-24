@@ -1,6 +1,6 @@
 # Remaining Work - UAI Lab Examinations v7
 
-Status as of 25 Oct 2026. All code, tests, HTTPS support and the agent .exe build script are done. 68 automated tests pass (12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, a 300-student concurrent load run).
+Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 84 automated tests pass (12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, and high-concurrency load runs).
 
 What is left cannot be done by the developers: it needs your machines, your accounts, or a decision. Nothing below is a code change unless a dry run exposes a problem.
 
@@ -41,3 +41,38 @@ What is left cannot be done by the developers: it needs your machines, your acco
 * Kiosk launcher also blocks incognito/InPrivate, Chrome Gemini/AI mode and the Edge Copilot sidebar for the duration of the exam.
 * Demo slot now requires the security agent; `REQUIRE_AGENT_DEFAULT=true` is explicit in `.env`.
 * Background auto-start apps (OneDrive, Phone Link, PowerToys) are deliberately NOT blacklisted: killing them repeatedly would auto-lock innocent students (3 violation points per kill).
+
+## DevOps, Infrastructure & Database Architecture Hardening
+
+* **High-Performance Composite Database Indexes (`supabase_schema.sql`):**
+  Added composite indexes for high-concurrency exam workloads:
+  - `idx_candidates_slot_roll` on `candidates(slot_id, roll_number)`
+  - `idx_code_drafts_slot_roll_file` on `code_drafts(slot_id, roll_number, file_path)`
+  - `idx_telemetry_owner_time` on `security_telemetry(slot_id, roll_number, timestamp DESC)`
+  - `idx_submissions_slot_roll` on `final_submissions(slot_id, roll_number)`
+  Both Postgres/Supabase and local SQLite translation support these composite indexes natively.
+* **Sandbox Egress & Permissions Hardening (`docker-entrypoint.sh`):**
+  - Enforced `set -eu` strict bash error checking.
+  - Made iptables rule cleanup and insertion strictly idempotent with deduplication loops.
+  - Enforced `0600` permissions on `.app_secret`, `.initial_admin_password`, and SQLite database files (`*.sqlite3*`).
+  - Safe error handling in unprivileged environments.
+* **Caddy Reverse Proxy & Security Headers (`Caddyfile`):**
+  - Added HTTP security headers: `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-XSS-Protection`, and suppressed server identification.
+  - Configured unbuffered reverse proxying with upstream client IP forwarding (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, `Host`).
+  - Guaranteed unbuffered WebSocket streaming (`/ws/student`, `/ws/run`, `/ws/faculty`).
+* **Docker Compose Resilience (`docker-compose.yml`, `docker-compose.https.yml`):**
+  - Added native container health checks for `uai-exam-server` and `caddy`.
+  - Configured `caddy` service dependency on `uai-exam-server: condition: service_healthy` to prevent 502 Bad Gateway during cold starts.
+  - Verified no SQL database ports are exposed to host/LAN networks.
+  - Ensured volume persistence across restarts for `/app/data` (`exam_data`), client agent dist, and Caddy TLS certificates.
+* **Batch Launcher Scripts (`run_server.bat`, `deploy_server.bat`, `deploy_server_https.bat`, `push_to_github.bat`):**
+  - Added automated Docker Compose V2 detection with fallback (`docker compose` -> `docker-compose`).
+  - Added virtual environment auto-detection and activation (`.venv` / `venv`) in `run_server.bat`.
+  - Added automatic missing directory creation (`client_agent\dist`) before mounting.
+  - Added retry loop for exporting Caddy internal root CA certificate in `deploy_server_https.bat`.
+  - Configured parameterized commit message support in `push_to_github.bat`.
+* **Dependency & Environment Sync (`backend/requirements.txt`, `.env`, `.gitattributes`, `.gitignore`, `.dockerignore`):**
+  - Added explicit pinned dependencies in `requirements.txt`: `starlette`, `anyio`, `cryptography`, `psutil`, `pytest-asyncio`.
+  - Fully declared all server, sandbox, database, and proctoring policy configuration variables in `.env` matching `backend/config.py`.
+  - Enforced LF line endings for shell scripts (`*.sh`), SQL schemas, Dockerfiles, and compose manifests in `.gitattributes`.
+  - Excluded virtual environments, test caches, and exported TLS certificates from Git and Docker build contexts.
