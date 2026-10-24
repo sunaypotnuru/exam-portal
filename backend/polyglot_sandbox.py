@@ -251,6 +251,8 @@ class _UidAllocator:
             if key in self._map:
                 return self._map[key]
             used = set(self._map.values())
+            if len(used) >= SANDBOX_UID_RANGE:
+                raise RuntimeError("Sandbox UID allocation pool exhausted.")
             uid = SANDBOX_UID_BASE + (abs(hash(key)) % SANDBOX_UID_RANGE)
             while uid in used:
                 uid = SANDBOX_UID_BASE + ((uid - SANDBOX_UID_BASE + 1) % SANDBOX_UID_RANGE)
@@ -319,6 +321,11 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
         target.parent.mkdir(parents=True, exist_ok=True)
         content = item.get("file_content") or ""
         data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+        if target.is_symlink():
+            try:
+                target.unlink()
+            except OSError:
+                pass
         if not target.exists() or target.read_bytes() != data:
             target.write_bytes(data)
         current.append(rel)
@@ -658,7 +665,8 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.compile_cmds = [[spec["bin"], "-encoding", "UTF-8", "-d", out_dir, *all_java]]
         src = Path(entry).read_text(encoding="utf-8", errors="replace")
         pkg = _JAVA_PKG.search(src)
-        cls = stem
+        pub = _JAVA_PUBLIC_CLASS.search(src)
+        cls = pub.group(1) if pub else stem
         main_cls = f"{pkg.group(1)}.{cls}" if pkg else cls
         java_bin = _sibling_binary(spec["bin"], "java") or "java"
         plan.run_cmd = [java_bin, f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m", "-Xss64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", out_dir, main_cls]
@@ -917,6 +925,14 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
                     await proc.stdin.drain()
                 except Exception:
                     pass
+            elif mtype == "eof" and plan.stdin_file is None:
+                try:
+                    proc.stdin.write_eof()
+                except Exception:
+                    try:
+                        proc.stdin.close()
+                    except Exception:
+                        pass
             elif mtype == "kill":
                 kill_tree(proc)
                 return
@@ -1027,6 +1043,11 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
                     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", int(msg.get("rows", 30)), int(msg.get("cols", 120)), 0, 0))
                 except (OSError, ValueError):
                     pass
+            elif mtype == "eof":
+                try:
+                    os.write(master, b"\x04")
+                except OSError:
+                    return
             elif mtype == "kill":
                 kill_tree(proc)
                 return

@@ -4,8 +4,17 @@ import { Globe, RefreshCw, X } from 'lucide-react';
 /** Inline workspace CSS/JS referenced by relative links so multi-file web exams preview correctly. */
 function bundle(html, files) {
   if (!files) return html;
-  let out = html.replace(/<link[^>]+href=["']([^"':]+\.css)["'][^>]*>/gi, (m, href) => (files[href] !== undefined ? `<style>\n${files[href]}\n</style>` : m));
-  out = out.replace(/<script([^>]*)src=["']([^"':]+\.js)["']([^>]*)>\s*<\/script>/gi, (m, a, src, b) => (files[src] !== undefined ? `<script${a}${b}>\n${files[src].replace(/<\/script>/gi, '<\\/script>')}\n</script>` : m));
+  const resolve = (p) => p.replace(/^(\.\/|\/)/, '');
+  let out = html.replace(/<link[^>]+href=["']([^"':]+\.css)["'][^>]*>/gi, (m, href) => {
+    const key = resolve(href);
+    const content = files[key] !== undefined ? files[key] : files[href];
+    return content !== undefined ? `<style>\n${content}\n</style>` : m;
+  });
+  out = out.replace(/<script([^>]*)src=["']([^"':]+\.js)["']([^>]*)>\s*<\/script>/gi, (m, a, src, b) => {
+    const key = resolve(src);
+    const content = files[key] !== undefined ? files[key] : files[src];
+    return content !== undefined ? `<script${a}${b}>\n${content.replace(/<\/script>/gi, '<\\/script>')}\n</script>` : m;
+  });
   return out;
 }
 

@@ -228,7 +228,7 @@ def _keyboard_proc(n_code, w_param, l_param):
             blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "PrintScreen blocked", "Screenshots are prohibited.")
         elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and vk == ord("U")):
             blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-        elif (ctrl and vk in (ord("V"), ord("X"))) or (shift and vk == VK["INSERT"]):
+        elif (ctrl and not alt and vk in (ord("V"), ord("X"))) or (shift and vk == VK["INSERT"]):
             blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
         elif vk == VK["APPS"]:
             blocked = ("KEYBOARD_TRAP_BLOCKED", "Context-menu key blocked", "")

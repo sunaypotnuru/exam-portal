@@ -641,7 +641,8 @@ def _agent_ctx(slot_id: str, roll: str, key: str):
 @app.post("/api/agent/register")
 def agent_register(req: AgentRegister, request: Request):
     ip = client_ip(request)
-    if not login_limiter.hit(f"agent|{ip}"):
+    limiter_key = f"agent|{ip}|{req.roll_number.strip().upper()}"
+    if not login_limiter.hit(limiter_key):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
     if not slot or req.entry_password.strip() != slot.get("entry_password"):
@@ -651,6 +652,7 @@ def agent_register(req: AgentRegister, request: Request):
     cand = service.get_candidate(slot["id"], req.roll_number.strip().upper(), fresh=True)
     if not cand:
         raise HTTPException(404, "Roll number not enrolled in this exam.")
+    login_limiter.reset(limiter_key)
     return {"slot_id": slot["id"], "roll_number": cand["roll_number"], "agent_key": agent_key(slot["id"], cand["roll_number"]), "exam_title": slot["exam_title"]}
 
 
@@ -1312,12 +1314,19 @@ def _student_row(d: Dict[str, Any], default_year: str = "1st Year") -> Dict[str,
 
 
 def _upsert_students(rows: List[Dict[str, Any]]) -> int:
-    existing = {s["roll_number"]: s for s in repo.select("academic_students", {"roll_number": [r["roll_number"] for r in rows]}, columns="id,roll_number,created_at")} if rows else {}
+    existing = {}
+    if rows:
+        all_rolls = [r["roll_number"] for r in rows]
+        for i in range(0, len(all_rolls), 200):
+            chunk = all_rolls[i : i + 200]
+            for s in repo.select("academic_students", {"roll_number": chunk}, columns="id,roll_number,created_at"):
+                existing[s["roll_number"]] = s
     for r in rows:
         ex = existing.get(r["roll_number"])
         r["id"] = ex["id"] if ex else f"stu-{r['roll_number'].lower()}"
         r["created_at"] = ex["created_at"] if ex else utcnow()
-    repo.upsert("academic_students", rows, "roll_number")
+    for i in range(0, len(rows), 200):
+        repo.upsert("academic_students", rows[i : i + 200], "roll_number")
     return len(rows)
 
 

@@ -173,7 +173,10 @@ class SupabaseBackend:
             elif op == "is":
                 params.append((col, f"is.{self._fmt_value(val)}"))
             else:
-                params.append((col, f"{op}.{self._fmt_value(val)}"))
+                val_str = self._fmt_value(val)
+                if op in ("like", "ilike") and "*" in val_str:
+                    val_str = val_str.replace("*", "%")
+                params.append((col, f"{op}.{val_str}"))
         return params
 
     def _request(self, method: str, path: str, **kw) -> httpx.Response:
@@ -439,15 +442,21 @@ class SQLiteBackend:
             if offset:
                 sql += f" OFFSET {int(offset)}"
         with self._lock:
-            rows = self.conn.execute(sql, params).fetchall()
+            try:
+                rows = self.conn.execute(sql, params).fetchall()
+            except sqlite3.Error as exc:
+                raise DatabaseError(f"SQLite select error: {exc}") from exc
         return [self._decode_row(r) for r in rows]
 
     def count(self, table, where=None) -> int:
         w, params = self._where_sql(where)
         with self._lock:
-            return self.conn.execute(
-                f"SELECT COUNT(*) FROM {_check_ident(table)}{w}", params
-            ).fetchone()[0]
+            try:
+                return self.conn.execute(
+                    f"SELECT COUNT(*) FROM {_check_ident(table)}{w}", params
+                ).fetchone()[0]
+            except sqlite3.Error as exc:
+                raise DatabaseError(f"SQLite count error: {exc}") from exc
 
     def _write_rows(self, table, rows, conflict_sql=""):
         data = rows if isinstance(rows, list) else [rows]
@@ -524,7 +533,10 @@ class SQLiteBackend:
 
     def ping(self) -> bool:
         with self._lock:
-            self.conn.execute("SELECT 1")
+            try:
+                self.conn.execute("SELECT 1")
+            except sqlite3.Error as exc:
+                raise DatabaseError(f"SQLite ping error: {exc}") from exc
         return True
 
 

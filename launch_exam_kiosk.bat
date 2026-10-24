@@ -35,7 +35,8 @@ if not "%SERVER_URL:~-1%"=="/" set "SERVER_URL=%SERVER_URL%/"
 net session >nul 2>&1
 if %errorLevel% neq 0 (
     echo [ELEVATION] Administrator rights are required to lock this workstation...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -ArgumentList '%SERVER_URL%' -Verb RunAs"
+    set "BATCH_PATH=%~f0"
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:BATCH_PATH -ArgumentList $env:SERVER_URL -Verb RunAs"
     exit /b
 )
 cd /d "%~dp0"

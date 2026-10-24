@@ -131,3 +131,46 @@ def test_sqlite_update_conflict_raises_conflict_error(tmp_path):
     with pytest.raises(ConflictError):
         db.update("academic_subjects", {"subject_code": "CS101"}, where=[("id", "eq", "sub2")])
 
+
+def test_supabase_like_wildcard_conversion():
+    from database import SupabaseBackend
+    backend = SupabaseBackend("http://127.0.0.1:8000", "fake_key")
+    params = backend._params([("file_path", "like", "src/*")])
+    assert ("file_path", "like.src/%") in params
+
+
+def test_uid_pool_exhaustion_raises(tmp_path):
+    alloc = ps._UidAllocator(tmp_path / "uids.json")
+    alloc._map = {f"k{i}": ps.SANDBOX_UID_BASE + i for i in range(ps.SANDBOX_UID_RANGE)}
+    with pytest.raises(RuntimeError, match="Sandbox UID allocation pool exhausted"):
+        alloc.uid_for("new_user")
+
+
+def test_prepare_workspace_symlink_defense(tmp_path, monkeypatch):
+    monkeypatch.setattr(ps, "WORKSPACES_DIR", tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("critical data")
+
+    ws = tmp_path / "slot1_roll1"
+    ws.mkdir(parents=True)
+    sym = ws / "attack.txt"
+    if hasattr(os, "symlink"):
+        try:
+            os.symlink(outside, sym)
+            ps.prepare_workspace("slot1", "roll1", [{"file_path": "attack.txt", "file_content": "overwrite"}])
+            assert outside.read_text() == "critical data"
+            assert sym.read_text() == "overwrite"
+            assert not sym.is_symlink()
+        except OSError:
+            pass
+
+
+def test_java_public_class_matching(tmp_path):
+    wdir = tmp_path / "ws"
+    wdir.mkdir()
+    java_file = wdir / "MyProgram.java"
+    java_file.write_text("package com.example;\npublic class CustomClassName {\n  public static void main(String[] args) {}\n}\n")
+    plan = ps.build_plan("java", "MyProgram.java", wdir)
+    assert any("com.example.CustomClassName" in arg for arg in plan.run_cmd)
+
+

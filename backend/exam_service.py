@@ -565,14 +565,19 @@ class ExamService:
         slot = self.require_slot(slot_id)
         if slot["status"] == "COMPLETED":
             raise ServiceError(409, "Exam is completed.")
-        where: Dict[str, Any] = {}
         if rolls:
-            where["roll_number"] = [r.upper() for r in rolls]
-        elif year and year != "ALL":
-            where["year"] = year
-        if department:
-            where["department"] = department
-        students = repo.select("academic_students", where or None, order=[("roll_number", False)])
+            clean_rolls = [r.upper() for r in rolls]
+            students = []
+            for i in range(0, len(clean_rolls), 200):
+                chunk = clean_rolls[i : i + 200]
+                students.extend(repo.select("academic_students", {"roll_number": chunk}, order=[("roll_number", False)]))
+        else:
+            where: Dict[str, Any] = {}
+            if year and year != "ALL":
+                where["year"] = year
+            if department:
+                where["department"] = department
+            students = repo.select("academic_students", where or None, order=[("roll_number", False)])
         existing = {c["roll_number"] for c in repo.select("candidates", {"slot_id": slot["id"]}, columns="roll_number")}
         codes = set_codes(slot["num_sets"])
         new_rows = []
@@ -1121,8 +1126,11 @@ class ExamService:
             if tc.get("hidden") and not include_hidden:
                 continue
             max_score += tc["marks"]
-            entry = tc.get("entry_file") or (files[0]["file_path"] if files else "")
-            res = await sandbox.execute(slot["id"], cand["roll_number"], files, entry, tc.get("stdin", ""), factory, extra_env=prog_env)
+            entry = tc.get("entry_file")
+            if not entry and files:
+                runnable = [f["file_path"] for f in files if sandbox.detect_language(f["file_path"])]
+                entry = runnable[0] if runnable else files[0]["file_path"]
+            res = await sandbox.execute(slot["id"], cand["roll_number"], files, entry or "", tc.get("stdin", ""), factory, extra_env=prog_env)
             passed = bool(res.get("exit_code") == 0 and output_matches(res.get("stdout", ""), tc.get("expected_output", ""), tc.get("match", "exact")))
             if passed:
                 score += tc["marks"]
@@ -1146,8 +1154,9 @@ class ExamService:
         if subs and subs[0].get("layer2_zip_b64"):
             files = []
             with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
-                for name in zf.namelist():
-                    files.append({"file_path": name, "file_content": zf.read(name).decode("utf-8", errors="replace")})
+                for info in zf.infolist():
+                    if not info.is_dir() and not info.filename.endswith("/"):
+                        files.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
         else:
             files = await _aio.to_thread(self.get_drafts, slot["id"], roll)
         result = await self.run_tests(slot, cand, files, include_hidden=True)

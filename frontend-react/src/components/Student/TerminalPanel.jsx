@@ -41,6 +41,13 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
         if (ch === '\r') { term.write('\r\n'); ws.send(JSON.stringify({ type: 'stdin', data: `${modeRef.current.line}\n` })); modeRef.current.line = ''; }
         else if (ch === '\x7f' || ch === '\x08') { if (modeRef.current.line) { modeRef.current.line = modeRef.current.line.slice(0, -1); term.write('\b \b'); } }
         else if (ch === '\x03') { ws.send(JSON.stringify({ type: 'kill' })); }
+        else if (ch === '\x04') {
+          if (modeRef.current.line) {
+            ws.send(JSON.stringify({ type: 'stdin', data: `${modeRef.current.line}\n` }));
+            modeRef.current.line = '';
+          }
+          ws.send(JSON.stringify({ type: 'eof' }));
+        }
         else if (ch === '\t') { modeRef.current.line += '\t'; term.write('    '); }
         else if (ch >= ' ') { modeRef.current.line += ch; term.write(ch); }
       }
