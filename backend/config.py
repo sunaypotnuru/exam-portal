@@ -25,7 +25,11 @@ def _load_dotenv(path: Path) -> None:
     try:
         for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
             line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
                 continue
             key, val = line.split("=", 1)
             key = key.strip()

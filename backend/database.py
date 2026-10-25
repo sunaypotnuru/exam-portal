@@ -136,6 +136,16 @@ def _check_ident(name: str) -> str:
 # =============================================================================
 # Supabase / PostgREST backend
 # =============================================================================
+def _uniform(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Pads every row in a batch to the same set of keys so batch inserts/upserts have identical shape."""
+    keys: List[str] = []
+    for r in rows:
+        for k in r.keys():
+            if k not in keys:
+                keys.append(k)
+    return [{k: r.get(k) for k in keys} for r in rows]
+
+
 class SupabaseBackend:
     name = "supabase"
 
@@ -246,12 +256,7 @@ class SupabaseBackend:
 
     @staticmethod
     def _uniform(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        keys: List[str] = []
-        for r in rows:
-            for k in r.keys():
-                if k not in keys:
-                    keys.append(k)
-        return [{k: r.get(k) for k in keys} for r in rows]
+        return _uniform(rows)
 
     def insert(self, table: str, rows: Union[Dict, List[Dict]]) -> List[Dict[str, Any]]:
         data = rows if isinstance(rows, list) else [rows]
@@ -384,6 +389,14 @@ class SQLiteBackend:
             cur = self.conn.cursor()
             for stmt in statements:
                 cur.execute(stmt)
+            # Ensure migration columns exist on legacy databases
+            try:
+                cur.execute("PRAGMA table_info(candidates)")
+                cols = {r["name"] for r in cur.fetchall()}
+                if cols and "strike_reset_at" not in cols:
+                    cur.execute("ALTER TABLE candidates ADD COLUMN strike_reset_at TEXT")
+            except Exception:
+                pass
             self.conn.commit()
 
     # ---- type conversion ---------------------------------------------------
@@ -470,6 +483,7 @@ class SQLiteBackend:
         data = rows if isinstance(rows, list) else [rows]
         if not data:
             return []
+        data = _uniform(data)
         out = []
         with self._lock:
             cur = self.conn.cursor()

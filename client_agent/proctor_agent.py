@@ -696,7 +696,7 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif shift and vk == VK["INSERT"]:
                 blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
             elif vk in (ord("V"), ord("X")):
-                is_rmenu = _down(VK["RMENU"]) or bool((flags & LLKHF_EXTENDED) and vk == VK["RMENU"])
+                is_rmenu = _down(VK["RMENU"])
                 is_lmenu = _down(VK["LMENU"])
                 if ctrl:
                     if is_rmenu:
@@ -1227,15 +1227,32 @@ class Watchdog:
                     warned = True
             time.sleep(1.0)
 
+    def _is_browser_foreground(self) -> bool:
+        if not IS_WINDOWS:
+            return True
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return self._process_name(pid.value) in self.BROWSER_NAMES
+
     def clipboard_loop(self) -> None:
+        last_was_browser = True
         while self.running and IS_WINDOWS:
             try:
-                if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
-                    user32.EmptyClipboard()
-                    user32.CloseClipboard()
+                is_browser = self._is_browser_foreground()
+                # If not focused in the exam browser, or if focus just transitioned from outside,
+                # immediately empty the clipboard to prevent unauthorized external copy/paste.
+                # When the candidate is working inside the exam browser, allow in-editor copy/paste.
+                if not is_browser or not last_was_browser:
+                    if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
+                        user32.EmptyClipboard()
+                        user32.CloseClipboard()
+                last_was_browser = is_browser
             except Exception:
                 pass
-            time.sleep(1.0)
+            time.sleep(0.5)
 
     def keyboard_loop(self) -> None:
         global _hook_handle, _hook_thread_id
@@ -1426,15 +1443,26 @@ class Watchdog:
             if th.is_alive() and th != threading.current_thread():
                 th.join(timeout=0.4)
 
-        print("[AGENT] Stopped. All hooks and policies restored cleanly.")
+        # 5. Close single-instance mutex handle
+        global _single_instance_mutex
+        if _single_instance_mutex and IS_WINDOWS:
+            try:
+                kernel32.CloseHandle(_single_instance_mutex)
+            except Exception:
+                pass
+            _single_instance_mutex = None
 
         print("[AGENT] Stopped. All hooks and policies restored cleanly.")
+
+
+_single_instance_mutex = None
 
 
 def single_instance(name: str):
+    global _single_instance_mutex
     if not IS_WINDOWS:
         return True
-    kernel32.CreateMutexW(None, False, name)
+    _single_instance_mutex = kernel32.CreateMutexW(None, False, name)
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
 
 

@@ -791,7 +791,7 @@ def agent_register(req: AgentRegister, request: Request):
     if not login_limiter.hit(limiter_key) or not ip_limiter.hit(f"agent|{ip}"):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
-    if not slot or req.entry_password.strip() != slot.get("entry_password"):
+    if not slot or req.entry_password.strip() != (slot.get("entry_password") or "").strip():
         raise HTTPException(401, "Invalid Exam Lab ID or entry password.")
     if slot["status"] != "LAUNCHED":
         raise HTTPException(403, "Exam is not live.")
@@ -952,7 +952,7 @@ async def ws_run(websocket: WebSocket):
 def faculty_login(req: FacultyLogin, request: Request):
     ip = client_ip(request)
     email = req.email.strip().lower()
-    if not login_limiter.hit(f"fac|{ip}|{email}"):
+    if not login_limiter.hit(f"fac|{ip}|{email}") or not ip_limiter.hit(f"fac|{ip}"):
         raise HTTPException(429, "Too many attempts. Try again in 5 minutes.")
     rows = repo.select("faculty_users", {"email": email}, limit=1)
     user = rows[0] if rows else None
@@ -1240,7 +1240,8 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     if not qs:
         raise HTTPException(404, "Set not found.")
     try:
-        body = await request.json() if (await request.body()) else {}
+        raw = await request.body()
+        body = json.loads(raw.decode("utf-8")) if raw else {}
     except (json.JSONDecodeError, ValueError):
         raise HTTPException(400, "Invalid JSON in request body.")
     files = body.get("files") or qs[0].get("files") or []
@@ -1341,9 +1342,9 @@ def results_xlsx(slot_id: str, user=Depends(faculty_auth)):
         cell.fill = PatternFill("solid", start_color="1E3A8A")
         cell.alignment = Alignment(horizontal="center")
     ws["A1"].font = Font(bold=True, size=14)
-    for col in ws.columns:
-        if col:
-            ws.column_dimensions[col[0].column_letter].width = 18
+    from openpyxl.utils import get_column_letter
+    for col_idx in range(1, ws.max_column + 1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = 18
     ws2 = wb.create_sheet("Anomalies")
     ws2.append(["Timestamp", "Roll", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "IP"])
     for t in service.telemetry(slot["id"], limit=5000):
@@ -1369,7 +1370,11 @@ def _build_export_zip(slot_id: str) -> bytes:
         for q in sets:
             base = f"QUESTION_PAPERS/{q['set_code']}"
             zf.writestr(f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n")
-            zf.writestr(f"{base}/test_cases.json", json.dumps(q.get("test_cases") or [], indent=2))
+            tcs = q.get("test_cases") or []
+            public_tcs = [tc for tc in tcs if not tc.get("hidden")]
+            zf.writestr(f"{base}/test_cases_public.json", json.dumps(public_tcs, indent=2))
+            zf.writestr(f"{base}/internal_audit_test_cases_all.json", json.dumps(tcs, indent=2))
+            zf.writestr(f"{base}/test_cases.json", json.dumps(tcs, indent=2))
             for f in q.get("files") or []:
                 zf.writestr(f"{base}/starter/{f['file_path']}", f.get("file_content", ""))
         sub_by_roll = {s["roll_number"]: s for s in subs}
@@ -1821,6 +1826,7 @@ async def _startup():
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
     asyncio.create_task(_monitor_loop())
+    asyncio.create_task(asyncio.to_thread(sandbox.warmup_compilers))
     print(f"[UAI EXAMS] v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
 
 
@@ -1833,7 +1839,7 @@ if (REACT_DIST_DIR / "assets").exists():
 
 @app.get("/{full_path:path}", include_in_schema=False)
 def spa(full_path: str):
-    if full_path.startswith(("api/", "ws/")):
+    if full_path in ("api", "ws") or full_path.startswith(("api/", "ws/")):
         raise HTTPException(404, "Not found")
     candidate = REACT_DIST_DIR / full_path
     if full_path and candidate.is_file() and REACT_DIST_DIR in candidate.resolve().parents:

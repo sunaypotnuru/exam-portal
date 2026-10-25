@@ -240,3 +240,62 @@ def test_sqlite_fallback_runner_executes_unterminated_last_statement(tmp_path):
     assert proc.returncode == 0
     stdout = proc.stdout.decode("utf-8")
     assert "1 row(s)" in stdout
+
+
+def test_enroll_from_directory_empty_rolls_list(tmp_path, monkeypatch):
+    # Empty rolls list must enroll 0 students instead of falling through to all
+    slot = service.create_slot({
+        "exam_lab_id": "UAIEXAM-EMPTY-ROLLS",
+        "exam_title": "Empty Rolls Test",
+        "faculty_in_charge": "Dr. Auditor",
+        "entry_password": "enter123", "viva_password": "viva123", "finish_password": "finish123",
+    }, {"email": "fac@test.com", "role": "FACULTY"})
+    enrolled = service.enroll_from_directory(slot["id"], "1st Year", {"email": "fac@test.com", "role": "FACULTY"}, rolls=[])
+    assert enrolled == 0
+    assert repo.count("candidates", {"slot_id": slot["id"]}) == 0
+
+
+def test_seal_submission_custom_mode_no_keyerror():
+    # seal_submission with unknown or custom mode must not raise KeyError and normalize safely
+    slot = service.create_slot({
+        "exam_lab_id": "UAIEXAM-CUSTOM-MODE",
+        "exam_title": "Custom Mode Test",
+        "faculty_in_charge": "Dr. Auditor",
+        "entry_password": "enter123", "viva_password": "viva123", "finish_password": "finish123",
+    }, {"email": "fac@test.com", "role": "FACULTY"})
+    service.enroll_from_directory(slot["id"], "1st Year", {"email": "fac@test.com", "role": "FACULTY"}, rolls=["UAI05BT12500"])
+    cand = service.get_candidate(slot["id"], "UAI05BT12500")
+    # Submitting with an arbitrary mode falls back to MANUAL to satisfy database constraints
+    res = service.seal_submission(slot, cand, mode="UNKNOWN_TYPO_MODE", submitted_by="admin@test.com")
+    assert res["submit_mode"] == "MANUAL"
+    assert res["status"] == "VERIFIED"
+
+
+def test_spa_catch_all_bare_api_and_ws(client):
+    # Bare /api and /ws (without trailing slash) must return 404 rather than 200 SPA index.html
+    r_api = client.get("/api")
+    assert r_api.status_code == 404
+
+    r_ws = client.get("/ws")
+    assert r_ws.status_code == 404
+
+
+def test_config_load_dotenv_export_prefix(tmp_path):
+    from config import _load_dotenv
+    env_file = tmp_path / ".test_env"
+    env_file.write_text("export TEST_VAR_A=123\nTEST_VAR_B=\"hello world\"\n# comment\n", encoding="utf-8")
+    _load_dotenv(env_file)
+    assert os.environ.get("TEST_VAR_A") == "123"
+    assert os.environ.get("TEST_VAR_B") == "hello world"
+
+
+def test_database_uniform_row_normalization():
+    from database import _uniform
+    rows = [{"a": 1, "b": 2}, {"a": 3, "c": 4}]
+    res = _uniform(rows)
+    assert len(res) == 2
+    assert set(res[0].keys()) == {"a", "b", "c"}
+    assert set(res[1].keys()) == {"a", "b", "c"}
+    assert res[0]["c"] is None
+    assert res[1]["b"] is None
+

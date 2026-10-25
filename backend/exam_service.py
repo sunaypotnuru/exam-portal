@@ -146,7 +146,9 @@ class ExamService:
         self._locks: Dict[Tuple[str, str], threading.RLock] = {}
         self._locks_guard = threading.Lock()
         self._event_throttle: Dict[Tuple[str, str, str], float] = {}
+        self._throttle_lock = threading.Lock()
         self._last_snapshot: Dict[Tuple[str, str, str], Tuple[float, int]] = {}
+        self._snapshot_lock = threading.Lock()
         self._submit_inflight: set = set()
 
     # ------------------------------------------------------------------ utils
@@ -578,8 +580,10 @@ class ExamService:
         slot = self.require_slot(slot_id)
         if slot["status"] == "COMPLETED":
             raise ServiceError(409, "Exam is completed.")
-        if rolls:
-            clean_rolls = [r.upper() for r in rolls]
+        if rolls is not None:
+            clean_rolls = [r.strip().upper() for r in rolls if r and r.strip()]
+            if not clean_rolls:
+                return 0
             students = []
             for i in range(0, len(clean_rolls), 200):
                 chunk = clean_rolls[i : i + 200]
@@ -698,7 +702,7 @@ class ExamService:
             raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
         if cand["status"] == "SUBMITTED":
             raise ServiceError(403, "You have already submitted this examination.")
-        if cand["status"] == "REGISTERED" and slot.get("late_entry_mins") and slot.get("launched_at"):
+        if cand["status"] == "REGISTERED" and slot.get("late_entry_mins") is not None and int(slot.get("late_entry_mins") or 0) > 0 and slot.get("launched_at"):
             launched = parse_ts(slot["launched_at"])
             if launched and (_now() - launched).total_seconds() > int(slot["late_entry_mins"]) * 60:
                 raise ServiceError(403, "Late entry window has closed. Contact the invigilator.")
@@ -859,18 +863,19 @@ class ExamService:
     def _maybe_snapshot(self, slot_id: str, roll: str, rows: List[Dict[str, Any]]) -> None:
         now = time.time()
         snaps = []
-        for r in rows:
-            if r.get("is_directory"):
-                continue
-            key = (slot_id, roll, r["file_path"])
-            last = self._last_snapshot.get(key)
-            size = len(r["file_content"])
-            if last and now - last[0] < SNAPSHOT_INTERVAL_SECONDS and abs(size - last[1]) < 400:
-                continue
-            if last and last[1] == size and now - last[0] < SNAPSHOT_INTERVAL_SECONDS * 4:
-                continue
-            self._last_snapshot[key] = (now, size)
-            snaps.append({"id": _id("s"), "slot_id": slot_id, "roll_number": roll, "file_path": r["file_path"], "file_content": r["file_content"], "size_chars": size, "created_at": utcnow()})
+        with self._snapshot_lock:
+            for r in rows:
+                if r.get("is_directory"):
+                    continue
+                key = (slot_id, roll, r["file_path"])
+                last = self._last_snapshot.get(key)
+                size = len(r["file_content"])
+                if last and now - last[0] < SNAPSHOT_INTERVAL_SECONDS and abs(size - last[1]) < 400:
+                    continue
+                if last and last[1] == size and now - last[0] < SNAPSHOT_INTERVAL_SECONDS * 4:
+                    continue
+                self._last_snapshot[key] = (now, size)
+                snaps.append({"id": _id("s"), "slot_id": slot_id, "roll_number": roll, "file_path": r["file_path"], "file_content": r["file_content"], "size_chars": size, "created_at": utcnow()})
         if snaps:
             try:
                 repo.insert("code_snapshots", snaps)
@@ -926,9 +931,10 @@ class ExamService:
         # Throttle identical client events (2 s) so a buggy/malicious page cannot flood.
         tkey = (slot["id"], roll, event_type)
         now = time.time()
-        if source != "SERVER" and now - self._event_throttle.get(tkey, 0) < 2.0:
-            return {"throttled": True, "is_locked": cand["is_locked"], "violation_points": cand.get("violation_points", 0)}
-        self._event_throttle[tkey] = now
+        with self._throttle_lock:
+            if source != "SERVER" and now - self._event_throttle.get(tkey, 0) < 2.0:
+                return {"throttled": True, "is_locked": cand["is_locked"], "violation_points": cand.get("violation_points", 0)}
+            self._event_throttle[tkey] = now
         # Strikes only count while the exam is actually running.
         effective_points = points if (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused")) else 0
         row = {"id": _id("t"), "slot_id": slot["id"], "roll_number": roll, "event_type": event_type, "severity": severity, "points": effective_points, "source": source[:20], "details": details, "client_ip": ip or "", "timestamp": utcnow()}
@@ -988,7 +994,12 @@ class ExamService:
             self.log_event(slot, cand, "FACULTY_LOCK", {"detail": cand["lock_reason"], "by": actor["email"]}, source="SERVER")
             hub.send_student(slot["id"], cand["roll_number"], "locked", reason=cand["lock_reason"])
         else:
-            cand = self._update_candidate(slot["id"], roll, {"is_locked": False, "lock_reason": "", "violation_points": 0, "strike_reset_at": utcnow()})
+            update_vals = {"is_locked": False, "lock_reason": "", "violation_points": 0, "strike_reset_at": utcnow()}
+            try:
+                cand = self._update_candidate(slot["id"], roll, update_vals)
+            except Exception:
+                update_vals.pop("strike_reset_at", None)
+                cand = self._update_candidate(slot["id"], roll, update_vals)
             self.log_event(slot, cand, "FACULTY_UNLOCK", {"detail": f"Unlocked by {actor['full_name']}; strike counter reset (history kept).", "by": actor["email"]}, source="SERVER")
             hub.send_student(slot["id"], cand["roll_number"], "unlocked")
         self.audit(actor["email"], actor["role"], "CANDIDATE_LOCKED" if locked else "CANDIDATE_UNLOCKED", slot["id"], cand["roll_number"], {"reason": reason})
@@ -1070,6 +1081,8 @@ class ExamService:
     # ------------------------------------------------------------------ submission
     def seal_submission(self, slot, cand, mode: str = "MANUAL", submitted_by: str = "") -> Dict[str, Any]:
         key = (slot["id"], cand["roll_number"])
+        valid_modes = {"MANUAL", "TIMEOUT", "FORCED", "SLOT_COMPLETED"}
+        mode_clean = str(mode).upper() if str(mode).upper() in valid_modes else "MANUAL"
         with self.lock_for(*key):
             cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True)
             if cand["status"] == "SUBMITTED":
@@ -1081,7 +1094,7 @@ class ExamService:
             info = {
                 "roll_number": cand["roll_number"], "student_name": cand["full_name"], "assigned_set": cand["assigned_set"],
                 "exam_lab_id": slot["exam_lab_id"], "exam_title": slot["exam_title"], "subject": slot.get("subject_name", ""),
-                "faculty_in_charge": slot.get("faculty_in_charge", ""), "timestamp": utcnow(), "submit_mode": mode,
+                "faculty_in_charge": slot.get("faculty_in_charge", ""), "timestamp": utcnow(), "submit_mode": mode_clean,
                 "violations": [{"t": t["timestamp"], "type": t["event_type"], "severity": t["severity"], "points": t["points"], "detail": (t.get("details") or {}).get("detail", "")} for t in telemetry],
                 "timing": self.timing(slot, cand), "violation_points": cand.get("violation_points", 0),
                 "login_count": cand.get("login_count", 0), "keystrokes": cand.get("keystrokes", 0),
@@ -1092,17 +1105,23 @@ class ExamService:
                 "student_name": cand["full_name"], "assigned_set": cand["assigned_set"], "total_files": evidence["total_files"],
                 "layer1_preview": evidence["layer1_preview"], "layer2_zip_b64": evidence["layer2_zip_b64"],
                 "metadata_json": evidence["metadata_json"], "hmac_signature": evidence["hmac_signature"],
-                "raw_container": evidence["raw_container"], "submit_mode": mode, "submitted_by": submitted_by,
+                "raw_container": evidence["raw_container"], "submit_mode": mode_clean, "submitted_by": submitted_by,
                 "status": "VERIFIED", "evaluation": {}, "submitted_at": utcnow(),
             }
             saved = repo.upsert("final_submissions", row, "slot_id,roll_number")[0]
             if cand.get("is_paused"):
                 self.set_pause(slot, cand, False, "system (submission)")
             cand = self._update_candidate(slot["id"], cand["roll_number"], {"status": "SUBMITTED", "end_time": utcnow(), "is_paused": False})
-        ev = {"MANUAL": "EXAM_SUBMITTED", "TIMEOUT": "AUTO_SUBMITTED", "FORCED": "FORCE_SUBMITTED", "SLOT_COMPLETED": "AUTO_SUBMITTED"}[mode]
-        self.log_event(slot, cand, ev, {"detail": f"Sealed {evidence['total_files']} file(s); mode={mode}", "hmac": evidence["hmac_signature"][:16]}, source="SERVER")
-        hub.send_student(slot["id"], cand["roll_number"], "submitted", mode=mode, hmac_signature=evidence["hmac_signature"], total_files=evidence["total_files"])
-        hub.publish_faculty("submission", slot["id"], roll_number=cand["roll_number"], mode=mode)
+        ev_map = {
+            "MANUAL": "EXAM_SUBMITTED",
+            "TIMEOUT": "AUTO_SUBMITTED",
+            "FORCED": "FORCE_SUBMITTED",
+            "SLOT_COMPLETED": "AUTO_SUBMITTED",
+        }
+        ev = ev_map.get(mode_clean, "EXAM_SUBMITTED")
+        self.log_event(slot, cand, ev, {"detail": f"Sealed {evidence['total_files']} file(s); mode={mode_clean}", "hmac": evidence["hmac_signature"][:16]}, source="SERVER")
+        hub.send_student(slot["id"], cand["roll_number"], "submitted", mode=mode_clean, hmac_signature=evidence["hmac_signature"], total_files=evidence["total_files"])
+        hub.publish_faculty("submission", slot["id"], roll_number=cand["roll_number"], mode=mode_clean)
         self._schedule_evaluation(slot, cand["roll_number"])
         return saved
 

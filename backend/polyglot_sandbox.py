@@ -66,8 +66,14 @@ if IS_POSIX:
 _semaphore: Optional[asyncio.Semaphore] = None
 _sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
+_interactive_semaphore: Optional[asyncio.Semaphore] = None
+_interactive_sem_loop: Optional[asyncio.AbstractEventLoop] = None
+
+MAX_INTERACTIVE_SESSIONS = int(os.environ.get("MAX_INTERACTIVE_SESSIONS", "128"))
+
 
 def _sem() -> asyncio.Semaphore:
+    """Semaphore for CPU-intensive compilation and batch code evaluations."""
     global _semaphore, _sem_loop
     try:
         loop = asyncio.get_running_loop()
@@ -77,6 +83,20 @@ def _sem() -> asyncio.Semaphore:
         _semaphore = asyncio.Semaphore(MAX_CONCURRENT_EXECUTIONS)
         _sem_loop = loop
     return _semaphore
+
+
+def _interactive_sem() -> asyncio.Semaphore:
+    """Separate semaphore for long-running interactive terminal sessions (PTY/pipes)
+    so interactive sessions never block batch runs or compiler executions."""
+    global _interactive_semaphore, _interactive_sem_loop
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if _interactive_semaphore is None or _interactive_sem_loop is not loop:
+        _interactive_semaphore = asyncio.Semaphore(MAX_INTERACTIVE_SESSIONS)
+        _interactive_sem_loop = loop
+    return _interactive_semaphore
 
 
 # =============================================================================
@@ -183,6 +203,19 @@ def _cpp_std_flags(cxx: str) -> List[str]:
             continue
     _CPP_STD_CACHE[cxx] = flags
     return flags
+
+
+def warmup_compilers() -> None:
+    """Pre-warms compiler flags for C and C++ to eliminate first-use probing latency."""
+    try:
+        c_bin = LANGUAGES.get("c", {}).get("bin")
+        if c_bin and shutil.which(c_bin):
+            _c_std_flags(c_bin)
+        cpp_bin = LANGUAGES.get("cpp", {}).get("bin")
+        if cpp_bin and shutil.which(cpp_bin):
+            _cpp_std_flags(cpp_bin)
+    except Exception:
+        pass
 
 
 def _sibling_binary(bin_path: str, name: str) -> Optional[str]:
@@ -890,7 +923,7 @@ async def interactive_session(
         await send({"type": "error", "data": f"'{entry_rel}' is not a runnable source file."})
         return
 
-    async with _sem():
+    async with _interactive_sem():
         wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
         if not (wdir / entry_rel).exists():
             await send({"type": "error", "data": f"Entry file '{entry_rel}' not found."})
@@ -906,7 +939,10 @@ async def interactive_session(
 
         if plan.compile_cmds:
             await send({"type": "status", "data": f"Compiling {entry_rel} ({LANGUAGES[lang]['label']})..."})
-        err = await compile_plan(plan, wdir, uid, entry_rel)
+            async with _sem():
+                err = await compile_plan(plan, wdir, uid, entry_rel)
+        else:
+            err = None
         if err:
             await send({"type": "compile_error", "stderr": err["stderr"], "diagnostics": err["diagnostics"]})
             if on_finish:
@@ -933,7 +969,7 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
         import subprocess
 
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    timeout = EXECUTION_TIMEOUT_SECONDS * (3 if not plan.interactive else INTERACTIVE_TIMEOUT_SECONDS / EXECUTION_TIMEOUT_SECONDS)
+    timeout = INTERACTIVE_TIMEOUT_SECONDS if plan.interactive else EXECUTION_TIMEOUT_SECONDS * 3
     try:
         proc = await asyncio.create_subprocess_exec(
             *plan.run_cmd, cwd=str(wdir), env=env,
