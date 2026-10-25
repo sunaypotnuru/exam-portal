@@ -112,7 +112,7 @@ class EventHub:
 
     def _do_broadcast_slot(self, slot_id: str, msg: Dict[str, Any]) -> None:
         with self._lock:
-            targets = [s for (sid, _), subs in self._students.items() if sid == slot_id for s in subs]
+            targets = list({s for (sid, _), subs in self._students.items() if sid == slot_id for s in subs})
         for sub in targets:
             self._put(sub, msg)
 

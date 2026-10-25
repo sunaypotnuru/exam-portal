@@ -3,8 +3,8 @@ import { studentApi } from '../services/api';
 import { voiceAnnouncer } from '../services/voice';
 
 /**
- * Browser-side anomaly detectors. Every event is sent to the server, which
- * decides severity / strike points (the client never chooses its own score).
+ * Browser-side anomaly detectors and anti-malpractice enforcement.
+ * Every detected security event is securely reported to the server.
  */
 export default function useProctoring({ enabled, onFullscreenChange, onServerResult, onBlocked }) {
   const cb = useRef({ onFullscreenChange, onServerResult, onBlocked });
@@ -28,20 +28,34 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onFs = () => {
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
       if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
-      if (!fs) { voiceAnnouncer.announceFullscreenExit(); report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode'); }
+      if (!fs) {
+        voiceAnnouncer.announceFullscreenExit();
+        report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode');
+      }
     };
+
     const onVis = () => {
-      if (document.hidden) { voiceAnnouncer.announceTabSwitch(); report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)'); }
+      if (document.hidden) {
+        voiceAnnouncer.announceTabSwitch();
+        report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)');
+      }
     };
+
     let blurTimer = null;
     const onBlur = () => {
       clearTimeout(blurTimer);
       blurTimer = setTimeout(() => {
         const ae = document.activeElement;
-        if (document.hasFocus() || (ae && ae.tagName === 'IFRAME')) return; // focus moved into our own preview iframe
+        // Check if focus moved into our own preview iframe or is still within document
+        if (document.hasFocus() || (ae && ae.tagName === 'IFRAME')) return;
         report('WINDOW_BLUR', 'Exam window lost focus');
       }, 400);
     };
+
+    const onFocus = () => {
+      clearTimeout(blurTimer);
+    };
+
     const KEY_BLOCKS = [
       (e) => e.ctrlKey && !e.altKey && !e.shiftKey && ['t', 'n', 'w', 'p', 'o', 'r', 'j'].includes(e.key.toLowerCase()),
       (e) => e.ctrlKey && e.key === 'Tab',
@@ -50,6 +64,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       (e) => ['F1', 'F3', 'F5', 'F6', 'F7', 'F10', 'F11'].includes(e.key),
       (e) => e.ctrlKey && e.shiftKey && ['n', 'p', 't', 'w', 'b', 'Delete'].includes(e.key.length === 1 ? e.key.toLowerCase() : e.key),
     ];
+
     const onKey = (e) => {
       if (e.key === 'Meta' || e.metaKey) {
         e.preventDefault();
@@ -57,7 +72,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         return;
       }
       if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k'].includes(e.key.toLowerCase())) || (e.ctrlKey && e.key.toLowerCase() === 'u')) {
-        e.preventDefault(); e.stopPropagation();
+        e.preventDefault();
+        e.stopPropagation();
         report('DEVTOOLS_ATTEMPT', `Blocked ${e.ctrlKey ? 'Ctrl+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
         blocked('Developer tools are disabled during the exam.');
         return;
@@ -65,26 +81,61 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); return; } // handled by editor save
       if (e.ctrlKey && e.key.toLowerCase() === 'f' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; }
       if (KEY_BLOCKS.some((fn) => { try { return fn(e); } catch { return false; } })) {
-        e.preventDefault(); e.stopPropagation();
+        e.preventDefault();
+        e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', `Blocked shortcut ${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
       }
     };
+
     const onPaste = (e) => {
-      if (e.target?.closest?.('[data-allow-paste="true"]')) return; // stdin box for program input
-      e.preventDefault(); e.stopPropagation();
+      // 1. Explicitly permitted areas (e.g. stdin input in terminal)
+      if (e.target?.closest?.('[data-allow-paste="true"]')) return;
+
+      const pastedText = (e.clipboardData && e.clipboardData.getData('text')) || '';
+      const internalClip = typeof window !== 'undefined' ? window.__uai_internal_clip : '';
+
+      // 2. Allow if the pasted text exactly matches the student's internal editor clipboard
+      if (internalClip && pastedText === internalClip) {
+        // Internal copy-paste within student's editor: allow Monaco to execute it cleanly
+        return;
+      }
+
+      // 3. Otherwise, block external paste and report anomaly
+      e.preventDefault();
+      e.stopPropagation();
       voiceAnnouncer.announcePasteBlocked();
-      const len = (e.clipboardData && e.clipboardData.getData('text')?.length) || 0;
+      const len = pastedText.length;
       report('PASTE_BLOCKED', `Blocked paste of ${len} characters from the system clipboard`, { length: len });
-      blocked('Pasting external content is not allowed. Use Ctrl+C / Ctrl+V inside the editor only.');
+      blocked('Pasting external content is not allowed. Copy/paste works inside your own code editor only.');
     };
-    const onDrop = (e) => { e.preventDefault(); e.stopPropagation(); report('DROP_BLOCKED', 'Drag-and-drop of external content blocked'); };
+
+    const onDrop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      report('DROP_BLOCKED', 'Drag-and-drop of external content blocked');
+      blocked('Drag and drop is disabled during the exam.');
+    };
+
     const onDragOver = (e) => e.preventDefault();
-    const onContext = (e) => e.preventDefault();
+
+    const onContext = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      report('CONTEXT_MENU', 'Right-click context menu attempt blocked');
+    };
+
     const onPrint = () => report('PRINT_ATTEMPT', 'Print dialog requested');
-    const onBeforeUnload = (e) => { report('PAGE_UNLOAD', 'Tried to close or reload the exam page'); e.preventDefault(); e.returnValue = ''; return ''; };
+    const onBeforeUnload = (e) => {
+      report('PAGE_UNLOAD', 'Tried to close or reload the exam page');
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    };
     const onOffline = () => report('NETWORK_OFFLINE', 'Browser reported network offline');
     const onOnline = () => report('NETWORK_ONLINE', 'Browser back online');
-    const onLeave = (e) => { if (!e.relatedTarget && e.clientY <= 0) report('MOUSE_LEFT_WINDOW', 'Mouse left the exam window'); };
+    const onLeave = (e) => {
+      if (!e.relatedTarget && e.clientY <= 0) report('MOUSE_LEFT_WINDOW', 'Mouse left the exam window');
+    };
 
     // Docked DevTools / screen-extension heuristics
     let devOpen = false;
@@ -97,13 +148,14 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       devOpen = open;
       const extended = !!(window.screen && window.screen.isExtended);
       if (extended && !multiMon) report('MULTIPLE_MONITORS', 'Browser reports an extended (multi-monitor) desktop');
-      multiMon = extended; // report only on the transition, not every poll
+      multiMon = extended;
     }, 3000);
 
     document.addEventListener('fullscreenchange', onFs);
     document.addEventListener('webkitfullscreenchange', onFs);
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('paste', onPaste, true);
     window.addEventListener('drop', onDrop, true);
@@ -114,6 +166,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
     document.addEventListener('mouseleave', onLeave);
+
     return () => {
       clearInterval(poll);
       clearTimeout(blurTimer);
@@ -121,6 +174,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       document.removeEventListener('webkitfullscreenchange', onFs);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('paste', onPaste, true);
       window.removeEventListener('drop', onDrop, true);

@@ -166,8 +166,12 @@ class SupabaseBackend:
         for col, op, val in _normalise_where(where):
             _check_ident(col)
             if op == "in":
+                items = list(val or [])
+                if not items:
+                    params.append(("and", f"({col}.is.null,{col}.not.is.null)"))
+                    continue
                 vals = ",".join(
-                    '"' + str(x).replace('"', '\\"') + '"' for x in (val or [])
+                    '"' + str(x).replace('"', '\\"') + '"' for x in items
                 )
                 params.append((col, f"in.({vals})"))
             elif op == "is":

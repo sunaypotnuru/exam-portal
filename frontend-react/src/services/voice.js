@@ -91,6 +91,7 @@ class VoiceAnnouncer {
   }
 
   speak(text, priority = false, chimeFreq = 580) {
+    if (!text || !String(text).trim()) return;
     // 1. Play immediate attention chime
     this.playChime(chimeFreq, 0.22, 'triangle');
 

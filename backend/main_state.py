@@ -35,6 +35,14 @@ class Presence:
             self._browser_conns[key] = max(0, self._browser_conns.get(key, 0) + delta)
             self._browser[key] = time.time()
 
+    def init_offline(self, slot_id: str, roll: str) -> None:
+        with self._lock:
+            key = (slot_id, roll)
+            if key not in self._browser_conns:
+                self._browser_conns[key] = 0
+            if key not in self._browser:
+                self._browser[key] = 0.0
+
     def agent_seen(self, slot_id: str, roll: str, info: Dict[str, Any]) -> None:
         with self._lock:
             self._agent[(slot_id, roll)] = time.time()

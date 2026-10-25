@@ -625,7 +625,9 @@ def public_base_url(request: Request) -> str:
 
 def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
     tpl_path = PROJECT_ROOT / "launch_exam_kiosk.bat"
-    content = tpl_path.read_text(encoding="utf-8", errors="replace")
+    if not tpl_path.exists():
+        tpl_path = (PROJECT_ROOT.parent / "launch_exam_kiosk.bat") if (PROJECT_ROOT.parent / "launch_exam_kiosk.bat").exists() else (BASE_DIR / "launch_exam_kiosk.bat")
+    content = tpl_path.read_text(encoding="utf-8", errors="replace") if tpl_path.exists() else ""
     base = public_base_url(request)
     for k, v in (("__SERVER_URL__", base), ("__LAB_ID__", lab_id), ("__ROLL__", roll), ("__SLOT_ID__", slot_id), ("__AGENT_KEY__", key)):
         content = content.replace(k, v)
@@ -691,14 +693,14 @@ def student_kiosk_zip(request: Request, ctx: StudentCtx = Depends(student_auth))
     return Response(
         content=content,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{ctx.cand["roll_number"]}.zip"'}
+        headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{ctx.cand["roll_number"]}.zip"', "Cache-Control": "no-store"}
     )
 
 
 @app.get("/api/kiosk/launcher.bat")
 @app.get("/api/kiosk/download")
 def generic_kiosk(request: Request):
-    return Response(content=_kiosk_bat(request), media_type="application/octet-stream", headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.bat"'})
+    return Response(content=_kiosk_bat(request), media_type="application/octet-stream", headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.bat"', "Cache-Control": "no-store"})
 
 
 @app.get("/api/kiosk/launcher.zip")
@@ -707,7 +709,7 @@ def generic_kiosk_zip(request: Request):
     return Response(
         content=_kiosk_zip(request),
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.zip"'}
+        headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.zip"', "Cache-Control": "no-store"}
     )
 
 
@@ -728,11 +730,21 @@ def download_agent_exe():
     return FileResponse(str(path), media_type="application/octet-stream", filename="uai_proctor_agent.exe")
 
 
+@app.get("/api/kiosk/server_ca.crt")
+def download_server_ca():
+    path = PROJECT_ROOT / "server_ca.crt"
+    if not path.is_file():
+        raise HTTPException(404, "Server CA certificate not found on server.")
+    return FileResponse(str(path), media_type="application/x-x509-ca-cert", filename="server_ca.crt")
+
+
 # =============================================================================
 # Agent API
 # =============================================================================
 def _agent_key_ok(slot_id: str, roll: str, key: str) -> bool:
-    return hmac.compare_digest(agent_key(slot_id, roll.strip().upper()).encode(), (key or "").encode("utf-8", "replace"))
+    roll_clean = (roll or "").strip().upper()
+    slot_clean = (slot_id or "").strip()
+    return hmac.compare_digest(agent_key(slot_clean, roll_clean).encode(), (key or "").encode("utf-8", "replace"))
 
 
 def _agent_ctx(slot_id: str, roll: str, key: str):
@@ -804,8 +816,11 @@ async def ws_student(websocket: WebSocket):
     try:
         ctx = await run_in_threadpool(_resolve_student, websocket.query_params.get("token"))
     except HTTPException as exc:
-        await websocket.send_json({"type": "session_revoked", "message": exc.detail})
-        await websocket.close()
+        try:
+            await websocket.send_json({"type": "session_revoked", "message": exc.detail})
+            await websocket.close()
+        except Exception:
+            pass
         return
     slot_id, roll, sid = ctx.slot["id"], ctx.cand["roll_number"], ctx.sid
     sub = hub.subscribe_student(slot_id, roll)
@@ -863,18 +878,20 @@ async def ws_run(websocket: WebSocket):
     try:
         ctx = await run_in_threadpool(_resolve_student, q.get("token"))
         await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
-    except HTTPException as exc:
-        await websocket.send_json({"type": "error", "data": exc.detail})
-        await websocket.close()
-        return
-    except ServiceError as exc:
-        await websocket.send_json({"type": "error", "data": exc.detail})
-        await websocket.close()
+    except (HTTPException, ServiceError) as exc:
+        try:
+            await websocket.send_json({"type": "error", "data": getattr(exc, "detail", str(exc))})
+            await websocket.close()
+        except Exception:
+            pass
         return
     entry = q.get("entry_file", "")
     if not service.language_allowed(ctx.slot, entry):
-        await websocket.send_json({"type": "error", "data": "This language is not permitted in this exam."})
-        await websocket.close()
+        try:
+            await websocket.send_json({"type": "error", "data": "This language is not permitted in this exam."})
+            await websocket.close()
+        except Exception:
+            pass
         return
     files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
     env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
@@ -1196,7 +1213,10 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     qs = await run_in_threadpool(repo.select, "question_sets", {"id": f"{slot['id']}:{set_code.upper()}"}, None, 1)
     if not qs:
         raise HTTPException(404, "Set not found.")
-    body = await request.json() if (await request.body()) else {}
+    try:
+        body = await request.json() if (await request.body()) else {}
+    except (json.JSONDecodeError, ValueError):
+        raise HTTPException(400, "Invalid JSON in request body.")
     files = body.get("files") or qs[0].get("files") or []
     fake = {"roll_number": f"FACULTY_{set_code.upper()}", "assigned_set": set_code.upper()}
     return await service.run_tests(slot, fake, files, include_hidden=True)
@@ -1296,7 +1316,8 @@ def results_xlsx(slot_id: str, user=Depends(faculty_auth)):
         cell.alignment = Alignment(horizontal="center")
     ws["A1"].font = Font(bold=True, size=14)
     for col in ws.columns:
-        ws.column_dimensions[col[3].column_letter].width = 18
+        if col:
+            ws.column_dimensions[col[0].column_letter].width = 18
     ws2 = wb.create_sheet("Anomalies")
     ws2.append(["Timestamp", "Roll", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "IP"])
     for t in service.telemetry(slot["id"], limit=5000):
@@ -1519,7 +1540,13 @@ async def upload_students(request: Request, file: UploadFile = File(...), target
             import openpyxl
 
             wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
-            rows = list(wb.active.iter_rows(values_only=True))
+            try:
+                sheet = wb.active or (wb.worksheets[0] if wb.worksheets else None)
+                if sheet is None:
+                    raise HTTPException(400, "Workbook contains no worksheets.")
+                rows = list(sheet.iter_rows(values_only=True))
+            finally:
+                wb.close()
         elif name.endswith(".csv"):
             rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig", errors="replace"))))
         else:
@@ -1651,8 +1678,11 @@ async def ws_faculty(websocket: WebSocket):
     try:
         user = await run_in_threadpool(_resolve_faculty, websocket.query_params.get("token"))
     except HTTPException as exc:
-        await websocket.send_json({"event": "auth_error", "detail": exc.detail})
-        await websocket.close()
+        try:
+            await websocket.send_json({"event": "auth_error", "detail": exc.detail})
+            await websocket.close()
+        except Exception:
+            pass
         return
     sub = hub.subscribe_faculty(websocket.query_params.get("slot_id") or None)
     await websocket.send_json({"event": "hello", "user": user["email"], "at": utcnow()})
@@ -1718,6 +1748,8 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         if just_started and not p["browser_online"]:
             continue  # the exam page is still opening its live connection; do not penalise
         if p["browser_online"] != prev_b and not boot_grace:
+            if not p["browser_online"] and p["browser_last_seen"] and (time.time() - p["browser_last_seen"]) < HEARTBEAT_TIMEOUT_SECONDS:
+                continue
             presence.reported_browser[key] = p["browser_online"]
             if not p["browser_online"]:
                 service.log_event(slot, cand, "HEARTBEAT_LOST", {"detail": f"No heartbeat for {HEARTBEAT_TIMEOUT_SECONDS}s (browser closed, crashed, or network cut)."}, source="SERVER")
@@ -1752,7 +1784,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                 if key not in presence.keys() and not boot_grace and not just_started:
                     # Active candidate with no live connection at all (e.g. never reconnected after a restart):
                     # register an offline presence entry so the next tick raises HEARTBEAT_LOST.
-                    presence.browser_connected(sid, cand["roll_number"], 0)
+                    presence.init_offline(sid, cand["roll_number"])
 
 
 async def _startup():

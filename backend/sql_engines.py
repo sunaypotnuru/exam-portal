@@ -82,6 +82,27 @@ for line in script.splitlines(True):
     except Exception as e:
         print(f'Error: {e}', file=sys.stderr)
     print()
+if buf.strip():
+    stmt = buf.strip()
+    if not stmt.endswith(';'):
+        stmt += ';'
+    print(stmt)
+    try:
+        cur.execute(stmt)
+        if cur.description:
+            cols = [d[0] for d in cur.description]
+            rows = cur.fetchall()
+            w = [max(len(str(c)), *(len(str(r[i])) for r in rows)) if rows else len(str(c)) for i, c in enumerate(cols)]
+            sep = '+' + '+'.join('-' * (x + 2) for x in w) + '+'
+            print(sep); print('| ' + ' | '.join(str(c).ljust(w[i]) for i, c in enumerate(cols)) + ' |'); print(sep)
+            for r in rows:
+                print('| ' + ' | '.join(str(v).ljust(w[i]) for i, v in enumerate(r)) + ' |')
+            print(sep); print(f'{len(rows)} row(s)')
+        else:
+            db.commit(); print(f'OK ({cur.rowcount if cur.rowcount >= 0 else 0} row(s) affected)')
+    except Exception as e:
+        print(f'Error: {e}', file=sys.stderr)
+    print()
 db.commit(); db.close()
 """
 
@@ -185,56 +206,55 @@ class SqlEngines:
         with self._lock:
             if key in self._provisioned:
                 return self._provisioned[key]
-        db_name, user, password = _names(slot_id, roll)
-        if dialect == "mysql":
-            conn = self._mysql_admin()
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
-                    cur.execute("CREATE USER IF NOT EXISTS %s@'%%' IDENTIFIED BY %s", (user, password))
-                    cur.execute("ALTER USER %s@'%%' IDENTIFIED BY %s", (user, password))
-                    try:
-                        cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8 MAX_STATEMENT_TIME 15")
-                    except Exception:
+            db_name, user, password = _names(slot_id, roll)
+            if dialect == "mysql":
+                conn = self._mysql_admin()
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+                        cur.execute("CREATE USER IF NOT EXISTS %s@'%%' IDENTIFIED BY %s", (user, password))
+                        cur.execute("ALTER USER %s@'%%' IDENTIFIED BY %s", (user, password))
                         try:
-                            cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8")
+                            cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8 MAX_STATEMENT_TIME 15")
                         except Exception:
-                            pass
-                    cur.execute(f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO %s@'%%'", (user,))
-                    cur.execute("FLUSH PRIVILEGES")
-            finally:
-                conn.close()
-            creds = {"host": MYSQL_HOST, "port": MYSQL_PORT, "user": user, "password": password, "database": db_name}
-        elif dialect == "postgresql":
-            conn = self._pg_admin()
-            try:
-                cur = conn.cursor()
-                if not self._pg_hardened:
-                    for maint in (POSTGRES_DB, "postgres", "template1"):
-                        try:
-                            cur.execute(f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC')
-                        except Exception:
-                            pass
-                    self._pg_hardened = True
-                cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (user,))
-                if cur.fetchone():
-                    cur.execute(f'ALTER ROLE "{user}" WITH LOGIN PASSWORD %s', (password,))
-                else:
-                    cur.execute(f'CREATE ROLE "{user}" WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8', (password,))
-                cur.execute(f"ALTER ROLE \"{user}\" SET statement_timeout = '15s'")
-                cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db_name,))
-                if not cur.fetchone():
-                    cur.execute(f'CREATE DATABASE "{db_name}" OWNER "{user}"')
-                cur.execute(f'REVOKE ALL ON DATABASE "{db_name}" FROM PUBLIC')
-                cur.execute(f'GRANT ALL ON DATABASE "{db_name}" TO "{user}"')
-            finally:
-                conn.close()
-            creds = {"host": POSTGRES_HOST, "port": POSTGRES_PORT, "user": user, "password": password, "database": db_name}
-        else:
-            creds = {"host": "", "port": 0, "user": "", "password": "", "database": "lab_workspace.sqlite"}
-        with self._lock:
+                            try:
+                                cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8")
+                            except Exception:
+                                pass
+                        cur.execute(f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO %s@'%%'", (user,))
+                        cur.execute("FLUSH PRIVILEGES")
+                finally:
+                    conn.close()
+                creds = {"host": MYSQL_HOST, "port": MYSQL_PORT, "user": user, "password": password, "database": db_name}
+            elif dialect == "postgresql":
+                conn = self._pg_admin()
+                try:
+                    cur = conn.cursor()
+                    if not self._pg_hardened:
+                        for maint in (POSTGRES_DB, "postgres", "template1"):
+                            try:
+                                cur.execute(f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC')
+                            except Exception:
+                                pass
+                        self._pg_hardened = True
+                    cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (user,))
+                    if cur.fetchone():
+                        cur.execute(f'ALTER ROLE "{user}" WITH LOGIN PASSWORD %s', (password,))
+                    else:
+                        cur.execute(f'CREATE ROLE "{user}" WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8', (password,))
+                    cur.execute(f"ALTER ROLE \"{user}\" SET statement_timeout = '15s'")
+                    cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db_name,))
+                    if not cur.fetchone():
+                        cur.execute(f'CREATE DATABASE "{db_name}" OWNER "{user}"')
+                    cur.execute(f'REVOKE ALL ON DATABASE "{db_name}" FROM PUBLIC')
+                    cur.execute(f'GRANT ALL ON DATABASE "{db_name}" TO "{user}"')
+                finally:
+                    conn.close()
+                creds = {"host": POSTGRES_HOST, "port": POSTGRES_PORT, "user": user, "password": password, "database": db_name}
+            else:
+                creds = {"host": "", "port": 0, "user": "", "password": "", "database": "lab_workspace.sqlite"}
             self._provisioned[key] = creds
-        return creds
+            return creds
 
     def reset(self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None) -> None:
         db_name, user, _ = _names(slot_id, roll)
@@ -288,8 +308,9 @@ class SqlEngines:
             c = self.provision("mysql", slot_id, roll)
             cmd = [MYSQL_CLI, f"--host={_ip(c['host'])}", f"--port={c['port']}", f"--user={c['user']}", f"--database={c['database']}",
                    "--table", "-vvv", "--force", "--show-warnings", "--default-character-set=utf8mb4", "--connect-timeout=5", "--skip-ssl"]
-            if "mariadb" not in (MYSQL_CLI or ""):
+            if "mariadb" not in (MYSQL_CLI or "").lower():
                 cmd.remove("--skip-ssl")
+                cmd.append("--ssl-mode=DISABLED")
             return {"cmd": cmd, "env": {"MYSQL_PWD": c["password"]}, "banner": f"{banner} | Database: {c['database']}"}
         if dialect == "postgresql":
             ok, msg = self.status("postgresql")

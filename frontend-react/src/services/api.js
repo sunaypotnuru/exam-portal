@@ -125,6 +125,40 @@ export const studentApi = {
   sqlReset: () => s('POST', '/student/sql/reset'),
   kioskUrl: () => `${API}/student/kiosk-launcher?token=${enc(tokens.student() || '')}`,
   kioskZipUrl: () => `${API}/student/kiosk-zip?token=${enc(tokens.student() || '')}`,
+  downloadKioskFile: async (type = 'zip') => {
+    const token = tokens.student();
+    const endpoint = type === 'zip' ? '/student/kiosk-zip' : '/student/kiosk-launcher';
+    const url = `${API}${endpoint}?token=${enc(token || '')}`;
+    const headers = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const res = await fetch(url, { headers });
+    if (!res.ok) {
+      let detail = `Download failed (${res.status})`;
+      try {
+        const text = await res.text();
+        const json = JSON.parse(text);
+        if (json.detail) detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail);
+      } catch { /* ignore */ }
+      throw new ApiError(res.status, detail);
+    }
+
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    let filename = type === 'zip' ? 'UAI_Exam_Kiosk.zip' : 'UAI_Exam_Kiosk.bat';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    if (match && match[1]) filename = match[1].trim();
+
+    const blobUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
+    return filename;
+  },
 };
 
 export const facultyApi = {

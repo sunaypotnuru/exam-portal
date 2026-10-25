@@ -59,8 +59,14 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
   }, [slot.id, roll, toast]);
 
   useEffect(() => {
-    if (tab !== 'timeline' || !file) return;
-    facultyApi.candSnapshots(slot.id, roll, file).then((r) => { setSnaps(r.snapshots || []); setSnapIdx(Math.max(0, (r.snapshots || []).length - 1)); }).catch(() => {});
+    if (tab !== 'timeline' || !file) return undefined;
+    let alive = true;
+    facultyApi.candSnapshots(slot.id, roll, file).then((r) => {
+      if (!alive) return;
+      setSnaps(r.snapshots || []);
+      setSnapIdx(Math.max(0, (r.snapshots || []).length - 1));
+    }).catch(() => {});
+    return () => { alive = false; };
   }, [tab, file, slot.id, roll]);
 
   useLiveEvent((m) => { if (m.slot_id === slot.id && m.roll_number === roll) { load(); if (m.event === 'telemetry') loadTelemetry(); } }, [slot.id, roll]);

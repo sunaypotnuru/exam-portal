@@ -72,10 +72,11 @@ export function useDebounced(fn, ms = 600) {
   useEffect(() => {
     f.current = fn;
   });
-  return useCallback(() => {
+  useEffect(() => () => clearTimeout(t.current), []);
+  return useCallback((...args) => {
     clearTimeout(t.current);
     t.current = setTimeout(() => {
-      if (f.current) f.current();
+      if (f.current) f.current(...args);
     }, ms);
   }, [ms]);
 }

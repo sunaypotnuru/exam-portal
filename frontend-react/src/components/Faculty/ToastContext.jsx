@@ -1,12 +1,26 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ToastCtx } from './facultyUtils';
 
 export function ToastProvider({ children }) {
   const [items, setItems] = useState([]);
+  const timersRef = useRef(new Set());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, []);
+
   const push = useCallback((text, kind = 'info', ttl = 5000) => {
     const id = Math.random().toString(36).slice(2);
     setItems((x) => [...x.slice(-4), { id, text, kind }]);
-    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), ttl);
+    const timer = setTimeout(() => {
+      timersRef.current.delete(timer);
+      setItems((x) => x.filter((i) => i.id !== id));
+    }, ttl);
+    timersRef.current.add(timer);
   }, []);
 
   return (

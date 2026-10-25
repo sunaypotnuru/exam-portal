@@ -83,6 +83,7 @@ def _sem() -> asyncio.Semaphore:
 # Path safety
 # =============================================================================
 _BAD_CHARS = re.compile(r'[<>:"|?*\x00-\x1f]')
+_WIN_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$", re.IGNORECASE)
 
 
 def _contained(root: Path, path: Path) -> bool:
@@ -118,6 +119,8 @@ def safe_rel_path(path: str) -> str:
         raise ValueError("Path traversal is not allowed")
     if any(part.startswith(".") for part in parts):
         raise ValueError("Hidden files/folders are not allowed")
+    if any(_WIN_RESERVED.match(part) for part in parts):
+        raise ValueError("Reserved device names are not allowed")
     if _BAD_CHARS.search(norm) or len(norm) > 200 or len(parts) > 6:
         raise ValueError("Invalid characters or path too long")
     return norm
@@ -343,8 +346,16 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
         target = wdir / rel
         _unlink_symlink_parents(wdir, rel)
         if item.get("is_directory"):
+            if target.is_file() or target.is_symlink():
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
             target.mkdir(parents=True, exist_ok=True)
+            current.append(rel)
             continue
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target, ignore_errors=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         if not _contained(wdir, target.parent):
             continue  # never write outside the candidate workspace (symlink escape)
@@ -361,6 +372,8 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
 
     for rel in previous:
         if rel not in current:
+            if any(c == rel or c.startswith(rel.rstrip("/") + "/") for c in current):
+                continue
             try:
                 _unlink_symlink_parents(wdir, rel)
                 t_del = wdir / rel
@@ -548,7 +561,7 @@ async def _run_capture(
             if stdin_data:
                 proc.stdin.write(stdin_data.encode("utf-8"))
                 await proc.stdin.drain()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
             try:
@@ -702,7 +715,12 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         src = Path(entry).read_text(encoding="utf-8", errors="replace")
         pkg = _JAVA_PKG.search(src)
         pub = _JAVA_PUBLIC_CLASS.search(src)
-        cls = pub.group(1) if pub else stem
+        if pub:
+            cls = pub.group(1)
+        else:
+            main_idx = src.find("public static void main")
+            matches = list(re.finditer(r"\bclass\s+([A-Za-z_]\w*)", src[:main_idx])) if main_idx != -1 else []
+            cls = matches[-1].group(1) if matches else stem
         main_cls = f"{pkg.group(1)}.{cls}" if pkg else cls
         java_bin = _sibling_binary(spec["bin"], "java") or "java"
         plan.run_cmd = [java_bin, f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m", "-Xss64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", out_dir, main_cls]
@@ -719,7 +737,10 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.compile_cmds = [cmd + [entry]]
         if not shutil.which("node"):
             raise RuntimeError("Node.js runtime not installed.")
-        plan.run_cmd = [shutil.which("node"), os.path.join(out_dir, os.path.splitext(os.path.basename(entry_rel))[0] + ".js")]
+        cand_js = os.path.join(out_dir, os.path.splitext(entry_rel)[0] + ".js")
+        if not os.path.isfile(cand_js):
+            cand_js = os.path.join(out_dir, os.path.splitext(os.path.basename(entry_rel))[0] + ".js")
+        plan.run_cmd = [shutil.which("node"), cand_js]
         plan.limit_memory = False
     elif lang == "go":
         plan.compile_cmds = [[spec["bin"], "build", "-o", exe, entry]]
@@ -752,7 +773,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
 
 def _has_main(path: Path) -> bool:
     try:
-        return bool(re.search(r"\bint\s+main\s*\(", path.read_text(encoding="utf-8", errors="ignore")))
+        return bool(re.search(r"\b(?:int|void|auto|signed\s+int)\s+main\s*\(", path.read_text(encoding="utf-8", errors="ignore")))
     except OSError:
         return False
 
@@ -771,6 +792,8 @@ async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel:
                 "stderr": text.strip(),
                 "exit_code": res["exit_code"],
                 "duration": res["duration"],
+                "timed_out": res.get("timed_out", False),
+                "truncated": res.get("truncated", False),
                 "diagnostics": parse_diagnostics(text, entry_rel),
                 "is_compile_error": True,
             }
@@ -934,9 +957,13 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
             text = _scrub(decoder.decode(chunk), wdir)
             if kind == "stderr":
                 stderr_acc.append(text)
-            await send({"type": kind, "data": text.replace("\r\n", "\n").replace("\n", "\r\n")})
-            if sent > MAX_OUTPUT_BYTES:
-                await send({"type": "stderr", "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n"})
+            try:
+                await send({"type": kind, "data": text.replace("\r\n", "\n").replace("\n", "\r\n")})
+                if sent > MAX_OUTPUT_BYTES:
+                    await send({"type": "stderr", "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n"})
+                    kill_tree(proc)
+                    break
+            except Exception:
                 kill_tree(proc)
                 break
 
@@ -992,7 +1019,10 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
         pass
     code = 124 if timed_out else (proc.returncode if proc.returncode is not None else -1)
     diags = parse_diagnostics("".join(stderr_acc), entry_rel)
-    await send({"type": "exit", "exit_code": code, "duration": round(time.monotonic() - start, 3), "diagnostics": diags})
+    try:
+        await send({"type": "exit", "exit_code": code, "duration": round(time.monotonic() - start, 3), "diagnostics": diags})
+    except Exception:
+        pass
     if on_finish:
         on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": timed_out})
 
@@ -1128,8 +1158,14 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
     if timed_out:
         code = 124
     if IS_POSIX and code == -signal.SIGXCPU:
-        await send({"type": "stderr", "data": "\r\n[CPU LIMIT] CPU time limit exceeded.\r\n"})
+        try:
+            await send({"type": "stderr", "data": "\r\n[CPU LIMIT] CPU time limit exceeded.\r\n"})
+        except Exception:
+            pass
     diags = parse_diagnostics("".join(captured), entry_rel)
-    await send({"type": "exit", "exit_code": code, "duration": round(time.monotonic() - start, 3), "diagnostics": diags})
+    try:
+        await send({"type": "exit", "exit_code": code, "duration": round(time.monotonic() - start, 3), "diagnostics": diags})
+    except Exception:
+        pass
     if on_finish:
         on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": timed_out})

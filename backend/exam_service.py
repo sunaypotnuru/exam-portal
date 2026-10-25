@@ -258,7 +258,7 @@ class ExamService:
             if f in data and data[f] is not None:
                 out[f] = bool(data[f])
         if "allowed_languages" in data and data["allowed_languages"] is not None:
-            langs = [l for l in data["allowed_languages"] if l in LANGUAGES]
+            langs = [str(l).strip().lower() for l in data["allowed_languages"] if str(l).strip().lower() in LANGUAGES]
             out["allowed_languages"] = langs
         if "scheduled_start" in data:
             ts = parse_ts(data.get("scheduled_start")) if data.get("scheduled_start") else None
@@ -335,6 +335,13 @@ class ExamService:
         for f in ("entry_password", "viva_password", "finish_password"):
             if f in clean and len(clean[f]) < 4:
                 raise ServiceError(400, f"{f} must be at least 4 characters.")
+        merged_pw = {
+            "entry_password": clean.get("entry_password", slot.get("entry_password")),
+            "viva_password": clean.get("viva_password", slot.get("viva_password")),
+            "finish_password": clean.get("finish_password", slot.get("finish_password")),
+        }
+        if len(set(merged_pw.values())) < 3:
+            raise ServiceError(400, "Entry, viva and finish passwords must all be different.")
         clean["updated_at"] = utcnow()
         old_sets = slot["num_sets"]
         repo.update("exam_slots", clean, {"id": slot["id"]})
@@ -815,12 +822,19 @@ class ExamService:
                 raise ServiceError(400, f"{f.get('file_path')}: {exc}")
             if path in read_only:
                 continue
+            if not f.get("is_directory") and detect_language(path) != "unknown" and not self.language_allowed(slot, path):
+                raise ServiceError(403, f"{path}: this language is not permitted in this exam.")
             if existing_paths is not None and path not in existing_paths:
                 raise ServiceError(403, "Creating new files is disabled for this exam.")
             content = f.get("file_content") or ""
             if len(content.encode("utf-8")) > MAX_FILE_SIZE_KB * 1024:
                 raise ServiceError(413, f"{path} exceeds {MAX_FILE_SIZE_KB} KB.")
             rows.append({"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path, "file_content": content, "is_directory": bool(f.get("is_directory", False)), "updated_at": now})
+        # De-duplicate rows by file_path (keeping the latest occurrence)
+        deduped = {}
+        for r in rows:
+            deduped[r["file_path"]] = r
+        rows = list(deduped.values())
         total = repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
         if total + len(rows) > MAX_FILES_PER_WORKSPACE * 2:
             raise ServiceError(400, "Too many files in workspace.")
@@ -1002,7 +1016,13 @@ class ExamService:
     def extend_time(self, slot_id: str, minutes: int, actor: Dict[str, Any], roll: Optional[str] = None) -> int:
         slot = self.require_slot(slot_id)
         minutes = max(-120, min(240, int(minutes)))
-        targets = [self.get_candidate(slot["id"], roll, fresh=True)] if roll else repo.select("candidates", {"slot_id": slot["id"]})
+        if roll:
+            target = self.get_candidate(slot["id"], roll, fresh=True)
+            if not target:
+                raise ServiceError(404, f"Candidate '{roll}' not found in slot.")
+            targets = [target]
+        else:
+            targets = repo.select("candidates", {"slot_id": slot["id"]})
         n = 0
         for cand in targets:
             if not cand or cand["status"] == "SUBMITTED":
@@ -1163,13 +1183,17 @@ class ExamService:
         if not cand:
             raise ServiceError(404, f"Candidate '{roll}' not found in slot.")
         subs = await _aio.to_thread(repo.select, "final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()}, None, 1)
+        files = []
         if subs and subs[0].get("layer2_zip_b64"):
-            files = []
-            with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
-                for info in zf.infolist():
-                    if not info.is_dir() and not info.filename.endswith("/"):
-                        files.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
-        else:
+            try:
+                with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
+                    for info in zf.infolist():
+                        if not info.is_dir() and not info.filename.endswith("/"):
+                            files.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
+            except Exception as exc:
+                print(f"[EVALUATE] Archive decode warning for {roll}: {exc}")
+                files = []
+        if not files:
             files = await _aio.to_thread(self.get_drafts, slot["id"], roll)
         result = await self.run_tests(slot, cand, files, include_hidden=True)
         if subs:

@@ -84,20 +84,32 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   const anchor = state.timing?.localAnchor || now;
   const remaining = state.is_paused
-    ? (state.timing?.remaining_seconds ?? 0)
+    ? Math.max(0, state.timing?.remaining_seconds ?? 0)
     : Math.max(0, (state.timing?.remaining_seconds ?? 0) - (now - anchor) / 1000);
   const timeOver = state.timing?.started && remaining <= 0 && !state.is_paused;
 
+  const lastRemainingRef = useRef(remaining);
   useEffect(() => {
+    if (state.is_paused) return;
+    // If extra time was added by invigilator, re-arm countdown thresholds above current remaining
+    if (remaining > lastRemainingRef.current + 30) {
+      for (const m of [30, 10, 5, 1]) {
+        if (remaining > m * 60) {
+          delete announcedRef.current[m];
+        }
+      }
+    }
+    lastRemainingRef.current = remaining;
+
     const mins = Math.ceil(remaining / 60);
     for (const m of [30, 10, 5, 1]) {
-      if (mins === m && !announcedRef.current[m] && remaining > 0) {
+      if (mins === m && !announcedRef.current[m] && remaining > 0 && remaining <= m * 60) {
         announcedRef.current[m] = true;
         voiceAnnouncer.speak(`Attention: ${m} minute${m > 1 ? 's' : ''} remaining.`, true);
         toast(`${m} minute${m > 1 ? 's' : ''} remaining`, 'info');
       }
     }
-  }, [remaining, toast]);
+  }, [remaining, state.is_paused, toast]);
 
   useEffect(() => {
     if (!connected) {
@@ -153,8 +165,23 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     try {
       if (payload.length) await studentApi.save(payload, ks);
       keystrokesRef.current -= ks;
-      setDirty((d) => { const n = { ...d }; paths.forEach((p) => { if (n[p] && contentsRef.current[p] === payload.find((x) => x.file_path === p)?.file_content) delete n[p]; }); return n; });
-      draftStore.remove(backupKey);
+      setDirty((d) => {
+        const n = { ...d };
+        paths.forEach((p) => {
+          if (n[p] && contentsRef.current[p] === payload.find((x) => x.file_path === p)?.file_content) {
+            delete n[p];
+          }
+        });
+        const remainingDirty = Object.keys(n).filter((k) => n[k]);
+        if (!remainingDirty.length) {
+          draftStore.remove(backupKey);
+        } else {
+          try {
+            draftStore.set(backupKey, JSON.stringify(Object.fromEntries(remainingDirty.map((k) => [k, contentsRef.current[k]]))));
+          } catch { /* ignore */ }
+        }
+        return n;
+      });
       setSaveStatus('saved');
       setLastSaved(new Date());
       return true;
@@ -177,12 +204,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   // final flush when time runs out (server grace window)
   useEffect(() => { if (timeOver) saveAll({ all: true }).catch(() => {}); }, [timeOver]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // local backup of unsaved edits (survives reload / brief outages)
+  // local backup of unsaved edits (debounced by 500ms so keystrokes stay 60fps)
   useEffect(() => {
     const d = Object.keys(dirty).filter((p) => dirty[p]);
-    try {
-      if (d.length) draftStore.set(backupKey, JSON.stringify(Object.fromEntries(d.map((p) => [p, contents[p]]))));
-    } catch { /* ignore */ }
+    if (!d.length) return undefined;
+    const timer = setTimeout(() => {
+      try {
+        draftStore.set(backupKey, JSON.stringify(Object.fromEntries(d.map((p) => [p, contents[p]]))));
+      } catch { /* ignore */ }
+    }, 500);
+    return () => clearTimeout(timer);
   }, [contents, dirty, backupKey]);
 
   // ---- proctoring -------------------------------------------------------------------
@@ -208,9 +239,15 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       if (sel.isEmpty()) return `${model.getLineContent(sel.startLineNumber)}\n`;
       return model.getValueInRange(sel);
     };
-    editor.addCommand(K | monaco.KeyCode.KeyC, () => { clipRef.current = selText(); });
+    editor.addCommand(K | monaco.KeyCode.KeyC, () => {
+      const text = selText();
+      clipRef.current = text;
+      if (typeof window !== 'undefined') window.__uai_internal_clip = text;
+    });
     editor.addCommand(K | monaco.KeyCode.KeyX, () => {
-      clipRef.current = selText();
+      const text = selText();
+      clipRef.current = text;
+      if (typeof window !== 'undefined') window.__uai_internal_clip = text;
       const sel = editor.getSelection();
       if (!sel) return;
       const range = sel.isEmpty() ? new monaco.Range(sel.startLineNumber, 1, sel.startLineNumber + 1, 1) : sel;
@@ -289,7 +326,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     setDirty((d) => ({ ...d, [p]: true }));
     setNewName(null);
     openFile(p);
-    try { await studentApi.save([{ file_path: p, file_content: '' }]); setDirty((d) => { const n = { ...d }; delete n[p]; return n; }); } catch (e) { toast(e.message, 'error'); }
+    try {
+      await studentApi.save([{ file_path: p, file_content: '' }]);
+      setDirty((d) => {
+        const n = { ...d };
+        if (contentsRef.current[p] === '') delete n[p];
+        return n;
+      });
+    } catch (e) {
+      toast(e.message, 'error');
+    }
   };
   const deleteFile = async (p) => {
     if (readOnly.includes(p)) { toast('Question-paper files cannot be deleted.', 'error'); return; }
@@ -298,13 +344,20 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       await studentApi.remove(p);
       const monaco = monacoRef.current;
       if (monaco) {
-        const oldModel = monaco.editor.getModels().find((m) => m.uri.path === p || m.uri.path.endsWith(`/${p}`));
+        const oldModel = monaco.editor.getModels().find((m) => m.uri.path.replace(/^\//, '') === p || m.uri.path.endsWith(`/${p}`));
         if (oldModel) oldModel.dispose();
       }
       setFiles((f) => f.filter((x) => x.file_path !== p));
       setContents((c) => { const n = { ...c }; delete n[p]; return n; });
       setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
       setTabs((t) => t.filter((x) => x !== p));
+      try {
+        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
+        if (backup[p]) {
+          delete backup[p];
+          draftStore.set(backupKey, JSON.stringify(backup));
+        }
+      } catch { /* ignore */ }
       if (activeFile === p) setActiveFile(null);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -318,10 +371,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       await studentApi.rename(from, to.trim());
       const monaco = monacoRef.current;
       if (monaco) {
-        const oldModel = monaco.editor.getModels().find((m) => m.uri.path === from || m.uri.path.endsWith(`/${from}`));
+        const oldModel = monaco.editor.getModels().find((m) => m.uri.path.replace(/^\//, '') === from || m.uri.path.endsWith(`/${from}`));
         if (oldModel) oldModel.dispose();
       }
       setContents((c) => { const n = { ...c, [to.trim()]: c[from] }; delete n[from]; return n; });
+      setDirty((d) => { const n = { ...d }; if (n[from]) { n[to.trim()] = true; delete n[from]; } return n; });
       setFiles((f) => f.map((x) => (x.file_path === from ? { file_path: to.trim() } : x)).sort((a, b) => a.file_path.localeCompare(b.file_path)));
       setTabs((t) => t.map((x) => (x === from ? to.trim() : x)));
       if (activeFile === from) setActiveFile(to.trim());
@@ -477,7 +531,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 <Editor
                   path={activeFile}
                   language={monacoLang(activeFile)}
-                  defaultValue={contents[activeFile] ?? ''}
+                  value={contents[activeFile] ?? ''}
                   theme="jellyfish"
                   beforeMount={beforeMount}
                   onMount={onMount}

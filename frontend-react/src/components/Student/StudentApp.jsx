@@ -38,10 +38,21 @@ export default function StudentApp() {
   // Restore a session after an accidental reload.
   useEffect(() => {
     if (!tokens.student()) return;
+    let alive = true;
     studentApi.state()
-      .then((st) => { setState(withAnchor(st)); setAgentOnline(!!st.agent_online); })
-      .catch(() => tokens.setStudent(null))
-      .finally(() => setBooting(false));
+      .then((st) => {
+        if (!alive) return;
+        setState(withAnchor(st));
+        setAgentOnline(!!st.agent_online);
+      })
+      .catch(() => {
+        if (!alive) return;
+        tokens.setStudent(null);
+      })
+      .finally(() => {
+        if (alive) setBooting(false);
+      });
+    return () => { alive = false; };
   }, []);
 
   useEffect(() => {
@@ -80,10 +91,44 @@ export default function StudentApp() {
           case 'tick': applyPatch({ timing: msg.timing, is_locked: msg.is_locked, is_paused: msg.is_paused, status: msg.status, violation_points: msg.violation_points }); setAgentOnline(!!msg.agent_online); break;
           case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
           case 'unlocked': applyPatch({ is_locked: false, lock_reason: '' }); voiceAnnouncer.speak('Your workstation has been unlocked. You may continue.', true); break;
-          case 'paused': applyPatch({ is_paused: true }); break;
-          case 'resumed': applyPatch({ is_paused: false, timing: msg.timing || stateRef.current?.timing }); break;
-          case 'time_updated': applyPatch({ timing: msg.timing }); if (msg.message) { setMessages((m) => [...m, { id: `t${Date.now()}`, message: msg.message, sender: 'Invigilator', created_at: msg.at }]); voiceAnnouncer.speak(msg.message, true); } break;
-          case 'message': setMessages((m) => (m.some((x) => x.id === msg.id) ? m : [...m, { id: msg.id, message: msg.message, sender: msg.sender, created_at: msg.at, fresh: true }])); voiceAnnouncer.speak(`Message from invigilator: ${msg.message}`, true); break;
+          case 'paused': {
+            const currentTiming = stateRef.current?.timing;
+            const elapsed = currentTiming?.localAnchor ? (Date.now() - currentTiming.localAnchor) / 1000 : 0;
+            const frozenRemaining = Math.max(0, (currentTiming?.remaining_seconds ?? 0) - elapsed);
+            applyPatch({
+              is_paused: true,
+              timing: currentTiming ? { ...currentTiming, remaining_seconds: frozenRemaining, localAnchor: Date.now() } : undefined,
+            });
+            break;
+          }
+          case 'resumed': {
+            const nextTiming = msg.timing || stateRef.current?.timing;
+            applyPatch({
+              is_paused: false,
+              timing: nextTiming ? { ...nextTiming, localAnchor: Date.now() } : undefined,
+            });
+            break;
+          }
+          case 'time_updated': {
+            applyPatch({ timing: msg.timing });
+            if (msg.message) {
+              const msgId = msg.id || `t${msg.at || Date.now()}`;
+              setMessages((prev) => {
+                if (prev.some((x) => x.id === msgId)) return prev;
+                voiceAnnouncer.speak(msg.message, true);
+                return [...prev, { id: msgId, message: msg.message, sender: 'Invigilator', created_at: msg.at || new Date().toISOString(), fresh: true }];
+              });
+            }
+            break;
+          }
+          case 'message': {
+            setMessages((prev) => {
+              if (prev.some((x) => x.id === msg.id)) return prev;
+              voiceAnnouncer.speak(`Message from invigilator: ${msg.message}`, true);
+              return [...prev, { id: msg.id, message: msg.message, sender: msg.sender, created_at: msg.at || new Date().toISOString(), fresh: true }];
+            });
+            break;
+          }
           case 'agent_status': setAgentOnline(!!msg.online); break;
           case 'submitted': setSubmission({ hmac_signature: msg.hmac_signature, total_files: msg.total_files, mode: msg.mode }); applyPatch({ status: 'SUBMITTED' }); break;
           case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); break;
@@ -118,9 +163,21 @@ export default function StudentApp() {
   }, [state?.status]);
 
   useEffect(() => {
+    let alive = true;
     if (state && state.status !== 'REGISTERED') {
-      studentApi.messages().then((r) => setMessages(r.messages || [])).catch(() => {});
+      studentApi.messages()
+        .then((r) => {
+          if (!alive) return;
+          setMessages((prev) => {
+            const incoming = r.messages || [];
+            const existingIds = new Set(prev.map((m) => m.id));
+            const newMsgs = incoming.filter((m) => !existingIds.has(m.id));
+            return newMsgs.length > 0 ? [...prev, ...newMsgs] : prev;
+          });
+        })
+        .catch(() => {});
     }
+    return () => { alive = false; };
   }, [state?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLogin = (data) => {

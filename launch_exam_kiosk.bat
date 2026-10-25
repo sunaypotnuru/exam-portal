@@ -51,8 +51,12 @@ if not exist "%STATE_DIR%" mkdir "%STATE_DIR%" >nul 2>&1
 set "AGENT_CMD="
 if exist "%~dp0server_ca.crt" certutil -addstore -f Root "%~dp0server_ca.crt" >nul 2>&1
 echo [SETUP] Verifying security agent binary...
-del /q "%STATE_DIR%\uai_proctor_agent.exe" >nul 2>&1
-curl -s -f "%SERVER_URL%api/kiosk/uai_proctor_agent.exe" -o "%STATE_DIR%\uai_proctor_agent.exe"
+if exist "%~dp0uai_proctor_agent.exe" (
+    copy /y "%~dp0uai_proctor_agent.exe" "%STATE_DIR%\uai_proctor_agent.exe" >nul
+) else (
+    del /q "%STATE_DIR%\uai_proctor_agent.exe" >nul 2>&1
+    curl -s -f "%SERVER_URL%api/kiosk/uai_proctor_agent.exe" -o "%STATE_DIR%\uai_proctor_agent.exe"
+)
 if exist "%STATE_DIR%\uai_proctor_agent.exe" (
     for %%F in ("%STATE_DIR%\uai_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\uai_proctor_agent.exe""
 )
@@ -68,6 +72,7 @@ if not defined PY (
 )
 curl -s -f "%SERVER_URL%api/kiosk/proctor_agent.py" -o "%STATE_DIR%\proctor_agent.py"
 if not exist "%STATE_DIR%\proctor_agent.py" (
+    if exist "%~dp0proctor_agent.py" copy /y "%~dp0proctor_agent.py" "%STATE_DIR%\proctor_agent.py" >nul
     if exist "%~dp0client_agent\proctor_agent.py" copy /y "%~dp0client_agent\proctor_agent.py" "%STATE_DIR%\proctor_agent.py" >nul
 )
 if not exist "%STATE_DIR%\proctor_agent.py" (

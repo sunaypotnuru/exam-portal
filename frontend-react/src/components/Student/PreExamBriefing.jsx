@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { CheckCircle, Clock, Download, Lock, Play, Shield, ShieldAlert, Wifi, WifiOff, LogOut } from 'lucide-react';
+import {
+  CheckCircle, Clock, Lock, Play, Shield, ShieldAlert, Wifi, WifiOff, LogOut,
+  ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2,
+} from 'lucide-react';
 import UAILogo from '../Common/UAILogo';
 import { studentApi } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
@@ -15,9 +18,31 @@ const RULES = [
 
 export default function PreExamBriefing({ state, agentOnline, connected, onStarted, onLogout }) {
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(null); // 'zip' | 'bat' | null
+  const [showInstructions, setShowInstructions] = useState(true);
   const [error, setError] = useState('');
   const slot = state.slot || {};
   const needAgent = !!slot.require_agent;
+
+  const handleDownload = async (type) => {
+    setError('');
+    setDownloading(type);
+    try {
+      await studentApi.downloadKioskFile(type);
+    } catch (e) {
+      setError(`Download failed: ${e.message}. You can try downloading directly via the link below.`);
+      // Fallback: open direct URL
+      const fallbackUrl = type === 'zip' ? studentApi.kioskZipUrl() : studentApi.kioskUrl();
+      const a = document.createElement('a');
+      a.href = fallbackUrl;
+      a.download = `UAI_Exam_Kiosk_${state.roll_number}.${type}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   const begin = async () => {
     setError('');
@@ -45,14 +70,16 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
 
   return (
     <div className="stu-center stu-login-bg" style={{ overflowY: 'auto' }}>
-      <div className="stu-card" style={{ width: '100%', maxWidth: 760 }}>
+      <div className="stu-card" style={{ width: '100%', maxWidth: 780 }}>
         <div className="stu-brief-head">
           <UAILogo size={36} showText />
           <span className="stu-chip"><Shield size={14} /> LOCKDOWN PORTAL</span>
         </div>
 
         <h2 style={{ fontSize: '1.35rem', margin: '4px 0 2px' }}>{slot.exam_title}</h2>
-        <div className="stu-muted" style={{ marginBottom: 16 }}>{slot.subject_code ? `${slot.subject_code} · ` : ''}{slot.subject_name} {slot.faculty_in_charge ? `· Faculty in charge: ${slot.faculty_in_charge}` : ''}</div>
+        <div className="stu-muted" style={{ marginBottom: 16 }}>
+          {slot.subject_code ? `${slot.subject_code} · ` : ''}{slot.subject_name} {slot.faculty_in_charge ? `· Faculty in charge: ${slot.faculty_in_charge}` : ''}
+        </div>
 
         <div className="stu-grid4">
           <div><span>Candidate</span><b>{state.full_name}</b></div>
@@ -71,23 +98,87 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
         </div>
 
         <div className={`stu-agent ${agentOnline ? 'ok' : needAgent ? 'bad' : ''}`}>
-          <div>
-            <div className="stu-agent-title"><Lock size={15} /> Windows security agent &amp; kiosk launcher
-              {agentOnline ? <span className="stu-pill ok">AGENT CONNECTED</span> : needAgent ? <span className="stu-pill bad">REQUIRED — NOT RUNNING</span> : <span className="stu-pill">optional</span>}
+          <div style={{ flex: 1 }}>
+            <div className="stu-agent-title">
+              <Lock size={15} /> Windows Security Agent &amp; Kiosk Launcher
+              {agentOnline ? (
+                <span className="stu-pill ok"><Shield size={12} /> AGENT CONNECTED</span>
+              ) : needAgent ? (
+                <span className="stu-pill bad"><ShieldAlert size={12} /> REQUIRED — NOT RUNNING</span>
+              ) : (
+                <span className="stu-pill">OPTIONAL</span>
+              )}
             </div>
-            <div className="stu-muted" style={{ fontSize: '.75rem', marginTop: 4 }}>
-              Run the launcher as Administrator: it locks the keyboard shortcuts, closes prohibited apps, and reopens this exam in kiosk mode.
+            <div className="stu-muted" style={{ fontSize: '.78rem', marginTop: 4 }}>
+              The launcher locks Windows system shortcuts (Alt+Tab, WinKey, TaskMgr), terminates prohibited apps, and isolates your browser.
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <a className="stu-btn stu-btn-primary" href={studentApi.kioskZipUrl()} download title="Recommended to bypass antivirus download blocks"><Download size={14} /> Download .zip (Recommended)</a>
-            <a className="stu-btn stu-btn-ghost" href={studentApi.kioskUrl()} download><Download size={14} /> Download .bat</a>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="stu-btn stu-btn-primary"
+              disabled={downloading !== null}
+              onClick={() => handleDownload('zip')}
+              title="Recommended to bypass antivirus and SmartScreen download blocks"
+            >
+              {downloading === 'zip' ? <Loader2 size={14} className="spin" /> : <FileArchive size={14} />}
+              {downloading === 'zip' ? 'Downloading…' : 'Download .zip (Recommended)'}
+            </button>
+            <button
+              type="button"
+              className="stu-btn stu-btn-ghost"
+              disabled={downloading !== null}
+              onClick={() => handleDownload('bat')}
+              title="Direct batch launcher script"
+            >
+              {downloading === 'bat' ? <Loader2 size={14} className="spin" /> : <Terminal size={14} />}
+              {downloading === 'bat' ? 'Downloading…' : 'Download .bat'}
+            </button>
           </div>
+        </div>
+
+        {/* Step-by-step launcher instructions */}
+        <div style={{ margin: '14px 0', border: '1px solid rgba(56, 189, 248, 0.2)', borderRadius: 8, background: 'rgba(15, 23, 42, 0.6)', padding: 12 }}>
+          <div
+            onClick={() => setShowInstructions((v) => !v)}
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
+          >
+            <span style={{ fontSize: '.84rem', fontWeight: 600, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <HelpCircle size={15} /> Step-by-Step Instructions: How to Run the Kiosk Launcher
+            </span>
+            {showInstructions ? <ChevronUp size={16} color="#94a3b8" /> : <ChevronDown size={16} color="#94a3b8" />}
+          </div>
+
+          {showInstructions && (
+            <div style={{ marginTop: 10, fontSize: '.78rem', lineHeight: '1.5', color: '#cbd5e1' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 12px', alignItems: 'start' }}>
+                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>1</span>
+                <div>
+                  <b>Download and Extract:</b> Click <b>Download .zip</b> above. Once downloaded, right-click the zip file and choose <b>Extract All…</b> (do not run directly from inside the archive).
+                </div>
+
+                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>2</span>
+                <div>
+                  <b>Run as Administrator:</b> Open the extracted folder, right-click <code>Launch_Exam_Kiosk.bat</code> (or <code>UAI_Exam_Kiosk_{state.roll_number}.bat</code>) and select <b>Run as administrator</b>.
+                </div>
+
+                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>3</span>
+                <div>
+                  <b>Windows SmartScreen:</b> If a blue popup says <i>"Windows protected your PC"</i>, click <b><u>More info</u></b> then click <b>Run anyway</b>.
+                </div>
+
+                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>4</span>
+                <div>
+                  <b>Workstation Lock:</b> The kiosk agent will start, verify connectivity, and the badge above will turn <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>. You can then click the button below to start the examination.
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {error && <div className="stu-alert"><ShieldAlert size={18} /><span>{error}</span></div>}
 
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 14 }}>
           <button className="stu-btn stu-btn-ghost" onClick={onLogout} title="Sign out"><LogOut size={15} /></button>
           <span className="stu-muted" style={{ fontSize: '.75rem', display: 'flex', alignItems: 'center', gap: 6 }}>
             {connected ? <><Wifi size={14} color="#10b981" /> Connected to exam server</> : <><WifiOff size={14} color="#f87171" /> Connecting…</>}

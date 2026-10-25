@@ -34,7 +34,13 @@ export default function useFacultySocket(enabled) {
       };
       ws.onmessage = (ev) => {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
-        if (m.event === 'auth_error') { stop = true; window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: m.detail })); return; }
+        if (m.event === 'auth_error') {
+          stop = true;
+          clearInterval(ping);
+          try { ws.close(); } catch { /* ignore */ }
+          window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: m.detail }));
+          return;
+        }
         if (m.event === 'telemetry' && m.telemetry) setFeed((f) => [m.telemetry, ...f].slice(0, 300));
         subs.current.forEach((fn) => { try { fn(m); } catch { /* ignore */ } });
       };

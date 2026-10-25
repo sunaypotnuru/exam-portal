@@ -8,7 +8,7 @@ import { facultyApi } from '../../../../services/api';
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 const MATCH = [['exact', 'Exact (trailing spaces ignored)'], ['ignore_whitespace', 'Ignore all whitespace'], ['ignore_case', 'Ignore case'], ['contains', 'Output contains'], ['regex', 'Regular expression']];
 
-function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, onReload }) {
+function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, onReload, onDirtyChange }) {
   const toast = useToast();
   const [draft, setDraft] = useState(() => ({
     title: initialSet?.title || '',
@@ -21,7 +21,11 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   const [busy, setBusy] = useState(false);
   const [dry, setDry] = useState(null);
 
-  const upd = (patch) => { setDraft((d) => ({ ...d, ...patch })); setDirty(true); };
+  const upd = (patch) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setDirty(true);
+    if (onDirtyChange) onDirtyChange(true);
+  };
   const updFile = (path, patch) => upd({ files: draft.files.map((f) => (f.file_path === path ? { ...f, ...patch } : f)) });
   const updTest = (i, patch) => upd({ test_cases: draft.test_cases.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
   const addFile = () => {
@@ -40,6 +44,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
       await facultyApi.savePaper(slot.id, active, testsOnly ? { test_cases: draft.test_cases } : draft);
       toast(`${active.replace('_', ' ')} saved`, 'success');
       setDirty(false);
+      if (onDirtyChange) onDirtyChange(false);
       onReload();
       if (onSaved) onSaved();
     } catch (e) { toast(e.message, 'error', 7000); } finally { setBusy(false); }
@@ -49,6 +54,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
     try {
       if (dirty && !frozen) await facultyApi.savePaper(slot.id, active, testsOnly ? { test_cases: draft.test_cases } : draft);
       setDirty(false);
+      if (onDirtyChange) onDirtyChange(false);
       setDry(await facultyApi.testPaper(slot.id, active, draft.files));
     } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   };
@@ -131,6 +137,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
 export default function PapersTab({ slot, editor, onSaved }) {
   const { data, reload } = useAsync(() => facultyApi.papers(slot.id), [slot.id]);
   const [active, setActive] = useState(slot.set_codes?.[0] || 'SET_A');
+  const [isDirty, setIsDirty] = useState(false);
   const frozen = slot.status === 'LAUNCHED' || !editor;
   const testsOnly = slot.status === 'COMPLETED';
 
@@ -138,12 +145,19 @@ export default function PapersTab({ slot, editor, onSaved }) {
 
   const currentSet = (data?.question_sets || []).find((q) => q.set_code === active) || (data?.question_sets || [])[0];
 
+  const handleSelectSet = (s) => {
+    if (s === active) return;
+    if (isDirty && !window.confirm('You have unsaved changes in this set. Discard changes and switch?')) return;
+    setIsDirty(false);
+    setActive(s);
+  };
+
   return (
     <div>
       {frozen && slot.status === 'LAUNCHED' && <div className="f-info"><Lock size={15} /> The exam is LIVE — question papers are frozen to protect integrity.</div>}
       {testsOnly && <div className="f-info">Exam completed — only test cases can be edited (then use “Evaluate all” in Results).</div>}
       <div className="f-set-tabs">
-        {(slot.set_codes || []).map((s) => <button key={s} className={active === s ? 'on' : ''} onClick={() => setActive(s)}><SetBadge set={s} /> {s.replace('_', ' ')}</button>)}
+        {(slot.set_codes || []).map((s) => <button key={s} className={active === s ? 'on' : ''} onClick={() => handleSelectSet(s)}><SetBadge set={s} /> {s.replace('_', ' ')}</button>)}
       </div>
 
       {!currentSet ? <Empty text="Set not found." /> : (
@@ -156,6 +170,7 @@ export default function PapersTab({ slot, editor, onSaved }) {
           testsOnly={testsOnly}
           onSaved={onSaved}
           onReload={reload}
+          onDirtyChange={setIsDirty}
         />
       )}
     </div>

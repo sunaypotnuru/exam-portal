@@ -35,7 +35,17 @@ export default function ResultsTab({ slot, editor }) {
   };
   const saveMarks = async (c) => {
     const m = marks[c.roll_number];
-    try { await facultyApi.marks(slot.id, c.roll_number, m?.marks === '' || m?.marks == null ? null : Number(m.marks), m?.remarks ?? subMap[c.roll_number]?.faculty_remarks ?? ''); toast(`Marks saved for ${c.roll_number}`, 'success'); reload(); subs.reload(); } catch (e) { toast(e.message, 'error'); }
+    try {
+      await facultyApi.marks(slot.id, c.roll_number, m?.marks === '' || m?.marks == null ? null : Number(m.marks), m?.remarks ?? subMap[c.roll_number]?.faculty_remarks ?? '');
+      toast(`Marks saved for ${c.roll_number}`, 'success');
+      setMarks((prev) => {
+        const next = { ...prev };
+        delete next[c.roll_number];
+        return next;
+      });
+      reload();
+      subs.reload();
+    } catch (e) { toast(e.message, 'error'); }
   };
   const onVerify = async (e) => {
     const f = e.target.files?.[0];
