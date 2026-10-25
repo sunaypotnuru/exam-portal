@@ -71,3 +71,17 @@ the SQL lab servers.
 the workspace (layer 2), metadata JSON with per-file SHA-256, timing, violation
 log and submit mode (layer 3), HMAC-SHA256 signature over everything. Any change
 to the file fails verification.
+
+## Credential Security Boundary & Access Governance
+
+* **Slot Passwords (`entry_password`, `viva_password`, `finish_password`)**:
+  - Strictly stripped from all student endpoints, public APIs, client telemetry, and slot list overviews (`/api/faculty/slots`).
+  - Accessible only to authenticated faculty/admin users on the slot detail view and auditable via `POST /api/faculty/slots/{slot_id}/passwords/reveal` (recording `PASSWORDS_REVEALED` in `audit_log`).
+  - Rotating slot clones automatically generate fresh random cryptographically secure secrets (`E...`, `V...`, `F...`) to prevent credential replay across examinations.
+* **Server Secrets (`HMAC_SECRET_KEY`, `APP_SECRET_KEY`)**:
+  - Stored strictly in local container/host files (`.runtime_hmac_secret`, `.runtime_app_secret`) with restricted permissions (`0o600`).
+  - Never printed to standard output or docker logs; only the storage location is logged.
+* **Agent Registration Rate-Limiting**:
+  - Employs strict non-destructive inspection (`peek()`) on NAT IP addresses, charging rate-limit penalties only on invalid credentials (`agent_bad_ip|{ip}`) to guarantee high-density lab NAT environments are never blocked by single client typos.
+* **Large Archive Exports**:
+  - Asynchronously streamed from a secured disk temporary file using Starlette `FileResponse` and FastAPI background unlinking, preventing memory exhaustion and proxy client timeouts during full-batch archival.

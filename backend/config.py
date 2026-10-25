@@ -97,7 +97,7 @@ if not _hmac_secret:
             _hmac_file.write_text(_hmac_secret)
             if hasattr(os, "chmod") and os.name != "nt":
                 os.chmod(_hmac_file, 0o600)
-            print(f"[SECURITY] Generated new persistent HMAC secret in {_hmac_file}: {_hmac_secret}")
+            print(f"[SECURITY] Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)")
         except Exception:
             pass
 HMAC_SECRET_KEY = _hmac_secret.encode("utf-8")
@@ -116,7 +116,7 @@ if not _app_secret:
             _secret_file.write_text(_app_secret)
             if hasattr(os, "chmod") and os.name != "nt":
                 os.chmod(_secret_file, 0o600)
-            print(f"[SECURITY] Generated new persistent APP secret in {_secret_file}: {_app_secret}")
+            print(f"[SECURITY] Generated new persistent APP secret in {_secret_file} (stored securely; do not share)")
         except Exception:
             pass
 APP_SECRET_KEY = _app_secret.encode("utf-8")

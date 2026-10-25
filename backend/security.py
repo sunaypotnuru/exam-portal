@@ -131,6 +131,20 @@ class RateLimiter:
             q.append(now)
             return True
 
+    def peek(self, key: str) -> bool:
+        """Returns True if the key is within limit without recording a hit."""
+        now = time.time()
+        with self._lock:
+            q = self._hits.get(key)
+            if q is not None:
+                while q and now - q[0] > self.window:
+                    q.popleft()
+                if not q:
+                    del self._hits[key]
+                    return True
+                return len(q) < self.limit
+            return True
+
     def reset(self, key: str) -> None:
         with self._lock:
             self._hits.pop(key, None)

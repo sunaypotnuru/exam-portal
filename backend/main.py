@@ -24,13 +24,14 @@ import io
 import json
 import os
 import re
+import tempfile
 import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -812,15 +813,18 @@ def _agent_ctx(slot_id: str, roll: str, key: str):
 def agent_register(req: AgentRegister, request: Request):
     ip = client_ip(request)
     limiter_key = f"agent|{req.roll_number.strip().upper()}"
-    if not login_limiter.hit(limiter_key) or not ip_limiter.hit(f"agent_ip|{ip}"):
+    ip_bad_key = f"agent_bad_ip|{ip}"
+    if not ip_limiter.peek(ip_bad_key) or not login_limiter.hit(limiter_key):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
     if not slot or req.entry_password.strip() != (slot.get("entry_password") or "").strip():
+        ip_limiter.hit(ip_bad_key)
         raise HTTPException(401, "Invalid Exam Lab ID or entry password.")
     if slot["status"] != "LAUNCHED":
         raise HTTPException(403, "Exam is not live.")
     cand = service.get_candidate(slot["id"], req.roll_number.strip().upper(), fresh=True)
     if not cand:
+        ip_limiter.hit(ip_bad_key)
         raise HTTPException(404, "Roll number not enrolled in this exam.")
     login_limiter.reset(limiter_key)
     return {"slot_id": slot["id"], "roll_number": cand["roll_number"], "agent_key": agent_key(slot["id"], cand["roll_number"]), "exam_title": slot["exam_title"]}
@@ -1057,6 +1061,17 @@ def create_slot(req: SlotIn, user=Depends(faculty_editor)):
 @app.get("/api/faculty/slots/{slot_id}")
 def get_slot(slot_id: str, user=Depends(faculty_auth)):
     return _slot_detail(slot_id)
+
+
+@app.post("/api/faculty/slots/{slot_id}/passwords/reveal")
+def reveal_passwords(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    service.audit(user["email"], user["role"], "PASSWORDS_REVEALED", slot["id"], slot["exam_lab_id"])
+    return {
+        "entry_password": slot.get("entry_password") or "",
+        "viva_password": slot.get("viva_password") or "",
+        "finish_password": slot.get("finish_password") or "",
+    }
 
 
 @app.put("/api/faculty/slots/{slot_id}")
@@ -1391,15 +1406,17 @@ def results_xlsx(slot_id: str, user=Depends(faculty_auth)):
     return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.xlsx"'})
 
 
-def _build_export_zip(slot_id: str) -> bytes:
+def _build_export_zip_file(slot_id: str) -> str:
     slot = service.require_slot(slot_id)
     sid = slot["id"]
     cands = service.candidate_summaries(sid)
     subs = repo.select("final_submissions", {"slot_id": sid})
     sets = service.get_question_sets(sid)
     telemetry = service.telemetry(sid, limit=2000)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
+    tmp_path = tmp.name
+    tmp.close()
+    with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
         details = {k: slot.get(k) for k in ("id", "exam_lab_id", "exam_title", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "max_violations", "status", "created_at", "launched_at", "completed_at", "created_by")}
         details.update({"total_enrolled": len(cands), "total_submitted": len(subs), "total_anomalies": len(telemetry), "archive_generated_at": utcnow(), "platform": f"UAI Lab Examinations v{APP_VERSION}"})
         zf.writestr("EXAM_SLOT_DETAILS.json", json.dumps(details, indent=2, default=str))
@@ -1452,17 +1469,30 @@ def _build_export_zip(slot_id: str) -> bytes:
             zf.writestr("SIMILARITY_REPORT.json", json.dumps(pairs, indent=2))
         except Exception as exc:
             zf.writestr("SIMILARITY_REPORT_ERROR.txt", str(exc))
-    return buf.getvalue()
+    return tmp_path
+
+
+def _build_export_zip(slot_id: str) -> bytes:
+    tmp_path = _build_export_zip_file(slot_id)
+    try:
+        with open(tmp_path, "rb") as f:
+            return f.read()
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
 
 
 @app.get("/api/faculty/slots/{slot_id}/export.zip")
-async def export_zip(slot_id: str, request: Request):
+async def export_zip(slot_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await run_in_threadpool(faculty_auth, request)
     slot = await run_in_threadpool(service.require_slot, slot_id)
-    data = await run_in_threadpool(_build_export_zip, slot["id"])
+    tmp_path = await run_in_threadpool(_build_export_zip_file, slot["id"])
     await run_in_threadpool(service.audit, user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
     name = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
-    return Response(content=data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    background_tasks.add_task(os.unlink, tmp_path)
+    return FileResponse(tmp_path, media_type="application/zip", filename=name)
 
 
 @app.post("/api/faculty/verify-evidence")

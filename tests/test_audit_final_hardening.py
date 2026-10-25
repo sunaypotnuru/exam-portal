@@ -134,7 +134,7 @@ def test_completed_exam_test_cases_update_resets_scores():
     assert sub["score"] == 95.0
 
     # Faculty updates test cases for SET_A
-    new_tcs = [{"name": "New Test 1", "stdin": "1\n", "expected": "1", "points": 10, "hidden": False}]
+    new_tcs = [{"name": "New Test 1", "stdin": "1\n", "expected_output": "1", "marks": 10, "hidden": False}]
     service.update_question_set(slot["id"], "SET_A", {"test_cases": new_tcs}, actor)
 
     # Score must be cleared to None to signal re-evaluation
@@ -172,8 +172,8 @@ def test_export_zip_sanitized_test_cases():
     slot = service.create_slot(slot_data, actor)
     # Set public & hidden test cases
     tcs = [
-        {"name": "Public 1", "stdin": "1", "expected": "1", "hidden": False},
-        {"name": "Hidden Secret", "stdin": "99", "expected": "99", "hidden": True},
+        {"name": "Public 1", "stdin": "1", "expected_output": "1", "marks": 5, "hidden": False},
+        {"name": "Hidden Secret", "stdin": "99", "expected_output": "99", "marks": 5, "hidden": True},
     ]
     service.update_question_set(slot["id"], "SET_A", {"test_cases": tcs}, actor)
 
@@ -241,8 +241,9 @@ def test_unsubmit_api_endpoint(client, fac):
     stu_headers = {"Authorization": f"Bearer {token}"}
     client.post("/api/student/start", headers=stu_headers)
 
-    # Save draft & submit
-    client.post("/api/student/drafts", headers=stu_headers, json={"files": [{"file_path": "solution.py", "file_content": "print('done')"}]})
+    # Save files & submit
+    put_res = client.put("/api/student/files", headers=stu_headers, json={"files": [{"file_path": "solution.py", "file_content": "print('done')"}]})
+    assert put_res.status_code == 200
     sub_res = client.post("/api/student/submit", headers=stu_headers, json={"password": "finish-unsub"})
     assert sub_res.status_code == 200
 
@@ -299,4 +300,47 @@ def test_context_menu_telemetry_rule():
     assert sev == "LOW"
     assert pts == 0
     assert "context menu" in label.lower()
+
+
+def test_slot_passwords_reveal(client, fac):
+    slot_data = {
+        "exam_lab_id": "UAIEXAM-REVTEST",
+        "exam_title": "Reveal Passwords Test",
+        "entry_password": "enter-rev-123",
+        "viva_password": "viva-rev-123",
+        "finish_password": "fin-rev-123",
+        "faculty_in_charge": "Prof Test",
+        "duration_mins": 60,
+    }
+    slot = service.create_slot(slot_data, {"email": "prof@universalai.in", "role": "FACULTY"})
+    res = client.post(f"/api/faculty/slots/{slot['id']}/passwords/reveal", headers=fac)
+    assert res.status_code == 200
+    pws = res.json()
+    assert pws["entry_password"] == "enter-rev-123"
+    assert pws["viva_password"] == "viva-rev-123"
+    assert pws["finish_password"] == "fin-rev-123"
+
+    # Verify audit log recorded PASSWORDS_REVEALED
+    audit = repo.select("audit_log", {"slot_id": slot["id"], "action": "PASSWORDS_REVEALED"})
+    assert len(audit) >= 1
+
+
+def test_clone_slot_rotates_all_passwords():
+    actor = {"email": "prof@universalai.in", "role": "FACULTY", "full_name": "Prof Test"}
+    src_data = {
+        "exam_lab_id": "UAIEXAM-SRC-CLONE",
+        "exam_title": "Clone Source",
+        "entry_password": "src-entry-123",
+        "viva_password": "src-viva-123",
+        "finish_password": "src-fin-123",
+        "faculty_in_charge": "Prof Test",
+        "duration_mins": 60,
+    }
+    src_slot = service.create_slot(src_data, actor)
+    cloned = service.clone_slot(src_slot["id"], "UAIEXAM-CLONED-01", actor)
+    assert cloned["exam_lab_id"] == "UAIEXAM-CLONED-01"
+    assert cloned["entry_password"] != src_slot["entry_password"]
+    assert cloned["viva_password"] != src_slot["viva_password"]
+    assert cloned["finish_password"] != src_slot["finish_password"]
+
 

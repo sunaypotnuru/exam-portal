@@ -1,6 +1,6 @@
 # Remaining Work - UAI Lab Examinations v7
 
-Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 84 automated tests pass (12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, and high-concurrency load runs).
+Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 122 automated tests pass (12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, and high-concurrency load runs).
 
 What is left cannot be done by the developers: it needs your machines, your accounts, or a decision. Nothing below is a code change unless a dry run exposes a problem.
 

@@ -150,7 +150,6 @@ class ExamService:
         self._throttle_lock = threading.Lock()
         self._last_snapshot: Dict[Tuple[str, str, str], Tuple[float, int]] = {}
         self._snapshot_lock = threading.Lock()
-        self._submit_inflight: set = set()
 
     # ------------------------------------------------------------------ utils
     def lock_for(self, slot_id: str, roll: str) -> threading.RLock:
@@ -322,12 +321,14 @@ class ExamService:
         data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "late_entry_mins")}
         data["exam_lab_id"] = new_lab_id
         data["auto_enroll"] = False
+        import secrets as _sec
         if entry_password:
             data["entry_password"] = entry_password
         else:
-            # Generate a fresh distinct entry password to prevent unintended cross-slot access
-            import secrets as _sec
+            # Generate fresh distinct passwords to prevent unintended cross-slot access or past credential reuse
             data["entry_password"] = f"E{_sec.token_hex(3).upper()}"
+        data["viva_password"] = f"V{_sec.token_hex(3).upper()}"
+        data["finish_password"] = f"F{_sec.token_hex(3).upper()}"
         new_slot = self.create_slot(data, actor)
         for qs in repo.select("question_sets", {"slot_id": src["id"]}):
             self._write_question_set(new_slot["id"], qs["set_code"], qs["title"], qs["description"], qs["files"], qs["test_cases"])
