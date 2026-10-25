@@ -50,17 +50,21 @@ for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled I
     reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
 )
 
-echo [4/6] Re-enabling Task Manager, Workstation Lock, and Windows Keys...
+echo [4/7] Re-enabling Task Manager, Workstation Lock, Password Changes, and Registry Tools...
 reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
 reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
 
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
 reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f >nul 2>&1
 
-echo [5/6] Restoring Windows Accessibility shortcut configurations...
+echo [5/7] Restoring Windows Accessibility shortcut configurations...
 reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 62 /f >nul 2>&1
@@ -69,6 +73,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     echo %%S | findstr /i "_Classes" >nul || (
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
@@ -76,18 +82,42 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     )
 )
 
-echo [6/6] Purging temporary exam cache and state files...
+echo [6/7] Purging temporary exam cache and state files...
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 1200"
 if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
 del /q "%STATE_DIR%\finished_*.flag" >nul 2>&1
 del /q "%STATE_DIR%\session.txt" >nul 2>&1
 
+echo [7/7] Refreshing Windows Explorer shell and policy settings...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$code = '[DllImport(\"user32.dll\")] public static extern int SendMessageTimeout(int hWnd, int msg, int wParam, string lParam, int fuFlags, int uTimeout, out int lpdwResult);'; try { $t = Add-Type -MemberDefinition $code -Name Win32SendMessage -PassThru; $res = 0; $t::SendMessageTimeout(0xffff, 0x001A, 0, 'Policy', 2, 1000, [ref]$res) } catch {}" >nul 2>&1
+
+set "RESTART_EXP=0"
+if /i "%~1"=="--restart-explorer" set "RESTART_EXP=1"
+if /i "%~1"=="-f" set "RESTART_EXP=1"
+if "!RESTART_EXP!"=="1" (
+    echo Restarting Windows Explorer...
+    taskkill /F /IM explorer.exe >nul 2>&1
+    start explorer.exe
+) else (
+    choice /C YN /N /T 5 /D N /M "[PROMPT] Restart Windows Explorer to immediately refresh shell shortcuts? (Y/N, default N in 5s): "
+    if errorlevel 1 if not errorlevel 2 (
+        echo Restarting Windows Explorer...
+        taskkill /F /IM explorer.exe >nul 2>&1
+        start explorer.exe
+    )
+)
+
 echo.
 echo ===============================================================================
 echo [SUCCESS] Workstation restored completely.
-echo           Task Manager, DevTools, Printing, Incognito/InPrivate, Lock Workstation,
-echo           and Windows shortcuts have been re-enabled across all user profiles.
+echo           Task Manager, Lock Workstation, Change Password, Registry Editor,
+echo           DevTools, Printing, Incognito/InPrivate, and Windows shortcuts
+echo           have been re-enabled across all user profiles.
 echo ===============================================================================
 echo.
+if /i "%~1"=="--no-pause" goto :skip_pause
+if /i "%~2"=="--no-pause" goto :skip_pause
 pause
+:skip_pause
 endlocal

@@ -56,8 +56,17 @@ import uuid
 from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
-AGENT_VERSION = "7.1.0"
+AGENT_VERSION = "7.1.1"
 IS_WINDOWS = sys.platform == "win32"
+
+try:
+    import psutil
+    _HAVE_PSUTIL = True
+except ImportError:
+    psutil = None
+    _HAVE_PSUTIL = False
+
+import ssl
 
 if IS_WINDOWS:
     import ctypes
@@ -85,22 +94,24 @@ BLACKLIST_PROCESSES = {
     "ssms.exe", "pgadmin4.exe", "heidisql.exe", "postman.exe", "notepad.exe", "wordpad.exe", "winword.exe",
     "onenote.exe", "obsidian.exe", "notion.exe",
     # remote desktop & screen sharing
-    "anydesk.exe", "teamviewer.exe", "teamviewer_service.exe", "tvnserver.exe", "winvnc.exe", "rustdesk.exe",
+    "anydesk.exe", "anydesk.service.exe", "teamviewer.exe", "teamviewer_service.exe", "teamviewermeeting.exe", "tvnserver.exe", "winvnc.exe", "rustdesk.exe",
     "parsec.exe", "ammyy.exe", "ammyy_admin.exe", "logmein.exe", "mstsc.exe", "vncviewer.exe", "ultraviewer.exe",
     "ultraviewer_desktop.exe", "supremo.exe", "tightvnc.exe", "realvnc.exe", "splashtop.exe", "srstreamer.exe",
     "dwagent.exe", "jumpdesktop.exe", "chrome_remote_desktop_host.exe", "remoting_host.exe", "quickassist.exe",
     # screen recording / capture
     "obs64.exe", "obs32.exe", "obs.exe", "camtasia.exe", "bandicam.exe", "streamlabs obs.exe", "xsplit.core.exe",
     "fraps.exe", "sharex.exe", "lightshot.exe", "greenshot.exe", "snagit32.exe", "snagiteditor.exe", "loom.exe",
-    "snippingtool.exe", "screenclippinghost.exe", "screensketch.exe",
+    "snippingtool.exe", "snippingtoolapp.exe", "screenclippinghost.exe", "screensketch.exe",
     # communication
-    "discord.exe", "telegram.exe", "whatsapp.exe", "slack.exe", "teams.exe", "ms-teams.exe",
+    "discord.exe", "discordptb.exe", "discordcanary.exe", "discorddevelopment.exe", "telegram.exe", "whatsapp.exe",
+    "whatsapp.root.exe", "whatsapp.host.exe", "slack.exe", "teams.exe", "ms-teams.exe",
     "zoom.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe",
     # other browsers (the kiosk uses Chrome or Edge)
     "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "iexplore.exe", "arc.exe",
-    "comet.exe", "dia.exe",
+    "comet.exe", "dia.exe", "waterfox.exe", "librewolf.exe", "chromium.exe", "sidekick.exe", "yandex.exe", "safari.exe",
     # debuggers / sniffers / cheat tools
-    "cheatengine-x86_64.exe", "cheatengine.exe", "x64dbg.exe", "x32dbg.exe", "ida64.exe", "ida.exe", "ollydbg.exe",
+    "cheatengine-x86_64.exe", "cheatengine.exe", "cheatengine-i386.exe", "cheat engine.exe", "cheat engine.x86_64.exe", "cheatengine.x86_64.exe",
+    "x64dbg.exe", "x32dbg.exe", "ida64.exe", "ida.exe", "ollydbg.exe",
     "wireshark.exe", "fiddler.exe", "fiddler everywhere.exe", "httpdebuggerui.exe", "charles.exe", "autohotkey.exe",
     "autohotkey64.exe", "autohotkeyu64.exe",
     # virtual machines
@@ -141,6 +152,9 @@ BLACKLIST_WINDOW_TITLES = (
     "google drive", "google docs", "onedrive", "dropbox", "pastebin", "gist.github", "colab", "kaggle", "jupyter",
     "google search", "- google search", "bing", "duckduckgo", "youtube", "reddit", "instagram", "facebook", "twitter",
     "mail -", "gmail", "outlook", "extensions", "developer tools", "devtools", "incognito", "inprivate",
+    "cheat engine", "teamviewer", "anydesk", "slack", "obs studio", "obs 64", "streamlabs",
+    "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
+    "wireshark", "fiddler", "remote desktop", "quick assist",
 )
 
 FOREGROUND_ALLOWED = {
@@ -193,12 +207,67 @@ def speak(text: str) -> None:
 
 
 # -----------------------------------------------------------------------------
-# HTTP helper
+# HTTP & SSL helper
 # -----------------------------------------------------------------------------
-def post_json(url: str, payload: Dict[str, Any], timeout: float = 6.0) -> Dict[str, Any]:
+_GLOBAL_CA_CERT: Optional[str] = None
+
+
+def _find_ca_cert(explicit_path: Optional[str] = None, state_dir: Optional[str] = None) -> Optional[str]:
+    """Resolves server_ca.crt path across known candidate locations."""
+    candidates = []
+    if explicit_path:
+        candidates.append(explicit_path)
+    if _GLOBAL_CA_CERT:
+        candidates.append(_GLOBAL_CA_CERT)
+    if state_dir:
+        candidates.append(os.path.join(state_dir, "server_ca.crt"))
+    candidates.extend([
+        os.path.join(os.getcwd(), "server_ca.crt"),
+        os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "server_ca.crt"),
+        os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "UAIExam", "server_ca.crt"),
+    ])
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidates.append(os.path.join(sys._MEIPASS, "server_ca.crt"))
+
+    for p in candidates:
+        if p and os.path.isfile(p):
+            return os.path.abspath(p)
+    return None
+
+
+def _create_ssl_context(ca_cert: Optional[str] = None, state_dir: Optional[str] = None) -> ssl.SSLContext:
+    """Creates an SSL context validating against server_ca.crt if present, or system certs."""
+    ca_path = _find_ca_cert(ca_cert, state_dir)
+    insecure = os.environ.get("UAI_INSECURE_SSL", "").strip().lower() in ("1", "true", "yes")
+
+    if insecure:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
+    if ca_path:
+        try:
+            return ssl.create_default_context(cafile=ca_path)
+        except Exception:
+            pass
+
+    ctx = ssl.create_default_context()
+    if ca_path:
+        try:
+            ctx.load_verify_locations(cafile=ca_path)
+        except Exception:
+            pass
+    return ctx
+
+
+def post_json(url: str, payload: Dict[str, Any], timeout: float = 6.0, ca_cert: Optional[str] = None, state_dir: Optional[str] = None) -> Dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": f"UAI-Agent/{AGENT_VERSION}"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    context = None
+    if url.lower().startswith("https://"):
+        context = _create_ssl_context(ca_cert, state_dir)
+    with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
         return json.loads(resp.read().decode("utf-8") or "{}")
 
 
@@ -223,13 +292,15 @@ _hook_thread_id = 0
 WM_QUIT = 0x0012
 
 if IS_WINDOWS:
+    ULONG_PTR = getattr(wintypes, "ULONG_PTR", ctypes.c_size_t)
+
     class KBDLLHOOKSTRUCT(ctypes.Structure):
         _fields_ = [
             ("vkCode", wintypes.DWORD),
             ("scanCode", wintypes.DWORD),
             ("flags", wintypes.DWORD),
             ("time", wintypes.DWORD),
-            ("dwExtraInfo", ctypes.c_void_p)
+            ("dwExtraInfo", ULONG_PTR)
         ]
 
     class DISPLAY_DEVICEW(ctypes.Structure):
@@ -319,6 +390,8 @@ if IS_WINDOWS:
     user32.CloseClipboard.restype = wintypes.BOOL
     user32.CountClipboardFormats.argtypes = []
     user32.CountClipboardFormats.restype = ctypes.c_int
+    user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+    user32.PeekMessageW.restype = wintypes.BOOL
     user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
     user32.GetMessageW.restype = ctypes.c_int
     user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
@@ -549,86 +622,100 @@ def _keyboard_proc(n_code, w_param, l_param):
     Blocks all prohibited navigation, shell combos, and bypass shortcuts.
     Carefully handles AltGr chords to avoid false positive blocks on international keyboards.
     """
-    if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN) and _agent is not None and _agent.enforcing:
+    if n_code >= 0 and _agent is not None and _agent.enforcing:
         kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
         vk = kb.vkCode
         flags = kb.flags
 
-        alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
-        ctrl = _down(VK["CONTROL"])
-        shift = _down(VK["SHIFT"])
-        win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
-        blocked = None
+        # Prevent Windows Start Menu popup upon releasing Win key
+        if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
+            if vk in (VK["LWIN"], VK["RWIN"]):
+                return 1
+            return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
-        # 1. Volume keys: swallow silently to preserve 100% volume
-        if vk in VOLUME_KEYS:
-            return 1
+        if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
+            ctrl = _down(VK["CONTROL"])
+            shift = _down(VK["SHIFT"])
+            win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
+            blocked = None
 
-        # 2. System task switching & menu escapes
-        if vk == VK["TAB"] and alt:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
-        elif vk == VK["ESCAPE"] and alt:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
-        elif vk == VK["ESCAPE"] and ctrl:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Esc / Ctrl+Shift+Esc blocked", "Task Manager is prohibited.")
-        elif vk == VK["F4"] and alt:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
-        elif vk == VK["SPACE"] and alt:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
-        elif win:
-            if shift and vk == ord("S"):
-                blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
-            else:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows key blocked", "Windows shortcuts are disabled.")
-        elif vk == VK["SNAPSHOT"]:
-            blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "PrintScreen blocked", "Screenshots are prohibited.")
-        # 3. Browser DevTools & Inspection shortcuts
-        elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and not alt and vk == ord("U")):
-            blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-        # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
-        elif vk == VK["F1"]:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
-        elif vk == VK["F3"]:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
-        elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
-        elif vk == VK["F11"]:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
-        # 5. Context menu key and Shift+F10
-        elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
-        # 6. Tab switching and browser navigation shortcuts
-        elif vk == VK["TAB"] and ctrl:
-            blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
-        elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W")):
-            blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} blocked", "That shortcut is disabled.")
-        elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
-            # O (Open File Picker), P (Print), S (Save As), H (History), J (Downloads)
-            blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
-        # 7. AltGr-aware Clipboard Cut/Paste Blocking
-        elif shift and vk == VK["INSERT"]:
-            blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
-        elif vk in (ord("V"), ord("X")):
-            is_rmenu = _down(VK["RMENU"]) or bool((flags & LLKHF_EXTENDED) and vk == VK["RMENU"])
-            is_lmenu = _down(VK["LMENU"])
-            if ctrl:
-                if is_rmenu:
-                    # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
-                    pass
-                elif is_lmenu:
-                    # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
-                    blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
-                elif Watchdog._process_name(_foreground_pid()) in Watchdog.BROWSER_NAMES:
-                    # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
-                    pass
+            # 1. Volume keys: swallow silently to preserve 100% volume
+            if vk in VOLUME_KEYS:
+                return 1
+
+            # 2. System task switching & menu escapes
+            if vk == VK["TAB"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
+            elif vk == VK["ESCAPE"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
+            elif vk == VK["ESCAPE"] and ctrl:
+                desc = "Ctrl+Shift+Esc blocked" if shift else "Ctrl+Esc blocked"
+                blocked = ("KEYBOARD_TRAP_BLOCKED", desc, "Task Manager is prohibited.")
+            elif vk == VK["F4"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
+            elif vk == VK["SPACE"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
+            elif win:
+                if shift and vk == ord("S"):
+                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
+                elif vk == VK["SNAPSHOT"]:
+                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+PrintScreen blocked", "Screenshots are prohibited.")
+                elif vk == VK["TAB"]:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+Tab blocked", "Task switching is disabled.")
                 else:
-                    blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows key blocked", "Windows shortcuts are disabled.")
+            elif vk == VK["SNAPSHOT"]:
+                desc = "Alt+PrintScreen blocked" if alt else "PrintScreen blocked"
+                blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", desc, "Screenshots are prohibited.")
+            # 3. Browser DevTools & Inspection shortcuts
+            elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and not alt and vk == ord("U")):
+                blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
+            # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
+            elif vk == VK["F1"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
+            elif vk == VK["F3"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
+            elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
+            elif vk == VK["F11"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
+            # 5. Context menu key and Shift+F10
+            elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
+            # 6. Tab switching and browser navigation shortcuts
+            elif vk == VK["TAB"] and ctrl:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
+            elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W"), ord("Q")):
+                pref = "Ctrl+Shift+" if shift else "Ctrl+"
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
+            elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
+                # O (Open File Picker), P (Print), S (Save As), H (History), J (Downloads)
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
+            # 7. AltGr-aware Clipboard Cut/Paste Blocking
+            elif shift and vk == VK["INSERT"]:
+                blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
+            elif vk in (ord("V"), ord("X")):
+                is_rmenu = _down(VK["RMENU"]) or bool((flags & LLKHF_EXTENDED) and vk == VK["RMENU"])
+                is_lmenu = _down(VK["LMENU"])
+                if ctrl:
+                    if is_rmenu:
+                        # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
+                        pass
+                    elif is_lmenu:
+                        # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
+                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
+                    elif Watchdog._process_name(_foreground_pid()) in Watchdog.BROWSER_NAMES:
+                        # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
+                        pass
+                    else:
+                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
 
-        if blocked:
-            _agent.report(blocked[0], blocked[1])
-            if blocked[2]:
-                speak(blocked[2])
-            return 1
+            if blocked:
+                _agent.report(blocked[0], blocked[1])
+                if blocked[2]:
+                    speak(blocked[2])
+                return 1
 
     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
@@ -637,13 +724,14 @@ def _keyboard_proc(n_code, w_param, l_param):
 # Watchdog
 # -----------------------------------------------------------------------------
 class Watchdog:
-    def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: str):
+    def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: str, ca_cert: Optional[str] = None):
         self.server = server.rstrip("/")
         self._server_host = urllib.parse.urlsplit(self.server).netloc.lower()
         self.slot_id = slot_id
         self.roll = roll.upper()
         self.key = key
         self.state_dir = state_dir
+        self.ca_cert = ca_cert
         self.running = True
         self.enforcing = True
         self.events: deque = deque(maxlen=500)
@@ -696,18 +784,27 @@ class Watchdog:
             try:
                 resp = post_json(
                     f"{self.server}/api/agent/heartbeat",
-                    {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": info, "events": batch}
+                    {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": info, "events": batch},
+                    ca_cert=self.ca_cert,
+                    state_dir=self.state_dir,
                 )
                 failures = 0
                 cmd = resp.get("command")
-                if cmd == "exit":
+                status = str(resp.get("status", "")).upper()
+                is_finished = (
+                    cmd in ("exit", "finish", "finished", "submitted") or
+                    resp.get("exam_finished") is True or
+                    resp.get("finished") is True or
+                    status in ("SUBMITTED", "COMPLETED", "FINISHED", "REMOVED")
+                )
+                if is_finished:
                     print("[AGENT] Exam submitted / concluded — releasing workstation.")
                     self.report("AGENT_STOPPED_CLEANLY", "Exam finished; agent exiting.")
                     self._flush_final()
                     self._write_flag()
                     self.stop()
                     return
-                if cmd == "locked":
+                if cmd == "locked" or resp.get("is_locked") is True:
                     speak("Your exam is locked. Contact the invigilator.")
             except urllib.error.HTTPError as exc:
                 with self._lock:
@@ -743,7 +840,9 @@ class Watchdog:
             post_json(
                 f"{self.server}/api/agent/heartbeat",
                 {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": self.info, "events": final_batch},
-                timeout=4
+                timeout=4,
+                ca_cert=self.ca_cert,
+                state_dir=self.state_dir,
             )
         except Exception:
             pass
@@ -871,7 +970,17 @@ class Watchdog:
 
     @staticmethod
     def _process_name(pid: int) -> str:
-        if not IS_WINDOWS or not pid:
+        if not pid:
+            return ""
+        if _HAVE_PSUTIL and psutil is not None:
+            try:
+                p = psutil.Process(pid)
+                return (p.name() or "").lower()
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                return ""
+            except Exception:
+                pass
+        if not IS_WINDOWS:
             return ""
         handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
@@ -978,10 +1087,24 @@ class Watchdog:
 
     @staticmethod
     def _process_snapshot() -> list:
-        """[(pid, parent_pid, exe_name_lower)] via ToolHelp32 API."""
+        """[(pid, parent_pid, exe_name_lower)] via psutil or ToolHelp32 API."""
+        if _HAVE_PSUTIL and psutil is not None:
+            try:
+                procs = []
+                for p in psutil.process_iter(['pid', 'ppid', 'name']):
+                    try:
+                        name = (p.info['name'] or '').lower()
+                        procs.append((p.info['pid'], p.info['ppid'] or 0, name))
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        continue
+                return procs
+            except Exception:
+                pass
+        if not IS_WINDOWS:
+            return []
         snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
         if not snap or snap == ctypes.c_void_p(-1).value or snap == -1:
-            raise OSError("CreateToolhelp32Snapshot failed")
+            return []
         procs = []
         try:
             entry = PROCESSENTRY32W()
@@ -997,19 +1120,42 @@ class Watchdog:
     @staticmethod
     def _kill_tree(root_pid: int, procs: list) -> None:
         """Terminate a process and its descendants."""
-        children: Dict[int, list] = {}
+        if _HAVE_PSUTIL and psutil is not None:
+            try:
+                parent = psutil.Process(root_pid)
+                children = parent.children(recursive=True)
+                for child in children:
+                    try:
+                        child.kill()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        pass
+                try:
+                    parent.kill()
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                    pass
+                return
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                return
+            except Exception:
+                pass
+
+        if not IS_WINDOWS:
+            return
+        children_map: Dict[int, list] = {}
         for pid, ppid, _ in procs:
-            children.setdefault(ppid, []).append(pid)
+            children_map.setdefault(ppid, []).append(pid)
         order, stack = [], [root_pid]
         while stack:
             cur = stack.pop()
             order.append(cur)
-            stack.extend(c for c in children.get(cur, []) if c != cur and c not in order)
+            stack.extend(c for c in children_map.get(cur, []) if c != cur and c not in order)
         for pid in reversed(order):
             handle = kernel32.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
             if handle:
                 try:
                     kernel32.TerminateProcess(handle, 1)
+                except Exception:
+                    pass
                 finally:
                     kernel32.CloseHandle(handle)
 
@@ -1096,15 +1242,20 @@ class Watchdog:
         if not IS_WINDOWS:
             return
         _hook_thread_id = int(kernel32.GetCurrentThreadId())
+        msg = wintypes.MSG()
+        # Pre-initialize Win32 thread message queue so PostThreadMessageW never fails
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
         self._proc_ref = HOOKPROC(_keyboard_proc)
         _hook_handle = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc_ref, kernel32.GetModuleHandleW(None), 0)
         if not _hook_handle:
             print(f"[HOOK] Could not install keyboard hook (error {ctypes.get_last_error()}). Run as Administrator.")
             return
         print("[HOOK] Keyboard hook installed.")
-        msg = wintypes.MSG()
         try:
-            while self.running and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            while self.running:
+                res = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if res <= 0:  # 0 indicates WM_QUIT, -1 indicates an error
+                    break
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
         finally:
@@ -1128,19 +1279,51 @@ class Watchdog:
             pass
 
     @staticmethod
-    def _restore_task_mgr_policy() -> None:
-        """Removes the DisableTaskMgr restriction from registry upon clean exit."""
+    def _restore_system_policies() -> None:
+        """Removes all exam restrictions from Windows Registry across HKCU and HKLM."""
         if not IS_WINDOWS:
             return
+        sys_keys = ["DisableTaskMgr", "DisableLockWorkstation", "DisableChangePassword", "DisableRegistryTools"]
         for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
             try:
                 with winreg.OpenKey(root, r"Software\Microsoft\Windows\CurrentVersion\Policies\System", 0, winreg.KEY_SET_VALUE) as key:
+                    for val in sys_keys:
+                        try:
+                            winreg.DeleteValue(key, val)
+                        except FileNotFoundError:
+                            pass
+            except OSError:
+                pass
+
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", 0, winreg.KEY_SET_VALUE) as key:
                     try:
-                        winreg.DeleteValue(key, "DisableTaskMgr")
+                        winreg.DeleteValue(key, "NoWinKeys")
                     except FileNotFoundError:
                         pass
             except OSError:
                 pass
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, "ScreenSaveActive", 0, winreg.REG_SZ, "1")
+        except OSError:
+            pass
+
+        acc_defaults = {
+            r"Control Panel\Accessibility\StickyKeys": ("Flags", "510"),
+            r"Control Panel\Accessibility\Keyboard Response": ("Flags", "126"),
+            r"Control Panel\Accessibility\ToggleKeys": ("Flags", "62"),
+        }
+        for subkey, (val_name, default_val) in acc_defaults.items():
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
+            except OSError:
+                pass
+
+    _restore_task_mgr_policy = _restore_system_policies
 
     def start(self) -> None:
         global _agent
@@ -1156,6 +1339,14 @@ class Watchdog:
         # Register cleanup on unhandled termination
         atexit.register(self.stop)
 
+        orig_excepthook = sys.excepthook
+
+        def on_exception(exc_type, exc_val, exc_tb):
+            self.stop()
+            orig_excepthook(exc_type, exc_val, exc_tb)
+
+        sys.excepthook = on_exception
+
         targets = [self.heartbeat_loop, self.watchdog_loop, self.clipboard_loop, self.keyboard_loop, self.volume_loop]
         for target in targets:
             th = threading.Thread(target=target, daemon=True)
@@ -1166,18 +1357,18 @@ class Watchdog:
             handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
 
             def on_console(event):
+                self.stop()
                 self.report("AGENT_TERMINATED", f"Agent console closed (signal {event})", throttle_s=0)
                 self._flush_final()
-                self.stop()
                 return False
 
             self._console_handler = handler_type(on_console)
             kernel32.SetConsoleCtrlHandler(self._console_handler, True)
 
         def sig_handler(_signum, _frame):
+            self.stop()
             self.report("AGENT_TERMINATED", "Agent process signaled to terminate", throttle_s=0)
             self._flush_final()
-            self.stop()
             sys.exit(0)
 
         try:
@@ -1190,12 +1381,18 @@ class Watchdog:
             while self.running:
                 time.sleep(0.5)
         except KeyboardInterrupt:
+            self.stop()
             self.report("AGENT_TERMINATED", "Agent interrupted with Ctrl+C", throttle_s=0)
             self._flush_final()
-            self.stop()
 
     def stop(self) -> None:
         if not self.running and not self.enforcing:
+            if IS_WINDOWS and _hook_handle:
+                try:
+                    user32.UnhookWindowsHookEx(_hook_handle)
+                except Exception:
+                    pass
+            self._restore_system_policies()
             return
         self.running = False
         self.enforcing = False
@@ -1206,12 +1403,12 @@ class Watchdog:
                 user32.PostThreadMessageW(_hook_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
-            time.sleep(0.2)
         if IS_WINDOWS and _hook_handle:
             try:
                 user32.UnhookWindowsHookEx(_hook_handle)
             except Exception:
                 pass
+            _hook_handle = None
 
         # 2. Restore System Volume
         if IS_WINDOWS and self._audio and self._orig_vol is not None:
@@ -1221,13 +1418,15 @@ class Watchdog:
             except Exception:
                 pass
 
-        # 3. Restore Task Manager Registry Policy
-        self._restore_task_mgr_policy()
+        # 3. Restore Task Manager & System Registry Policies
+        self._restore_system_policies()
 
         # 4. Join worker threads cleanly
         for th in self._worker_threads:
             if th.is_alive() and th != threading.current_thread():
                 th.join(timeout=0.4)
+
+        print("[AGENT] Stopped. All hooks and policies restored cleanly.")
 
         print("[AGENT] Stopped. All hooks and policies restored cleanly.")
 
@@ -1247,8 +1446,16 @@ def main() -> None:
     p.add_argument("--key", default="")
     p.add_argument("--lab", default="")
     p.add_argument("--state-dir", default=os.path.join(os.environ.get("ProgramData", os.path.expanduser("~")), "UAIExam"))
+    p.add_argument("--ca-cert", default="", help="Path to server_ca.crt for HTTPS verification")
+    p.add_argument("--insecure-ssl", action="store_true", help="Allow unverified SSL in emergency lab setup")
     args = p.parse_args()
     server = args.server.rstrip("/")
+
+    global _GLOBAL_CA_CERT
+    if args.ca_cert:
+        _GLOBAL_CA_CERT = args.ca_cert
+    if args.insecure_ssl:
+        os.environ["UAI_INSECURE_SSL"] = "1"
 
     roll, slot, key = args.roll.strip().upper(), args.slot.strip(), args.key.strip()
     if not (roll and slot and key):
@@ -1258,7 +1465,12 @@ def main() -> None:
         entry = getpass.getpass("Exam entry password: ")
         while True:
             try:
-                res = post_json(f"{server}/api/agent/register", {"exam_lab_id": lab, "entry_password": entry, "roll_number": roll})
+                res = post_json(
+                    f"{server}/api/agent/register",
+                    {"exam_lab_id": lab, "entry_password": entry, "roll_number": roll},
+                    ca_cert=args.ca_cert,
+                    state_dir=args.state_dir,
+                )
                 slot, key, roll = res["slot_id"], res["agent_key"], res["roll_number"]
                 print(f"[AGENT] Registered for {res.get('exam_title')}")
                 break
@@ -1278,7 +1490,7 @@ def main() -> None:
     if not single_instance(f"Global\\UAIExamAgent_{roll}"):
         print("[AGENT] Another agent instance is already running for this candidate.")
         return
-    Watchdog(server, slot, roll, key, args.state_dir).start()
+    Watchdog(server, slot, roll, key, args.state_dir, ca_cert=args.ca_cert).start()
 
 
 if __name__ == "__main__":

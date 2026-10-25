@@ -49,13 +49,22 @@ if not exist "%STATE_DIR%" mkdir "%STATE_DIR%" >nul 2>&1
 
 :: ---- 2. Security agent initialization ---------------------------------------
 set "AGENT_CMD="
-if exist "%~dp0server_ca.crt" certutil -addstore -f Root "%~dp0server_ca.crt" >nul 2>&1
+if exist "%~dp0server_ca.crt" (
+    certutil -addstore -f Root "%~dp0server_ca.crt" >nul 2>&1
+    copy /y "%~dp0server_ca.crt" "%STATE_DIR%\server_ca.crt" >nul 2>&1
+)
+set "CURL_CA_FLAG="
+if exist "%STATE_DIR%\server_ca.crt" set "CURL_CA_FLAG=--cacert "%STATE_DIR%\server_ca.crt""
+if not defined CURL_CA_FLAG if exist "%~dp0server_ca.crt" set "CURL_CA_FLAG=--cacert "%~dp0server_ca.crt""
+
 echo [SETUP] Verifying security agent binary...
 if exist "%~dp0uai_proctor_agent.exe" (
     copy /y "%~dp0uai_proctor_agent.exe" "%STATE_DIR%\uai_proctor_agent.exe" >nul
+) else if exist "%~dp0client_agent\dist\uai_proctor_agent.exe" (
+    copy /y "%~dp0client_agent\dist\uai_proctor_agent.exe" "%STATE_DIR%\uai_proctor_agent.exe" >nul
 ) else (
     del /q "%STATE_DIR%\uai_proctor_agent.exe" >nul 2>&1
-    curl -s -f "%SERVER_URL%api/kiosk/uai_proctor_agent.exe" -o "%STATE_DIR%\uai_proctor_agent.exe"
+    curl -s -f %CURL_CA_FLAG% "%SERVER_URL%api/kiosk/uai_proctor_agent.exe" -o "%STATE_DIR%\uai_proctor_agent.exe"
 )
 if exist "%STATE_DIR%\uai_proctor_agent.exe" (
     for %%F in ("%STATE_DIR%\uai_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\uai_proctor_agent.exe""
@@ -70,7 +79,7 @@ if not defined PY (
     pause
     exit /b 1
 )
-curl -s -f "%SERVER_URL%api/kiosk/proctor_agent.py" -o "%STATE_DIR%\proctor_agent.py"
+curl -s -f %CURL_CA_FLAG% "%SERVER_URL%api/kiosk/proctor_agent.py" -o "%STATE_DIR%\proctor_agent.py"
 if not exist "%STATE_DIR%\proctor_agent.py" (
     if exist "%~dp0proctor_agent.py" copy /y "%~dp0proctor_agent.py" "%STATE_DIR%\proctor_agent.py" >nul
     if exist "%~dp0client_agent\proctor_agent.py" copy /y "%~dp0client_agent\proctor_agent.py" "%STATE_DIR%\proctor_agent.py" >nul
@@ -117,7 +126,7 @@ del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
 
 :: ---- 3. Close prohibited applications ---------------------------------------
 echo [SECURITY] Terminating unauthorized background applications...
-for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe vivaldi.exe discord.exe telegram.exe whatsapp.exe slack.exe teams.exe ms-teams.exe zoom.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe) do (
+for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe vivaldi.exe discord.exe telegram.exe whatsapp.exe slack.exe teams.exe ms-teams.exe zoom.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe cheatengine.exe cheatengine-x86_64.exe) do (
     taskkill /F /IM %%P >nul 2>&1
 )
 
@@ -143,13 +152,17 @@ reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v HubsSidebarEnabled /t REG_DWO
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v CopilotPageContext /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v SearchSuggestEnabled /t REG_DWORD /d 0 /f >nul 2>&1
 
-:: System Lockdown: Task Manager, Lock Workstation, Explorer Keys (HKLM, HKCU, HKU)
+:: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit, Explorer Keys (HKLM, HKCU, HKU)
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /t REG_DWORD /d 1 /f >nul 2>&1
 
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >nul 2>&1
 
@@ -163,6 +176,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     echo %%S | findstr /i "_Classes" >nul || (
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 506 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 122 /f >nul 2>&1
@@ -172,13 +187,22 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
 
 :: ---- 5. Start security agent ------------------------------------------------
 echo [AGENT] Initializing proctoring agent and keyboard hooks...
-start "UAI Exam Security Agent" /min %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%"
+set "AGENT_EXTRA_ARGS="
+if exist "%STATE_DIR%\server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%STATE_DIR%\server_ca.crt""
+if not defined AGENT_EXTRA_ARGS if exist "%~dp0server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%~dp0server_ca.crt""
+start "UAI Exam Security Agent" /min %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%" %AGENT_EXTRA_ARGS%
 timeout /t 2 >nul
 
 :: ---- 6. Locate Browser ------------------------------------------------------
 set "BROWSER="
 for %%B in ("%ProgramFiles%\Google\Chrome\Application\chrome.exe" "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" "%LocalAppData%\Google\Chrome\Application\chrome.exe" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" "%LocalAppData%\Microsoft\Edge\Application\msedge.exe") do (
     if not defined BROWSER if exist %%B set "BROWSER=%%~B"
+)
+if not defined BROWSER (
+    for /f "tokens=*" %%E in ('where chrome 2^>nul') do if not defined BROWSER if exist "%%~E" set "BROWSER=%%~E"
+)
+if not defined BROWSER (
+    for /f "tokens=*" %%E in ('where msedge 2^>nul') do if not defined BROWSER if exist "%%~E" set "BROWSER=%%~E"
 )
 if not defined BROWSER (
     echo [ERROR] Google Chrome or Microsoft Edge was not found on this system.
@@ -238,14 +262,18 @@ for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled I
     reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
 )
 
-:: Restore System Policies: Task Manager, Lock Workstation, Explorer Keys
+:: Restore System Policies: Task Manager, Lock Workstation, Change Password, Regedit, Explorer Keys
 reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
 reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
 
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
-reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
 reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f >nul 2>&1
 
 :: Restore Default Accessibility Flags (StickyKeys=510, Keyboard Response=126, ToggleKeys=62)
@@ -258,6 +286,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     echo %%S | findstr /i "_Classes" >nul || (
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
@@ -274,7 +304,7 @@ timeout /t 2 >nul
 if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
 
 :: Clean up extracted files and downloaded ZIP (safe guard: never touch development repository)
-if not exist "%~dp0.git" if not exist "%~dp0backend" (
+if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
     del /f /q "%~dp0uai_proctor_agent.exe" >nul 2>&1
     del /f /q "%~dp0proctor_agent.py" >nul 2>&1
     del /f /q "%~dp0server_ca.crt" >nul 2>&1
@@ -290,7 +320,7 @@ echo        You may collect your belongings and exit the examination hall.
 timeout /t 5 >nul
 
 :: Self-destruct launcher batch file and remove empty extraction directory on exit
-if not exist "%~dp0.git" if not exist "%~dp0backend" (
+if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
     start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1 & rmdir /q \"%~dp0\" >nul 2>&1"
 )
 exit /b

@@ -1,0 +1,343 @@
+"""
+Tests for Windows Client Agent, lockdown scripts, and packaging.
+Audits and verifies:
+1. Low-level keyboard hook (WH_KEYBOARD_LL) & Win32 message loop
+2. 64-bit alignment of KBDLLHOOKSTRUCT
+3. Keystroke filter intercepts (Alt+Tab, Win+Tab, Ctrl+Shift+Esc, Win+Shift+S, PrintScreen, Alt+PrintScreen, etc.)
+4. Process scanner and blacklist coverage (Cheat Engine, TeamViewer, AnyDesk, Discord, etc.)
+5. psutil.NoSuchProcess and psutil.AccessDenied handling
+6. SSL context creation with server_ca.crt and graceful exam completion detection
+7. Batch scripts integrity (launch_exam_kiosk.bat, restore_workstation.bat, build_agent_exe.bat)
+"""
+
+import ctypes
+import os
+import ssl
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+# Ensure client_agent is importable
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
+sys.path.insert(0, str(CLIENT_AGENT_DIR))
+
+import proctor_agent
+from proctor_agent import (
+    BLACKLIST_PROCESSES,
+    BLACKLIST_WINDOW_TITLES,
+    FOREGROUND_ALLOWED,
+    VK,
+    VOLUME_KEYS,
+    Watchdog,
+    _create_ssl_context,
+    _find_ca_cert,
+    _keyboard_proc,
+)
+
+
+# -----------------------------------------------------------------------------
+# 1. Low-Level Keyboard Hook & 64-Bit Struct Alignment
+# -----------------------------------------------------------------------------
+def test_kbdllhookstruct_64bit_alignment():
+    """Verify KBDLLHOOKSTRUCT ctypes struct alignment and size."""
+    if sys.platform != "win32":
+        pytest.skip("Windows-specific ctypes structure test")
+
+    KBDLLHOOKSTRUCT = proctor_agent.KBDLLHOOKSTRUCT
+    assert ctypes.sizeof(KBDLLHOOKSTRUCT) == 24, "KBDLLHOOKSTRUCT size must be 24 bytes on 64-bit Windows"
+    assert KBDLLHOOKSTRUCT.vkCode.offset == 0
+    assert KBDLLHOOKSTRUCT.scanCode.offset == 4
+    assert KBDLLHOOKSTRUCT.flags.offset == 8
+    assert KBDLLHOOKSTRUCT.time.offset == 12
+    assert KBDLLHOOKSTRUCT.dwExtraInfo.offset == 16, "dwExtraInfo (ULONG_PTR) must align at offset 16"
+
+
+def test_keyboard_intercept_combinations():
+    """Test that all required key combinations are blocked by _keyboard_proc."""
+    if sys.platform != "win32":
+        pytest.skip("Windows-specific keyboard proc test")
+
+    mock_agent = MagicMock()
+    mock_agent.enforcing = True
+    proctor_agent._agent = mock_agent
+
+    KBDLLHOOKSTRUCT = proctor_agent.KBDLLHOOKSTRUCT
+    WM_KEYDOWN = 0x0100
+    WM_SYSKEYDOWN = 0x0104
+    WM_KEYUP = 0x0101
+    LLKHF_ALTDOWN = 0x20
+
+    def simulate_key(vk_code, flags=0, w_param=WM_KEYDOWN, down_keys=()):
+        kb = KBDLLHOOKSTRUCT(vkCode=vk_code, scanCode=0, flags=flags, time=0, dwExtraInfo=0)
+        l_param = ctypes.addressof(kb)
+        with patch.object(proctor_agent, "_down", side_effect=lambda k: k in down_keys):
+            with patch.object(proctor_agent, "speak"):
+                return _keyboard_proc(0, w_param, l_param)
+
+    # 1. Alt+Tab
+    assert simulate_key(VK["TAB"], flags=LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
+    assert "Alt+Tab" in mock_agent.report.call_args[0][1]
+
+    # 2. Alt+Esc
+    assert simulate_key(VK["ESCAPE"], flags=LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert "Alt+Esc" in mock_agent.report.call_args[0][1]
+
+    # 3. Alt+F4
+    assert simulate_key(VK["F4"], flags=LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert "Alt+F4" in mock_agent.report.call_args[0][1]
+
+    # 4. Win key down & key up
+    assert simulate_key(VK["LWIN"]) == 1
+    assert "Windows key" in mock_agent.report.call_args[0][1]
+    assert simulate_key(VK["LWIN"], w_param=WM_KEYUP) == 1  # Swallowed on release
+
+    # 5. Win+Tab
+    assert simulate_key(VK["TAB"], down_keys=(VK["LWIN"],)) == 1
+    assert "Win+Tab" in mock_agent.report.call_args[0][1]
+
+    # 6. Win+Shift+S (Snipping screenshot)
+    assert simulate_key(ord("S"), down_keys=(VK["LWIN"], VK["SHIFT"])) == 1
+    assert mock_agent.report.call_args[0][0] == "SCREENSHOT_ATTEMPT_BLOCKED"
+    assert "Win+Shift+S" in mock_agent.report.call_args[0][1]
+
+    # 7. Win+PrintScreen
+    assert simulate_key(VK["SNAPSHOT"], down_keys=(VK["LWIN"],)) == 1
+    assert mock_agent.report.call_args[0][0] == "SCREENSHOT_ATTEMPT_BLOCKED"
+    assert "Win+PrintScreen" in mock_agent.report.call_args[0][1]
+
+    # 8. Ctrl+Esc & Ctrl+Shift+Esc
+    assert simulate_key(VK["ESCAPE"], down_keys=(VK["CONTROL"],)) == 1
+    assert "Ctrl+Esc" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(VK["ESCAPE"], down_keys=(VK["CONTROL"], VK["SHIFT"])) == 1
+    assert "Ctrl+Shift+Esc" in mock_agent.report.call_args[0][1]
+
+    # 9. PrintScreen & Alt+PrintScreen
+    assert simulate_key(VK["SNAPSHOT"]) == 1
+    assert "PrintScreen blocked" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(VK["SNAPSHOT"], flags=LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert "Alt+PrintScreen" in mock_agent.report.call_args[0][1]
+
+    # 10. Browser bypass keys: F12, Ctrl+Shift+I, F1, F11, Ctrl+T, Ctrl+N
+    assert simulate_key(VK["F12"]) == 1
+    assert "DEVTOOLS_ATTEMPT" == mock_agent.report.call_args[0][0]
+
+    assert simulate_key(ord("I"), down_keys=(VK["CONTROL"], VK["SHIFT"])) == 1
+    assert "DEVTOOLS_ATTEMPT" == mock_agent.report.call_args[0][0]
+
+    assert simulate_key(VK["F1"]) == 1
+    assert "F1 (Help)" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(VK["F11"]) == 1
+    assert "F11" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("T"), down_keys=(VK["CONTROL"],)) == 1
+    assert "Ctrl+T" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("N"), down_keys=(VK["CONTROL"],)) == 1
+    assert "Ctrl+N" in mock_agent.report.call_args[0][1]
+
+
+# -----------------------------------------------------------------------------
+# 2. Process & Window Scanner Audits
+# -----------------------------------------------------------------------------
+def test_blacklist_coverage():
+    """Verify that mandatory tools and remote control software are in BLACKLIST_PROCESSES."""
+    # Cheat Engine
+    assert "cheatengine.exe" in BLACKLIST_PROCESSES
+    assert "cheatengine-x86_64.exe" in BLACKLIST_PROCESSES
+    assert "cheatengine-i386.exe" in BLACKLIST_PROCESSES
+    assert "cheat engine.exe" in BLACKLIST_PROCESSES
+
+    # Remote Desktop
+    assert "teamviewer.exe" in BLACKLIST_PROCESSES
+    assert "teamviewermeeting.exe" in BLACKLIST_PROCESSES
+    assert "anydesk.exe" in BLACKLIST_PROCESSES
+    assert "anydesk.service.exe" in BLACKLIST_PROCESSES
+    assert "rustdesk.exe" in BLACKLIST_PROCESSES
+
+    # Chat & Communication
+    assert "discord.exe" in BLACKLIST_PROCESSES
+    assert "discordptb.exe" in BLACKLIST_PROCESSES
+    assert "telegram.exe" in BLACKLIST_PROCESSES
+    assert "slack.exe" in BLACKLIST_PROCESSES
+    assert "whatsapp.exe" in BLACKLIST_PROCESSES
+    assert "whatsapp.root.exe" in BLACKLIST_PROCESSES
+
+    # Screen Capture
+    assert "obs64.exe" in BLACKLIST_PROCESSES
+    assert "snippingtool.exe" in BLACKLIST_PROCESSES
+    assert "snippingtoolapp.exe" in BLACKLIST_PROCESSES
+    assert "screensketch.exe" in BLACKLIST_PROCESSES
+
+    # Browsers
+    assert "firefox.exe" in BLACKLIST_PROCESSES
+    assert "brave.exe" in BLACKLIST_PROCESSES
+    assert "opera.exe" in BLACKLIST_PROCESSES
+    assert "waterfox.exe" in BLACKLIST_PROCESSES
+    assert "chromium.exe" in BLACKLIST_PROCESSES
+
+
+def test_blacklist_case_insensitivity():
+    """Ensure all entries in BLACKLIST_PROCESSES are strictly lowercase."""
+    for proc in BLACKLIST_PROCESSES:
+        assert proc == proc.lower(), f"Process '{proc}' in BLACKLIST_PROCESSES must be lowercase"
+
+
+def test_window_title_blacklist():
+    """Ensure sensitive search and tool window titles are present."""
+    assert "cheat engine" in BLACKLIST_WINDOW_TITLES
+    assert "teamviewer" in BLACKLIST_WINDOW_TITLES
+    assert "anydesk" in BLACKLIST_WINDOW_TITLES
+    assert "snipping tool" in BLACKLIST_WINDOW_TITLES
+    assert "chatgpt" in BLACKLIST_WINDOW_TITLES
+    assert "devtools" in BLACKLIST_WINDOW_TITLES
+
+
+def test_process_scanner_handles_psutil_exceptions(monkeypatch):
+    """Verify process scanner safely handles psutil.NoSuchProcess and AccessDenied."""
+    import psutil
+
+    class FailingProcess:
+        def __init__(self, pid):
+            self.pid = pid
+
+        @property
+        def info(self):
+            if self.pid == 100:
+                raise psutil.NoSuchProcess(self.pid)
+            if self.pid == 200:
+                raise psutil.AccessDenied(self.pid)
+            return {"pid": self.pid, "ppid": 1, "name": "normal.exe"}
+
+        def children(self, recursive=True):
+            raise psutil.AccessDenied(self.pid)
+
+        def kill(self):
+            raise psutil.NoSuchProcess(self.pid)
+
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: [FailingProcess(100), FailingProcess(200), FailingProcess(300)])
+    procs = Watchdog._process_snapshot()
+    assert (300, 1, "normal.exe") in procs
+
+    # _kill_tree must not raise when psutil raises NoSuchProcess or AccessDenied
+    Watchdog._kill_tree(100, procs)
+    Watchdog._kill_tree(200, procs)
+
+
+# -----------------------------------------------------------------------------
+# 3. Heartbeat & SSL Verification
+# -----------------------------------------------------------------------------
+def test_find_ca_cert(tmp_path):
+    """Test resolution of server_ca.crt across state-dir and local dirs."""
+    dummy_ca = tmp_path / "server_ca.crt"
+    dummy_ca.write_text("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----")
+
+    found = _find_ca_cert(explicit_path=str(dummy_ca))
+    assert found == str(dummy_ca.resolve())
+
+    found_state = _find_ca_cert(state_dir=str(tmp_path))
+    assert found_state == str(dummy_ca.resolve())
+
+
+def test_create_ssl_context_with_cert(tmp_path):
+    """Verify SSLContext loads custom certificate without failure."""
+    dummy_ca = tmp_path / "server_ca.crt"
+    # Create a real self-signed cert for valid SSLContext parsing
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import datetime
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test Lab CA")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.datetime.now(datetime.timezone.utc))
+        .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    from cryptography.hazmat.primitives import serialization
+    dummy_ca.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+    ctx = _create_ssl_context(ca_cert=str(dummy_ca))
+    assert isinstance(ctx, ssl.SSLContext)
+
+
+def test_heartbeat_graceful_termination(tmp_path):
+    """Verify heartbeat loop terminates cleanly on 'exit', 'SUBMITTED', or 'exam_finished'."""
+    agent = Watchdog(
+        server="http://localhost:8000",
+        slot_id="slot-1",
+        roll="CS101",
+        key="key123",
+        state_dir=str(tmp_path)
+    )
+
+    # 1. Test response with command="exit"
+    with patch("proctor_agent.post_json", return_value={"command": "exit", "status": "SUBMITTED"}):
+        with patch.object(agent, "stop") as mock_stop:
+            agent.heartbeat_loop()
+            assert mock_stop.called
+            assert (tmp_path / "finished_CS101.flag").is_file()
+
+    # 2. Test response with status="SUBMITTED"
+    agent.running = True
+    (tmp_path / "finished_CS101.flag").unlink()
+    with patch("proctor_agent.post_json", return_value={"command": "continue", "status": "SUBMITTED"}):
+        with patch.object(agent, "stop") as mock_stop:
+            agent.heartbeat_loop()
+            assert mock_stop.called
+            assert (tmp_path / "finished_CS101.flag").is_file()
+
+    # 3. Test response with exam_finished=True
+    agent.running = True
+    (tmp_path / "finished_CS101.flag").unlink()
+    with patch("proctor_agent.post_json", return_value={"command": "continue", "exam_finished": True}):
+        with patch.object(agent, "stop") as mock_stop:
+            agent.heartbeat_loop()
+            assert mock_stop.called
+            assert (tmp_path / "finished_CS101.flag").is_file()
+
+
+# -----------------------------------------------------------------------------
+# 4. Batch Scripts & Packaging Audits
+# -----------------------------------------------------------------------------
+def test_batch_scripts_developer_directory_protection():
+    """Verify batch scripts guard against deleting repository files."""
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert 'if not exist "%~dp0.git"' in launch_bat
+    assert 'if not exist "%~dp0backend"' in launch_bat
+    assert 'if not exist "%~dp0client_agent"' in launch_bat
+    assert 'if not exist "%~dp0tests"' in launch_bat
+
+
+def test_restore_workstation_batch_coverage():
+    """Verify restore_workstation.bat covers all policies including change password & regedit."""
+    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    assert "DisableTaskMgr" in restore_bat
+    assert "DisableLockWorkstation" in restore_bat
+    assert "DisableChangePassword" in restore_bat
+    assert "DisableRegistryTools" in restore_bat
+    assert "NoWinKeys" in restore_bat
+    assert "StickyKeys" in restore_bat
+    assert "Keyboard Response" in restore_bat
+    assert "ToggleKeys" in restore_bat
+    assert "explorer.exe" in restore_bat
+
+
+def test_standalone_agent_executable_built():
+    """Verify client_agent/dist/uai_proctor_agent.exe exists and is over 1MB."""
+    exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+    assert exe_path.is_file(), f"Binary not found: {exe_path}"
+    assert exe_path.stat().st_size > 1_000_000, f"Binary size too small: {exe_path.stat().st_size}"

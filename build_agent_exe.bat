@@ -69,6 +69,7 @@ python -m PyInstaller ^
     --hidden-import urllib.request ^
     --hidden-import urllib.parse ^
     --hidden-import urllib.error ^
+    --hidden-import ssl ^
     --hidden-import json ^
     --hidden-import subprocess ^
     --hidden-import threading ^
@@ -78,6 +79,9 @@ python -m PyInstaller ^
     --hidden-import argparse ^
     --hidden-import signal ^
     --hidden-import atexit ^
+    --hidden-import collections ^
+    --hidden-import time ^
+    --hidden-import psutil ^
     %ICON_PARAM% ^
     "%~dp0client_agent\proctor_agent.py"
 
@@ -85,7 +89,7 @@ if %errorlevel% neq 0 (
     echo [ERROR] Compilation failed. Review the PyInstaller traceback above.
     if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%" >nul 2>&1
     if exist "%SPEC_DIR%" rmdir /s /q "%SPEC_DIR%" >nul 2>&1
-    pause
+    if /i not "%~1"=="--no-pause" pause
     exit /b 1
 )
 
@@ -93,14 +97,14 @@ if %errorlevel% neq 0 (
 echo [4/5] Verifying binary integrity...
 if not exist "%DIST_DIR%\uai_proctor_agent.exe" (
     echo [ERROR] Target binary was not generated: %DIST_DIR%\uai_proctor_agent.exe
-    pause
+    if /i not "%~1"=="--no-pause" pause
     exit /b 1
 )
 
 for %%F in ("%DIST_DIR%\uai_proctor_agent.exe") do (
     if %%~zF lss 1000000 (
-        echo [ERROR] Compiled binary size (%%~zF bytes) is below the 1MB sanity threshold.
-        pause
+        echo [ERROR] Compiled binary size [%%~zF bytes] is below the 1MB sanity threshold.
+        if /i not "%~1"=="--no-pause" pause
         exit /b 1
     )
     echo [VALIDATION] Binary size verified: %%~zF bytes.
@@ -118,5 +122,7 @@ echo           Output Path: client_agent\dist\uai_proctor_agent.exe
 echo           The exam server will serve this binary immediately without Docker rebuild.
 echo ===============================================================================
 echo.
+if /i "%~1"=="--no-pause" goto :skip_pause
 pause
+:skip_pause
 endlocal
