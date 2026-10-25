@@ -5,6 +5,7 @@ import time
 import pytest
 
 import polyglot_sandbox as ps
+from config import CLIENT_AGENT_DIR
 from database import ConflictError, DatabaseError
 from security import RateLimiter
 
@@ -306,8 +307,12 @@ def test_kiosk_zip_download(client):
     assert "UAI_Exam_Kiosk.bat" in namelist
     assert "README_INSTRUCTIONS.txt" in namelist
     assert "restore_workstation.bat" not in namelist, "restore_workstation.bat must not be exposed to students"
-    assert "uai_proctor_agent.exe" in namelist, "Standalone compiled agent executable should be bundled"
-    assert "proctor_agent.py" not in namelist, "Python source code must remain hidden when exe is present"
+    exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+    if exe_path.is_file():
+        assert "uai_proctor_agent.exe" in namelist, "Standalone compiled agent executable should be bundled"
+        assert "proctor_agent.py" not in namelist, "Python source code must remain hidden when exe is present"
+    else:
+        assert "proctor_agent.py" in namelist, "Fallback script must be bundled when exe is not built"
     readme = zf.read("README_INSTRUCTIONS.txt").decode("utf-8")
     assert "MCAFEE" in readme.upper()
 

@@ -1043,6 +1043,10 @@ def faculty_system(user=Depends(faculty_auth)):
 # =============================================================================
 # Faculty API — slots
 # =============================================================================
+def _strip_passwords(slot: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in slot.items() if k not in ("entry_password", "viva_password", "finish_password")}
+
+
 def _slot_detail(slot_id: str) -> Dict[str, Any]:
     slot = service.require_slot(slot_id)
     overview = repo.select("v_slot_overview", {"id": slot["id"]}, limit=1)
@@ -1065,7 +1069,7 @@ def create_slot(req: SlotIn, user=Depends(faculty_editor)):
     if not data.get("faculty_in_charge"):
         raise HTTPException(400, "Faculty in charge is required.")
     slot = service.create_slot(data, user)
-    return {"slot": slot, "enrolled": slot.get("enrolled", 0)}
+    return {"slot": _strip_passwords(slot), "enrolled": slot.get("enrolled", 0)}
 
 
 @app.get("/api/faculty/slots/{slot_id}")
@@ -1111,7 +1115,8 @@ def reopen_slot(slot_id: str, user=Depends(faculty_editor)):
 
 @app.post("/api/faculty/slots/{slot_id}/clone")
 def clone_slot(slot_id: str, req: CloneReq, user=Depends(faculty_editor)):
-    return {"slot": service.clone_slot(slot_id, req.exam_lab_id, user, entry_password=req.entry_password)}
+    cloned = service.clone_slot(slot_id, req.exam_lab_id, user, entry_password=req.entry_password)
+    return {"slot": _strip_passwords(cloned)}
 
 
 @app.delete("/api/faculty/slots/{slot_id}")
@@ -1299,6 +1304,8 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
         body = json.loads(raw.decode("utf-8")) if raw else {}
     except (json.JSONDecodeError, ValueError):
         raise HTTPException(400, "Invalid JSON in request body.")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Request body must be a JSON object.")
     files = body.get("files") or qs[0].get("files") or []
     fake = {"roll_number": f"FACULTY_{set_code.upper()}", "assigned_set": set_code.upper()}
     return await service.run_tests(slot, fake, files, include_hidden=True)

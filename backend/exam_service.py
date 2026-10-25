@@ -131,6 +131,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "FORCE_SUBMITTED": ("HIGH", 0, "Force-submitted by faculty"),
     "AUTO_SUBMITTED": ("INFO", 0, "Auto-submitted at deadline"),
     "SESSION_RESET": ("INFO", 0, "Session reset by faculty"),
+    "CANDIDATE_UNSUBMITTED": ("INFO", 0, "Unsubmitted by faculty for resume"),
     "MESSAGE_SENT": ("INFO", 0, "Message from invigilator"),
 }
 SEVERITY_ORDER = ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]

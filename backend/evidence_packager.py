@@ -139,6 +139,12 @@ def package_draft_files(
             text_content = data.decode("utf-8", errors="replace")
         except Exception:
             text_content = f"# [Binary data omitted from preview: {size_bytes} bytes]"
+        # Sanitize layer 1 to prevent injection of evidence container boundary markers
+        text_content = text_content.replace('"""', r'\"\"\"')
+        text_content = re.sub(r'WORKSPACE_ARCHIVE_B64\s*=', 'WORKSPACE_ARCHIVE_B64_PREVIEW =', text_content)
+        text_content = re.sub(r'METADATA_JSON\s*=', 'METADATA_JSON_PREVIEW =', text_content)
+        text_content = re.sub(r'#\s*INTEGRITY_BLOCK_', '# INTEGRITY_PREVIEW_', text_content)
+        text_content = re.sub(r'HMAC_SIGNATURE\s*=', 'HMAC_SIGNATURE_PREVIEW =', text_content)
         layer1_lines.append(text_content)
         layer1_lines.append("")
 
@@ -233,34 +239,41 @@ def verify_and_unpack(
     Verify HMAC signature of evidence container.
     If valid and extract_dir is provided, extracts workspace files safely (Zip Slip protected).
     """
-    sig_match = re.search(
+    # Prefer the LAST occurrence of signatures, manifests and metadata (immune to layer-1 injection)
+    sig_matches = list(re.finditer(
         r'HMAC_SIGNATURE\s*=\s*["\']([a-f0-9]{64})["\']', evidence_text
-    )
-    if not sig_match:
-        sig_match = re.search(r"# SIGNATURE:\s*([a-f0-9]{64})", evidence_text)
-    if not sig_match:
+    ))
+    if not sig_matches:
+        sig_matches = list(re.finditer(r"# SIGNATURE:\s*([a-f0-9]{64})", evidence_text))
+    if not sig_matches:
         raise ValueError("Missing HMAC signature in evidence file")
-    extracted_sig = sig_match.group(1)
+    extracted_sig = sig_matches[-1].group(1)
 
-    zip_match = re.search(
+    zip_matches = list(re.finditer(
         r'WORKSPACE_ARCHIVE_B64\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL
-    )
-    if not zip_match:
+    ))
+    if not zip_matches:
         raise ValueError("Missing WORKSPACE_ARCHIVE_B64 layer in evidence file")
-    zip_b64 = zip_match.group(1).strip()
+    zip_b64 = zip_matches[-1].group(1).strip()
 
-    meta_match = re.search(r'METADATA_JSON\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL)
-    if not meta_match:
+    meta_matches = list(re.finditer(r'METADATA_JSON\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL))
+    if not meta_matches:
         raise ValueError("Missing METADATA_JSON layer in evidence file")
-    metadata_json = meta_match.group(1).strip()
+    metadata_json = meta_matches[-1].group(1).strip()
     metadata = json.loads(metadata_json)
 
-    marker_match = re.search(
+    marker_matches = list(re.finditer(
         r"\n# INTEGRITY_BLOCK_([a-zA-Z0-9_\-]+)_START", evidence_text
-    )
-    if marker_match:
+    ))
+    if not marker_matches:
+        marker_matches = list(re.finditer(
+            r"# INTEGRITY_BLOCK_([a-zA-Z0-9_\-]+)_START", evidence_text
+        ))
+
+    if marker_matches:
+        last_marker = marker_matches[-1]
         body_to_verify = (
-            evidence_text[: marker_match.start()]
+            evidence_text[: last_marker.start()]
             .replace("\r\n", "\n")
             .replace("\r", "\n")
             .rstrip("\n")

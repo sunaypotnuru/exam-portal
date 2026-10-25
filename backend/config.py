@@ -15,7 +15,6 @@ BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
 REACT_DIST_DIR = PROJECT_ROOT / "frontend-react" / "dist"
 CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
-DATA_DIR = Path(os.environ.get("EXAM_DATA_DIR", str(BASE_DIR / "temp")))
 
 
 def _load_dotenv(path: Path) -> None:
@@ -44,6 +43,8 @@ def _load_dotenv(path: Path) -> None:
 # second and will NOT override variables already set by PROJECT_ROOT or environment.
 _load_dotenv(PROJECT_ROOT / ".env")
 _load_dotenv(BASE_DIR / ".env")
+
+DATA_DIR = Path(os.environ.get("EXAM_DATA_DIR", str(BASE_DIR / "temp")))
 
 
 def env_str(name: str, default: str = "") -> str:
