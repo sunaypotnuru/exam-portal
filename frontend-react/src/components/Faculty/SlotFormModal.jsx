@@ -38,7 +38,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     allow_file_create: slot?.allow_file_create ?? true,
     late_entry_mins: slot?.late_entry_mins || 0,
     scheduled_start: slot?.scheduled_start ? slot.scheduled_start.slice(0, 16) : '',
-    auto_enroll: true,
+    auto_enroll: false,
   }));
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v && v.target ? (v.target.type === 'number' ? Number(v.target.value) : v.target.value) : v }));
 

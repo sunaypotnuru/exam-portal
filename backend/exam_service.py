@@ -209,6 +209,9 @@ class ExamService:
         rows = repo.select("v_slot_overview", order=[("created_at", True)])
         for r in rows:
             self._strip_slot_secrets_none(r)
+            r.pop("entry_password", None)
+            r.pop("viva_password", None)
+            r.pop("finish_password", None)
         return rows
 
     @staticmethod
@@ -305,8 +308,8 @@ class ExamService:
         for code in set_codes(row["num_sets"]):
             self._write_template_set(slot_id, code)
         enrolled = 0
-        if data.get("auto_enroll", True) and row.get("target_year"):
-            enrolled = self.enroll_from_directory(slot_id, row["target_year"], actor, department=None, quiet=True)
+        if (data.get("auto_enroll", False) or data.get("rolls")) and row.get("target_year"):
+            enrolled = self.enroll_from_directory(slot_id, row["target_year"], actor, department=None, quiet=True, rolls=data.get("rolls"))
         self.audit(actor["email"], actor["role"], "SLOT_CREATED", slot_id, lab_id, {"enrolled": enrolled})
         hub.publish_faculty("slot_changed", slot_id)
         slot = self.require_slot(slot_id)
@@ -392,16 +395,24 @@ class ExamService:
             return {"slot": slot, "sealed": 0}
         sealed = 0
         failures = []
+        to_seal = []
         for cand in repo.select("candidates", {"slot_id": slot["id"]}):
             if cand["status"] == "SUBMITTED":
                 continue
             if cand["status"] == "REGISTERED" and repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}) == 0:
                 continue  # never started → nothing to seal (shown as ABSENT)
-            try:
-                self.seal_submission(slot, cand, mode="SLOT_COMPLETED", submitted_by=actor["email"])
-                sealed += 1
-            except Exception as exc:
-                failures.append(f"{cand['roll_number']}: {exc}")
+            to_seal.append(cand)
+        if to_seal:
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(to_seal))) as pool:
+                futs = {pool.submit(self.seal_submission, slot, c, mode="SLOT_COMPLETED", submitted_by=actor["email"]): c["roll_number"] for c in to_seal}
+                for fut in concurrent.futures.as_completed(futs):
+                    rn = futs[fut]
+                    try:
+                        fut.result()
+                        sealed += 1
+                    except Exception as exc:
+                        failures.append(f"{rn}: {exc}")
         now = utcnow()
         repo.update("exam_slots", {"status": "COMPLETED", "completed_at": now, "updated_at": now}, {"id": slot["id"]})
         self._invalidate_slot(slot)
@@ -485,8 +496,8 @@ class ExamService:
             # After completion only test cases may change (for re-evaluation).
             new_tests = data.get("test_cases", cur.get("test_cases"))
             self._write_question_set(slot["id"], code, cur.get("title"), cur.get("description"), cur.get("files"), new_tests)
-            # Reset score to None on existing submissions for this set to signal re-evaluation needed
-            repo.update("final_submissions", {"score": None}, {"slot_id": slot["id"], "assigned_set": code})
+            # Reset score, max_score, and evaluation on existing submissions for this set to signal re-evaluation needed
+            repo.update("final_submissions", {"score": None, "max_score": None, "evaluation": {}}, {"slot_id": slot["id"], "assigned_set": code})
         else:
             files = data.get("files", cur.get("files", []))
             if len(files) > 30:
@@ -946,10 +957,11 @@ class ExamService:
         details["label"] = label
         roll = cand["roll_number"]
         # Throttle identical client events (2 s) so a buggy/malicious page cannot flood.
+        # CRITICAL and HIGH severity events (or events carrying violation points) are NEVER throttled.
         tkey = (slot["id"], roll, event_type)
         now = time.time()
         with self._throttle_lock:
-            if source != "SERVER" and now - self._event_throttle.get(tkey, 0) < 2.0:
+            if source != "SERVER" and severity not in ("CRITICAL", "HIGH") and points == 0 and now - self._event_throttle.get(tkey, 0) < 2.0:
                 return {"throttled": True, "is_locked": cand["is_locked"], "violation_points": cand.get("violation_points", 0)}
             self._event_throttle[tkey] = now
         # Strikes only count while the exam is actually running.
@@ -1178,7 +1190,16 @@ class ExamService:
             if cand["status"] != "SUBMITTED":
                 raise ServiceError(409, f"Candidate {roll.upper()} is not in SUBMITTED state.")
             repo.delete("final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()})
-            updated = self._update_candidate(slot["id"], roll.upper(), {"status": "ACTIVE", "end_time": None})
+            upd: Dict[str, Any] = {"status": "ACTIVE", "end_time": None}
+            # If candidate had reached or exceeded the slot deadline, grant at least 5 minutes extra
+            # time so the background monitor tick does not instantly auto-resubmit them.
+            if self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
+                start = parse_ts(cand.get("start_time"))
+                if start:
+                    elapsed_mins = int((_now() - start).total_seconds() / 60)
+                    needed = max(5, elapsed_mins - int(slot.get("duration_mins", 60)) + 5)
+                    upd["extra_mins"] = max(int(cand.get("extra_mins") or 0) + 5, needed)
+            updated = self._update_candidate(slot["id"], roll.upper(), upd)
             self.audit(actor["email"], actor["role"], "CANDIDATE_UNSUBMITTED", slot["id"], roll.upper(), {"reason": "Faculty unsubmitted candidate to resume writing"})
             self.log_event(slot, updated, "CANDIDATE_UNSUBMITTED", {"detail": f"Unsubmitted by {actor.get('email', 'faculty')}; status restored to ACTIVE"}, source="FACULTY")
             hub.publish_faculty("submission_removed", slot["id"], roll_number=roll.upper())

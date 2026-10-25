@@ -170,6 +170,8 @@ CREATE INDEX IF NOT EXISTS idx_code_drafts_owner ON public.code_drafts(slot_id, 
 CREATE INDEX IF NOT EXISTS idx_code_drafts_slot_roll_file ON public.code_drafts(slot_id, roll_number, file_path);
 
 -- Periodic snapshots of every file (code timeline / replay for faculty)
+-- Retention Policy Note: Snapshots older than 30 days can be pruned after semester evaluation:
+-- DELETE FROM public.code_snapshots WHERE created_at < NOW() - INTERVAL '30 days';
 CREATE TABLE IF NOT EXISTS public.code_snapshots (
     id            TEXT PRIMARY KEY,
     slot_id       TEXT NOT NULL,
@@ -236,6 +238,7 @@ CREATE TABLE IF NOT EXISTS public.final_submissions (
 );
 CREATE INDEX IF NOT EXISTS idx_submissions_slot ON public.final_submissions(slot_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_slot_roll ON public.final_submissions(slot_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_submissions_submitted_at ON public.final_submissions(submitted_at);
 
 -- -----------------------------------------------------------------------------
 -- Faculty → student broadcast messages

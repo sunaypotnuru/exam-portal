@@ -92,11 +92,9 @@ def agent_key(slot_id: str, roll_number: str) -> str:
 
 
 def derive_secret(*parts: str, length: int = 24) -> str:
-    """Deterministic secret (e.g. per-student SQL password)."""
+    """Deterministic secret (e.g. per-student SQL password). Uses hex encoding for uniform distribution."""
     msg = "|".join(parts).encode("utf-8")
-    return _b64e(hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).digest())[:length].replace(
-        "-", "x"
-    ).replace("_", "y")
+    return hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).hexdigest()[:length]
 
 
 class RateLimiter:

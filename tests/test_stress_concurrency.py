@@ -24,6 +24,7 @@ def stress_slot(client, fac):
     r = client.post("/api/faculty/slots", headers=fac, json={
         "exam_lab_id": LAB, "exam_title": "Stress", "subject_id": "sub-007", "faculty_in_charge": "Load Tester", "target_year": "5th Year",
         "entry_password": "s-entry", "viva_password": "s-viva", "finish_password": "s-finish", "duration_mins": 60, "num_sets": 4, "max_violations": 1000,
+        "auto_enroll": True,
     })
     slot = r.json()["slot"]
     assert r.json()["enrolled"] == N

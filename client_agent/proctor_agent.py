@@ -814,8 +814,12 @@ class Watchdog:
                         self.events.appendleft(ev)
                 failures += 1
                 if exc.code == 401:
-                    print("[AGENT] Server rejected agent key. Verify credentials.")
-                    time.sleep(10)
+                    print(f"[AGENT] Server rejected agent key ({failures}/5). Verify credentials.")
+                    if failures >= 5:
+                        print("[AGENT] Agent key invalidated or session reset. Exiting security watchdog.")
+                        self.stop()
+                        return
+                    time.sleep(5)
                     continue
             except Exception as exc:
                 with self._lock:
@@ -1240,14 +1244,21 @@ class Watchdog:
         return self._process_name(pid.value) in self.BROWSER_NAMES
 
     def clipboard_loop(self) -> None:
-        last_was_browser = False
+        # Initial purge to wipe any pre-existing clipboard contents from prior to exam launch
+        try:
+            if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
+                user32.EmptyClipboard()
+                user32.CloseClipboard()
+        except Exception:
+            pass
+        last_was_browser = True
         while self.running and IS_WINDOWS:
             try:
                 is_browser = self._is_browser_foreground()
-                # If not focused in the exam browser, or if focus just transitioned from outside,
-                # immediately empty the clipboard to prevent unauthorized external copy/paste.
-                # When the candidate is working inside the exam browser, allow in-editor copy/paste.
-                if not is_browser or not last_was_browser:
+                # Transition out of exam browser: immediately empty clipboard so candidate
+                # cannot leak exam code externally or paste into unauthorized applications.
+                # While inside the exam browser, in-editor Monaco copy/paste remains preserved.
+                if last_was_browser and not is_browser:
                     if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
                         user32.EmptyClipboard()
                         user32.CloseClipboard()

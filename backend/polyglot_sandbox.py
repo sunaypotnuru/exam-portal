@@ -314,11 +314,26 @@ class _UidAllocator:
         self.path = path
         self._lock = threading.Lock()
         self._map: Dict[str, int] = {}
+        bak = path.with_suffix(".json.bak")
         if path.exists():
             try:
-                self._map = json.loads(path.read_text())
-            except Exception:
-                self._map = {}
+                self._map = json.loads(path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                print(f"[UID ALLOCATOR CRITICAL] Failed to parse {path}: {exc}")
+                if bak.exists():
+                    try:
+                        self._map = json.loads(bak.read_text(encoding="utf-8"))
+                        print(f"[UID ALLOCATOR] Restored UID map from backup {bak}")
+                    except Exception:
+                        pass
+                if not self._map:
+                    corrupt_dest = path.with_suffix(".corrupt")
+                    print(f"[UID ALLOCATOR ALERT] Moving damaged file to {corrupt_dest} to preserve evidence.")
+                    try:
+                        os.replace(path, corrupt_dest)
+                    except Exception:
+                        pass
+                    self._map = {}
 
     def uid_for(self, key: str) -> int:
         with self._lock:
@@ -332,7 +347,14 @@ class _UidAllocator:
                 uid = SANDBOX_UID_BASE + ((uid - SANDBOX_UID_BASE + 1) % SANDBOX_UID_RANGE)
             self._map[key] = uid
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._map))
+            tmp.write_text(json.dumps(self._map), encoding="utf-8")
+            bak = self.path.with_suffix(".json.bak")
+            if self.path.exists():
+                try:
+                    import shutil
+                    shutil.copyfile(self.path, bak)
+                except Exception:
+                    pass
             os.replace(tmp, self.path)
             return uid
 

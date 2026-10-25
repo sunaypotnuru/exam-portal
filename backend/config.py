@@ -40,6 +40,8 @@ def _load_dotenv(path: Path) -> None:
         print(f"[CONFIG WARNING] could not read {path}: {exc}")
 
 
+# Note on priority: PROJECT_ROOT/.env is loaded first. BASE_DIR/.env is loaded
+# second and will NOT override variables already set by PROJECT_ROOT or environment.
 _load_dotenv(PROJECT_ROOT / ".env")
 _load_dotenv(BASE_DIR / ".env")
 
@@ -87,7 +89,7 @@ if not _hmac_secret:
     _hmac_file = DATA_DIR / ".hmac_secret"
     if _hmac_file.exists():
         _hmac_secret = _hmac_file.read_text().strip()
-    else:
+    if not _hmac_secret:
         import secrets as _secrets
 
         _hmac_secret = _secrets.token_urlsafe(48)
@@ -95,9 +97,10 @@ if not _hmac_secret:
             _hmac_file.write_text(_hmac_secret)
             if hasattr(os, "chmod") and os.name != "nt":
                 os.chmod(_hmac_file, 0o600)
+            print(f"[SECURITY] Generated new persistent HMAC secret in {_hmac_file}: {_hmac_secret}")
         except Exception:
             pass
-HMAC_SECRET_KEY = (_hmac_secret or "AdvPython_Exam_Integrity_2026").encode("utf-8")
+HMAC_SECRET_KEY = _hmac_secret.encode("utf-8")
 _app_secret = env_str("APP_SECRET_KEY")
 if not _app_secret:
     # Stable per-installation fallback secret stored on disk (never in git).
@@ -105,14 +108,15 @@ if not _app_secret:
     _secret_file = DATA_DIR / ".app_secret"
     if _secret_file.exists():
         _app_secret = _secret_file.read_text().strip()
-    else:
+    if not _app_secret:
         import secrets as _secrets
 
         _app_secret = _secrets.token_urlsafe(48)
-        _secret_file.write_text(_app_secret)
-    if hasattr(os, "chmod") and os.name != "nt" and _secret_file.exists():
         try:
-            os.chmod(_secret_file, 0o600)
+            _secret_file.write_text(_app_secret)
+            if hasattr(os, "chmod") and os.name != "nt":
+                os.chmod(_secret_file, 0o600)
+            print(f"[SECURITY] Generated new persistent APP secret in {_secret_file}: {_app_secret}")
         except Exception:
             pass
 APP_SECRET_KEY = _app_secret.encode("utf-8")
@@ -139,7 +143,7 @@ if not SUPER_ADMIN_PASSWORD:
             pass
     print(f"[CONFIG WARNING] SUPER_ADMIN_PASSWORD is not set; generated one stored in {_admin_pw_file}. Set it in .env.")
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
-SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", True)
+SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 
 # ---- Server -----------------------------------------------------------------------
 SERVER_HOST = env_str("HOST", "0.0.0.0")
@@ -163,17 +167,21 @@ MEMORY_LIMIT_MB = env_int("MEMORY_LIMIT_MB", 512)
 MAX_OUTPUT_BYTES = env_int("MAX_OUTPUT_BYTES", 256 * 1024)
 MAX_FILES_PER_WORKSPACE = env_int("MAX_FILES_PER_WORKSPACE", 60)
 MAX_FILE_SIZE_KB = env_int("MAX_FILE_SIZE_KB", 512)
+# Privilege dropping and POSIX rlimits (RLIMIT_AS, RLIMIT_NPROC) are active on Linux/Docker (CAN_DROP_PRIVS=True).
+# On Windows bare-metal host development, child processes inherit current host user privileges without OS-level memory caps;
+# deploy in Docker for production high-stakes examination security.
 SANDBOX_DROP_PRIVILEGES = env_bool("SANDBOX_DROP_PRIVILEGES", True)
 SANDBOX_UID_BASE = env_int("SANDBOX_UID_BASE", 200000)
 SANDBOX_UID_RANGE = env_int("SANDBOX_UID_RANGE", 50000)
 WORKSPACES_DIR = DATA_DIR / "workspaces"
 
 # ---- SQL engines ----------------------------------------------------------------------
-MYSQL_HOST = env_str("MYSQL_HOST", "exam-mysql")
+_in_docker = Path("/.dockerenv").exists() or Path("/app").exists()
+MYSQL_HOST = env_str("MYSQL_HOST", "exam-mysql" if _in_docker else "127.0.0.1")
 MYSQL_PORT = env_int("MYSQL_PORT", 3306)
 MYSQL_ROOT_USER = env_str("MYSQL_ROOT_USER", "root")
 MYSQL_ROOT_PASSWORD = env_str("MYSQL_ROOT_PASSWORD", "")
-POSTGRES_HOST = env_str("POSTGRES_HOST", "exam-postgres")
+POSTGRES_HOST = env_str("POSTGRES_HOST", "exam-postgres" if _in_docker else "127.0.0.1")
 POSTGRES_PORT = env_int("POSTGRES_PORT", 5432)
 POSTGRES_USER = env_str("POSTGRES_USER", "examadmin")
 POSTGRES_PASSWORD = env_str("POSTGRES_PASSWORD", "")

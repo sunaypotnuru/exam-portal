@@ -356,7 +356,7 @@ def test_deadline_auto_submit(client, fac):
     import exam_service
     from database import repo
 
-    r = client.post("/api/faculty/slots", headers=fac, json={"exam_lab_id": "UAIEXAM-TEST-TIME", "exam_title": "Timer", "subject_id": "sub-002", "faculty_in_charge": "T", "target_year": "2nd Year", "entry_password": "e-999", "viva_password": "v-999", "finish_password": "f-999", "duration_mins": 5, "num_sets": 1})
+    r = client.post("/api/faculty/slots", headers=fac, json={"exam_lab_id": "UAIEXAM-TEST-TIME", "exam_title": "Timer", "subject_id": "sub-002", "faculty_in_charge": "T", "target_year": "2nd Year", "entry_password": "e-999", "viva_password": "v-999", "finish_password": "f-999", "duration_mins": 5, "num_sets": 1, "auto_enroll": True})
     slot = r.json()["slot"]
     client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac)
     h = auth(student_login(client, "UAIEXAM-TEST-TIME", "UAITEST000", "pw-test", entry="e-999"))

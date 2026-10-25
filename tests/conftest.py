@@ -72,6 +72,7 @@ def live_slot(client, fac):
         "exam_lab_id": "UAIEXAM-TEST-PY", "exam_title": "Automated test exam", "subject_id": "sub-002",
         "faculty_in_charge": "Dr. Test", "target_year": "2nd Year", "entry_password": "enter-1", "viva_password": "viva-1",
         "finish_password": "finish-1", "duration_mins": 30, "num_sets": 2, "sql_dialect": "sqlite", "max_violations": 6,
+        "auto_enroll": True,
     })
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]

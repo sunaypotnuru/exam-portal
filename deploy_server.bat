@@ -72,6 +72,11 @@ if not exist ".env" (
 if not exist "client_agent\dist" mkdir "client_agent\dist"
 
 :: 3. Stop stale containers, rebuild, and start stack
+if not exist "client_agent\dist\uai_proctor_agent.exe" (
+    echo [WARN] Standalone agent executable client_agent\dist\uai_proctor_agent.exe is missing.
+    echo        Run build_agent_exe.bat if distributing the single-file binary to student machines.
+)
+
 echo [1/4] Stopping stale containers...
 %COMPOSE_CMD% down
 docker rm -f uai-exam-server >nul 2>&1
@@ -126,10 +131,12 @@ if defined DETECTED_IP (
     echo   Students open:  http://%DETECTED_IP%:8000/
     echo   Faculty portal: http://%DETECTED_IP%:8000/faculty
 ) else (
-    for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4 Address"') do (
+    for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /r "[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"') do (
         for /f "tokens=* delims= " %%b in ("%%a") do (
-            echo   Students open:  http://%%b:8000/
-            echo   Faculty portal: http://%%b:8000/faculty
+            echo %%b | findstr /v "127.0.0.1 0.0.0.0" >nul && (
+                echo   Students open:  http://%%b:8000/
+                echo   Faculty portal: http://%%b:8000/faculty
+            )
         )
     )
 )

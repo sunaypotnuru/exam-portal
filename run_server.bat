@@ -69,9 +69,6 @@ if errorlevel 1 (
     echo [SETUP] Python dependencies already verified.
 )
 
-if "%MYSQL_HOST%"=="" set "MYSQL_HOST=127.0.0.1"
-if "%POSTGRES_HOST%"=="" set "POSTGRES_HOST=127.0.0.1"
-
 :: 6. Detect LAN IP
 set "DETECTED_IP="
 for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "DETECTED_IP=%%i"

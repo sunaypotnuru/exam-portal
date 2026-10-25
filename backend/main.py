@@ -23,6 +23,7 @@ import hmac
 import io
 import json
 import os
+import re
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -111,14 +112,18 @@ async def _db_error(_: Request, exc: DatabaseError):
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
-    host = request.headers.get("host", "")
+    host = request.headers.get("host", "").strip()
+    if re.match(r"^[A-Za-z0-9.\-]+(:\d+)?$", host):
+        ws_endpoints = f"'self' ws://{host} wss://{host}"
+    else:
+        ws_endpoints = "'self'"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob:; font-src 'self' data:; "
         "worker-src 'self' blob:; "
-        f"connect-src 'self' ws://{host} wss://{host}; "
+        f"connect-src {ws_endpoints}; "
         "frame-src 'self' blob: data:; frame-ancestors 'none'; "
         "object-src 'none'; base-uri 'self'; form-action 'self'"
     )
@@ -188,7 +193,8 @@ def _resolve_student(token: Optional[str]) -> StudentCtx:
 
 
 def student_auth(request: Request) -> StudentCtx:
-    return _resolve_student(_token_from(request, allow_query=request.method == "GET"))
+    allow_query = request.method == "GET" and any(request.url.path.startswith(p) for p in ("/api/student/kiosk", "/api/student/download"))
+    return _resolve_student(_token_from(request, allow_query=allow_query))
 
 
 _faculty_cache: Dict[str, Any] = {}
@@ -211,7 +217,8 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
 
 
 def faculty_auth(request: Request) -> Dict[str, Any]:
-    return _resolve_faculty(_token_from(request, allow_query=request.method == "GET"))
+    allow_query = request.method == "GET" and any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence"))
+    return _resolve_faculty(_token_from(request, allow_query=allow_query))
 
 
 def faculty_editor(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
@@ -318,7 +325,8 @@ class SlotIn(BaseModel):
     allow_file_create: Optional[bool] = None
     late_entry_mins: Optional[int] = None
     scheduled_start: Optional[str] = None
-    auto_enroll: Optional[bool] = True
+    auto_enroll: Optional[bool] = False
+    rolls: Optional[List[str]] = None
 
 
 class CloneReq(BaseModel):
@@ -436,6 +444,7 @@ def health():
         "time": utcnow(),
         "monitor": "stale" if monitor_stale else "healthy",
         "monitor_last_tick": presence.monitor_last_tick or None,
+        "dropped_events": hub.dropped_events,
     }
 
 
@@ -570,6 +579,9 @@ def student_telemetry(req: TelemetryReq, request: Request, ctx: StudentCtx = Dep
 @app.post("/api/student/viva")
 def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
     action = req.action.strip().upper()
+    valid_actions = {"PAUSE", "PAUSE_VIVA", "RESUME", "RESUME_VIVA"}
+    if action not in valid_actions:
+        raise HTTPException(400, f"Invalid viva action '{action}'. Valid actions are: {', '.join(sorted(valid_actions))}")
     pw = req.password.strip()
     if pw == SUPER_ADMIN_PASSWORD:
         raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's viva password.")
@@ -800,7 +812,7 @@ def _agent_ctx(slot_id: str, roll: str, key: str):
 def agent_register(req: AgentRegister, request: Request):
     ip = client_ip(request)
     limiter_key = f"agent|{req.roll_number.strip().upper()}"
-    if not login_limiter.hit(limiter_key):
+    if not login_limiter.hit(limiter_key) or not ip_limiter.hit(f"agent_ip|{ip}"):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
     if not slot or req.entry_password.strip() != (slot.get("entry_password") or "").strip():
@@ -987,7 +999,7 @@ def faculty_me(user=Depends(faculty_auth)):
 def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
     row = repo.select("faculty_users", {"email": user["email"]}, limit=1)[0]
     if not verify_password(req.current_password, row["password_hash"]):
-        raise HTTPException(401, "Current password is incorrect.")
+        raise HTTPException(400, "Current password is incorrect.")
     if len(req.new_password) < 8:
         raise HTTPException(400, "New password must be at least 8 characters.")
     repo.update("faculty_users", {"password_hash": hash_password(req.new_password), "token_version": int(row.get("token_version") or 1) + 1}, {"email": user["email"]})
@@ -1061,8 +1073,8 @@ def launch_slot(slot_id: str, user=Depends(faculty_editor)):
 
 
 @app.post("/api/faculty/slots/{slot_id}/complete")
-def complete_slot(slot_id: str, user=Depends(faculty_editor)):
-    res = service.complete_slot(slot_id, user)
+async def complete_slot(slot_id: str, user=Depends(faculty_editor)):
+    res = await run_in_threadpool(service.complete_slot, slot_id, user)
     return {"slot": _slot_detail(slot_id), "sealed": res.get("sealed", 0), "failures": res.get("failures", [])}
 
 
@@ -1292,13 +1304,20 @@ def slot_submissions(slot_id: str, user=Depends(faculty_auth)):
 async def slot_evaluate_all(slot_id: str, request: Request):
     await run_in_threadpool(faculty_auth, request)
     subs = await run_in_threadpool(service.submissions, slot_id)
+    sem = asyncio.Semaphore(8)
     results = {}
-    for s in subs:
-        try:
-            r = await service.evaluate_submission(slot_id, s["roll_number"])
-            results[s["roll_number"]] = {"score": r["score"], "max_score": r["max_score"]}
-        except Exception as exc:
-            results[s["roll_number"]] = {"error": str(exc)}
+
+    async def _eval_one(s):
+        async with sem:
+            try:
+                r = await service.evaluate_submission(slot_id, s["roll_number"])
+                return s["roll_number"], {"score": r["score"], "max_score": r["max_score"]}
+            except Exception as exc:
+                return s["roll_number"], {"error": str(exc)}
+
+    out = await asyncio.gather(*[_eval_one(s) for s in subs])
+    for rn, res in out:
+        results[rn] = res
     return {"results": results}
 
 
@@ -1437,10 +1456,11 @@ def _build_export_zip(slot_id: str) -> bytes:
 
 
 @app.get("/api/faculty/slots/{slot_id}/export.zip")
-def export_zip(slot_id: str, user=Depends(faculty_auth)):
-    slot = service.require_slot(slot_id)
-    data = _build_export_zip(slot["id"])
-    service.audit(user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
+async def export_zip(slot_id: str, request: Request):
+    user = await run_in_threadpool(faculty_auth, request)
+    slot = await run_in_threadpool(service.require_slot, slot_id)
+    data = await run_in_threadpool(_build_export_zip, slot["id"])
+    await run_in_threadpool(service.audit, user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
     name = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     return Response(content=data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -1858,8 +1878,12 @@ async def _startup():
     if workers_env:
         try:
             if int(workers_env) > 1:
-                print(f"[WORKER WARNING] {workers_env} workers configured. Multi-worker uvicorn requires external broker for in-process state.")
-        except Exception:
+                raise RuntimeError(
+                    f"[FATAL CONFIGURATION ERROR] {workers_env} workers configured. "
+                    "UAI Exam Platform relies on single-process in-memory session/presence synchronization. "
+                    "Multi-worker mode is strictly unsupported and causes state fragmentation. Set WEB_CONCURRENCY=1."
+                )
+        except ValueError:
             pass
 
     anyio.to_thread.current_default_thread_limiter().total_tokens = 120
@@ -1887,6 +1911,8 @@ if (REACT_DIST_DIR / "assets").exists():
 
 @app.get("/{full_path:path}", include_in_schema=False)
 def spa(full_path: str):
+    # Guard against intercepting undefined API or WebSocket endpoints with the React SPA fallback.
+    # Checks both exact ("api", "ws") and path-prefixed ("api/", "ws/") prefixes.
     if full_path in ("api", "ws") or full_path.startswith(("api/", "ws/")):
         raise HTTPException(404, "Not found")
     candidate = REACT_DIST_DIR / full_path

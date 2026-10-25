@@ -26,7 +26,7 @@ Secure, high-integrity laboratory examination and proctoring platform developed 
 │ uai-exam-caddy     Caddy 2 Reverse Proxy (HTTPS / WSS, ports 80 & 443)            │
 │ uai-exam-server    FastAPI + React 19 + Polyglot Sandbox (port 8000 internal)     │
 │   • Polyglot Sandbox (Python, C, C++, Java, JS, TS, Go, Rust, PHP, Ruby, R, Bash) │
-│   • Per-student isolated Linux UIDs (100000+) + network egress firewall          │
+│   • Per-student isolated Linux UIDs (200000+) + network egress firewall          │
 │ uai-exam-mysql     MariaDB 11.4 (MySQL-compatible, private student databases)     │
 │ uai-exam-postgres  PostgreSQL 16 (Private student databases)                      │
 │                                                                                   │
@@ -145,7 +145,7 @@ The platform includes verified support across **14 execution targets** with per-
 
 | Account | Username / Email | Default Password | Location to Change |
 |---|---|---|---|
-| **Super Admin** | `potnuru.sunay@universalai.in` | Value in `SUPER_ADMIN_PASSWORD` in `.env` | `.env` or Faculty Settings $\rightarrow$ Password |
+| **Super Admin** | `potnuru.sunay@universalai.in` | Value in `SUPER_ADMIN_PASSWORD` in `.env` (or `data/.initial_admin_password` if unset) | `.env` or Faculty Settings $\rightarrow$ Password |
 | **Demo Slot** | Lab ID: `UAIEXAM-2026-CS101` | Entry: `exam2026`<br>Viva: `viva2026`<br>Finish: `finish2026` | Edit Slot in Faculty Portal |
 | **Demo Student** | Roll: `UAI05BT12500` | Password: `exam2026` | Academic Students in Faculty Portal |
 

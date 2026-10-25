@@ -92,7 +92,7 @@ Tips:
 ### Faculty portal
 | Role | Email | Password |
 |---|---|---|
-| Super admin | `potnuru.sunay@universalai.in` | the value of `SUPER_ADMIN_PASSWORD` in `.env` |
+| Super admin | `potnuru.sunay@universalai.in` | the value of `SUPER_ADMIN_PASSWORD` in `.env` (or `data/.initial_admin_password` if unset in `.env`) |
 
 To add invigilators for the test, go to *Settings → Faculty access → Grant access*. Choose the **Invigilator** role: they can monitor, lock, pause and message, but cannot edit papers.
 
@@ -150,7 +150,7 @@ Switch back to `DB_BACKEND=auto` (or `supabase`) for cloud mode. Offline data is
 8. Lab assistant: on a student laptop, *Pause for viva* → `viva2026` (or the slot's viva password), then resume.
 9. Student closes the browser → the card turns **Disconnected** and HEARTBEAT_LOST is logged. Sign in again → SESSION_RESUMED is logged.
 10. One student submits with the finish password. Then click **Conclude exam**; the remaining students are sealed automatically.
-11. **Submissions & Results** → *Evaluate all* → *Excel* and *Archive ZIP*. Verify one evidence file with *Verify evidence file*.
+11. **Submissions & Results** → *Evaluate all* → *Excel* and *Archive ZIP*. Verify one evidence file with *Verify evidence file*. *(Note: Evidence files are cryptographically signed with the server's `HMAC_SECRET_KEY`. To verify evidence on a separate machine, copy the source server's `data/.hmac_secret` or configure matching `EXAM_HMAC_SECRET` in `.env`).*
 12. Optional, agent test: on one Windows student laptop, download the launcher from the briefing screen and run it as Administrator. Confirm *Agent online* on the faculty card. Close the agent window and confirm AGENT_OFFLINE appears.
 
 ---

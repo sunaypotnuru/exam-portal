@@ -229,7 +229,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$l = Join-Path $p 'lockfile'; " ^
     "$f = Join-Path $env:STATE_DIR ('finished_' + $env:ROLL + '.flag'); " ^
     "function Busy { (Test-Path -LiteralPath $l) -or [bool](Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) }) }; " ^
-    "for ($i = 0; $i -lt 4 -and -not (Busy); $i++) { Start-Sleep 1 }; " ^
+    "for ($i = 0; $i -lt 15 -and -not (Busy); $i++) { Start-Sleep 1 }; " ^
     "while (Busy) { " ^
     "    if (Test-Path -LiteralPath $f) { " ^
     "        Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
@@ -282,10 +282,11 @@ reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f >nul 
 :: Restore Default Accessibility Flags (StickyKeys=510, Keyboard Response=126, ToggleKeys=62)
 if exist "%STATE_DIR%\orig_accessibility.reg" (
     reg import "%STATE_DIR%\orig_accessibility.reg" >nul 2>&1
+) else (
+    reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
+    reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
+    reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 62 /f >nul 2>&1
 )
-reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
-reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
-reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 62 /f >nul 2>&1
 
 :: Restore across all loaded user profiles in HKU
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (

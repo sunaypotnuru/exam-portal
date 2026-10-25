@@ -102,9 +102,13 @@ set /a CERT_TRIES=0
 :cert_wait
 set /a CERT_TRIES+=1
 timeout /t 3 >nul
-docker cp uai-exam-caddy:/data/caddy/pki/authorities/local/root.crt "%~dp0server_ca.crt" >nul 2>&1
+%COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "%~dp0server_ca.crt" 2>nul
 if not exist "%~dp0server_ca.crt" (
-    if %CERT_TRIES% lss 10 goto :cert_wait
+    docker cp uai-exam-caddy:/data/caddy/pki/authorities/local/root.crt "%~dp0server_ca.crt" >nul 2>&1
+)
+for %%F in ("%~dp0server_ca.crt") do if %%~zF leq 0 del "%~dp0server_ca.crt" >nul 2>&1
+if not exist "%~dp0server_ca.crt" (
+    if %CERT_TRIES% lss 20 goto :cert_wait
 )
 
 if exist "%~dp0server_ca.crt" (

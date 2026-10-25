@@ -283,7 +283,7 @@ def test_agent_required_blocks_start_until_agent_online(client, fac):
     r = client.post("/api/faculty/slots", headers=fac, json={
         "exam_lab_id": "UAIEXAM-AGENT-REQ", "exam_title": "Agent required", "subject_id": "sub-002", "faculty_in_charge": "Dr. T",
         "target_year": "1st Year", "entry_password": "enter-1", "viva_password": "viva-1", "finish_password": "finish-1",
-        "duration_mins": 30, "num_sets": 1, "require_agent": True})
+        "duration_mins": 30, "num_sets": 1, "require_agent": True, "auto_enroll": True})
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
     assert slot["require_agent"] is True
