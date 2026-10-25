@@ -543,8 +543,9 @@ class ExamService:
     # ------------------------------------------------------------------ candidates
     @staticmethod
     def _new_candidate_row(slot_id, roll, name, pw_hash, set_code) -> Dict[str, Any]:
+        roll = validate_roll(roll)
         now = utcnow()
-        return {"id": _id("c"), "slot_id": slot_id, "roll_number": roll.upper(), "full_name": name, "password_hash": pw_hash,
+        return {"id": _id("c"), "slot_id": slot_id, "roll_number": roll, "full_name": name, "password_hash": pw_hash,
                 "assigned_set": set_code, "status": "REGISTERED", "is_locked": False, "lock_reason": "", "is_paused": False,
                 "paused_total_secs": 0, "extra_mins": 0, "active_session_id": "", "login_count": 0, "last_ip": "",
                 "last_user_agent": "", "client_fingerprint": "", "agent_info": {}, "violation_points": 0, "keystrokes": 0,
@@ -654,10 +655,14 @@ class ExamService:
         new_rows = []
         offset = len(existing)
         for stu in students:
-            if stu["roll_number"] in existing:
+            try:
+                validated_roll = validate_roll(stu["roll_number"])
+            except ValueError:
+                continue
+            if validated_roll in existing:
                 continue
             code = codes[(offset + len(new_rows)) % len(codes)]
-            new_rows.append(self._new_candidate_row(slot["id"], stu["roll_number"], stu["full_name"], stu["password_hash"], code))
+            new_rows.append(self._new_candidate_row(slot["id"], validated_roll, stu["full_name"], stu["password_hash"], code))
         for i in range(0, len(new_rows), 200):
             repo.insert("candidates", new_rows[i : i + 200])
         if not quiet:

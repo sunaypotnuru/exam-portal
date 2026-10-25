@@ -646,7 +646,7 @@ def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     return {"success": True}
 
 
-_HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d+)?$")
+_HOST_RE = re.compile(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$")
 
 
 def public_base_url(request: Request) -> str:
@@ -737,7 +737,8 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
     buf = io.BytesIO()
     bat_content = _kiosk_bat(request, lab_id, roll, slot_id, key)
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        bat_name = f"UAI_Exam_Kiosk_{roll}.bat" if roll else "UAI_Exam_Kiosk.bat"
+        safe_bat_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", roll)[:40] if roll else ""
+        bat_name = f"UAI_Exam_Kiosk_{safe_bat_roll}.bat" if safe_bat_roll else "UAI_Exam_Kiosk.bat"
         zf.writestr(bat_name, bat_content)
 
         # Note: restore_workstation.bat is deliberately NOT included in the student zip
@@ -782,17 +783,19 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
 
 @app.get("/api/student/kiosk-launcher")
 def student_kiosk(request: Request, ctx: StudentCtx = Depends(student_auth)):
+    safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", ctx.cand["roll_number"])[:40]
     content = _kiosk_bat(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]))
-    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{ctx.cand["roll_number"]}.bat"'})
+    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{safe_roll}.bat"'})
 
 
 @app.get("/api/student/kiosk-zip")
 def student_kiosk_zip(request: Request, ctx: StudentCtx = Depends(student_auth)):
+    safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", ctx.cand["roll_number"])[:40]
     content = _kiosk_zip(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]))
     return Response(
         content=content,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{ctx.cand["roll_number"]}.zip"', "Cache-Control": "no-store"}
+        headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{safe_roll}.zip"', "Cache-Control": "no-store"},
     )
 
 

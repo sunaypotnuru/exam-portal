@@ -9,11 +9,8 @@ from fastapi import HTTPException
 import config
 from exam_service import ServiceError, service, validate_roll
 from main import (
-    _BAT_UNSAFE,
-    _HOST_RE,
     _kiosk_bat,
     _student_row,
-    _validate_bat_substitution,
     public_base_url,
 )
 
@@ -31,7 +28,6 @@ def test_config_orders_dotenv_before_data_dir():
 
 def test_config_data_dir_reflects_dotenv_value(tmp_path):
     """Verify an isolated config instance reads EXAM_DATA_DIR from .env."""
-    backend_dir = Path(config.__file__).resolve().parent
     temp_backend = tmp_path / "backend"
     temp_backend.mkdir()
     (temp_backend / "config.py").write_text(
@@ -161,10 +157,75 @@ def test_kiosk_bat_raises_when_template_missing(tmp_path, monkeypatch):
     assert "Kiosk launcher template is missing" in exc_info.value.detail
 
 
+def test_public_base_url_supports_ipv6():
+    """Verify public_base_url supports IPv6 literals in Host header."""
+    req = MagicMock()
+    req.base_url = "http://[::1]:8000/"
+    req.headers = {}
+    base = public_base_url(req)
+    assert base == "http://[::1]:8000/"
+
+
 def test_kiosk_bat_still_works_for_safe_values(client):
     """Verify downloading kiosk launcher works normally for valid configuration."""
     r = client.get("/api/kiosk/launcher.bat")
     assert r.status_code == 200
     assert 'attachment; filename="UAI_Exam_Kiosk.bat"' in r.headers.get("Content-Disposition", "")
     content = r.text
-    assert "SET \"SERVER_URL=" in content or "set \"SERVER_URL=" in content or "UAI" in content
+    # The 5 placeholders must be gone and the URL must be embedded
+    for placeholder in (
+        "__SERVER_URL__",
+        "__LAB_ID__",
+        "__ROLL__",
+        "__SLOT_ID__",
+        "__AGENT_KEY__",
+    ):
+        assert placeholder not in content, f"{placeholder} was not substituted"
+    assert 'set "SERVER_URL=http' in content, "SERVER_URL not substituted"
+
+
+def test_kiosk_zip_sanitizes_roll_filename():
+    """Verify _kiosk_zip produces safe zip entry filenames even if roll contains special chars."""
+    import io
+    import zipfile
+    from main import _kiosk_zip
+    req = MagicMock()
+    req.base_url = "http://localhost:8000/"
+    req.headers = {}
+    zip_bytes = _kiosk_zip(req, lab_id="LAB-1", roll="TEST/EVIL", slot_id="slot-1", key="key123")
+    zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    names = zf.namelist()
+    assert any(n.startswith("UAI_Exam_Kiosk_TEST_EVIL.bat") for n in names)
+    assert not any("/" in n and n.endswith(".bat") for n in names)
+
+
+def test_enroll_from_directory_skips_invalid_rolls(monkeypatch):
+    """Verify enroll_from_directory ignores invalid rolls present in legacy database."""
+    from database import repo
+    actor = {"email": "admin@example.test", "role": "SUPER_ADMIN"}
+    slot = service.create_slot(
+        {
+            "exam_title": "Legacy Test Exam",
+            "subject": "CS102",
+            "faculty_in_charge": "Prof. Legacy",
+            "exam_lab_id": "UAIEXAM-LEGACY",
+            "entry_password": "entry_pass_123",
+            "viva_password": "viva_pass_123",
+            "finish_password": "finish_pass_123",
+            "duration_mins": 60,
+        },
+        actor,
+    )
+    # Mock academic_students to return one invalid roll and one valid roll
+    fake_students = [
+        {"roll_number": 'LEGACY"&calc', "full_name": "Bad Roll", "password_hash": "hash1"},
+        {"roll_number": "VALID001", "full_name": "Good Roll", "password_hash": "hash2"},
+    ]
+    orig_select = repo.select
+    def mock_select(table, *args, **kwargs):
+        if table == "academic_students":
+            return fake_students
+        return orig_select(table, *args, **kwargs)
+    monkeypatch.setattr(repo, "select", mock_select)
+    enrolled = service.enroll_from_directory(slot["id"], "1st Year", actor, quiet=True)
+    assert enrolled == 1

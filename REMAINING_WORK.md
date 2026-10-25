@@ -1,6 +1,6 @@
 # Remaining Work - UAI Lab Examinations v7
 
-Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 185 automated tests pass (177 passed, 8 skipped for optional external DB engines: 12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, batch injection defenses, and high-concurrency load runs).
+Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, Docker stack image (`examproctor-cloud:v7.0`), and the agent .exe (`client_agent/dist/uai_proctor_agent.exe`) are built and verified. 188 automated tests pass (180 passed, 8 skipped for optional external DB engines: 12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, batch injection defenses, IPv6 Host support, and high-concurrency load runs).
 
 What is left cannot be done by the developers: it needs your machines, your accounts, or a decision. Nothing below is a code change unless a dry run exposes a problem.
 
