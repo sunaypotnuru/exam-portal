@@ -26,38 +26,42 @@ class Presence:
         self.reported_agent: Dict[Tuple[str, str], bool] = {}
         self.monitor_last_tick: float = 0.0
 
+    @staticmethod
+    def _k(slot_id: str, roll: str) -> Tuple[str, str]:
+        return (str(slot_id).strip(), (roll or "").strip().upper())
+
     def record_monitor_tick(self) -> None:
         self.monitor_last_tick = time.time()
 
     def get_reported_agent(self, slot_id: str, roll: str) -> Optional[bool]:
         with self._lock:
-            return self.reported_agent.get((slot_id, roll))
+            return self.reported_agent.get(self._k(slot_id, roll))
 
     def set_reported_agent(self, slot_id: str, roll: str, val: bool) -> None:
         with self._lock:
-            self.reported_agent[(slot_id, roll)] = val
+            self.reported_agent[self._k(slot_id, roll)] = val
 
     def get_reported_browser(self, slot_id: str, roll: str, default: bool = True) -> bool:
         with self._lock:
-            return self.reported_browser.get((slot_id, roll), default)
+            return self.reported_browser.get(self._k(slot_id, roll), default)
 
     def set_reported_browser(self, slot_id: str, roll: str, val: bool) -> None:
         with self._lock:
-            self.reported_browser[(slot_id, roll)] = val
+            self.reported_browser[self._k(slot_id, roll)] = val
 
     def browser_seen(self, slot_id: str, roll: str) -> None:
         with self._lock:
-            self._browser[(slot_id, roll)] = time.time()
+            self._browser[self._k(slot_id, roll)] = time.time()
 
     def browser_connected(self, slot_id: str, roll: str, delta: int) -> None:
         with self._lock:
-            key = (slot_id, roll)
+            key = self._k(slot_id, roll)
             self._browser_conns[key] = max(0, self._browser_conns.get(key, 0) + delta)
             self._browser[key] = time.time()
 
     def init_offline(self, slot_id: str, roll: str) -> None:
         with self._lock:
-            key = (slot_id, roll)
+            key = self._k(slot_id, roll)
             if key not in self._browser_conns:
                 self._browser_conns[key] = 0
             if key not in self._browser:
@@ -65,19 +69,20 @@ class Presence:
 
     def agent_seen(self, slot_id: str, roll: str, info: Dict[str, Any]) -> None:
         with self._lock:
-            self._agent[(slot_id, roll)] = time.time()
-            self._agent_info[(slot_id, roll)] = info
+            key = self._k(slot_id, roll)
+            self._agent[key] = time.time()
+            self._agent_info[key] = info
 
     def agent_gone(self, slot_id: str, roll: str) -> None:
         with self._lock:
-            key = (slot_id, roll)
+            key = self._k(slot_id, roll)
             self._agent.pop(key, None)
             self._agent_info.pop(key, None)
             self.reported_agent.pop(key, None)
 
     def clear_candidate(self, slot_id: str, roll: str) -> None:
         with self._lock:
-            key = (slot_id, roll)
+            key = self._k(slot_id, roll)
             self._browser.pop(key, None)
             self._browser_conns.pop(key, None)
             self._agent.pop(key, None)
@@ -86,8 +91,9 @@ class Presence:
             self.reported_agent.pop(key, None)
 
     def clear_slot(self, slot_id: str) -> None:
+        clean_sid = str(slot_id).strip()
         with self._lock:
-            keys_to_del = [k for k in set(self._browser.keys()) | set(self._agent.keys()) | set(self._browser_conns.keys()) if k[0] == slot_id]
+            keys_to_del = [k for k in set(self._browser.keys()) | set(self._agent.keys()) | set(self._browser_conns.keys()) if k[0] == clean_sid]
             for k in keys_to_del:
                 self._browser.pop(k, None)
                 self._browser_conns.pop(k, None)
@@ -98,7 +104,7 @@ class Presence:
 
     def get(self, slot_id: str, roll: str) -> Dict[str, Any]:
         now = time.time()
-        key = (slot_id, roll)
+        key = self._k(slot_id, roll)
         with self._lock:
             b = self._browser.get(key, 0)
             conns = self._browser_conns.get(key, 0)

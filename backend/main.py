@@ -602,7 +602,11 @@ def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
         raise HTTPException(409, "Already submitted.")
     if ctx.cand["status"] != "ACTIVE":
         raise HTTPException(409, "Exam not started.")
-    if (req.password or "").strip() != (ctx.slot.get("finish_password") or "").strip():
+    pw = (req.password or "").strip()
+    if SUPER_ADMIN_PASSWORD and pw == SUPER_ADMIN_PASSWORD:
+        raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's finish password.")
+    configured = (ctx.slot.get("finish_password") or "").strip()
+    if not configured or not pw or pw != configured:
         service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at submission"}, source="SERVER")
         raise HTTPException(401, "Invalid finish password. The invigilator must authorise submission.")
     if req.files and not ctx.cand["is_locked"]:
@@ -819,7 +823,9 @@ def agent_register(req: AgentRegister, request: Request):
     if not ip_limiter.peek(ip_bad_key) or not login_limiter.hit(limiter_key):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
-    if not slot or req.entry_password.strip() != (slot.get("entry_password") or "").strip():
+    configured = (slot.get("entry_password") or "").strip() if slot else ""
+    given = req.entry_password.strip()
+    if not slot or not configured or not given or given != configured:
         ip_limiter.hit(ip_bad_key)
         raise HTTPException(401, "Invalid Exam Lab ID or entry password.")
     if slot["status"] != "LAUNCHED":
@@ -1356,7 +1362,7 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
                     with _eval_jobs_lock:
                         if job_id in _eval_jobs:
                             _eval_jobs[job_id]["done"] = done_count
-                            _eval_jobs[job_id]["results"] = job_results
+                            _eval_jobs[job_id]["results"] = dict(job_results)
                     try:
                         hub.publish_faculty("evaluate_progress", slot["id"], job_id=job_id, done=done_count, total=total)
                     except Exception:
@@ -1415,7 +1421,9 @@ def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
         job = _eval_jobs.get(job_id)
         if not job or job.get("slot_id") != slot_id:
             raise HTTPException(404, "Evaluation job not found.")
-        return job
+        out = dict(job)
+        out["results"] = dict(job.get("results", {}))
+        return out
 
 
 @app.get("/api/faculty/slots/{slot_id}/similarity")
@@ -1434,11 +1442,20 @@ def audit_log(limit: int = 300, user=Depends(faculty_auth)):
 
 
 # ---- exports -----------------------------------------------------------------------
+def _sanitize_csv_cell(val: Any) -> Any:
+    if val is None:
+        return ""
+    s = str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{s}"
+    return val
+
+
 def _csv(rows: List[List[Any]]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     for r in rows:
-        w.writerow(["" if v is None else v for v in r])
+        w.writerow([_sanitize_csv_cell(v) for v in r])
     return buf.getvalue()
 
 
@@ -1522,8 +1539,12 @@ def _build_export_zip_file(slot_id: str) -> str:
                 try:
                     with zipfile.ZipFile(io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))) as inner:
                         for item in inner.infolist():
+                            try:
+                                clean_item_path = sandbox.safe_rel_path(item.filename)
+                            except ValueError:
+                                continue
                             if not item.is_dir() and ".." not in item.filename and not item.filename.startswith("/"):
-                                zf.writestr(f"{folder}/workspace/{item.filename}", inner.read(item.filename))
+                                zf.writestr(f"{folder}/workspace/{clean_item_path}", inner.read(item.filename))
                 except Exception as exc:
                     zf.writestr(f"{folder}/UNPACK_ERROR.txt", str(exc))
                 if s.get("evaluation"):
@@ -1610,14 +1631,22 @@ async def create_export_job(slot_id: str, request: Request):
         try:
             path = _build_export_zip_file(slot["id"])
             with _export_jobs_lock:
-                _export_jobs[job_id]["status"] = "READY"
-                _export_jobs[job_id]["file_path"] = path
+                if job_id in _export_jobs:
+                    _export_jobs[job_id]["status"] = "READY"
+                    _export_jobs[job_id]["file_path"] = path
+                else:
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+                    return
             service.audit(user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
             hub.publish_faculty("export_ready", slot["id"], job_id=job_id, download_url=f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download")
         except Exception as exc:
             with _export_jobs_lock:
-                _export_jobs[job_id]["status"] = "ERROR"
-                _export_jobs[job_id]["error"] = str(exc)
+                if job_id in _export_jobs:
+                    _export_jobs[job_id]["status"] = "ERROR"
+                    _export_jobs[job_id]["error"] = str(exc)
             hub.publish_faculty("export_error", slot["id"], job_id=job_id, error=str(exc))
 
     threading.Thread(target=_worker, daemon=True, name=f"export-{job_id}").start()

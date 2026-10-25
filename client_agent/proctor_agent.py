@@ -624,100 +624,103 @@ def _keyboard_proc(n_code, w_param, l_param):
     Blocks all prohibited navigation, shell combos, and bypass shortcuts.
     Carefully handles AltGr chords to avoid false positive blocks on international keyboards.
     """
-    if n_code >= 0 and _agent is not None and _agent.enforcing:
-        kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-        vk = kb.vkCode
-        flags = kb.flags
+    try:
+        if n_code >= 0 and _agent is not None and _agent.enforcing:
+            kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            vk = kb.vkCode
+            flags = kb.flags
 
-        # Prevent Windows Start Menu popup upon releasing Win key
-        if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
-            if vk in (VK["LWIN"], VK["RWIN"]):
-                return 1
-            return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
+            # Prevent Windows Start Menu popup upon releasing Win key
+            if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
+                if vk in (VK["LWIN"], VK["RWIN"]):
+                    return 1
+                return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
-        if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-            alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
-            ctrl = _down(VK["CONTROL"])
-            shift = _down(VK["SHIFT"])
-            win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
-            blocked = None
+            if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
+                ctrl = _down(VK["CONTROL"])
+                shift = _down(VK["SHIFT"])
+                win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
+                blocked = None
 
-            # 1. Volume keys: swallow silently to preserve 100% volume
-            if vk in VOLUME_KEYS:
-                return 1
+                # 1. Volume keys: swallow silently to preserve 100% volume
+                if vk in VOLUME_KEYS:
+                    return 1
 
-            # 2. System task switching & menu escapes
-            if vk == VK["TAB"] and alt:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
-            elif vk == VK["ESCAPE"] and alt:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
-            elif vk == VK["ESCAPE"] and ctrl:
-                desc = "Ctrl+Shift+Esc blocked" if shift else "Ctrl+Esc blocked"
-                blocked = ("KEYBOARD_TRAP_BLOCKED", desc, "Task Manager is prohibited.")
-            elif vk == VK["F4"] and alt:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
-            elif vk == VK["SPACE"] and alt:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
-            elif win:
-                if shift and vk == ord("S"):
-                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
-                elif vk == VK["SNAPSHOT"]:
-                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+PrintScreen blocked", "Screenshots are prohibited.")
-                elif vk == VK["TAB"]:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+Tab blocked", "Task switching is disabled.")
-                else:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows key blocked", "Windows shortcuts are disabled.")
-            elif vk == VK["SNAPSHOT"]:
-                desc = "Alt+PrintScreen blocked" if alt else "PrintScreen blocked"
-                blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", desc, "Screenshots are prohibited.")
-            # 3. Browser DevTools & Inspection shortcuts
-            elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and not alt and vk == ord("U")):
-                blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-            # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
-            elif vk == VK["F1"]:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
-            elif vk == VK["F3"]:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
-            elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
-            elif vk == VK["F11"]:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
-            # 5. Context menu key and Shift+F10
-            elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
-            # 6. Tab switching and browser navigation shortcuts
-            elif vk == VK["TAB"] and ctrl:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
-            elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W"), ord("Q")):
-                pref = "Ctrl+Shift+" if shift else "Ctrl+"
-                blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
-            elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
-                # O (Open File Picker), P (Print), S (Save As), H (History), J (Downloads)
-                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
-            # 7. AltGr-aware Clipboard Cut/Paste Blocking
-            elif shift and vk == VK["INSERT"]:
-                blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
-            elif vk in (ord("V"), ord("X")):
-                is_rmenu = _down(VK["RMENU"])
-                is_lmenu = _down(VK["LMENU"])
-                if ctrl:
-                    if is_rmenu:
-                        # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
-                        pass
-                    elif is_lmenu:
-                        # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
-                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
-                    elif Watchdog._process_name(_foreground_pid()) in Watchdog.BROWSER_NAMES:
-                        # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
-                        pass
+                # 2. System task switching & menu escapes
+                if vk == VK["TAB"] and alt:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
+                elif vk == VK["ESCAPE"] and alt:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
+                elif vk == VK["ESCAPE"] and ctrl:
+                    desc = "Ctrl+Shift+Esc blocked" if shift else "Ctrl+Esc blocked"
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", desc, "Task Manager is prohibited.")
+                elif vk == VK["F4"] and alt:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
+                elif vk == VK["SPACE"] and alt:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
+                elif win:
+                    if shift and vk == ord("S"):
+                        blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
+                    elif vk == VK["SNAPSHOT"]:
+                        blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+PrintScreen blocked", "Screenshots are prohibited.")
+                    elif vk == VK["TAB"]:
+                        blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+Tab blocked", "Task switching is disabled.")
                     else:
-                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+                        blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows key blocked", "Windows shortcuts are disabled.")
+                elif vk == VK["SNAPSHOT"]:
+                    desc = "Alt+PrintScreen blocked" if alt else "PrintScreen blocked"
+                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", desc, "Screenshots are prohibited.")
+                # 3. Browser DevTools & Inspection shortcuts
+                elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and not alt and vk == ord("U")):
+                    blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
+                # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
+                elif vk == VK["F1"]:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
+                elif vk == VK["F3"]:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
+                elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
+                elif vk == VK["F11"]:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
+                # 5. Context menu key and Shift+F10
+                elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
+                # 6. Tab switching and browser navigation shortcuts
+                elif vk == VK["TAB"] and ctrl:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
+                elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W"), ord("Q")):
+                    pref = "Ctrl+Shift+" if shift else "Ctrl+"
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
+                elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
+                    # O (Open File Picker), P (Print), S (Save As), H (History), J (Downloads)
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
+                # 7. AltGr-aware Clipboard Cut/Paste Blocking
+                elif shift and vk == VK["INSERT"]:
+                    blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
+                elif vk in (ord("V"), ord("X")):
+                    is_rmenu = _down(VK["RMENU"])
+                    is_lmenu = _down(VK["LMENU"])
+                    if ctrl:
+                        if is_rmenu:
+                            # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
+                            pass
+                        elif is_lmenu:
+                            # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
+                            blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
+                        elif Watchdog._process_name(_foreground_pid()) in Watchdog.BROWSER_NAMES:
+                            # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
+                            pass
+                        else:
+                            blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
 
-            if blocked:
-                _agent.report(blocked[0], blocked[1])
-                if blocked[2]:
-                    speak(blocked[2])
-                return 1
+                if blocked:
+                    _agent.report(blocked[0], blocked[1])
+                    if blocked[2]:
+                        speak(blocked[2])
+                    return 1
+    except Exception:
+        pass
 
     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
@@ -813,10 +816,11 @@ class Watchdog:
                     for ev in reversed(batch):
                         self.events.appendleft(ev)
                 failures += 1
-                if exc.code == 401:
-                    print(f"[AGENT] Server rejected agent key ({failures}/5). Verify credentials.")
+                if exc.code in (401, 404):
+                    reason = "invalidated" if exc.code == 401 else "candidate not found"
+                    print(f"[AGENT] Server returned {exc.code} ({failures}/5). Agent key {reason}.")
                     if failures >= 5:
-                        print("[AGENT] Agent key invalidated or session reset. Exiting security watchdog.")
+                        print(f"[AGENT] Agent key {reason} or session reset. Exiting security watchdog.")
                         self.stop()
                         return
                     time.sleep(5)
@@ -1244,13 +1248,21 @@ class Watchdog:
         return self._process_name(pid.value) in self.BROWSER_NAMES
 
     def clipboard_loop(self) -> None:
+        def _safe_empty_clipboard():
+            for _ in range(3):
+                try:
+                    if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
+                        try:
+                            user32.EmptyClipboard()
+                        finally:
+                            user32.CloseClipboard()
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.05)
+
         # Initial purge to wipe any pre-existing clipboard contents from prior to exam launch
-        try:
-            if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
-                user32.EmptyClipboard()
-                user32.CloseClipboard()
-        except Exception:
-            pass
+        _safe_empty_clipboard()
         last_was_browser = True
         while self.running and IS_WINDOWS:
             try:
@@ -1261,9 +1273,7 @@ class Watchdog:
                 # external snippets into the exam, while fully preserving internal
                 # in-editor Monaco copy/paste while focused on the browser.
                 if last_was_browser != is_browser:
-                    if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
-                        user32.EmptyClipboard()
-                        user32.CloseClipboard()
+                    _safe_empty_clipboard()
                 last_was_browser = is_browser
             except Exception:
                 pass

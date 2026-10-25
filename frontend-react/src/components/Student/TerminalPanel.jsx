@@ -247,7 +247,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     ws.onclose = () => {
       flushOutput();
       wsRef.current = null;
-      if (isMountedRef.current) setRun(false);
+      if (opened && isMountedRef.current) setRun(false);
     };
 
     ws.onerror = async () => {
@@ -257,8 +257,9 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
           await restRun(term, entryFile);
         } catch (e) {
           if (isMountedRef.current) term.writeln(`\x1b[31m${e.message}\x1b[0m`);
+        } finally {
+          if (isMountedRef.current) setRun(false);
         }
-        if (isMountedRef.current) setRun(false);
       }
     };
   };

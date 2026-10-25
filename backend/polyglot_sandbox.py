@@ -102,7 +102,7 @@ def _interactive_sem() -> asyncio.Semaphore:
 # =============================================================================
 # Path safety
 # =============================================================================
-_BAD_CHARS = re.compile(r'[<>:"|?*\x00-\x1f]')
+_BAD_CHARS = re.compile(r'[<>:"|?*%\x00-\x1f]')
 _WIN_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$", re.IGNORECASE)
 
 
@@ -559,6 +559,11 @@ def kill_tree(proc) -> None:
             import subprocess
 
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=5)
+        except Exception:
+            pass
+        try:
+            if hasattr(proc, "kill"):
+                proc.kill()
         except Exception:
             pass
         return
@@ -1081,6 +1086,10 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
         await send({"type": "stderr", "data": f"\r\n[TIMEOUT] Session exceeded {timeout:g}s and was terminated.\r\n"})
     finally:
         stdin_task.cancel()
+        try:
+            await stdin_task
+        except (asyncio.CancelledError, Exception):
+            pass
         if proc.returncode is None:
             kill_tree(proc)
     try:
@@ -1207,6 +1216,10 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
         raise
     finally:
         reader_task.cancel()
+        try:
+            await reader_task
+        except (asyncio.CancelledError, Exception):
+            pass
         if proc.poll() is None:
             kill_tree(proc)
         # Drain remaining output (EIO after child exit ends the reader).
@@ -1214,6 +1227,10 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
             await asyncio.wait_for(writer_task, timeout=2)
         except (asyncio.TimeoutError, Exception):
             writer_task.cancel()
+            try:
+                await writer_task
+            except (asyncio.CancelledError, Exception):
+                pass
         try:
             loop.remove_reader(master)
         except Exception:

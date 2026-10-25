@@ -38,12 +38,17 @@ class EventHub:
         self._lock = threading.Lock()
         self.dropped_events: int = 0
 
+    @staticmethod
+    def _k(slot_id: str, roll: str) -> Tuple[str, str]:
+        return (str(slot_id).strip(), (roll or "").strip().upper())
+
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop = loop
 
     # ---- subscription management (event-loop thread) -------------------------
     def subscribe_faculty(self, slot_id: Optional[str] = None) -> _Subscriber:
-        sub = _Subscriber(slot_id)
+        clean_sid = str(slot_id).strip() if slot_id else None
+        sub = _Subscriber(clean_sid)
         with self._lock:
             self._faculty.add(sub)
         return sub
@@ -53,22 +58,25 @@ class EventHub:
             self._faculty.discard(sub)
 
     def subscribe_student(self, slot_id: str, roll: str) -> _Subscriber:
-        sub = _Subscriber(slot_id)
+        key = self._k(slot_id, roll)
+        sub = _Subscriber(key[0])
         with self._lock:
-            self._students.setdefault((slot_id, roll), set()).add(sub)
+            self._students.setdefault(key, set()).add(sub)
         return sub
 
     def unsubscribe_student(self, slot_id: str, roll: str, sub: _Subscriber) -> None:
+        key = self._k(slot_id, roll)
         with self._lock:
-            subs = self._students.get((slot_id, roll))
+            subs = self._students.get(key)
             if subs:
                 subs.discard(sub)
                 if not subs:
-                    self._students.pop((slot_id, roll), None)
+                    self._students.pop(key, None)
 
     def student_connection_count(self, slot_id: str, roll: str) -> int:
+        key = self._k(slot_id, roll)
         with self._lock:
-            return len(self._students.get((slot_id, roll), ()))
+            return len(self._students.get(key, ()))
 
     # ---- publishing -------------------------------------------------------------
     def _put(self, sub: _Subscriber, msg: Dict[str, Any]) -> None:
@@ -83,7 +91,7 @@ class EventHub:
                 pass
 
     def _dispatch(self, fn, *args) -> None:
-        if self.loop is None:
+        if self.loop is None or self.loop.is_closed():
             return
         try:
             running = asyncio.get_running_loop()
@@ -101,19 +109,21 @@ class EventHub:
         with self._lock:
             subs = list(self._faculty)
         for sub in subs:
-            if sub.slot_id and msg.get("slot_id") and sub.slot_id != msg.get("slot_id"):
+            if sub.slot_id and msg.get("slot_id") and sub.slot_id != str(msg.get("slot_id")).strip():
                 continue
             self._put(sub, msg)
 
     def _do_send_student(self, slot_id: str, roll: str, msg: Dict[str, Any]) -> None:
+        key = self._k(slot_id, roll)
         with self._lock:
-            subs = list(self._students.get((slot_id, roll), ()))
+            subs = list(self._students.get(key, ()))
         for sub in subs:
             self._put(sub, msg)
 
     def _do_broadcast_slot(self, slot_id: str, msg: Dict[str, Any]) -> None:
+        clean_sid = str(slot_id).strip()
         with self._lock:
-            targets = list({s for (sid, _), subs in self._students.items() if sid == slot_id for s in subs})
+            targets = list({s for (sid, _), subs in self._students.items() if sid == clean_sid for s in subs})
         for sub in targets:
             self._put(sub, msg)
 

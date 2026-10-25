@@ -160,19 +160,23 @@ class SqlEngines:
                 if not MYSQL_CLI:
                     raise RuntimeError("mysql/mariadb client not installed")
                 conn = self._mysql_admin()
-                with conn.cursor() as cur:
-                    cur.execute("SELECT VERSION()")
-                    msg = str(cur.fetchone()[0])
-                conn.close()
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT VERSION()")
+                        msg = str(cur.fetchone()[0])
+                finally:
+                    conn.close()
                 ok = True
             elif dialect == "postgresql":
                 if not PSQL_CLI:
                     raise RuntimeError("psql client not installed")
                 conn = self._pg_admin()
-                cur = conn.cursor()
-                cur.execute("SHOW server_version")
-                msg = "PostgreSQL " + str(cur.fetchone()[0])
-                conn.close()
+                try:
+                    cur = conn.cursor()
+                    cur.execute("SHOW server_version")
+                    msg = "PostgreSQL " + str(cur.fetchone()[0])
+                finally:
+                    conn.close()
                 ok = True
         except Exception as exc:
             ok, msg = False, str(exc)[:200]
@@ -288,13 +292,17 @@ class SqlEngines:
                 self.reset(dialect, slot_id, roll)
                 if dialect == "mysql":
                     conn = self._mysql_admin()
-                    with conn.cursor() as cur:
-                        cur.execute(f"DROP USER IF EXISTS '{user}'@'%'")
-                    conn.close()
+                    try:
+                        with conn.cursor() as cur:
+                            cur.execute(f"DROP USER IF EXISTS '{user}'@'%'")
+                    finally:
+                        conn.close()
                 else:
                     conn = self._pg_admin()
-                    conn.cursor().execute(f'DROP ROLE IF EXISTS "{user}"')
-                    conn.close()
+                    try:
+                        conn.cursor().execute(f'DROP ROLE IF EXISTS "{user}"')
+                    finally:
+                        conn.close()
             except Exception as exc:
                 print(f"[SQL] cleanup warning for {roll}: {exc}")
 

@@ -134,7 +134,10 @@ export default function StudentApp() {
           case 'unsubmitted': {
             setSubmission(null);
             applyPatch({ status: 'ACTIVE' });
-            studentApi.state().then((r) => { if (r?.state) setState(withAnchor(r.state)); }).catch(() => {});
+            studentApi.state().then((r) => {
+              const fresh = r?.state || r;
+              if (fresh?.roll_number) setState(withAnchor(fresh));
+            }).catch(() => {});
             voiceAnnouncer.speak('Your submission has been returned by the invigilator. You may continue writing.', true);
             break;
           }

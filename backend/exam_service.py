@@ -153,7 +153,7 @@ class ExamService:
 
     # ------------------------------------------------------------------ utils
     def lock_for(self, slot_id: str, roll: str) -> threading.RLock:
-        key = (slot_id, roll)
+        key = (str(slot_id).strip(), (roll or "").strip().upper())
         with self._locks_guard:
             if key not in self._locks:
                 self._locks[key] = threading.RLock()
@@ -530,12 +530,13 @@ class ExamService:
                 "created_at": now, "updated_at": now}
 
     def get_candidate(self, slot_id: str, roll: str, fresh: bool = False) -> Optional[Dict[str, Any]]:
-        key = (slot_id, roll.upper())
+        clean_roll = (roll or "").strip().upper()
+        key = (slot_id, clean_roll)
         if not fresh:
             c = self._cand_cache.get(key)
             if c and time.time() - c[0] < 10:
                 return c[1]
-        rows = repo.select("candidates", {"slot_id": slot_id, "roll_number": roll.upper()}, limit=1)
+        rows = repo.select("candidates", {"slot_id": slot_id, "roll_number": clean_roll}, limit=1)
         cand = rows[0] if rows else None
         if cand:
             self._cand_cache[key] = (time.time(), cand)
@@ -544,12 +545,13 @@ class ExamService:
         return cand
 
     def _update_candidate(self, slot_id: str, roll: str, values: Dict[str, Any]) -> Dict[str, Any]:
+        clean_roll = (roll or "").strip().upper()
         values = dict(values)
         values["updated_at"] = utcnow()
-        rows = repo.update("candidates", values, {"slot_id": slot_id, "roll_number": roll.upper()})
+        rows = repo.update("candidates", values, {"slot_id": slot_id, "roll_number": clean_roll})
         if not rows:
             raise ServiceError(404, "Candidate not found.")
-        self._cand_cache[(slot_id, roll.upper())] = (time.time(), rows[0])
+        self._cand_cache[(slot_id, clean_roll)] = (time.time(), rows[0])
         return rows[0]
 
     def candidate_summaries(self, slot_id: str) -> List[Dict[str, Any]]:
@@ -643,17 +645,20 @@ class ExamService:
 
     def remove_candidate(self, slot_id: str, roll: str, actor: Dict[str, Any]) -> None:
         slot = self.require_slot(slot_id)
-        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        if slot["status"] == "COMPLETED":
+            raise ServiceError(409, "Cannot remove candidates from a completed exam.")
+        clean_roll = (roll or "").strip().upper()
+        cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
         if not cand:
             raise ServiceError(404, "Candidate not found.")
         if slot["status"] == "LAUNCHED" and cand["status"] != "REGISTERED":
             raise ServiceError(409, "Cannot remove a candidate who has started a live exam. Lock them instead.")
-        repo.delete("candidates", {"slot_id": slot["id"], "roll_number": roll.upper()})
-        self._cand_cache.pop((slot["id"], roll.upper()), None)
+        repo.delete("candidates", {"slot_id": slot["id"], "roll_number": clean_roll})
+        self._cand_cache.pop((slot["id"], clean_roll), None)
         from main_state import presence
-        presence.clear_candidate(slot["id"], roll.upper())
-        self.audit(actor["email"], actor["role"], "CANDIDATE_REMOVED", slot["id"], roll.upper())
-        hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
+        presence.clear_candidate(slot["id"], clean_roll)
+        self.audit(actor["email"], actor["role"], "CANDIDATE_REMOVED", slot["id"], clean_roll)
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=clean_roll)
 
     def assign_set(self, slot_id: str, roll: str, set_code: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
@@ -716,19 +721,20 @@ class ExamService:
 
     # ------------------------------------------------------------------ student auth
     def student_login(self, lab_id: str, entry_password: str, roll: str, password: str, ip: str, user_agent: str, fingerprint: str) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+        clean_roll = (roll or "").strip().upper()
         slot = self.get_slot((lab_id or "").strip().upper())
         if not slot:
             raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
         if not entry_password or entry_password.strip() != (slot.get("entry_password") or "").strip():
-            self.audit(roll.upper(), "STUDENT", "LOGIN_FAILED", slot["id"], roll.upper(), {"reason": "entry_password"}, ip)
+            self.audit(clean_roll, "STUDENT", "LOGIN_FAILED", slot["id"], clean_roll, {"reason": "entry_password"}, ip)
             raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
         if slot["status"] == "DRAFT":
             raise ServiceError(403, f"'{slot['exam_title']}' has not been launched yet. Please wait for the invigilator.")
         if slot["status"] == "COMPLETED":
             raise ServiceError(403, f"'{slot['exam_title']}' has concluded.")
-        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
         if not cand or not verify_password(password or "", cand["password_hash"]):
-            self.audit(roll.upper(), "STUDENT", "LOGIN_FAILED", slot["id"], roll.upper(), {"reason": "credentials"}, ip)
+            self.audit(clean_roll, "STUDENT", "LOGIN_FAILED", slot["id"], clean_roll, {"reason": "credentials"}, ip)
             raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
         if cand["status"] == "SUBMITTED":
             raise ServiceError(403, "You have already submitted this examination.")
@@ -768,7 +774,7 @@ class ExamService:
     def start_exam(self, slot, cand) -> Dict[str, Any]:
         if cand["status"] == "SUBMITTED":
             raise ServiceError(409, "Already submitted.")
-        if cand["status"] == "ACTIVE":
+        if cand["status"] == "ACTIVE" and cand.get("start_time"):
             return cand
         if slot.get("scheduled_start"):
             st = parse_ts(slot["scheduled_start"])
@@ -1185,27 +1191,29 @@ class ExamService:
         slot = self.require_slot(slot_id)
         if slot["status"] != "LAUNCHED":
             raise ServiceError(409, "Candidate can only be unsubmitted while the exam is LIVE.")
-        with self.lock_for(slot["id"], roll.upper()):
-            cand = self.get_candidate(slot["id"], roll.upper(), fresh=True)
+        clean_roll = (roll or "").strip().upper()
+        with self.lock_for(slot["id"], clean_roll):
+            cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
             if not cand:
-                raise ServiceError(404, f"Candidate {roll.upper()} not found.")
+                raise ServiceError(404, f"Candidate {clean_roll} not found.")
             if cand["status"] != "SUBMITTED":
-                raise ServiceError(409, f"Candidate {roll.upper()} is not in SUBMITTED state.")
-            repo.delete("final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()})
-            upd: Dict[str, Any] = {"status": "ACTIVE", "end_time": None}
+                raise ServiceError(409, f"Candidate {clean_roll} is not in SUBMITTED state.")
+            repo.delete("final_submissions", {"slot_id": slot["id"], "roll_number": clean_roll})
+            restored_status = "ACTIVE" if cand.get("start_time") else "REGISTERED"
+            upd: Dict[str, Any] = {"status": restored_status, "end_time": None}
             # If candidate had reached or exceeded the slot deadline, grant at least 5 minutes extra
             # time so the background monitor tick does not instantly auto-resubmit them.
-            if self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
+            if cand.get("start_time") and self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
                 start = parse_ts(cand.get("start_time"))
                 if start:
                     elapsed_mins = int((_now() - start).total_seconds() / 60)
                     needed = max(5, elapsed_mins - int(slot.get("duration_mins", 60)) + 5)
                     upd["extra_mins"] = max(int(cand.get("extra_mins") or 0) + 5, needed)
-            updated = self._update_candidate(slot["id"], roll.upper(), upd)
-            self.audit(actor["email"], actor["role"], "CANDIDATE_UNSUBMITTED", slot["id"], roll.upper(), {"reason": "Faculty unsubmitted candidate to resume writing"})
-            self.log_event(slot, updated, "CANDIDATE_UNSUBMITTED", {"detail": f"Unsubmitted by {actor.get('email', 'faculty')}; status restored to ACTIVE"}, source="FACULTY")
-            hub.publish_faculty("submission_removed", slot["id"], roll_number=roll.upper())
-            hub.send_student(slot["id"], roll.upper(), "unsubmitted")
+            updated = self._update_candidate(slot["id"], clean_roll, upd)
+            self.audit(actor["email"], actor["role"], "CANDIDATE_UNSUBMITTED", slot["id"], clean_roll, {"reason": "Faculty unsubmitted candidate to resume writing"})
+            self.log_event(slot, updated, "CANDIDATE_UNSUBMITTED", {"detail": f"Unsubmitted by {actor.get('email', 'faculty')}; status restored to {restored_status}"}, source="FACULTY")
+            hub.publish_faculty("submission_removed", slot["id"], roll_number=clean_roll)
+            hub.send_student(slot["id"], clean_roll, "unsubmitted")
             return updated
 
     def submissions(self, slot_id: str) -> List[Dict[str, Any]]:
