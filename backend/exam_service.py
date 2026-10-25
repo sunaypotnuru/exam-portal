@@ -78,6 +78,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "WINDOW_BLUR": ("MEDIUM", 1, "Exam window lost focus"),
     "TAB_SWITCH_ATTEMPT": ("LOW", 1, "Blocked browser shortcut"),
     "WINDOWS_KEY_ATTEMPT": ("LOW", 1, "Windows/Meta key pressed"),
+    "CONTEXT_MENU": ("LOW", 0, "Right-click context menu blocked"),
     "DEVTOOLS_ATTEMPT": ("HIGH", 2, "Tried to open developer tools"),
     "DEVTOOLS_OPEN": ("CRITICAL", 4, "Developer tools detected open"),
     "PASTE_BLOCKED": ("MEDIUM", 1, "Paste attempt blocked"),

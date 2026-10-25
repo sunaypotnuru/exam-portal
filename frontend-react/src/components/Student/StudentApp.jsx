@@ -131,6 +131,13 @@ export default function StudentApp() {
           }
           case 'agent_status': setAgentOnline(!!msg.online); break;
           case 'submitted': setSubmission({ hmac_signature: msg.hmac_signature, total_files: msg.total_files, mode: msg.mode }); applyPatch({ status: 'SUBMITTED' }); break;
+          case 'unsubmitted': {
+            setSubmission(null);
+            applyPatch({ status: 'ACTIVE' });
+            studentApi.state().then((r) => { if (r?.state) setState(withAnchor(r.state)); }).catch(() => {});
+            voiceAnnouncer.speak('Your submission has been returned by the invigilator. You may continue writing.', true);
+            break;
+          }
           case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); break;
           case 'session_revoked': closedByUs = true; setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;
           default: break;

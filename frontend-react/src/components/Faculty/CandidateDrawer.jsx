@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw, Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw } from 'lucide-react';
+import { Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw, Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw, Undo2 } from 'lucide-react';
 import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
@@ -131,6 +131,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
           {slot.status === 'LAUNCHED' && <button className="f-btn sm" onClick={() => { setText(''); setDialog('message'); }}><MessageSquare size={14} /> Message</button>}
           {live && <button className="f-btn sm" onClick={() => setDialog('reset')}><RotateCcw size={14} /> Reset session</button>}
           {c.status === 'ACTIVE' && <button className="f-btn sm f-btn-ghost-danger" onClick={() => setDialog('force')}><Send size={14} /> Force submit</button>}
+          {slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing"><Undo2 size={14} /> Unsubmit</button>}
           {c.status === 'SUBMITTED' && <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}><Download size={14} /> Evidence</a>}
           {c.status !== 'REGISTERED' && <button className="f-btn sm" disabled={busy} onClick={evaluate}><FlaskConical size={14} /> Evaluate</button>}
         </div>
@@ -239,6 +240,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
       {dialog === 'force' && (
         <Modal title={`Force-submit ${roll}?`} subtitle="Seals the latest saved workspace immediately and ends the candidate's exam." onClose={() => setDialog(null)} width={500}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-danger" disabled={busy} onClick={() => run('force-submit', {}, 'Submission sealed')}>Seal & submit</button></>} />
+      )}
+      {dialog === 'unsubmit' && (
+        <Modal title={`Unsubmit ${roll}?`} subtitle="Restores candidate status to ACTIVE and grants additional time if the timer has expired, allowing them to resume writing." onClose={() => setDialog(null)} width={500}
+          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy} onClick={() => run('unsubmit', {}, 'Candidate unsubmitted')}>Unsubmit</button></>} />
       )}
     </Drawer>
   );

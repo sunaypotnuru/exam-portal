@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from config import AGENT_TIMEOUT_SECONDS, HEARTBEAT_TIMEOUT_SECONDS
 

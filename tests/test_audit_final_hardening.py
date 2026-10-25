@@ -282,3 +282,21 @@ def test_upload_students_row_and_size_caps(client, fac):
     )
     assert res.status_code == 400
     assert "5,000" in res.json()["detail"]
+
+
+def test_main_state_presence_type_hints():
+    import typing
+    from main_state import Presence
+    hints = typing.get_type_hints(Presence.get_reported_agent)
+    assert "return" in hints
+    assert hints["return"] == typing.Optional[bool]
+
+
+def test_context_menu_telemetry_rule():
+    from exam_service import EVENT_RULES
+    assert "CONTEXT_MENU" in EVENT_RULES
+    sev, pts, label = EVENT_RULES["CONTEXT_MENU"]
+    assert sev == "LOW"
+    assert pts == 0
+    assert "context menu" in label.lower()
+
