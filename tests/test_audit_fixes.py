@@ -294,3 +294,17 @@ def test_agent_required_blocks_start_until_agent_online(client, fac):
     assert r.status_code == 412 and "agent" in r.text.lower()
     presence.agent_seen(slot["id"], "AGTEST01", {"hostname": "lab-pc"})  # the kiosk launcher's agent reports in
     assert client.post("/api/student/start", headers=h).json()["status"] == "ACTIVE"
+
+
+def test_kiosk_zip_download(client):
+    import io, zipfile
+    resp = client.get("/api/kiosk/launcher.zip")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/zip"
+    zf = zipfile.ZipFile(io.BytesIO(resp.content))
+    namelist = zf.namelist()
+    assert "UAI_Exam_Kiosk.bat" in namelist
+    assert "README_INSTRUCTIONS.txt" in namelist
+    readme = zf.read("README_INSTRUCTIONS.txt").decode("utf-8")
+    assert "MCAFEE" in readme.upper()
+

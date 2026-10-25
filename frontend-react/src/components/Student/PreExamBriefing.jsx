@@ -79,7 +79,10 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
               Run the launcher as Administrator: it locks the keyboard shortcuts, closes prohibited apps, and reopens this exam in kiosk mode.
             </div>
           </div>
-          <a className="stu-btn stu-btn-ghost" href={studentApi.kioskUrl()} download><Download size={14} /> Download .bat</a>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <a className="stu-btn stu-btn-primary" href={studentApi.kioskZipUrl()} download title="Recommended to bypass antivirus download blocks"><Download size={14} /> Download .zip (Recommended)</a>
+            <a className="stu-btn stu-btn-ghost" href={studentApi.kioskUrl()} download><Download size={14} /> Download .bat</a>
+          </div>
         </div>
 
         {error && <div className="stu-alert"><ShieldAlert size={18} /><span>{error}</span></div>}

@@ -1,0 +1,165 @@
+# UAI Lab Examinations (ExamProctor v7.1) — Master Guide & Operations Manual
+
+Secure, high-integrity laboratory examination and proctoring platform developed for Universal AI University. Students write, debug, and run code in a locked-down browser IDE with live terminal and sandbox; faculty create exam slots, monitor student workstations in real time, and collect cryptographically sealed (HMAC-SHA256) answer scripts.
+
+---
+
+## 1. System Architecture
+
+```
+┌───────────────── LAB WORKSTATIONS (Windows 10/11) ─────────────────┐
+│ UAI_Exam_Kiosk_<roll>.bat / .zip (Run as Administrator)             │
+│  ├─ uai_proctor_agent.exe  ── Heartbeat / 5s ─────────────────────┼─────┐
+│  │   • 64-bit low-level keyboard hook (blocks Alt+Tab, Win, F1-12)  │     │
+│  │   • Process watchdog (terminates 150+ unauthorized apps)         │     │
+│  │   • Foreground lock enforcer & volume locked at 100%             │     │
+│  └─ Chrome / Edge --kiosk ── WebSockets / HTTPS ────────────────────┼──┐  │
+└─────────────────────────────────────────────────────────────────────┘  │  │
+                                                                         │  │
+┌────────────── FACULTY LAPTOP / COMMAND CENTER ─────────────┐          │  │
+│ http://<server-ip>:8000/faculty (or https://<server-ip>/)  │ ───WS───▶ │  │
+│  • Real-time candidate grid, live telemetry, screen alerts │          │  │
+│  • Remote lock/unlock, extra time, viva pauses, broadcast  │          │  │
+└────────────────────────────────────────────────────────────┘          │  │
+                                                                        ▼  ▼
+┌──────────────────────── EXAM SERVER (Docker / Localhost) ─────────────────────────┐
+│ uai-exam-caddy     Caddy 2 Reverse Proxy (HTTPS / WSS, ports 80 & 443)            │
+│ uai-exam-server    FastAPI + React 19 + Polyglot Sandbox (port 8000 internal)     │
+│   • Polyglot Sandbox (Python, C, C++, Java, JS, TS, Go, Rust, PHP, Ruby, R, Bash) │
+│   • Per-student isolated Linux UIDs (100000+) + network egress firewall          │
+│ uai-exam-mysql     MariaDB 11.4 (MySQL-compatible, private student databases)     │
+│ uai-exam-postgres  PostgreSQL 16 (Private student databases)                      │
+│                                                                                   │
+│ Persistent Data & Dual Backends:                                                  │
+│   • Primary: Supabase (PostgREST over HTTPS, service-role key)                    │
+│   • Offline Fallback: Local SQLite database with WAL mode & RLock synchronization │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Server Deployment Options
+
+### Option A: Local Docker Deployment (HTTP on Port 8000) — Standard Lab
+Best for closed computer labs where server and students are on a private router/switch.
+
+1. Install **Docker Desktop** on the server laptop and ensure the engine is running.
+2. In the project folder, double-click **`deploy_server.bat`** (or run `docker compose up -d --build`).
+3. URLs:
+   - **Student Portal**: `http://<server-ip>:8000/`
+   - **Faculty Command Center**: `http://<server-ip>:8000/faculty`
+   - **Health Status**: `http://<server-ip>:8000/api/health`
+
+### Option B: Production HTTPS Deployment (Ports 443 & 80 with Caddy) — Campus-Wide
+Recommended whenever students connect over shared campus Wi-Fi.
+
+1. Double-click **`deploy_server_https.bat`** and enter the server's LAN IP (e.g. `192.168.1.25`).
+2. The script boots FastAPI, MySQL, PostgreSQL, and **Caddy** (which automatically provisions internal TLS).
+3. The script exports `server_ca.crt`.
+4. URLs:
+   - **Student Portal**: `https://<server-ip>/`
+   - **Faculty Command Center**: `https://<server-ip>/faculty`
+
+### Option C: Bare-Metal Windows Run (No Docker)
+1. Ensure Python 3.10+ and Node.js are installed on the server laptop.
+2. Double-click **`run_server.bat`** (automatically activates virtualenv, checks dependencies, and launches the server).
+
+---
+
+## 3. Windows Firewall Configuration (Crucial)
+
+To allow student laptops on the Wi-Fi/LAN to reach the exam server, open the appropriate ports in Windows Firewall as **Administrator**:
+
+### For Plain HTTP (`deploy_server.bat` or `run_server.bat`):
+```powershell
+netsh advfirewall firewall add rule name="UAI Exam Server HTTP 8000" dir=in action=allow protocol=TCP localport=8000
+```
+
+### For HTTPS (`deploy_server_https.bat` with Caddy):
+In HTTPS mode, FastAPI's port 8000 is bound **internally** to `127.0.0.1`. Students connect to **port 443** (HTTPS) and **port 80** (HTTP redirect). You **must** open ports 443 and 80 instead of 8000:
+```powershell
+netsh advfirewall firewall add rule name="UAI Exam Server HTTPS 443" dir=in action=allow protocol=TCP localport=443
+netsh advfirewall firewall add rule name="UAI Exam Server HTTP 80" dir=in action=allow protocol=TCP localport=80
+```
+
+---
+
+## 4. Antivirus & McAfee Resolution Guide
+
+### Why McAfee / Antivirus Flags the Kiosk Launcher
+- **Unsigned Batch / Executable Scripts**: Antivirus heuristic engines (McAfee Real-Time Scanning, McAfee WebAdvisor, Windows SmartScreen) treat downloaded `.bat` files over the network as suspicious.
+- **Privileged System Operations**: `launch_exam_kiosk.bat` elevates to Administrator, disables Task Manager registry keys (`DisableTaskMgr`), mutes volume controls, and terminates unauthorized processes—actions designed for exam lockdown, but triggering heuristic alarms.
+
+### How to Resolve It on Student Laptops
+
+1. **Use the Download .zip Option (Recommended)**:
+   - On the student briefing page, click **Download .zip (Recommended)** instead of the bare `.bat`.
+   - Browsers and McAfee WebAdvisor allow `.zip` downloads without blocking.
+   - Extract the `.zip` archive to a folder (Desktop or Downloads).
+
+2. **Unblock Downloaded Files in Windows**:
+   - Right-click `UAI_Exam_Kiosk_<roll>.bat` (or the extracted folder) $\rightarrow$ **Properties** $\rightarrow$ Check **Unblock** at the bottom $\rightarrow$ Click **OK**.
+   - Or in PowerShell:
+     ```powershell
+     Unblock-File -Path .\UAI_Exam_Kiosk_*.bat
+     ```
+
+3. **McAfee Whitelisting**:
+   - If McAfee Real-Time Scanner displays a popup: Select **"Allow this file"** or **"Trust program"**.
+   - Or in McAfee Security Center: Go to **Settings / Navigation** $\rightarrow$ **Real-Time Scanning** $\rightarrow$ **Excluded Files** $\rightarrow$ Add `UAI_Exam_Kiosk.bat` or exclude the exam working folder `C:\ProgramData\UAIExam`.
+
+4. **Windows SmartScreen**:
+   - If Windows shows *"Windows protected your PC"*: Click **"More info"** $\rightarrow$ Click **"Run anyway"**.
+
+---
+
+## 5. Supported Programming Languages Matrix
+
+The platform includes verified support across **14 execution targets** with per-slot language restriction:
+
+| Language | Extension | Compiler / Interpreter | Standard Probed | Status |
+|---|---|---|---|---|
+| **Python** | `.py` | Python 3.10+ / 3.12 | `-u` unbuffered | ✅ Fully Verified |
+| **C** | `.c` | GCC / MinGW | `-std=c17` $\rightarrow$ `c11` $\rightarrow$ `c99` | ✅ Fully Verified |
+| **C++** | `.cpp`, `.cc` | G++ / MinGW | `-std=c++20` $\rightarrow$ `c++17` $\rightarrow$ `c++14` | ✅ Fully Verified |
+| **Java** | `.java` | OpenJDK 17/21/25 | Public class regex detection | ✅ Fully Verified |
+| **JavaScript** | `.js` | Node.js LTS | CommonJS runtime | ✅ Fully Verified |
+| **TypeScript** | `.ts` | TSC 5 + Node.js | `--target es2020` | ✅ Fully Verified |
+| **Go** | `.go` | Go 1.22+ | Native compile & run | ✅ Fully Verified |
+| **Rust** | `.rs` | Rustc 1.75+ | Native binary compile | ✅ Fully Verified |
+| **SQL (MySQL)** | `.sql` | MariaDB 11.4 Client | Private student database | ✅ Fully Verified |
+| **SQL (Postgres)** | `.sql` | PostgreSQL 16 Client | Private student database | ✅ Fully Verified |
+| **SQL (SQLite)** | `.sql` | SQLite 3 | In-memory / file sandbox | ✅ Fully Verified |
+| **Bash / Shell** | `.sh` | Bash / Git Bash | Relative POSIX path isolation | ✅ Fully Verified |
+| **PHP** | `.php` | PHP 8.2 CLI | CLI execution | ✅ Verified in Docker |
+| **Ruby** | `.rb` | Ruby 3.1+ | CLI execution | ✅ Verified in Docker |
+| **R** | `.r` | R-base-core | Non-interactive execution | ✅ Verified in Docker |
+
+*Note: On Windows host development machines without optional compilers (e.g. R, Ruby, PHP), non-installed targets are cleanly skipped during local testing and are 100% available inside Docker.*
+
+---
+
+## 6. Default Credentials
+
+> **Change all passwords before conducting live examinations.**
+
+| Account | Username / Email | Default Password | Location to Change |
+|---|---|---|---|
+| **Super Admin** | `potnuru.sunay@universalai.in` | Value in `SUPER_ADMIN_PASSWORD` in `.env` | `.env` or Faculty Settings $\rightarrow$ Password |
+| **Demo Slot** | Lab ID: `UAIEXAM-2026-CS101` | Entry: `exam2026`<br>Viva: `viva2026`<br>Finish: `finish2026` | Edit Slot in Faculty Portal |
+| **Demo Student** | Roll: `UAI05BT12500` | Password: `exam2026` | Academic Students in Faculty Portal |
+
+---
+
+## 7. Running Automated Test Suites
+
+```powershell
+# Run the complete test suite (84 tests across unit, integration, and stress tests)
+python -m pytest tests/
+
+# Run concurrency stress test specifically (simulates 100 concurrent students)
+python -m pytest tests/test_stress_concurrency.py -v
+
+# Run inside Docker container
+docker exec -it uai-exam-server python -m pytest /app/tests
+```

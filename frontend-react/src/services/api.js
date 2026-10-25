@@ -124,6 +124,7 @@ export const studentApi = {
   sqlInfo: () => s('GET', '/student/sql-info'),
   sqlReset: () => s('POST', '/student/sql/reset'),
   kioskUrl: () => `${API}/student/kiosk-launcher?token=${enc(tokens.student() || '')}`,
+  kioskZipUrl: () => `${API}/student/kiosk-zip?token=${enc(tokens.student() || '')}`,
 };
 
 export const facultyApi = {

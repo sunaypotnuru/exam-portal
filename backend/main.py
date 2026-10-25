@@ -632,16 +632,83 @@ def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
     return content.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
+def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> bytes:
+    buf = io.BytesIO()
+    bat_content = _kiosk_bat(request, lab_id, roll, slot_id, key)
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        bat_name = f"UAI_Exam_Kiosk_{roll}.bat" if roll else "UAI_Exam_Kiosk.bat"
+        zf.writestr(bat_name, bat_content)
+
+        restore_path = PROJECT_ROOT / "restore_workstation.bat"
+        if restore_path.exists():
+            zf.write(restore_path, "restore_workstation.bat")
+
+        agent_exe = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+        if agent_exe.is_file():
+            zf.write(agent_exe, "uai_proctor_agent.exe")
+        else:
+            agent_py = CLIENT_AGENT_DIR / "proctor_agent.py"
+            if agent_py.exists():
+                zf.write(agent_py, "proctor_agent.py")
+
+        ca_cert = PROJECT_ROOT / "server_ca.crt"
+        if ca_cert.is_file():
+            zf.write(ca_cert, "server_ca.crt")
+
+        instructions = (
+            "==========================================================\r\n"
+            "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\r\n"
+            "==========================================================\r\n\r\n"
+            "QUICK START INSTRUCTIONS:\r\n"
+            "1. Extract this entire zip file to a folder on your computer\r\n"
+            "   (e.g., Downloads or Desktop).\r\n"
+            "2. Right-click on '" + bat_name + "' and select:\r\n"
+            "   'Run as administrator'\r\n\r\n"
+            "IF MCAFEE OR WINDOWS DEFENDER BLOCKS EXECUTION:\r\n"
+            "- Right-click on '" + bat_name + "' -> Properties -> check 'Unblock' at bottom -> OK.\r\n"
+            "- In McAfee Real-Time Scanning / Threat Alert:\r\n"
+            "  Select 'Allow this file' or 'Exclude from scan'.\r\n"
+            "- In Windows SmartScreen: Click 'More info' -> 'Run anyway'.\r\n"
+            "  (The script is a secure academic kiosk lock that requires admin\r\n"
+            "   privileges to disable shortcut-switching during the exam).\r\n\r\n"
+            "AFTER EXAM SUBMISSION:\r\n"
+            "- The kiosk will automatically unlock and exit.\r\n"
+            "- If needed, run 'restore_workstation.bat' as administrator to restore all settings.\r\n"
+        )
+        zf.writestr("README_INSTRUCTIONS.txt", instructions)
+    return buf.getvalue()
+
+
 @app.get("/api/student/kiosk-launcher")
 def student_kiosk(request: Request, ctx: StudentCtx = Depends(student_auth)):
     content = _kiosk_bat(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]))
     return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{ctx.cand["roll_number"]}.bat"'})
 
 
+@app.get("/api/student/kiosk-zip")
+def student_kiosk_zip(request: Request, ctx: StudentCtx = Depends(student_auth)):
+    content = _kiosk_zip(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]))
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{ctx.cand["roll_number"]}.zip"'}
+    )
+
+
 @app.get("/api/kiosk/launcher.bat")
 @app.get("/api/kiosk/download")
 def generic_kiosk(request: Request):
     return Response(content=_kiosk_bat(request), media_type="application/octet-stream", headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.bat"'})
+
+
+@app.get("/api/kiosk/launcher.zip")
+@app.get("/api/kiosk/download.zip")
+def generic_kiosk_zip(request: Request):
+    return Response(
+        content=_kiosk_zip(request),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.zip"'}
+    )
 
 
 @app.get("/api/kiosk/proctor_agent.py")

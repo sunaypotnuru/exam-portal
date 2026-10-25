@@ -20,10 +20,17 @@ This guide turns one faculty laptop into the exam server for a lab of up to abou
 
 1. Install **Docker Desktop**, start it, and wait for *"Engine running"*.
 2. Copy the `Online_Exam_Deployment` folder to the laptop (e.g. `C:\UAIExam\Online_Exam_Deployment`). It must contain the `.env` file.
-3. **Open the firewall for port 8000.** Right-click *Windows PowerShell* → *Run as administrator* and run:
-   ```powershell
-   netsh advfirewall firewall add rule name="UAI Exam Server 8000" dir=in action=allow protocol=TCP localport=8000
-   ```
+3. **Open the firewall on the server laptop.** Right-click *Windows PowerShell* → *Run as administrator*:
+   - **For HTTP mode (`deploy_server.bat` on port 8000):**
+     ```powershell
+     netsh advfirewall firewall add rule name="UAI Exam Server HTTP 8000" dir=in action=allow protocol=TCP localport=8000
+     ```
+   - **For HTTPS mode (`deploy_server_https.bat` with Caddy on ports 443 & 80):**
+     *(In HTTPS mode, students connect to Caddy on port 443/80, while port 8000 is internal only)*
+     ```powershell
+     netsh advfirewall firewall add rule name="UAI Exam Server HTTPS 443" dir=in action=allow protocol=TCP localport=443
+     netsh advfirewall firewall add rule name="UAI Exam Server HTTP 80" dir=in action=allow protocol=TCP localport=80
+     ```
 4. Set the Wi-Fi network to **Private**: *Settings → Network & Internet → Wi-Fi → (your network) → Private network*.
 5. Stop the laptop from sleeping during the exam (also in the admin PowerShell):
    ```powershell
