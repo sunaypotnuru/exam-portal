@@ -1416,60 +1416,67 @@ def _build_export_zip_file(slot_id: str) -> str:
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
     tmp_path = tmp.name
     tmp.close()
-    with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        details = {k: slot.get(k) for k in ("id", "exam_lab_id", "exam_title", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "max_violations", "status", "created_at", "launched_at", "completed_at", "created_by")}
-        details.update({"total_enrolled": len(cands), "total_submitted": len(subs), "total_anomalies": len(telemetry), "archive_generated_at": utcnow(), "platform": f"UAI Lab Examinations v{APP_VERSION}"})
-        zf.writestr("EXAM_SLOT_DETAILS.json", json.dumps(details, indent=2, default=str))
-        zf.writestr("RESULTS.csv", _csv(_results_rows(sid)))
-        for q in sets:
-            base = f"QUESTION_PAPERS/{q['set_code']}"
-            zf.writestr(f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n")
-            tcs = q.get("test_cases") or []
-            public_tcs = [tc for tc in tcs if not tc.get("hidden")]
-            zf.writestr(f"{base}/test_cases_public.json", json.dumps(public_tcs, indent=2))
-            zf.writestr(f"{base}/internal_audit_test_cases_all.json", json.dumps(tcs, indent=2))
-            for f in q.get("files") or []:
-                zf.writestr(f"{base}/starter/{f['file_path']}", f.get("file_content", ""))
-        sub_by_roll = {s["roll_number"]: s for s in subs}
-        manifest = [["Roll Number", "Name", "Set", "Mode", "Files", "Submitted At", "HMAC-SHA256"]]
-        for s in subs:
-            manifest.append([s["roll_number"], s["student_name"], s["assigned_set"], s["submit_mode"], s["total_files"], s["submitted_at"], s["hmac_signature"]])
-            folder = f"ANSWER_SCRIPTS_BY_SET/{s['assigned_set']}/{s['roll_number']}"
-            zf.writestr(f"{folder}/final_exam_submission_{s['roll_number']}.py", s["raw_container"])
+    try:
+        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            details = {k: slot.get(k) for k in ("id", "exam_lab_id", "exam_title", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "max_violations", "status", "created_at", "launched_at", "completed_at", "created_by")}
+            details.update({"total_enrolled": len(cands), "total_submitted": len(subs), "total_anomalies": len(telemetry), "archive_generated_at": utcnow(), "platform": f"UAI Lab Examinations v{APP_VERSION}"})
+            zf.writestr("EXAM_SLOT_DETAILS.json", json.dumps(details, indent=2, default=str))
+            zf.writestr("RESULTS.csv", _csv(_results_rows(sid)))
+            for q in sets:
+                base = f"QUESTION_PAPERS/{q['set_code']}"
+                zf.writestr(f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n")
+                tcs = q.get("test_cases") or []
+                public_tcs = [tc for tc in tcs if not tc.get("hidden")]
+                zf.writestr(f"{base}/test_cases_public.json", json.dumps(public_tcs, indent=2))
+                zf.writestr(f"{base}/internal_audit_test_cases_all.json", json.dumps(tcs, indent=2))
+                for f in q.get("files") or []:
+                    zf.writestr(f"{base}/starter/{f['file_path']}", f.get("file_content", ""))
+            sub_by_roll = {s["roll_number"]: s for s in subs}
+            manifest = [["Roll Number", "Name", "Set", "Mode", "Files", "Submitted At", "HMAC-SHA256"]]
+            for s in subs:
+                manifest.append([s["roll_number"], s["student_name"], s["assigned_set"], s["submit_mode"], s["total_files"], s["submitted_at"], s["hmac_signature"]])
+                folder = f"ANSWER_SCRIPTS_BY_SET/{s['assigned_set']}/{s['roll_number']}"
+                zf.writestr(f"{folder}/final_exam_submission_{s['roll_number']}.py", s["raw_container"])
+                try:
+                    with zipfile.ZipFile(io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))) as inner:
+                        for item in inner.infolist():
+                            if not item.is_dir() and ".." not in item.filename and not item.filename.startswith("/"):
+                                zf.writestr(f"{folder}/workspace/{item.filename}", inner.read(item.filename))
+                except Exception as exc:
+                    zf.writestr(f"{folder}/UNPACK_ERROR.txt", str(exc))
+                if s.get("evaluation"):
+                    zf.writestr(f"{folder}/evaluation.json", json.dumps(s["evaluation"], indent=2))
+            zf.writestr("EXAM_SUBMISSION_ROSTER.csv", _csv(manifest))
+            dialect = slot.get("sql_dialect", "mysql")
+            for c in cands:
+                roll = c["roll_number"]
+                if roll not in sub_by_roll and c.get("total_draft_files"):
+                    for d in service.get_drafts(sid, roll):
+                        if not d.get("is_directory"):
+                            zf.writestr(f"UNSUBMITTED_DRAFTS/{c['assigned_set']}/{roll}/{d['file_path']}", d.get("file_content", ""))
+                if c["status"] != "REGISTERED" and service._sql_enabled(slot):
+                    dump = sql_engines.dump(dialect, sid, roll, sandbox.workspace_dir(sid, roll))
+                    if dump:
+                        ext = "sqlite" if dialect == "sqlite" else "sql"
+                        zf.writestr(f"SQL_DATABASE_DUMPS/{c['assigned_set']}/{roll}.{ext}", dump)
+            trows = [["Timestamp", "Roll Number", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "Client IP", "Details JSON"]]
+            for t in telemetry:
+                trows.append([t["timestamp"], t["roll_number"], t.get("student_name"), t.get("assigned_set"), t["event_type"], t["severity"], t["points"], t["source"], (t.get("details") or {}).get("detail", ""), t.get("client_ip"), json.dumps(t.get("details") or {})])
+            zf.writestr("SECURITY_TELEMETRY_AUDIT.csv", _csv(trows))
+            audit = repo.select("audit_log", {"slot_id": sid}, order=[("created_at", False)], limit=5000)
+            zf.writestr("FACULTY_AUDIT_LOG.csv", _csv([["Time", "Actor", "Role", "Action", "Target", "Details", "IP"]] + [[a["created_at"], a["actor"], a["actor_role"], a["action"], a["target"], json.dumps(a.get("details") or {}), a["ip"]] for a in audit]))
             try:
-                with zipfile.ZipFile(io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))) as inner:
-                    for item in inner.infolist():
-                        if not item.is_dir() and ".." not in item.filename and not item.filename.startswith("/"):
-                            zf.writestr(f"{folder}/workspace/{item.filename}", inner.read(item.filename))
+                pairs = service.similarity(sid)
+                zf.writestr("SIMILARITY_REPORT.json", json.dumps(pairs, indent=2))
             except Exception as exc:
-                zf.writestr(f"{folder}/UNPACK_ERROR.txt", str(exc))
-            if s.get("evaluation"):
-                zf.writestr(f"{folder}/evaluation.json", json.dumps(s["evaluation"], indent=2))
-        zf.writestr("EXAM_SUBMISSION_ROSTER.csv", _csv(manifest))
-        dialect = slot.get("sql_dialect", "mysql")
-        for c in cands:
-            roll = c["roll_number"]
-            if roll not in sub_by_roll and c.get("total_draft_files"):
-                for d in service.get_drafts(sid, roll):
-                    if not d.get("is_directory"):
-                        zf.writestr(f"UNSUBMITTED_DRAFTS/{c['assigned_set']}/{roll}/{d['file_path']}", d.get("file_content", ""))
-            if c["status"] != "REGISTERED" and service._sql_enabled(slot):
-                dump = sql_engines.dump(dialect, sid, roll, sandbox.workspace_dir(sid, roll))
-                if dump:
-                    ext = "sqlite" if dialect == "sqlite" else "sql"
-                    zf.writestr(f"SQL_DATABASE_DUMPS/{c['assigned_set']}/{roll}.{ext}", dump)
-        trows = [["Timestamp", "Roll Number", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "Client IP", "Details JSON"]]
-        for t in telemetry:
-            trows.append([t["timestamp"], t["roll_number"], t.get("student_name"), t.get("assigned_set"), t["event_type"], t["severity"], t["points"], t["source"], (t.get("details") or {}).get("detail", ""), t.get("client_ip"), json.dumps(t.get("details") or {})])
-        zf.writestr("SECURITY_TELEMETRY_AUDIT.csv", _csv(trows))
-        audit = repo.select("audit_log", {"slot_id": sid}, order=[("created_at", False)], limit=5000)
-        zf.writestr("FACULTY_AUDIT_LOG.csv", _csv([["Time", "Actor", "Role", "Action", "Target", "Details", "IP"]] + [[a["created_at"], a["actor"], a["actor_role"], a["action"], a["target"], json.dumps(a.get("details") or {}), a["ip"]] for a in audit]))
+                zf.writestr("SIMILARITY_REPORT_ERROR.txt", str(exc))
+        return tmp_path
+    except Exception:
         try:
-            pairs = service.similarity(sid)
-            zf.writestr("SIMILARITY_REPORT.json", json.dumps(pairs, indent=2))
-        except Exception as exc:
-            zf.writestr("SIMILARITY_REPORT_ERROR.txt", str(exc))
-    return tmp_path
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _build_export_zip(slot_id: str) -> bytes:
@@ -1492,7 +1499,7 @@ async def export_zip(slot_id: str, request: Request, background_tasks: Backgroun
     await run_in_threadpool(service.audit, user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
     name = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     background_tasks.add_task(os.unlink, tmp_path)
-    return FileResponse(tmp_path, media_type="application/zip", filename=name)
+    return FileResponse(tmp_path, background=background_tasks, media_type="application/zip", filename=name)
 
 
 @app.post("/api/faculty/verify-evidence")

@@ -1255,10 +1255,12 @@ class Watchdog:
         while self.running and IS_WINDOWS:
             try:
                 is_browser = self._is_browser_foreground()
-                # Transition out of exam browser: immediately empty clipboard so candidate
-                # cannot leak exam code externally or paste into unauthorized applications.
-                # While inside the exam browser, in-editor Monaco copy/paste remains preserved.
-                if last_was_browser and not is_browser:
+                # Focus transition boundary: empty clipboard whenever moving between
+                # the exam browser and external windows (in either direction).
+                # This prevents leaking exam code externally AND prevents pasting
+                # external snippets into the exam, while fully preserving internal
+                # in-editor Monaco copy/paste while focused on the browser.
+                if last_was_browser != is_browser:
                     if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
                         user32.EmptyClipboard()
                         user32.CloseClipboard()
