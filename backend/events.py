@@ -26,7 +26,7 @@ class _Subscriber:
     __slots__ = ("queue", "slot_id")
 
     def __init__(self, slot_id: Optional[str]):
-        self.queue: asyncio.Queue = asyncio.Queue(maxsize=2000)
+        self.queue: asyncio.Queue = asyncio.Queue(maxsize=10000)
         self.slot_id = slot_id
 
 
@@ -36,6 +36,7 @@ class EventHub:
         self._faculty: Set[_Subscriber] = set()
         self._students: Dict[Tuple[str, str], Set[_Subscriber]] = {}
         self._lock = threading.Lock()
+        self.dropped_events: int = 0
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop = loop
@@ -70,11 +71,11 @@ class EventHub:
             return len(self._students.get((slot_id, roll), ()))
 
     # ---- publishing -------------------------------------------------------------
-    @staticmethod
-    def _put(sub: _Subscriber, msg: Dict[str, Any]) -> None:
+    def _put(self, sub: _Subscriber, msg: Dict[str, Any]) -> None:
         try:
             sub.queue.put_nowait(msg)
         except asyncio.QueueFull:
+            self.dropped_events += 1
             try:
                 sub.queue.get_nowait()
                 sub.queue.put_nowait(msg)

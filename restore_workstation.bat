@@ -30,17 +30,17 @@ if not defined ProgramData set "ProgramData=%SystemDrive%\ProgramData"
 set "STATE_DIR=%ProgramData%\UAIExam"
 set "PROFILE_DIR=%STATE_DIR%\kiosk_profile"
 
-echo [1/6] Stopping security agent and orphaned kiosk launchers...
+echo [1/7] Stopping security agent and orphaned kiosk launchers...
 taskkill /F /IM uai_proctor_agent.exe >nul 2>&1
 powershell -NoProfile -Command ^
     "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent.py*' -or $_.CommandLine -like '*launch_exam_kiosk*' -or $_.CommandLine -like '*UAI_Exam_Kiosk*' -or $_.MainWindowTitle -like '*UAI Lab Examinations*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
-echo [2/6] Closing active kiosk browser sessions...
+echo [2/7] Closing active kiosk browser sessions...
 powershell -NoProfile -Command ^
     "$p = [regex]::Escape($env:PROFILE_DIR); " ^
     "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -match $p -or $_.CommandLine -like '*UAIExam\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
-echo [3/6] Removing Chrome and Microsoft Edge exam policies...
+echo [3/7] Removing Chrome and Microsoft Edge exam policies...
 for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings SearchSuggestEnabled) do (
     reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
@@ -65,6 +65,9 @@ reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v
 reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f >nul 2>&1
 
 echo [5/7] Restoring Windows Accessibility shortcut configurations...
+if exist "%STATE_DIR%\orig_accessibility.reg" (
+    reg import "%STATE_DIR%\orig_accessibility.reg" >nul 2>&1
+)
 reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 62 /f >nul 2>&1
@@ -87,6 +90,7 @@ powershell -NoProfile -Command "Start-Sleep -Milliseconds 1200"
 if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
 del /q "%STATE_DIR%\finished_*.flag" >nul 2>&1
 del /q "%STATE_DIR%\session.txt" >nul 2>&1
+del /q "%STATE_DIR%\orig_accessibility.reg" >nul 2>&1
 
 echo [7/7] Refreshing Windows Explorer shell and policy settings...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^

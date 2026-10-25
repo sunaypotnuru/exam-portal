@@ -264,6 +264,8 @@ def test_seal_submission_custom_mode_no_keyerror():
         "entry_password": "enter123", "viva_password": "viva123", "finish_password": "finish123",
     }, {"email": "fac@test.com", "role": "FACULTY"})
     service.enroll_from_directory(slot["id"], "1st Year", {"email": "fac@test.com", "role": "FACULTY"}, rolls=["UAI05BT12500"])
+    service.launch_slot(slot["id"], {"email": "fac@test.com", "role": "FACULTY"})
+    slot = service.require_slot(slot["id"])
     cand = service.get_candidate(slot["id"], "UAI05BT12500")
     # Submitting with an arbitrary mode falls back to MANUAL to satisfy database constraints
     res = service.seal_submission(slot, cand, mode="UNKNOWN_TYPO_MODE", submitted_by="admin@test.com")

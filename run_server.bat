@@ -56,12 +56,17 @@ if not exist "frontend-react\dist\index.html" (
 
 :: 5. Install backend dependencies
 cd /d "%~dp0backend"
-echo [SETUP] Installing / verifying Python dependencies...
-python -m pip install -q -r requirements.txt
+python -c "import fastapi, uvicorn, pydantic, openpyxl, sqlalchemy, pymysql" >nul 2>&1
 if errorlevel 1 (
-    echo [ERROR] Failed to install Python dependencies from backend\requirements.txt.
-    pause
-    exit /b 1
+    echo [SETUP] Installing / updating Python dependencies...
+    python -m pip install -q -r requirements.txt
+    if errorlevel 1 (
+        echo [ERROR] Failed to install Python dependencies from backend\requirements.txt.
+        pause
+        exit /b 1
+    )
+) else (
+    echo [SETUP] Python dependencies already verified.
 )
 
 if "%MYSQL_HOST%"=="" set "MYSQL_HOST=127.0.0.1"

@@ -16,7 +16,9 @@ Enforcement
   * AltGr aware: distinguishes international character chords from paste
   * Kills prohibited applications (AI tools, IDEs, remote desktop, screen
     recorders, chat apps, other browsers, VMs, debuggers, Task Manager)
-  * Clears the clipboard every second
+  * Context-aware clipboard protection: automatically flushes external clipboard
+    contents when switching away from or into the exam window, while permitting
+    seamless in-editor copy/paste within the exam browser
   * Guaranteed foreground browser enforcement via thread input queue attachment
     and DWM Z-order elevation
 
@@ -1238,7 +1240,7 @@ class Watchdog:
         return self._process_name(pid.value) in self.BROWSER_NAMES
 
     def clipboard_loop(self) -> None:
-        last_was_browser = True
+        last_was_browser = False
         while self.running and IS_WINDOWS:
             try:
                 is_browser = self._is_browser_foreground()
@@ -1339,8 +1341,6 @@ class Watchdog:
                     winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
             except OSError:
                 pass
-
-    _restore_task_mgr_policy = _restore_system_policies
 
     def start(self) -> None:
         global _agent
@@ -1491,7 +1491,10 @@ def main() -> None:
         lab = args.lab or input("Exam Lab ID (UAIEXAM-...): ").strip().upper()
         roll = roll or input("Your Roll Number: ").strip().upper()
         entry = getpass.getpass("Exam entry password: ")
-        while True:
+        attempts = 0
+        max_attempts = 5
+        while attempts < max_attempts:
+            attempts += 1
             try:
                 res = post_json(
                     f"{server}/api/agent/register",
@@ -1503,11 +1506,18 @@ def main() -> None:
                 print(f"[AGENT] Registered for {res.get('exam_title')}")
                 break
             except urllib.error.HTTPError as exc:
-                print(f"[AGENT] Registration failed: {exc.read().decode(errors='ignore')[:200]}")
-                entry = getpass.getpass("Exam entry password (retry): ")
+                err_body = exc.read().decode(errors="ignore")[:200]
+                print(f"[AGENT] Registration failed ({exc.code}): {err_body}")
+                if attempts >= max_attempts:
+                    print(f"[AGENT] Maximum registration attempts ({max_attempts}) reached. Contact the lab invigilator.")
+                    return
+                entry = getpass.getpass(f"Exam entry password (retry {attempts}/{max_attempts}): ")
             except Exception as exc:
-                print(f"[AGENT] Server unreachable ({exc}); retrying in 5s...")
-                time.sleep(5)
+                print(f"[AGENT] Server unreachable ({exc}); attempt {attempts}/{max_attempts}...")
+                if attempts >= max_attempts:
+                    print(f"[AGENT] Could not contact exam server at {server} after {max_attempts} attempts. Check network connection.")
+                    return
+                time.sleep(3)
         try:
             os.makedirs(args.state_dir, exist_ok=True)
             with open(os.path.join(args.state_dir, "session.txt"), "w") as fh:

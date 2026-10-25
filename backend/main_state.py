@@ -24,6 +24,26 @@ class Presence:
         # last reported state, used by the monitor to emit transitions once
         self.reported_browser: Dict[Tuple[str, str], bool] = {}
         self.reported_agent: Dict[Tuple[str, str], bool] = {}
+        self.monitor_last_tick: float = 0.0
+
+    def record_monitor_tick(self) -> None:
+        self.monitor_last_tick = time.time()
+
+    def get_reported_agent(self, slot_id: str, roll: str) -> Optional[bool]:
+        with self._lock:
+            return self.reported_agent.get((slot_id, roll))
+
+    def set_reported_agent(self, slot_id: str, roll: str, val: bool) -> None:
+        with self._lock:
+            self.reported_agent[(slot_id, roll)] = val
+
+    def get_reported_browser(self, slot_id: str, roll: str, default: bool = True) -> bool:
+        with self._lock:
+            return self.reported_browser.get((slot_id, roll), default)
+
+    def set_reported_browser(self, slot_id: str, roll: str, val: bool) -> None:
+        with self._lock:
+            self.reported_browser[(slot_id, roll)] = val
 
     def browser_seen(self, slot_id: str, roll: str) -> None:
         with self._lock:

@@ -45,6 +45,11 @@ services:
         condition: service_healthy
       exam-postgres:
         condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   exam-mysql:
     image: mariadb:11.4
@@ -69,6 +74,11 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   exam-postgres:
     image: postgres:16-alpine
@@ -86,6 +96,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   exam_data:

@@ -262,9 +262,21 @@ def _ts_type_roots() -> str:
     tsc = LANGUAGES["typescript"]["bin"]
     if not tsc:
         return ""
-    root = Path(os.path.realpath(tsc)).parent.parent.parent  # .../node_modules
-    types = root / "@types"
-    return str(types) if (types / "node").exists() else ""
+    try:
+        resolved = Path(os.path.realpath(tsc))
+        for p in [resolved] + list(resolved.parents):
+            cand1 = p / "node_modules" / "@types"
+            if (cand1 / "node").exists():
+                return str(cand1)
+            cand2 = p / "@types"
+            if (cand2 / "node").exists():
+                return str(cand2)
+        proj_types = PROJECT_ROOT / "node_modules" / "@types"
+        if (proj_types / "node").exists():
+            return str(proj_types)
+    except Exception:
+        pass
+    return ""
 
 
 TS_TYPE_ROOTS = _ts_type_roots()

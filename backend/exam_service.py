@@ -313,11 +313,17 @@ class ExamService:
         slot["enrolled"] = enrolled
         return slot
 
-    def clone_slot(self, slot_id: str, new_lab_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+    def clone_slot(self, slot_id: str, new_lab_id: str, actor: Dict[str, Any], entry_password: Optional[str] = None) -> Dict[str, Any]:
         src = self.require_slot(slot_id)
         data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "late_entry_mins")}
         data["exam_lab_id"] = new_lab_id
         data["auto_enroll"] = False
+        if entry_password:
+            data["entry_password"] = entry_password
+        else:
+            # Generate a fresh distinct entry password to prevent unintended cross-slot access
+            import secrets as _sec
+            data["entry_password"] = f"E{_sec.token_hex(3).upper()}"
         new_slot = self.create_slot(data, actor)
         for qs in repo.select("question_sets", {"slot_id": src["id"]}):
             self._write_question_set(new_slot["id"], qs["set_code"], qs["title"], qs["description"], qs["files"], qs["test_cases"])
@@ -427,8 +433,16 @@ class ExamService:
 
         purge_workspace(slot["id"])
         presence.clear_slot(slot["id"])
-        for r in rolls:
-            sql_engines.drop_candidate_everywhere(slot["id"], r)
+
+        def _cleanup_sql():
+            for r in rolls:
+                try:
+                    sql_engines.drop_candidate_everywhere(slot["id"], r)
+                except Exception as exc:
+                    print(f"[SQL CLEANUP WARNING] {slot['id']}/{r}: {exc}")
+
+        import threading
+        threading.Thread(target=_cleanup_sql, daemon=True, name="sql-cleanup").start()
         self.audit(actor["email"], actor["role"], "SLOT_DELETED", slot["id"], slot["exam_lab_id"], {"candidates": len(rolls)})
         hub.publish_faculty("slot_changed", slot["id"], status="DELETED")
 
@@ -469,7 +483,10 @@ class ExamService:
         cur = existing[0] if existing else {}
         if slot["status"] == "COMPLETED":
             # After completion only test cases may change (for re-evaluation).
-            self._write_question_set(slot["id"], code, cur.get("title"), cur.get("description"), cur.get("files"), data.get("test_cases", cur.get("test_cases")))
+            new_tests = data.get("test_cases", cur.get("test_cases"))
+            self._write_question_set(slot["id"], code, cur.get("title"), cur.get("description"), cur.get("files"), new_tests)
+            # Reset score to None on existing submissions for this set to signal re-evaluation needed
+            repo.update("final_submissions", {"score": None}, {"slot_id": slot["id"], "assigned_set": code})
         else:
             files = data.get("files", cur.get("files", []))
             if len(files) > 30:
@@ -1080,6 +1097,8 @@ class ExamService:
 
     # ------------------------------------------------------------------ submission
     def seal_submission(self, slot, cand, mode: str = "MANUAL", submitted_by: str = "") -> Dict[str, Any]:
+        if slot.get("status") == "DRAFT":
+            raise ServiceError(409, "Cannot seal submission for an exam in DRAFT status.")
         key = (slot["id"], cand["roll_number"])
         valid_modes = {"MANUAL", "TIMEOUT", "FORCED", "SLOT_COMPLETED"}
         mode_clean = str(mode).upper() if str(mode).upper() in valid_modes else "MANUAL"
@@ -1111,7 +1130,7 @@ class ExamService:
             saved = repo.upsert("final_submissions", row, "slot_id,roll_number")[0]
             if cand.get("is_paused"):
                 self.set_pause(slot, cand, False, "system (submission)")
-            cand = self._update_candidate(slot["id"], cand["roll_number"], {"status": "SUBMITTED", "end_time": utcnow(), "is_paused": False})
+            cand = self._update_candidate(slot["id"], cand["roll_number"], {"status": "SUBMITTED", "end_time": utcnow(), "is_paused": False, "active_session_id": ""})
         ev_map = {
             "MANUAL": "EXAM_SUBMITTED",
             "TIMEOUT": "AUTO_SUBMITTED",
@@ -1134,11 +1153,37 @@ class ExamService:
             if not any(q.get("test_cases") for q in qs) or hub.loop is None:
                 return
             fut = _aio.run_coroutine_threadsafe(self.evaluate_submission(slot["id"], roll), hub.loop)
-            fut.add_done_callback(lambda f: (not f.cancelled()) and f.exception() and print(f"[AUTO-EVALUATE WARNING] {roll}: {f.exception()}"))
+
+            def _eval_callback(f):
+                try:
+                    if not f.cancelled() and f.exception():
+                        print(f"[AUTO-EVALUATE WARNING] {roll}: {f.exception()}")
+                except (_aio.CancelledError, Exception):
+                    pass
+
+            fut.add_done_callback(_eval_callback)
         except RuntimeError:
             pass  # called from inside the event loop thread without a running loop handle
         except Exception as exc:
             print(f"[AUTO-EVALUATE WARNING] {roll}: {exc}")
+
+    def unsubmit_candidate(self, slot_id: str, roll: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        if slot["status"] != "LAUNCHED":
+            raise ServiceError(409, "Candidate can only be unsubmitted while the exam is LIVE.")
+        with self.lock_for(slot["id"], roll.upper()):
+            cand = self.get_candidate(slot["id"], roll.upper(), fresh=True)
+            if not cand:
+                raise ServiceError(404, f"Candidate {roll.upper()} not found.")
+            if cand["status"] != "SUBMITTED":
+                raise ServiceError(409, f"Candidate {roll.upper()} is not in SUBMITTED state.")
+            repo.delete("final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()})
+            updated = self._update_candidate(slot["id"], roll.upper(), {"status": "ACTIVE", "end_time": None})
+            self.audit(actor["email"], actor["role"], "CANDIDATE_UNSUBMITTED", slot["id"], roll.upper(), {"reason": "Faculty unsubmitted candidate to resume writing"})
+            self.log_event(slot, updated, "CANDIDATE_UNSUBMITTED", {"detail": f"Unsubmitted by {actor.get('email', 'faculty')}; status restored to ACTIVE"}, source="FACULTY")
+            hub.publish_faculty("submission_removed", slot["id"], roll_number=roll.upper())
+            hub.send_student(slot["id"], roll.upper(), "unsubmitted")
+            return updated
 
     def submissions(self, slot_id: str) -> List[Dict[str, Any]]:
         return repo.select("final_submissions", {"slot_id": slot_id}, order=[("submitted_at", True)],

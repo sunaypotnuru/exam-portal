@@ -167,6 +167,9 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v No
 reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >nul 2>&1
 
 :: Accessibility Shortcuts Lockdown (StickyKeys=506, FilterKeys=122, ToggleKeys=58)
+if not exist "%STATE_DIR%\orig_accessibility.reg" (
+    reg export "HKCU\Control Panel\Accessibility" "%STATE_DIR%\orig_accessibility.reg" /y >nul 2>&1
+)
 reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 506 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 122 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 58 /f >nul 2>&1
@@ -277,6 +280,9 @@ reg delete "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v
 reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f >nul 2>&1
 
 :: Restore Default Accessibility Flags (StickyKeys=510, Keyboard Response=126, ToggleKeys=62)
+if exist "%STATE_DIR%\orig_accessibility.reg" (
+    reg import "%STATE_DIR%\orig_accessibility.reg" >nul 2>&1
+)
 reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 62 /f >nul 2>&1

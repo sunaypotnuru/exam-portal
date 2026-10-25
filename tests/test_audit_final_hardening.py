@@ -1,0 +1,284 @@
+import io
+import json
+import zipfile
+import pytest
+from fastapi.testclient import TestClient
+
+from config import HMAC_SECRET_KEY, PROJECT_ROOT
+from database import repo
+from events import EventHub, _Subscriber
+from exam_service import ServiceError, service
+from main import APP_VERSION, app
+from main_state import presence
+import polyglot_sandbox as ps
+
+
+def test_clone_slot_distinct_entry_password():
+    actor = {"email": "prof@universalai.in", "role": "FACULTY", "full_name": "Prof Test"}
+    slot_data = {
+        "exam_lab_id": "UAIEXAM-CLONETEST1",
+        "exam_title": "Original Exam",
+        "entry_password": "orig_pass_123",
+        "viva_password": "viva_pass_123",
+        "finish_password": "fin_pass_123",
+        "faculty_in_charge": "Prof Test",
+        "duration_mins": 60,
+    }
+    slot = service.create_slot(slot_data, actor)
+    
+    # 1. Clone without providing new password -> should auto-generate a fresh distinct password
+    cloned = service.clone_slot(slot["id"], "UAIEXAM-CLONETEST2", actor)
+    assert cloned["exam_lab_id"] == "UAIEXAM-CLONETEST2"
+    assert cloned["entry_password"] != slot["entry_password"]
+    assert len(cloned["entry_password"]) >= 4
+
+    # 2. Clone with explicit new entry password
+    cloned2 = service.clone_slot(slot["id"], "UAIEXAM-CLONETEST3", actor, entry_password="custom_fresh_pw")
+    assert cloned2["entry_password"] == "custom_fresh_pw"
+
+
+def test_seal_submission_defends_draft_and_clears_session():
+    actor = {"email": "prof@universalai.in", "role": "FACULTY", "full_name": "Prof Test"}
+    slot_data = {
+        "exam_lab_id": "UAIEXAM-SEALTEST",
+        "exam_title": "Draft Seal Test",
+        "entry_password": "enter_pass_123",
+        "viva_password": "viva_pass_123",
+        "finish_password": "fin_pass_123",
+        "faculty_in_charge": "Prof Test",
+        "duration_mins": 60,
+    }
+    slot = service.create_slot(slot_data, actor)
+    cand = service.add_candidate(slot["id"], {"roll_number": "ROLLSEAL01", "full_name": "Student Seal", "password": "pw123", "assigned_set": "SET_A"}, actor)
+
+    # In DRAFT mode, seal_submission must raise 409
+    with pytest.raises(ServiceError) as exc:
+        service.seal_submission(slot, cand, mode="MANUAL")
+    assert exc.value.status == 409
+
+    # Now launch exam
+    service.launch_slot(slot["id"], actor)
+    slot = service.require_slot(slot["id"])
+    
+    # Start candidate exam
+    cand = service.start_exam(slot, cand)
+    assert cand["status"] == "ACTIVE"
+    # Emulate an active session id
+    repo.update("candidates", {"active_session_id": "active_sess_xyz"}, {"slot_id": slot["id"], "roll_number": "ROLLSEAL01"})
+    cand = service.get_candidate(slot["id"], "ROLLSEAL01", fresh=True)
+    assert cand["active_session_id"] == "active_sess_xyz"
+
+    # Seal submission
+    sub = service.seal_submission(slot, cand, mode="MANUAL")
+    assert sub["status"] == "VERIFIED"
+    
+    # Candidate status must be SUBMITTED and active_session_id must be cleared to ""
+    cand_after = service.get_candidate(slot["id"], "ROLLSEAL01", fresh=True)
+    assert cand_after["status"] == "SUBMITTED"
+    assert cand_after["active_session_id"] == ""
+
+
+def test_unsubmit_candidate_workflow():
+    actor = {"email": "prof@universalai.in", "role": "FACULTY", "full_name": "Prof Test"}
+    slot_data = {
+        "exam_lab_id": "UAIEXAM-UNSUBMIT1",
+        "exam_title": "Unsubmit Test",
+        "entry_password": "enter_pass_123",
+        "viva_password": "viva_pass_123",
+        "finish_password": "fin_pass_123",
+        "faculty_in_charge": "Prof Test",
+        "duration_mins": 60,
+    }
+    slot = service.create_slot(slot_data, actor)
+    cand = service.add_candidate(slot["id"], {"roll_number": "ROLLUNSUB01", "full_name": "Student Unsub", "password": "pw123", "assigned_set": "SET_A"}, actor)
+    service.launch_slot(slot["id"], actor)
+    slot = service.require_slot(slot["id"])
+    cand = service.start_exam(slot, cand)
+
+    # Submit
+    service.seal_submission(slot, cand, mode="MANUAL")
+    cand = service.get_candidate(slot["id"], "ROLLUNSUB01", fresh=True)
+    assert cand["status"] == "SUBMITTED"
+    assert len(repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": "ROLLUNSUB01"})) == 1
+
+    # Unsubmit candidate
+    restored = service.unsubmit_candidate(slot["id"], "ROLLUNSUB01", actor)
+    assert restored["status"] == "ACTIVE"
+    assert restored["end_time"] is None
+    # final_submissions row must be gone
+    assert len(repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": "ROLLUNSUB01"})) == 0
+
+
+def test_completed_exam_test_cases_update_resets_scores():
+    actor = {"email": "prof@universalai.in", "role": "FACULTY", "full_name": "Prof Test"}
+    slot_data = {
+        "exam_lab_id": "UAIEXAM-SCORETEST",
+        "exam_title": "Score Reset Test",
+        "entry_password": "enter_pass_123",
+        "viva_password": "viva_pass_123",
+        "finish_password": "fin_pass_123",
+        "faculty_in_charge": "Prof Test",
+        "duration_mins": 60,
+    }
+    slot = service.create_slot(slot_data, actor)
+    cand = service.add_candidate(slot["id"], {"roll_number": "ROLLSCORE01", "full_name": "Student Score", "password": "pw123", "assigned_set": "SET_A"}, actor)
+    service.launch_slot(slot["id"], actor)
+    slot = service.require_slot(slot["id"])
+    cand = service.start_exam(slot, cand)
+    service.seal_submission(slot, cand, mode="MANUAL")
+
+    # Mark submission completed and assign an arbitrary score
+    service.complete_slot(slot["id"], actor)
+    repo.update("final_submissions", {"score": 95.0}, {"slot_id": slot["id"], "roll_number": "ROLLSCORE01"})
+    sub = repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": "ROLLSCORE01"})[0]
+    assert sub["score"] == 95.0
+
+    # Faculty updates test cases for SET_A
+    new_tcs = [{"name": "New Test 1", "stdin": "1\n", "expected": "1", "points": 10, "hidden": False}]
+    service.update_question_set(slot["id"], "SET_A", {"test_cases": new_tcs}, actor)
+
+    # Score must be cleared to None to signal re-evaluation
+    sub_after = repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": "ROLLSCORE01"})[0]
+    assert sub_after["score"] is None
+
+
+def test_event_hub_dropped_events_and_maxsize():
+    hub = EventHub()
+    sub = hub.subscribe_faculty()
+    assert sub.queue.maxsize == 10000
+    assert hub.dropped_events == 0
+
+    # Fill queue to simulate overflow
+    for i in range(10000):
+        sub.queue.put_nowait({"i": i})
+
+    assert sub.queue.full()
+    # Adding one more should increment dropped_events
+    hub._put(sub, {"i": 10001})
+    assert hub.dropped_events == 1
+
+
+def test_export_zip_sanitized_test_cases():
+    actor = {"email": "prof@universalai.in", "role": "FACULTY", "full_name": "Prof Test"}
+    slot_data = {
+        "exam_lab_id": "UAIEXAM-EXPOK1",
+        "exam_title": "Export Test Cases Clean",
+        "entry_password": "enter_pass_123",
+        "viva_password": "viva_pass_123",
+        "finish_password": "fin_pass_123",
+        "faculty_in_charge": "Prof Test",
+        "duration_mins": 60,
+    }
+    slot = service.create_slot(slot_data, actor)
+    # Set public & hidden test cases
+    tcs = [
+        {"name": "Public 1", "stdin": "1", "expected": "1", "hidden": False},
+        {"name": "Hidden Secret", "stdin": "99", "expected": "99", "hidden": True},
+    ]
+    service.update_question_set(slot["id"], "SET_A", {"test_cases": tcs}, actor)
+
+    from backend.main import _build_export_zip
+    raw_zip = _build_export_zip(slot["id"])
+    zf = zipfile.ZipFile(io.BytesIO(raw_zip))
+    namelist = zf.namelist()
+
+    # Plain generic test_cases.json must NOT exist
+    assert "QUESTION_PAPERS/SET_A/test_cases.json" not in namelist
+    # Instead, properly segregated test cases exist
+    assert "QUESTION_PAPERS/SET_A/test_cases_public.json" in namelist
+    assert "QUESTION_PAPERS/SET_A/internal_audit_test_cases_all.json" in namelist
+
+    pub_data = json.loads(zf.read("QUESTION_PAPERS/SET_A/test_cases_public.json").decode())
+    assert len(pub_data) == 1
+    assert pub_data[0]["name"] == "Public 1"
+
+
+def test_health_check_monitor_status():
+    client = TestClient(app)
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] in ("ok", "degraded")
+    assert "version" in data
+    assert "database" in data
+    assert "monitor" in data
+
+
+def test_unsubmit_api_endpoint(client, fac):
+    r = client.post("/api/faculty/slots", headers=fac, json={
+        "exam_lab_id": "UAIEXAM-UNSUBAPI",
+        "exam_title": "Unsubmit API Test",
+        "faculty_in_charge": "Dr. Unsub",
+        "entry_password": "enter-unsub",
+        "viva_password": "viva-unsub",
+        "finish_password": "finish-unsub",
+        "duration_mins": 30,
+        "num_sets": 1,
+        "auto_enroll": False,
+    })
+    assert r.status_code == 200
+    slot = r.json()["slot"]
+    sid = slot["id"]
+    
+    # Add candidate
+    client.post(f"/api/faculty/slots/{sid}/candidates", headers=fac, json={
+        "roll_number": "ROLLUNSUB02",
+        "full_name": "Unsub Tester",
+        "password": "pw",
+        "assigned_set": "SET_A",
+    })
+    # Launch slot
+    client.post(f"/api/faculty/slots/{sid}/launch", headers=fac)
+
+    # Candidate starts and submits
+    cand_login = client.post("/api/student/login", json={
+        "exam_lab_id": "UAIEXAM-UNSUBAPI",
+        "entry_password": "enter-unsub",
+        "roll_number": "ROLLUNSUB02",
+        "password": "pw",
+    }).json()
+    token = cand_login["token"]
+    stu_headers = {"Authorization": f"Bearer {token}"}
+    client.post("/api/student/start", headers=stu_headers)
+
+    # Save draft & submit
+    client.post("/api/student/drafts", headers=stu_headers, json={"files": [{"file_path": "solution.py", "file_content": "print('done')"}]})
+    sub_res = client.post("/api/student/submit", headers=stu_headers, json={"password": "finish-unsub"})
+    assert sub_res.status_code == 200
+
+    # Check that candidate is submitted
+    cand_data = client.get(f"/api/faculty/slots/{sid}/candidates", headers=fac).json()
+    c = next(x for x in cand_data["candidates"] if x["roll_number"] == "ROLLUNSUB02")
+    assert c["status"] == "SUBMITTED"
+
+    # Faculty calls unsubmit endpoint
+    res = client.post(f"/api/faculty/slots/{sid}/candidates/ROLLUNSUB02/unsubmit", headers=fac)
+    assert res.status_code == 200
+    assert res.json()["success"] is True
+    assert res.json()["candidate"]["status"] == "ACTIVE"
+
+
+def test_verify_evidence_size_cap(client, fac):
+    # Exceeding 32MB limit should return 413
+    huge_data = b"X" * (33 * 1024 * 1024)
+    res = client.post(
+        "/api/faculty/verify-evidence",
+        headers=fac,
+        files={"file": ("evidence.py", io.BytesIO(huge_data), "application/octet-stream")},
+    )
+    assert res.status_code == 413
+
+
+def test_upload_students_row_and_size_caps(client, fac):
+    # Test row cap (> 5,000 rows)
+    header = "roll_number,full_name,department\n"
+    rows = "\n".join([f"ROLL_{i},Student {i},CSE" for i in range(5005)])
+    csv_bytes = (header + rows).encode("utf-8")
+    
+    res = client.post(
+        "/api/faculty/students/upload",
+        headers=fac,
+        files={"file": ("students.csv", io.BytesIO(csv_bytes), "text/csv")},
+    )
+    assert res.status_code == 400
+    assert "5,000" in res.json()["detail"]

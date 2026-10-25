@@ -22,6 +22,7 @@ import csv
 import hmac
 import io
 import json
+import os
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -322,6 +323,7 @@ class SlotIn(BaseModel):
 
 class CloneReq(BaseModel):
     exam_lab_id: str
+    entry_password: Optional[str] = None
 
 
 class CandidateIn(BaseModel):
@@ -424,7 +426,17 @@ class AgentBeat(BaseModel):
 # =============================================================================
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": APP_VERSION, "database": repo.name, "time": utcnow()}
+    now_ts = time.time()
+    monitor_stale = (presence.monitor_last_tick > 0 and (now_ts - presence.monitor_last_tick) > 30.0)
+    status = "degraded" if monitor_stale else "ok"
+    return {
+        "status": status,
+        "version": APP_VERSION,
+        "database": repo.name,
+        "time": utcnow(),
+        "monitor": "stale" if monitor_stale else "healthy",
+        "monitor_last_tick": presence.monitor_last_tick or None,
+    }
 
 
 @app.get("/api/public/languages")
@@ -787,8 +799,8 @@ def _agent_ctx(slot_id: str, roll: str, key: str):
 @app.post("/api/agent/register")
 def agent_register(req: AgentRegister, request: Request):
     ip = client_ip(request)
-    limiter_key = f"agent|{ip}|{req.roll_number.strip().upper()}"
-    if not login_limiter.hit(limiter_key) or not ip_limiter.hit(f"agent|{ip}"):
+    limiter_key = f"agent|{req.roll_number.strip().upper()}"
+    if not login_limiter.hit(limiter_key):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
     if not slot or req.entry_password.strip() != (slot.get("entry_password") or "").strip():
@@ -817,7 +829,7 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     info["ip"] = client_ip(request)
     was_online = presence.get(slot["id"], cand["roll_number"])["agent_online"]
     presence.agent_seen(slot["id"], cand["roll_number"], info)
-    presence.reported_agent[(slot["id"], cand["roll_number"])] = True
+    presence.set_reported_agent(slot["id"], cand["roll_number"], True)
     if not was_online:
         service.log_event(slot, cand, "AGENT_ONLINE", {"detail": f"Agent on {info.get('hostname', '?')} ({info.get('ip')})"}, source="SERVER")
         hub.publish_faculty("presence", slot["id"], roll_number=cand["roll_number"], agent_online=True)
@@ -1062,7 +1074,7 @@ def reopen_slot(slot_id: str, user=Depends(faculty_editor)):
 
 @app.post("/api/faculty/slots/{slot_id}/clone")
 def clone_slot(slot_id: str, req: CloneReq, user=Depends(faculty_editor)):
-    return {"slot": service.clone_slot(slot_id, req.exam_lab_id, user)}
+    return {"slot": service.clone_slot(slot_id, req.exam_lab_id, user, entry_password=req.entry_password)}
 
 
 @app.delete("/api/faculty/slots/{slot_id}")
@@ -1154,6 +1166,12 @@ def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
     sub = service.seal_submission(slot, cand, mode="FORCED", submitted_by=user["email"])
     service.audit(user["email"], user["role"], "FORCE_SUBMIT", slot["id"], cand["roll_number"])
     return {"success": True, "hmac_signature": sub["hmac_signature"]}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/unsubmit")
+def cand_unsubmit(slot_id: str, roll: str, user=Depends(faculty_editor)):
+    cand = service.unsubmit_candidate(slot_id, roll, user)
+    return {"success": True, "candidate": _public_candidate(cand)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/message")
@@ -1360,7 +1378,7 @@ def _build_export_zip(slot_id: str) -> bytes:
     cands = service.candidate_summaries(sid)
     subs = repo.select("final_submissions", {"slot_id": sid})
     sets = service.get_question_sets(sid)
-    telemetry = service.telemetry(sid, limit=5000)
+    telemetry = service.telemetry(sid, limit=2000)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         details = {k: slot.get(k) for k in ("id", "exam_lab_id", "exam_title", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "max_violations", "status", "created_at", "launched_at", "completed_at", "created_by")}
@@ -1374,7 +1392,6 @@ def _build_export_zip(slot_id: str) -> bytes:
             public_tcs = [tc for tc in tcs if not tc.get("hidden")]
             zf.writestr(f"{base}/test_cases_public.json", json.dumps(public_tcs, indent=2))
             zf.writestr(f"{base}/internal_audit_test_cases_all.json", json.dumps(tcs, indent=2))
-            zf.writestr(f"{base}/test_cases.json", json.dumps(tcs, indent=2))
             for f in q.get("files") or []:
                 zf.writestr(f"{base}/starter/{f['file_path']}", f.get("file_content", ""))
         sub_by_roll = {s["roll_number"]: s for s in subs}
@@ -1431,7 +1448,11 @@ def export_zip(slot_id: str, user=Depends(faculty_auth)):
 @app.post("/api/faculty/verify-evidence")
 async def verify_evidence(request: Request, file: UploadFile = File(...)):
     await run_in_threadpool(faculty_auth, request)
-    raw = (await file.read()).decode("utf-8", errors="replace")
+    MAX_EVIDENCE_SIZE = 32 * 1024 * 1024  # 32 MB
+    data = await file.read(MAX_EVIDENCE_SIZE + 1)
+    if len(data) > MAX_EVIDENCE_SIZE:
+        raise HTTPException(413, "Uploaded evidence file exceeds the 32 MB limit.")
+    raw = data.decode("utf-8", errors="replace")
     try:
         ok, meta, count = verify_and_unpack(raw)
         return {"valid": True, "files": count, "metadata": {k: meta.get(k) for k in ("roll_number", "student_name", "exam_lab_id", "assigned_set", "timestamp", "total_files", "submit_mode", "file_list", "violation_points")}}
@@ -1539,7 +1560,10 @@ def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
 async def upload_students(request: Request, file: UploadFile = File(...), target_year: str = Form("1st Year")):
     user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
     name = (file.filename or "").lower()
-    data = await file.read()
+    MAX_ROSTER_SIZE = 10 * 1024 * 1024  # 10 MB
+    data = await file.read(MAX_ROSTER_SIZE + 1)
+    if len(data) > MAX_ROSTER_SIZE:
+        raise HTTPException(413, "Uploaded student roster exceeds the 10 MB limit.")
     records: List[Dict[str, Any]] = []
     aliases = {
         "roll_number": ["roll", "roll number", "roll_number", "roll no", "uai id", "uai_id", "id", "registration", "enrollment"],
@@ -1588,6 +1612,8 @@ async def upload_students(request: Request, file: UploadFile = File(...), target
         raise HTTPException(400, f"Could not read file: {exc}")
     if not rows:
         raise HTTPException(400, "File is empty.")
+    if len(rows) > 5001:
+        raise HTTPException(400, "Uploaded student roster exceeds maximum limit of 5,000 students per batch.")
     hmap = map_header(rows[0])
     if "roll_number" not in hmap:
         raise HTTPException(400, "A 'Roll Number' column is required.")
@@ -1758,6 +1784,7 @@ async def _monitor_loop():
 
 
 def _monitor_tick(scan_deadlines: bool) -> None:
+    presence.record_monitor_tick()
     boot_grace = time.time() - BOOT_TIME < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
     live_slots = {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})} if scan_deadlines else None
     for key in list(presence.keys()):
@@ -1773,7 +1800,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                 presence.clear_candidate(slot_id, roll)
             continue
         p = presence.get(slot_id, roll)
-        prev_b = presence.reported_browser.get(key, True)
+        prev_b = presence.get_reported_browser(slot_id, roll, default=True)
         started = parse_ts(cand.get("start_time"))
         just_started = bool(started) and (datetime.now(timezone.utc) - started).total_seconds() < HEARTBEAT_TIMEOUT_SECONDS
         if just_started and not p["browser_online"]:
@@ -1781,33 +1808,39 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         if p["browser_online"] != prev_b and not boot_grace:
             if not p["browser_online"] and p["browser_last_seen"] and (time.time() - p["browser_last_seen"]) < HEARTBEAT_TIMEOUT_SECONDS:
                 continue
-            presence.reported_browser[key] = p["browser_online"]
+            presence.set_reported_browser(slot_id, roll, p["browser_online"])
             if not p["browser_online"]:
                 service.log_event(slot, cand, "HEARTBEAT_LOST", {"detail": f"No heartbeat for {HEARTBEAT_TIMEOUT_SECONDS}s (browser closed, crashed, or network cut)."}, source="SERVER")
             else:
                 service.log_event(slot, cand, "HEARTBEAT_RESTORED", {"detail": "Exam browser reconnected."}, source="SERVER")
             hub.publish_faculty("presence", slot_id, roll_number=roll, online=p["browser_online"])
         elif p["browser_online"]:
-            presence.reported_browser[key] = True
+            presence.set_reported_browser(slot_id, roll, True)
         seen_agent = p["agent_last_seen"] is not None
         if (slot.get("require_agent") or seen_agent) and not boot_grace:
-            if key not in presence.reported_agent:
-                presence.reported_agent[key] = p["agent_online"] if seen_agent else True
-            prev_a = presence.reported_agent[key]
-            if p["agent_online"] != prev_a:
-                presence.reported_agent[key] = p["agent_online"]
+            rep_a = presence.get_reported_agent(slot_id, roll)
+            if rep_a is None:
+                rep_a = p["agent_online"] if seen_agent else True
+                presence.set_reported_agent(slot_id, roll, rep_a)
+            if p["agent_online"] != rep_a:
+                presence.set_reported_agent(slot_id, roll, p["agent_online"])
                 if not p["agent_online"]:
                     service.log_event(slot, cand, "AGENT_OFFLINE", {"detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed."}, source="SERVER")
                     hub.send_student(slot_id, roll, "agent_status", online=False)
                 hub.publish_faculty("presence", slot_id, roll_number=roll, agent_online=p["agent_online"])
     if scan_deadlines and live_slots:
+        import concurrent.futures
         for sid, slot in live_slots.items():
-            for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}):
-                if service.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
-                    try:
-                        service.seal_submission(slot, cand, mode="TIMEOUT", submitted_by="system-deadline")
-                    except Exception as exc:
-                        print(f"[AUTO-SUBMIT WARNING] {cand['roll_number']}: {exc}")
+            expired = [c for c in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}) if service.is_time_over(slot, c, grace=SUBMIT_GRACE_SECONDS)]
+            if expired:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(expired))) as pool:
+                    futs = {pool.submit(service.seal_submission, slot, c, mode="TIMEOUT", submitted_by="system-deadline"): c["roll_number"] for c in expired}
+                    for fut in concurrent.futures.as_completed(futs):
+                        rn = futs[fut]
+                        try:
+                            fut.result()
+                        except Exception as exc:
+                            print(f"[AUTO-SUBMIT WARNING] {rn}: {exc}")
             for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, columns="roll_number,start_time"):
                 key = (sid, cand["roll_number"])
                 started = parse_ts(cand.get("start_time"))
@@ -1821,12 +1854,27 @@ def _monitor_tick(scan_deadlines: bool) -> None:
 async def _startup():
     import anyio
 
+    workers_env = os.environ.get("WEB_CONCURRENCY") or os.environ.get("UVICORN_WORKERS")
+    if workers_env:
+        try:
+            if int(workers_env) > 1:
+                print(f"[WORKER WARNING] {workers_env} workers configured. Multi-worker uvicorn requires external broker for in-process state.")
+        except Exception:
+            pass
+
     anyio.to_thread.current_default_thread_limiter().total_tokens = 120
     hub.bind_loop(asyncio.get_running_loop())
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
     asyncio.create_task(_monitor_loop())
-    asyncio.create_task(asyncio.to_thread(sandbox.warmup_compilers))
+
+    async def _safe_warmup():
+        try:
+            await asyncio.to_thread(sandbox.warmup_compilers)
+        except Exception as exc:
+            print(f"[COMPILER WARMUP WARNING] {exc}")
+
+    asyncio.create_task(_safe_warmup())
     print(f"[UAI EXAMS] v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
 
 

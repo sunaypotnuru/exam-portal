@@ -81,7 +81,23 @@ DB_BACKEND = env_str("DB_BACKEND", "auto").lower()  # auto | supabase | sqlite
 SQLITE_PATH = Path(env_str("SQLITE_PATH", str(BASE_DIR / "local_exam_store_v7.sqlite3")))
 
 # ---- Security -------------------------------------------------------------------
-HMAC_SECRET_KEY = env_str("EXAM_HMAC_SECRET", "AdvPython_Exam_Integrity_2026").encode("utf-8")
+_hmac_secret = env_str("EXAM_HMAC_SECRET")
+if not _hmac_secret:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    _hmac_file = DATA_DIR / ".hmac_secret"
+    if _hmac_file.exists():
+        _hmac_secret = _hmac_file.read_text().strip()
+    else:
+        import secrets as _secrets
+
+        _hmac_secret = _secrets.token_urlsafe(48)
+        try:
+            _hmac_file.write_text(_hmac_secret)
+            if hasattr(os, "chmod") and os.name != "nt":
+                os.chmod(_hmac_file, 0o600)
+        except Exception:
+            pass
+HMAC_SECRET_KEY = (_hmac_secret or "AdvPython_Exam_Integrity_2026").encode("utf-8")
 _app_secret = env_str("APP_SECRET_KEY")
 if not _app_secret:
     # Stable per-installation fallback secret stored on disk (never in git).
