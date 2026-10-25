@@ -1,5 +1,6 @@
 import io
 import json
+import time
 import zipfile
 import pytest
 from fastapi.testclient import TestClient
@@ -342,5 +343,72 @@ def test_clone_slot_rotates_all_passwords():
     assert cloned["entry_password"] != src_slot["entry_password"]
     assert cloned["viva_password"] != src_slot["viva_password"]
     assert cloned["finish_password"] != src_slot["finish_password"]
+
+
+def test_slot_detail_does_not_leak_passwords(client, fac):
+    slot = service.create_slot({
+        "exam_lab_id": "UAIEXAM-NOLEAK", "exam_title": "x",
+        "entry_password": "ep-123", "viva_password": "vp-123", "finish_password": "fp-123",
+        "faculty_in_charge": "T", "duration_mins": 60
+    }, {"email": "t@x", "role": "FACULTY"})
+    detail = client.get(f"/api/faculty/slots/{slot['id']}", headers=fac).json()
+    assert "entry_password" not in detail
+    assert "viva_password" not in detail
+    assert "finish_password" not in detail
+
+
+def test_export_job_202_async_workflow(client, fac):
+    slot = service.create_slot({
+        "exam_lab_id": "UAIEXAM-EXPJOB", "exam_title": "Async Export Test",
+        "entry_password": "ep-1", "viva_password": "vp-1", "finish_password": "fp-1",
+        "faculty_in_charge": "T", "duration_mins": 60
+    }, {"email": "t@x", "role": "FACULTY"})
+    
+    res = client.post(f"/api/faculty/slots/{slot['id']}/export-job", headers=fac)
+    assert res.status_code == 202
+    data = res.json()
+    assert data["status"] == "BUILDING"
+    job_id = data["job_id"]
+
+    # Poll status
+    for _ in range(50):
+        poll = client.get(f"/api/faculty/slots/{slot['id']}/export-job/{job_id}", headers=fac).json()
+        if poll["status"] == "READY":
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("Export job timed out waiting for READY status")
+
+    assert poll["status"] == "READY"
+    dl_res = client.get(f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download", headers=fac)
+    assert dl_res.status_code == 200
+    zf = zipfile.ZipFile(io.BytesIO(dl_res.content))
+    assert "EXAM_SLOT_DETAILS.json" in zf.namelist()
+
+
+def test_evaluate_all_async_workflow(client, fac):
+    slot = service.create_slot({
+        "exam_lab_id": "UAIEXAM-EVALJOB", "exam_title": "Async Eval Test",
+        "entry_password": "ep-1", "viva_password": "vp-1", "finish_password": "fp-1",
+        "faculty_in_charge": "T", "duration_mins": 60
+    }, {"email": "t@x", "role": "FACULTY"})
+
+    res = client.post(f"/api/faculty/slots/{slot['id']}/evaluate-all?async_mode=true", headers=fac)
+    assert res.status_code == 202
+    data = res.json()
+    assert data["status"] == "PROCESSING"
+    job_id = data["job_id"]
+
+    for _ in range(50):
+        poll = client.get(f"/api/faculty/slots/{slot['id']}/evaluate-job/{job_id}", headers=fac).json()
+        if poll["status"] == "COMPLETED":
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("Evaluation job timed out waiting for COMPLETED status")
+
+    assert poll["status"] == "COMPLETED"
+
+
 
 

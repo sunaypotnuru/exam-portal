@@ -1,6 +1,6 @@
 # Remaining Work - UAI Lab Examinations v7
 
-Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 122 automated tests pass (12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, and high-concurrency load runs).
+Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 125 automated tests pass (12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, and high-concurrency load runs).
 
 What is left cannot be done by the developers: it needs your machines, your accounts, or a decision. Nothing below is a code change unless a dry run exposes a problem.
 
@@ -33,6 +33,8 @@ What is left cannot be done by the developers: it needs your machines, your acco
 * If the server restarts mid-exam, students reconnect and keep their work and timers; a 30-second grace period applies.
 * `DB_BACKEND=auto` chooses the database only at start-up.
 * SQL labs keep running after a failed statement and show the error; the run still counts as exit code 0, so SQL test cases are judged on output only.
+* Password Exposure Gate: Slot passwords (`entry_password`, `viva_password`, `finish_password`) are strictly stripped from `_slot_detail()` (`GET /api/faculty/slots/{slot_id}`). Passwords can only be revealed via `POST /api/faculty/slots/{slot_id}/passwords/reveal`, leaving an immutable `PASSWORDS_REVEALED` audit record.
+* Large Batch Archival & Evaluation: For large slots (e.g., 300+ candidates with SQL dumps), `/export-job` and `/evaluate-all?async_mode=true` provide asynchronous 202-Accepted execution with WebSocket progress streaming (`export_ready`, `evaluate_progress`) and polling, completely avoiding browser-side fetch timeouts.
 
 ## Changes in the 25 Oct 2026 hardening pass
 

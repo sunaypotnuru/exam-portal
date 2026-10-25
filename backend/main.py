@@ -24,7 +24,9 @@ import io
 import json
 import os
 import re
+import secrets
 import tempfile
+import threading
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -218,7 +220,7 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
 
 
 def faculty_auth(request: Request) -> Dict[str, Any]:
-    allow_query = request.method == "GET" and any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence"))
+    allow_query = request.method == "GET" and any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence", "/download"))
     return _resolve_faculty(_token_from(request, allow_query=allow_query))
 
 
@@ -1038,7 +1040,9 @@ def faculty_system(user=Depends(faculty_auth)):
 def _slot_detail(slot_id: str) -> Dict[str, Any]:
     slot = service.require_slot(slot_id)
     overview = repo.select("v_slot_overview", {"id": slot["id"]}, limit=1)
-    data = overview[0] if overview else slot
+    data = dict(overview[0]) if overview else dict(slot)
+    for k in ("entry_password", "viva_password", "finish_password"):
+        data.pop(k, None)
     data["question_sets"] = service.get_question_sets(slot["id"])
     data["set_codes"] = set_codes(slot["num_sets"])
     return data
@@ -1315,25 +1319,86 @@ def slot_submissions(slot_id: str, user=Depends(faculty_auth)):
     return {"submissions": service.submissions(slot_id)}
 
 
+_eval_jobs: Dict[str, Dict[str, Any]] = {}
+_eval_jobs_lock = threading.Lock()
+
+
 @app.post("/api/faculty/slots/{slot_id}/evaluate-all")
-async def slot_evaluate_all(slot_id: str, request: Request):
+async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional[bool] = Query(False)):
     await run_in_threadpool(faculty_auth, request)
-    subs = await run_in_threadpool(service.submissions, slot_id)
+    slot = await run_in_threadpool(service.require_slot, slot_id)
+    subs = await run_in_threadpool(service.submissions, slot["id"])
+
+    if async_mode:
+        job_id = secrets.token_hex(8)
+        total = len(subs)
+        with _eval_jobs_lock:
+            _eval_jobs[job_id] = {
+                "job_id": job_id, "slot_id": slot["id"], "status": "PROCESSING",
+                "done": 0, "total": total, "results": {}, "created_at": utcnow()
+            }
+
+        async def _eval_job_runner():
+            sem = asyncio.Semaphore(8)
+            done_count = 0
+            job_results = {}
+
+            async def _eval_one(s):
+                nonlocal done_count
+                async with sem:
+                    try:
+                        r = await service.evaluate_submission(slot["id"], s["roll_number"])
+                        job_results[s["roll_number"]] = {"score": r["score"], "max_score": r["max_score"]}
+                    except Exception as exc:
+                        job_results[s["roll_number"]] = {"error": str(exc)}
+                    done_count += 1
+                    with _eval_jobs_lock:
+                        if job_id in _eval_jobs:
+                            _eval_jobs[job_id]["done"] = done_count
+                            _eval_jobs[job_id]["results"] = job_results
+                    hub.publish_faculty("evaluate_progress", slot["id"], job_id=job_id, done=done_count, total=total)
+
+            await asyncio.gather(*[_eval_one(s) for s in subs])
+            with _eval_jobs_lock:
+                if job_id in _eval_jobs:
+                    _eval_jobs[job_id]["status"] = "COMPLETED"
+            hub.publish_faculty("evaluate_completed", slot["id"], job_id=job_id, results=job_results)
+
+        asyncio.create_task(_eval_job_runner())
+        return JSONResponse(
+            status_code=202,
+            content={
+                "job_id": job_id,
+                "status": "PROCESSING",
+                "total": total,
+                "poll_url": f"/api/faculty/slots/{slot['id']}/evaluate-job/{job_id}",
+            }
+        )
+
     sem = asyncio.Semaphore(8)
     results = {}
 
-    async def _eval_one(s):
+    async def _eval_one_sync(s):
         async with sem:
             try:
-                r = await service.evaluate_submission(slot_id, s["roll_number"])
+                r = await service.evaluate_submission(slot["id"], s["roll_number"])
                 return s["roll_number"], {"score": r["score"], "max_score": r["max_score"]}
             except Exception as exc:
                 return s["roll_number"], {"error": str(exc)}
 
-    out = await asyncio.gather(*[_eval_one(s) for s in subs])
+    out = await asyncio.gather(*[_eval_one_sync(s) for s in subs])
     for rn, res in out:
         results[rn] = res
     return {"results": results}
+
+
+@app.get("/api/faculty/slots/{slot_id}/evaluate-job/{job_id}")
+def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
+    with _eval_jobs_lock:
+        job = _eval_jobs.get(job_id)
+        if not job or job.get("slot_id") != slot_id:
+            raise HTTPException(404, "Evaluation job not found.")
+        return job
 
 
 @app.get("/api/faculty/slots/{slot_id}/similarity")
@@ -1489,6 +1554,87 @@ def _build_export_zip(slot_id: str) -> bytes:
             os.unlink(tmp_path)
         except OSError:
             pass
+
+
+_export_jobs: Dict[str, Dict[str, Any]] = {}
+_export_jobs_lock = threading.Lock()
+
+
+@app.post("/api/faculty/slots/{slot_id}/export-job", status_code=202)
+async def create_export_job(slot_id: str, request: Request):
+    user = await run_in_threadpool(faculty_auth, request)
+    slot = await run_in_threadpool(service.require_slot, slot_id)
+    job_id = secrets.token_hex(8)
+    filename = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    with _export_jobs_lock:
+        _export_jobs[job_id] = {
+            "job_id": job_id,
+            "slot_id": slot["id"],
+            "exam_lab_id": slot["exam_lab_id"],
+            "status": "BUILDING",
+            "filename": filename,
+            "created_at": utcnow(),
+            "file_path": None,
+            "error": None,
+        }
+
+    def _worker():
+        try:
+            path = _build_export_zip_file(slot["id"])
+            with _export_jobs_lock:
+                _export_jobs[job_id]["status"] = "READY"
+                _export_jobs[job_id]["file_path"] = path
+            service.audit(user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
+            hub.publish_faculty("export_ready", slot["id"], job_id=job_id, download_url=f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download")
+        except Exception as exc:
+            with _export_jobs_lock:
+                _export_jobs[job_id]["status"] = "ERROR"
+                _export_jobs[job_id]["error"] = str(exc)
+            hub.publish_faculty("export_error", slot["id"], job_id=job_id, error=str(exc))
+
+    threading.Thread(target=_worker, daemon=True, name=f"export-{job_id}").start()
+    return JSONResponse(
+        status_code=202,
+        content={
+            "job_id": job_id,
+            "status": "BUILDING",
+            "slot_id": slot["id"],
+            "poll_url": f"/api/faculty/slots/{slot['id']}/export-job/{job_id}",
+            "download_url": f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download",
+        }
+    )
+
+
+@app.get("/api/faculty/slots/{slot_id}/export-job/{job_id}")
+def get_export_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
+    with _export_jobs_lock:
+        job = _export_jobs.get(job_id)
+        if not job or job.get("slot_id") != slot_id:
+            raise HTTPException(404, "Export job not found.")
+        return {
+            "job_id": job["job_id"],
+            "status": job["status"],
+            "slot_id": job["slot_id"],
+            "filename": job["filename"],
+            "created_at": job["created_at"],
+            "download_url": f"/api/faculty/slots/{slot_id}/export-job/{job_id}/download" if job["status"] == "READY" else None,
+            "error": job["error"],
+        }
+
+
+@app.get("/api/faculty/slots/{slot_id}/export-job/{job_id}/download")
+def download_export_job(slot_id: str, job_id: str, background_tasks: BackgroundTasks, request: Request):
+    user = faculty_auth(request)
+    with _export_jobs_lock:
+        job = _export_jobs.get(job_id)
+        if not job or job.get("slot_id") != slot_id:
+            raise HTTPException(404, "Export job not found.")
+        if job["status"] != "READY" or not job.get("file_path"):
+            raise HTTPException(409, f"Export job is {job['status']}")
+        path = job["file_path"]
+        filename = job["filename"]
+    background_tasks.add_task(os.unlink, path)
+    return FileResponse(path, background=background_tasks, media_type="application/zip", filename=filename)
 
 
 @app.get("/api/faculty/slots/{slot_id}/export.zip")

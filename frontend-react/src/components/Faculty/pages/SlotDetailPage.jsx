@@ -21,11 +21,18 @@ const TABS = [
   ['anomalies', ShieldAlert, 'Anomalies'], ['results', Award, 'Submissions & Results'], ['similarity', GitCompare, 'Similarity'], ['activity', ScrollText, 'Activity'],
 ];
 
-function Secret({ label, value }) {
+function Secret({ label, value, onReveal, revealing }) {
   const [show, setShow] = useState(false);
+  const toggle = async () => {
+    if (!show && !value && onReveal) {
+      const ok = await onReveal();
+      if (!ok) return;
+    }
+    setShow((v) => !v);
+  };
   return (
-    <div className="f-secret"><span>{label}</span><code>{show ? value : '••••••••'}</code>
-      <button className="f-icon-btn" onClick={() => setShow((v) => !v)}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+    <div className="f-secret"><span>{label}</span><code>{show && value ? value : (revealing ? '...' : '••••••••')}</code>
+      <button className="f-icon-btn" onClick={toggle} title={show ? "Hide" : "Reveal"}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>
     </div>
   );
 }
@@ -36,9 +43,27 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [passwords, setPasswords] = useState(null);
+  const [revealing, setRevealing] = useState(false);
   const refresh = useDebounced(reload, 1500);
   useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'candidate_changed'].includes(m.event)) refresh(); }, [slotId]);
   const editor = user?.role !== 'INVIGILATOR';
+
+  const doReveal = async () => {
+    if (passwords) return true;
+    setRevealing(true);
+    try {
+      const res = await facultyApi.revealPasswords(slotId);
+      setPasswords(res);
+      toast('Passwords revealed & logged in audit trail.', 'success', 4000);
+      return true;
+    } catch (e) {
+      toast(e.message, 'error');
+      return false;
+    } finally {
+      setRevealing(false);
+    }
+  };
 
   if (error) return <div className="f-page"><button className="f-link" onClick={() => go('slots')}><ArrowLeft size={14} /> Back to slots</button><div className="f-alert" style={{ marginTop: 12 }}>{error}</div></div>;
   if (!slot) return <div className="f-center-pad"><div className="spinner" /></div>;
@@ -81,9 +106,9 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
             <span>{slot.launched_at ? `Launched ${fmtDateTime(slot.launched_at)}` : `Created ${fmtDateTime(slot.created_at)}`}</span>
           </div>
           <div className="f-secrets">
-            <Secret label="Entry" value={slot.entry_password} />
-            <Secret label="Viva" value={slot.viva_password} />
-            <Secret label="Finish" value={slot.finish_password} />
+            <Secret label="Entry" value={passwords?.entry_password} onReveal={doReveal} revealing={revealing} />
+            <Secret label="Viva" value={passwords?.viva_password} onReveal={doReveal} revealing={revealing} />
+            <Secret label="Finish" value={passwords?.finish_password} onReveal={doReveal} revealing={revealing} />
           </div>
         </div>
         <div className="f-slot-actions">
@@ -124,7 +149,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       {confirm === 'launch' && (
         <Modal title={`Launch ${slot.exam_lab_id}?`} onClose={() => setConfirm(null)} width={520}
           footer={<><button className="f-btn" onClick={() => setConfirm(null)}>Cancel</button><button className="f-btn f-btn-success" disabled={busy} onClick={doLaunch}><Rocket size={15} /> Launch now</button></>}>
-          <p>Once live, question papers, passwords, duration and set count are <b>frozen</b>. Students can log in with the entry password <code>{slot.entry_password}</code>.</p>
+          <p>Once live, question papers, passwords, duration and set count are <b>frozen</b>. Students can log in with the entry password <code>{passwords?.entry_password || '(configured entry password)'}</code>.</p>
           <p className="f-muted" style={{ marginTop: 8 }}>{slot.total_candidates} candidate(s) enrolled across {slot.num_sets} set(s).</p>
         </Modal>
       )}
