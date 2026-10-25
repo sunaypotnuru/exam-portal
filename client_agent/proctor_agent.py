@@ -70,13 +70,22 @@ except ImportError:
 
 import ssl
 
+import ctypes
 if IS_WINDOWS:
-    import ctypes
     from ctypes import wintypes
     import winreg
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+else:
+    class _DummyWinDLL:
+        def __getattr__(self, name):
+            def _dummy(*args, **kwargs):
+                return 0
+            return _dummy
+
+    user32 = _DummyWinDLL()
+    kernel32 = _DummyWinDLL()
 
 # -----------------------------------------------------------------------------
 # Policy lists
@@ -443,6 +452,17 @@ if IS_WINDOWS:
         dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
     except OSError:
         dwmapi = None
+else:
+    ULONG_PTR = ctypes.c_size_t
+
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("vkCode", ctypes.c_uint32),
+            ("scanCode", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+            ("time", ctypes.c_uint32),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
 
 
 def force_window_foreground(hwnd: int) -> bool:

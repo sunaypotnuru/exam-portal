@@ -74,10 +74,21 @@ APP_VERSION = "7.0.0"
 from contextlib import asynccontextmanager
 
 
+_background_tasks: List[asyncio.Task] = []
+
+
 @asynccontextmanager
 async def lifespan(_app):
     await _startup()
-    yield
+    try:
+        yield
+    finally:
+        for t in _background_tasks:
+            if not t.done():
+                t.cancel()
+        if _background_tasks:
+            await asyncio.gather(*_background_tasks, return_exceptions=True)
+            _background_tasks.clear()
 
 
 app = FastAPI(
@@ -2104,16 +2115,19 @@ async def ws_faculty(websocket: WebSocket):
 # Background proctoring monitor
 # =============================================================================
 async def _monitor_loop():
-    await asyncio.sleep(5)
-    last_deadline_scan = 0.0
-    while True:
-        try:
-            await run_in_threadpool(_monitor_tick, time.time() - last_deadline_scan > 10)
-            if time.time() - last_deadline_scan > 10:
-                last_deadline_scan = time.time()
-        except Exception as exc:
-            print(f"[MONITOR WARNING] {exc}")
-        await asyncio.sleep(3)
+    try:
+        await asyncio.sleep(5)
+        last_deadline_scan = 0.0
+        while True:
+            try:
+                await run_in_threadpool(_monitor_tick, time.time() - last_deadline_scan > 10)
+                if time.time() - last_deadline_scan > 10:
+                    last_deadline_scan = time.time()
+            except Exception as exc:
+                print(f"[MONITOR WARNING] {exc}")
+            await asyncio.sleep(3)
+    except asyncio.CancelledError:
+        pass
 
 
 def _monitor_tick(scan_deadlines: bool) -> None:
@@ -2208,7 +2222,7 @@ async def _startup():
     hub.bind_loop(asyncio.get_running_loop())
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
-    asyncio.create_task(_monitor_loop())
+    _background_tasks.append(asyncio.create_task(_monitor_loop()))
 
     async def _safe_warmup():
         try:
@@ -2216,7 +2230,7 @@ async def _startup():
         except Exception as exc:
             print(f"[COMPILER WARMUP WARNING] {exc}")
 
-    asyncio.create_task(_safe_warmup())
+    _background_tasks.append(asyncio.create_task(_safe_warmup()))
     print(f"[UAI EXAMS] v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
 
 

@@ -454,8 +454,8 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
                 pass
     manifest_file.write_text(json.dumps(current))
 
-    for sub in (".tmp", ".build", ".cache"):
-        (wdir / sub).mkdir(exist_ok=True)
+    for sub in (".tmp", ".build", ".cache", ".build/java", ".build/ts"):
+        (wdir / sub).mkdir(parents=True, exist_ok=True)
 
     if uid is not None:
         for root, dirs, fnames in os.walk(wdir):
@@ -853,6 +853,15 @@ def _has_main(path: Path) -> bool:
 
 async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel: str) -> Optional[Dict[str, Any]]:
     """Returns an error result dict if compilation failed, else None."""
+    if uid is not None and hasattr(os, "chown"):
+        bdir = wdir / ".build"
+        if bdir.exists():
+            for root, dirs, fnames in os.walk(bdir):
+                for name in dirs + fnames:
+                    try:
+                        os.lchown(os.path.join(root, name), uid, uid)
+                    except OSError:
+                        pass
     env = _sandbox_env(wdir, plan.env)
     for cmd in plan.compile_cmds:
         res = await _run_capture(cmd, wdir, env, "", COMPILE_TIMEOUT_SECONDS, uid, int(COMPILE_TIMEOUT_SECONDS) + 5, False)

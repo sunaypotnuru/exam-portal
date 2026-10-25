@@ -45,9 +45,10 @@ RUN pip install -r /app/backend/requirements.txt
 COPY backend/ /app/backend/
 COPY client_agent/ /app/client_agent/
 COPY tests/ /app/tests/
-COPY supabase_schema.sql launch_exam_kiosk.bat /app/
+COPY supabase_schema.sql launch_exam_kiosk.bat restore_workstation.bat pytest.ini /app/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --from=web /web/dist /app/frontend-react/dist
+COPY frontend-react/src/services/api.js /app/frontend-react/src/services/api.js
 
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod 755 /usr/local/bin/docker-entrypoint.sh \

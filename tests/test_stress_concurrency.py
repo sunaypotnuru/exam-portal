@@ -24,7 +24,7 @@ def stress_slot(client, fac):
     r = client.post("/api/faculty/slots", headers=fac, json={
         "exam_lab_id": LAB, "exam_title": "Stress", "subject_id": "sub-007", "faculty_in_charge": "Load Tester", "target_year": "5th Year",
         "entry_password": "s-entry", "viva_password": "s-viva", "finish_password": "s-finish", "duration_mins": 60, "num_sets": 4, "max_violations": 1000,
-        "auto_enroll": True,
+        "auto_enroll": True, "require_agent": False,
     })
     slot = r.json()["slot"]
     assert r.json()["enrolled"] == N
@@ -55,7 +55,8 @@ def _journey(client, i):
 
 def test_full_lab_concurrently(client, fac, stress_slot):
     t0 = time.time()
-    with ThreadPoolExecutor(max_workers=min(N, 40)) as pool:
+    workers = int(os.environ.get("STRESS_WORKERS", str(min(N, 60))))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         durations = list(pool.map(lambda i: _journey(client, i), range(N)))
     total = time.time() - t0
     cands = client.get(f"/api/faculty/slots/{stress_slot['id']}/candidates", headers=fac).json()["candidates"]

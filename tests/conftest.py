@@ -22,8 +22,8 @@ os.environ["EXAM_DATA_DIR"] = os.path.join(_TMP, "data")
 os.environ["SEED_DEMO_DATA"] = "true"
 os.environ["SUPER_ADMIN_PASSWORD"] = "TestAdmin#2026"  # isolated test DB only
 os.environ["SUPER_ADMIN_EMAIL"] = "admin@example.test"
-os.environ.setdefault("REQUIRE_AGENT_DEFAULT", "false")  # most tests have no Windows agent; agent tests opt in
-os.environ.setdefault("LOGIN_RATE_LIMIT", "1000")
+os.environ["REQUIRE_AGENT_DEFAULT"] = "false"  # most tests have no Windows agent; agent tests opt in
+os.environ["LOGIN_RATE_LIMIT"] = "1000"
 os.environ.setdefault("SUBMIT_GRACE_SECONDS", "1")
 for key in ("TEST_MYSQL_HOST", "TEST_POSTGRES_HOST"):
     if os.environ.get(key):

@@ -43,11 +43,11 @@ from proctor_agent import (
 # -----------------------------------------------------------------------------
 def test_kbdllhookstruct_64bit_alignment():
     """Verify KBDLLHOOKSTRUCT ctypes struct alignment and size."""
-    if sys.platform != "win32":
-        pytest.skip("Windows-specific ctypes structure test")
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        pytest.skip("64-bit alignment test")
 
     KBDLLHOOKSTRUCT = proctor_agent.KBDLLHOOKSTRUCT
-    assert ctypes.sizeof(KBDLLHOOKSTRUCT) == 24, "KBDLLHOOKSTRUCT size must be 24 bytes on 64-bit Windows"
+    assert ctypes.sizeof(KBDLLHOOKSTRUCT) == 24, "KBDLLHOOKSTRUCT size must be 24 bytes on 64-bit architecture"
     assert KBDLLHOOKSTRUCT.vkCode.offset == 0
     assert KBDLLHOOKSTRUCT.scanCode.offset == 4
     assert KBDLLHOOKSTRUCT.flags.offset == 8
@@ -57,9 +57,6 @@ def test_kbdllhookstruct_64bit_alignment():
 
 def test_keyboard_intercept_combinations():
     """Test that all required key combinations are blocked by _keyboard_proc."""
-    if sys.platform != "win32":
-        pytest.skip("Windows-specific keyboard proc test")
-
     mock_agent = MagicMock()
     mock_agent.enforcing = True
     proctor_agent._agent = mock_agent
@@ -324,7 +321,10 @@ def test_batch_scripts_developer_directory_protection():
 
 def test_restore_workstation_batch_coverage():
     """Verify restore_workstation.bat covers all policies including change password & regedit."""
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    restore_bat_path = PROJECT_ROOT / "restore_workstation.bat"
+    if not restore_bat_path.is_file():
+        pytest.skip("restore_workstation.bat is not present in container runtime")
+    restore_bat = restore_bat_path.read_text(encoding="utf-8")
     assert "DisableTaskMgr" in restore_bat
     assert "DisableLockWorkstation" in restore_bat
     assert "DisableChangePassword" in restore_bat
