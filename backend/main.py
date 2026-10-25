@@ -1335,7 +1335,8 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
         with _eval_jobs_lock:
             _eval_jobs[job_id] = {
                 "job_id": job_id, "slot_id": slot["id"], "status": "PROCESSING",
-                "done": 0, "total": total, "results": {}, "created_at": utcnow()
+                "done": 0, "total": total, "results": {}, "created_at": utcnow(),
+                "created_ts": time.time(), "error": None
             }
 
         async def _eval_job_runner():
@@ -1356,13 +1357,29 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
                         if job_id in _eval_jobs:
                             _eval_jobs[job_id]["done"] = done_count
                             _eval_jobs[job_id]["results"] = job_results
-                    hub.publish_faculty("evaluate_progress", slot["id"], job_id=job_id, done=done_count, total=total)
+                    try:
+                        hub.publish_faculty("evaluate_progress", slot["id"], job_id=job_id, done=done_count, total=total)
+                    except Exception:
+                        pass
 
-            await asyncio.gather(*[_eval_one(s) for s in subs])
-            with _eval_jobs_lock:
-                if job_id in _eval_jobs:
-                    _eval_jobs[job_id]["status"] = "COMPLETED"
-            hub.publish_faculty("evaluate_completed", slot["id"], job_id=job_id, results=job_results)
+            try:
+                await asyncio.gather(*[_eval_one(s) for s in subs])
+                with _eval_jobs_lock:
+                    if job_id in _eval_jobs:
+                        _eval_jobs[job_id]["status"] = "COMPLETED"
+                try:
+                    hub.publish_faculty("evaluate_completed", slot["id"], job_id=job_id, results=job_results)
+                except Exception:
+                    pass
+            except Exception as exc:
+                with _eval_jobs_lock:
+                    if job_id in _eval_jobs:
+                        _eval_jobs[job_id]["status"] = "ERROR"
+                        _eval_jobs[job_id]["error"] = str(exc)
+                try:
+                    hub.publish_faculty("evaluate_error", slot["id"], job_id=job_id, error=str(exc))
+                except Exception:
+                    pass
 
         asyncio.create_task(_eval_job_runner())
         return JSONResponse(
@@ -1567,6 +1584,16 @@ async def create_export_job(slot_id: str, request: Request):
     job_id = secrets.token_hex(8)
     filename = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     with _export_jobs_lock:
+        # Clean up any existing export files for this slot to avoid disk bloat
+        for old_id, old_job in list(_export_jobs.items()):
+            if old_job.get("slot_id") == slot["id"]:
+                old_path = old_job.get("file_path")
+                if old_path and os.path.exists(old_path):
+                    try:
+                        os.unlink(old_path)
+                    except OSError:
+                        pass
+                old_job["file_path"] = None
         _export_jobs[job_id] = {
             "job_id": job_id,
             "slot_id": slot["id"],
@@ -1574,6 +1601,7 @@ async def create_export_job(slot_id: str, request: Request):
             "status": "BUILDING",
             "filename": filename,
             "created_at": utcnow(),
+            "created_ts": time.time(),
             "file_path": None,
             "error": None,
         }
@@ -1623,7 +1651,7 @@ def get_export_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
 
 
 @app.get("/api/faculty/slots/{slot_id}/export-job/{job_id}/download")
-def download_export_job(slot_id: str, job_id: str, background_tasks: BackgroundTasks, request: Request):
+def download_export_job(slot_id: str, job_id: str, request: Request):
     user = faculty_auth(request)
     with _export_jobs_lock:
         job = _export_jobs.get(job_id)
@@ -1633,8 +1661,27 @@ def download_export_job(slot_id: str, job_id: str, background_tasks: BackgroundT
             raise HTTPException(409, f"Export job is {job['status']}")
         path = job["file_path"]
         filename = job["filename"]
-    background_tasks.add_task(os.unlink, path)
-    return FileResponse(path, background=background_tasks, media_type="application/zip", filename=filename)
+    if not path or not os.path.exists(path):
+        raise HTTPException(410, "Export file expired or not found. Please generate a new export.")
+    return FileResponse(path, media_type="application/zip", filename=filename)
+
+
+def _sweep_jobs(max_age_s: float = 7200.0) -> None:
+    now = time.time()
+    with _export_jobs_lock:
+        for jid, job in list(_export_jobs.items()):
+            if now - job.get("created_ts", now) > max_age_s:
+                p = job.get("file_path")
+                if p and os.path.exists(p):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                _export_jobs.pop(jid, None)
+    with _eval_jobs_lock:
+        for jid, job in list(_eval_jobs.items()):
+            if now - job.get("created_ts", now) > max_age_s:
+                _eval_jobs.pop(jid, None)
 
 
 @app.get("/api/faculty/slots/{slot_id}/export.zip")
@@ -1988,6 +2035,11 @@ async def _monitor_loop():
 
 def _monitor_tick(scan_deadlines: bool) -> None:
     presence.record_monitor_tick()
+    if scan_deadlines:
+        try:
+            _sweep_jobs()
+        except Exception as exc:
+            print(f"[SWEEP WARNING] {exc}")
     boot_grace = time.time() - BOOT_TIME < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
     live_slots = {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})} if scan_deadlines else None
     for key in list(presence.keys()):

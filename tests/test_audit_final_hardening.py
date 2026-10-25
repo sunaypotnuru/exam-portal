@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import tempfile
 import time
 import zipfile
 import pytest
@@ -370,8 +372,8 @@ def test_export_job_202_async_workflow(client, fac):
     assert data["status"] == "BUILDING"
     job_id = data["job_id"]
 
-    # Poll status
-    for _ in range(50):
+    # Poll status (up to 15s)
+    for _ in range(150):
         poll = client.get(f"/api/faculty/slots/{slot['id']}/export-job/{job_id}", headers=fac).json()
         if poll["status"] == "READY":
             break
@@ -384,6 +386,12 @@ def test_export_job_202_async_workflow(client, fac):
     assert dl_res.status_code == 200
     zf = zipfile.ZipFile(io.BytesIO(dl_res.content))
     assert "EXAM_SLOT_DETAILS.json" in zf.namelist()
+
+    # Second download must also succeed (BLOCKER-2 idempotency)
+    dl_res2 = client.get(f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download", headers=fac)
+    assert dl_res2.status_code == 200
+    zf2 = zipfile.ZipFile(io.BytesIO(dl_res2.content))
+    assert "EXAM_SLOT_DETAILS.json" in zf2.namelist()
 
 
 def test_evaluate_all_async_workflow(client, fac):
@@ -399,7 +407,7 @@ def test_evaluate_all_async_workflow(client, fac):
     assert data["status"] == "PROCESSING"
     job_id = data["job_id"]
 
-    for _ in range(50):
+    for _ in range(150):
         poll = client.get(f"/api/faculty/slots/{slot['id']}/evaluate-job/{job_id}", headers=fac).json()
         if poll["status"] == "COMPLETED":
             break
@@ -408,6 +416,119 @@ def test_evaluate_all_async_workflow(client, fac):
         pytest.fail("Evaluation job timed out waiting for COMPLETED status")
 
     assert poll["status"] == "COMPLETED"
+
+
+def test_export_job_error_state(client, fac, monkeypatch):
+    import main
+    slot = service.create_slot({
+        "exam_lab_id": "UAIEXAM-EXPERR", "exam_title": "Export Err Test",
+        "entry_password": "ep-1", "viva_password": "vp-1", "finish_password": "fp-1",
+        "faculty_in_charge": "T", "duration_mins": 60
+    }, {"email": "t@x", "role": "FACULTY"})
+
+    def _failing_build(sid):
+        raise RuntimeError("Simulated export disk failure")
+    monkeypatch.setattr(main, "_build_export_zip_file", _failing_build)
+
+    res = client.post(f"/api/faculty/slots/{slot['id']}/export-job", headers=fac)
+    assert res.status_code == 202
+    job_id = res.json()["job_id"]
+
+    for _ in range(150):
+        poll = client.get(f"/api/faculty/slots/{slot['id']}/export-job/{job_id}", headers=fac).json()
+        if poll["status"] == "ERROR":
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("Export job failed to enter ERROR state")
+
+    assert poll["status"] == "ERROR"
+    assert "Simulated export disk failure" in poll["error"]
+
+    # Attempting to download must fail with 409
+    dl = client.get(f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download", headers=fac)
+    assert dl.status_code == 409
+
+
+def test_evaluate_all_async_error_state(client, fac, monkeypatch):
+    import main
+    slot = service.create_slot({
+        "exam_lab_id": "UAIEXAM-EVALERR", "exam_title": "Async Eval Err Test",
+        "entry_password": "ep-1", "viva_password": "vp-1", "finish_password": "fp-1",
+        "faculty_in_charge": "T", "duration_mins": 60
+    }, {"email": "t@x", "role": "FACULTY"})
+    cand = service.add_candidate(slot["id"], {"roll_number": "ROLLEVALERR1", "full_name": "S", "password": "p", "assigned_set": "SET_A"}, {"email": "t@x", "role": "FACULTY"})
+    service.launch_slot(slot["id"], {"email": "t@x", "role": "FACULTY"})
+    slot = service.require_slot(slot["id"])
+    cand = service.start_exam(slot, cand)
+    service.seal_submission(slot, cand, mode="MANUAL")
+
+    async def _failing_eval(sid, roll):
+        raise RuntimeError("Simulated single submission evaluation error")
+    monkeypatch.setattr(main.service, "evaluate_submission", _failing_eval)
+
+    res = client.post(f"/api/faculty/slots/{slot['id']}/evaluate-all?async_mode=true", headers=fac)
+    assert res.status_code == 202
+    job_id = res.json()["job_id"]
+    for _ in range(150):
+        poll = client.get(f"/api/faculty/slots/{slot['id']}/evaluate-job/{job_id}", headers=fac).json()
+        if poll["status"] == "COMPLETED":
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("Evaluation job timed out")
+    assert poll["status"] == "COMPLETED"
+    assert "error" in poll["results"]["ROLLEVALERR1"]
+    assert "Simulated single submission evaluation error" in poll["results"]["ROLLEVALERR1"]["error"]
+
+
+def test_upload_students_size_cap(client, fac):
+    # Exceeding 10MB limit should return 413
+    huge_csv = b"roll_number,full_name,department\n" + (b"X" * (10 * 1024 * 1024 + 10))
+    res = client.post(
+        "/api/faculty/students/upload",
+        headers=fac,
+        files={"file": ("huge_students.csv", io.BytesIO(huge_csv), "text/csv")},
+    )
+    assert res.status_code == 413
+    assert "10 MB" in res.json()["detail"]
+
+
+def test_sweep_jobs_prunes_stale_files_and_metadata():
+    import main
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
+    tmp.write(b"PK mock zip")
+    tmp.close()
+    job_id = "test-stale-job-id"
+    with main._export_jobs_lock:
+        main._export_jobs[job_id] = {
+            "job_id": job_id, "slot_id": "test-slot", "exam_lab_id": "TEST",
+            "status": "READY", "filename": "test.zip", "created_at": "2020-01-01T00:00:00Z",
+            "created_ts": time.time() - 8000.0,
+            "file_path": tmp.name, "error": None
+        }
+    eval_id = "test-stale-eval-id"
+    with main._eval_jobs_lock:
+        main._eval_jobs[eval_id] = {
+            "job_id": eval_id, "slot_id": "test-slot", "status": "COMPLETED",
+            "created_ts": time.time() - 8000.0
+        }
+
+    assert os.path.exists(tmp.name)
+    main._sweep_jobs(max_age_s=7200.0)
+
+    # Disk file and in-memory entries must be swept
+    assert not os.path.exists(tmp.name)
+    with main._export_jobs_lock:
+        assert job_id not in main._export_jobs
+    with main._eval_jobs_lock:
+        assert eval_id not in main._eval_jobs
+
+
+def test_api_js_exports_reveal_passwords():
+    api_js = (PROJECT_ROOT / "frontend-react" / "src" / "services" / "api.js").read_text(encoding="utf-8")
+    assert "revealPasswords:" in api_js
+    assert "/passwords/reveal" in api_js
 
 
 

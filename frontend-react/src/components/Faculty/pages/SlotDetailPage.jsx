@@ -45,6 +45,12 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const [busy, setBusy] = useState(false);
   const [passwords, setPasswords] = useState(null);
   const [revealing, setRevealing] = useState(false);
+  const [prevSlotId, setPrevSlotId] = useState(slotId);
+
+  if (slotId !== prevSlotId) {
+    setPrevSlotId(slotId);
+    setPasswords(null);
+  }
   const refresh = useDebounced(reload, 1500);
   useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'candidate_changed'].includes(m.event)) refresh(); }, [slotId]);
   const editor = user?.role !== 'INVIGILATOR';

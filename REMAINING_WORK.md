@@ -35,6 +35,8 @@ What is left cannot be done by the developers: it needs your machines, your acco
 * SQL labs keep running after a failed statement and show the error; the run still counts as exit code 0, so SQL test cases are judged on output only.
 * Password Exposure Gate: Slot passwords (`entry_password`, `viva_password`, `finish_password`) are strictly stripped from `_slot_detail()` (`GET /api/faculty/slots/{slot_id}`). Passwords can only be revealed via `POST /api/faculty/slots/{slot_id}/passwords/reveal`, leaving an immutable `PASSWORDS_REVEALED` audit record.
 * Large Batch Archival & Evaluation: For large slots (e.g., 300+ candidates with SQL dumps), `/export-job` and `/evaluate-all?async_mode=true` provide asynchronous 202-Accepted execution with WebSocket progress streaming (`export_ready`, `evaluate_progress`) and polling, completely avoiding browser-side fetch timeouts.
+* Async Job Lifecycle & Download Idempotency: Export zip downloads are idempotent (files are retained for safe retries and multiple downloads, and pruned on slot replacement or via periodic 2-hour background sweep `_sweep_jobs()`). Missing or expired files return clean HTTP 410 Gone rather than 500. Evaluation background runners isolate worker exceptions and gracefully communicate progress and completion over WebSockets.
+* Strict Payload Size Caps: Student roster uploads enforce a strict 10 MB payload limit (HTTP 413) and 5,000-row cap; forensic evidence verification enforces a 32 MB limit.
 
 ## Changes in the 25 Oct 2026 hardening pass
 
