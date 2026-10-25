@@ -639,9 +639,9 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
         bat_name = f"UAI_Exam_Kiosk_{roll}.bat" if roll else "UAI_Exam_Kiosk.bat"
         zf.writestr(bat_name, bat_content)
 
-        restore_path = PROJECT_ROOT / "restore_workstation.bat"
-        if restore_path.exists():
-            zf.write(restore_path, "restore_workstation.bat")
+        # Note: restore_workstation.bat is deliberately NOT included in the student zip
+        # to prevent candidates from unlocking exam policies during an exam session.
+        # Lab assistants carry restore_workstation.bat on a secured administrative USB drive.
 
         agent_exe = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
         if agent_exe.is_file():
@@ -672,8 +672,8 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
             "  (The script is a secure academic kiosk lock that requires admin\r\n"
             "   privileges to disable shortcut-switching during the exam).\r\n\r\n"
             "AFTER EXAM SUBMISSION:\r\n"
-            "- The kiosk will automatically unlock and exit.\r\n"
-            "- If needed, run 'restore_workstation.bat' as administrator to restore all settings.\r\n"
+            "- The kiosk will automatically unlock, clean up temporary files, and exit.\r\n"
+            "- In case of any technical issue, inform your lab assistant or invigilator.\r\n"
         )
         zf.writestr("README_INSTRUCTIONS.txt", instructions)
     return buf.getvalue()

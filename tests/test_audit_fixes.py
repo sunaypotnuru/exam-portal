@@ -305,6 +305,9 @@ def test_kiosk_zip_download(client):
     namelist = zf.namelist()
     assert "UAI_Exam_Kiosk.bat" in namelist
     assert "README_INSTRUCTIONS.txt" in namelist
+    assert "restore_workstation.bat" not in namelist, "restore_workstation.bat must not be exposed to students"
+    assert "uai_proctor_agent.exe" in namelist, "Standalone compiled agent executable should be bundled"
+    assert "proctor_agent.py" not in namelist, "Python source code must remain hidden when exe is present"
     readme = zf.read("README_INSTRUCTIONS.txt").decode("utf-8")
     assert "MCAFEE" in readme.upper()
 

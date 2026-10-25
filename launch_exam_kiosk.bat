@@ -266,11 +266,26 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $
 
 :: Allow OS File Handles to Dissipate Before Wiping Storage
 timeout /t 2 >nul
-if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
-del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
-del /q "%STATE_DIR%\session.txt" >nul 2>&1
+if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
 
-echo [DONE] Workstation unlocked and restored successfully.
+:: Clean up extracted files and downloaded ZIP (safe guard: never touch development repository)
+if not exist "%~dp0.git" if not exist "%~dp0backend" (
+    del /f /q "%~dp0uai_proctor_agent.exe" >nul 2>&1
+    del /f /q "%~dp0proctor_agent.py" >nul 2>&1
+    del /f /q "%~dp0server_ca.crt" >nul 2>&1
+    del /f /q "%~dp0README_INSTRUCTIONS.txt" >nul 2>&1
+    del /f /q "%~dp0restore_workstation.bat" >nul 2>&1
+    if defined ROLL if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk_%ROLL%.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk_%ROLL%.zip" >nul 2>&1
+    if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk.zip" >nul 2>&1
+)
+
+echo [DONE] Workstation unlocked and cleaned up successfully.
+echo        All exam files and agent binaries have been removed.
 echo        You may collect your belongings and exit the examination hall.
-timeout /t 6
-endlocal
+timeout /t 5 >nul
+
+:: Self-destruct launcher batch file and remove empty extraction directory on exit
+if not exist "%~dp0.git" if not exist "%~dp0backend" (
+    start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1 & rmdir /q \"%~dp0\" >nul 2>&1"
+)
+exit /b
