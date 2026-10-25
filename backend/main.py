@@ -646,6 +646,9 @@ def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     return {"success": True}
 
 
+_HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d+)?$")
+
+
 def public_base_url(request: Request) -> str:
     """Server URL as the student's browser sees it (https when a trusted proxy terminates TLS)."""
     base = str(request.base_url).rstrip("/") + "/"
@@ -654,6 +657,10 @@ def public_base_url(request: Request) -> str:
         proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
         if proto in ("http", "https") and not base.startswith(proto + "://"):
             base = proto + "://" + base.split("://", 1)[1]
+    # Reject obviously-bogus hostnames — the .bat embeds this value.
+    host_part = base.split("://", 1)[-1].split("/", 1)[0]
+    if not _HOST_RE.match(host_part):
+        raise HTTPException(400, "Invalid Host header.")
     return base
 
 
@@ -680,14 +687,49 @@ def _find_server_ca_cert() -> Optional[Path]:
     return None
 
 
+# Characters that terminate or break out of a quoted batch string, cause
+# variable expansion, or introduce a new line.
+_BAT_UNSAFE = ('"', '&', '|', '<', '>', '^', '%', '`', '!', '\r', '\n')
+
+
+def _validate_bat_substitution(value: str, name: str) -> str:
+    """Reject values that could break out of a quoted batch `set "..."` statement."""
+    v = str(value)
+    for c in _BAT_UNSAFE:
+        if c in v:
+            raise HTTPException(
+                500,
+                f"Kiosk configuration error: '{name}' contains an unsafe character "
+                f"({repr(c)}). Contact the lab administrator.",
+            )
+    return v
+
+
 def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
     tpl_path = PROJECT_ROOT / "launch_exam_kiosk.bat"
     if not tpl_path.exists():
-        tpl_path = (PROJECT_ROOT.parent / "launch_exam_kiosk.bat") if (PROJECT_ROOT.parent / "launch_exam_kiosk.bat").exists() else (BASE_DIR / "launch_exam_kiosk.bat")
-    content = tpl_path.read_text(encoding="utf-8", errors="replace") if tpl_path.exists() else ""
+        alt = PROJECT_ROOT.parent / "launch_exam_kiosk.bat"
+        if alt.exists():
+            tpl_path = alt
+        else:
+            tpl_path = BASE_DIR / "launch_exam_kiosk.bat"
+    if not tpl_path.exists():
+        raise HTTPException(
+            500,
+            "Kiosk launcher template is missing on the server "
+            "(launch_exam_kiosk.bat was not found). Contact the lab administrator.",
+        )
+    content = tpl_path.read_text(encoding="utf-8", errors="replace")
     base = public_base_url(request)
-    for k, v in (("__SERVER_URL__", base), ("__LAB_ID__", lab_id), ("__ROLL__", roll), ("__SLOT_ID__", slot_id), ("__AGENT_KEY__", key)):
-        content = content.replace(k, v)
+    substitutions = (
+        ("__SERVER_URL__", base),
+        ("__LAB_ID__", lab_id),
+        ("__ROLL__", roll),
+        ("__SLOT_ID__", slot_id),
+        ("__AGENT_KEY__", key),
+    )
+    for placeholder, value in substitutions:
+        content = content.replace(placeholder, _validate_bat_substitution(value, placeholder.strip("_")))
     return content.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
@@ -1784,9 +1826,11 @@ def students(year: Optional[str] = None, user=Depends(faculty_auth)):
 
 
 def _student_row(d: Dict[str, Any], default_year: str = "1st Year") -> Dict[str, Any]:
-    roll = "".join(str(d.get("roll_number", "")).split()).upper()
-    if not roll:
-        raise ValueError("missing roll number")
+    from exam_service import validate_roll as _validate_roll
+    try:
+        roll = _validate_roll(d.get("roll_number", ""))
+    except ValueError as exc:
+        raise ValueError(str(exc))
     year = str(d.get("year") or default_year).strip()
     if year not in YEARS:
         m = {"1": "1st Year", "2": "2nd Year", "3": "3rd Year", "4": "4th Year", "5": "5th Year"}

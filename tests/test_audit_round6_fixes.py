@@ -1,0 +1,170 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+import pytest
+from fastapi import HTTPException
+
+import config
+from exam_service import ServiceError, service, validate_roll
+from main import (
+    _BAT_UNSAFE,
+    _HOST_RE,
+    _kiosk_bat,
+    _student_row,
+    _validate_bat_substitution,
+    public_base_url,
+)
+
+
+def test_config_orders_dotenv_before_data_dir():
+    """Verify config.py calls _load_dotenv before initializing DATA_DIR."""
+    config_path = Path(config.__file__).resolve()
+    content = config_path.read_text(encoding="utf-8")
+    dotenv_idx = content.find("_load_dotenv(PROJECT_ROOT / \".env\")")
+    data_dir_idx = content.find("DATA_DIR = Path(")
+    assert dotenv_idx != -1, "_load_dotenv(PROJECT_ROOT / '.env') must exist in config.py"
+    assert data_dir_idx != -1, "DATA_DIR = Path(...) must exist in config.py"
+    assert dotenv_idx < data_dir_idx, "_load_dotenv must be executed before DATA_DIR assignment"
+
+
+def test_config_data_dir_reflects_dotenv_value(tmp_path):
+    """Verify an isolated config instance reads EXAM_DATA_DIR from .env."""
+    backend_dir = Path(config.__file__).resolve().parent
+    temp_backend = tmp_path / "backend"
+    temp_backend.mkdir()
+    (temp_backend / "config.py").write_text(
+        Path(config.__file__).resolve().read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    custom_dir = tmp_path / "custom_data_dir"
+    (tmp_path / ".env").write_text(f"EXAM_DATA_DIR={custom_dir}\n", encoding="utf-8")
+
+    sub_env = {k: v for k, v in os.environ.items() if k != "EXAM_DATA_DIR"}
+    code = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, r"{temp_backend}")
+import config
+assert Path(config.DATA_DIR).resolve() == Path(r"{custom_dir}").resolve(), f"DATA_DIR mismatch: {{config.DATA_DIR}}"
+print("DATA_DIR_OK")
+"""
+    proc = subprocess.run([sys.executable, "-c", code], env=sub_env, capture_output=True, text=True)
+    assert proc.returncode == 0, f"STDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    assert "DATA_DIR_OK" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    "bad_roll",
+    [
+        'A"&calc.exe&"',
+        "A&B",
+        "A|B",
+        "<A>",
+        "A^B",
+        "A%B",
+        "A`B",
+        "A!B",
+        "A;B",
+        "A$B",
+        "A'B",
+        "A/B",
+        "A\\B",
+        "A" * 41,  # length > 40
+        "",
+        "   ",
+        None,
+    ],
+)
+def test_validate_roll_rejects_unsafe(bad_roll):
+    with pytest.raises(ValueError):
+        validate_roll(bad_roll)
+
+
+@pytest.mark.parametrize(
+    "good_roll,expected",
+    [
+        ("UAI05BT12500", "UAI05BT12500"),
+        ("cs-2024-001", "CS-2024-001"),
+        ("cs_001@lab", "CS_001@LAB"),
+        ("abc.def-1", "ABC.DEF-1"),
+        ("  2024.ai_01  ", "2024.AI_01"),
+    ],
+)
+def test_validate_roll_accepts_safe(good_roll, expected):
+    assert validate_roll(good_roll) == expected
+
+
+def test_add_candidate_rejects_dangerous_roll():
+    """Verify ExamService.add_candidate rejects dangerous rolls with HTTP 400."""
+    actor = {"email": "admin@example.test", "role": "SUPER_ADMIN"}
+    slot = service.create_slot(
+        {
+            "exam_title": "CS101 Midterm",
+            "subject": "CS101",
+            "faculty_in_charge": "Prof. Test",
+            "exam_lab_id": "UAIEXAM-ROLLTEST",
+            "entry_password": "entry_pass_123",
+            "viva_password": "viva_pass_123",
+            "finish_password": "finish_pass_123",
+            "duration_mins": 60,
+        },
+        actor,
+    )
+    with pytest.raises(ServiceError) as exc_info:
+        service.add_candidate(slot["id"], {"roll_number": 'HACK"&calc&"', "full_name": "Attacker"}, actor=actor)
+    assert exc_info.value.status == 400
+    assert "unsupported characters" in str(exc_info.value.detail).lower()
+
+
+def test_student_row_rejects_dangerous_roll():
+    """Verify _student_row rejects batch-unsafe rolls with ValueError."""
+    with pytest.raises(ValueError) as exc_info:
+        _student_row({"roll_number": 'STUDENT"&notepad&"'})
+    assert "unsupported characters" in str(exc_info.value).lower()
+
+
+def test_kiosk_bat_rejects_unsafe_roll(tmp_path, monkeypatch):
+    """Verify _kiosk_bat rejects any substitution containing batch breakout characters."""
+    req = MagicMock()
+    req.base_url = "http://localhost:8000/"
+    req.headers = {}
+    with pytest.raises(HTTPException) as exc_info:
+        _kiosk_bat(req, lab_id="LAB-1", roll='SAFE"&calc', slot_id="slot-1", key="safe-key")
+    assert exc_info.value.status_code == 500
+    assert "contains an unsafe character" in exc_info.value.detail
+
+
+def test_kiosk_bat_rejects_unsafe_server_url():
+    """Verify public_base_url rejects Host headers with invalid/injected host strings."""
+    req = MagicMock()
+    req.base_url = "http://malicious host&calc/"
+    req.headers = {}
+    with pytest.raises(HTTPException) as exc_info:
+        public_base_url(req)
+    assert exc_info.value.status_code == 400
+    assert "Invalid Host header" in exc_info.value.detail
+
+
+def test_kiosk_bat_raises_when_template_missing(tmp_path, monkeypatch):
+    """Verify _kiosk_bat raises HTTPException 500 if launch_exam_kiosk.bat is missing."""
+    import main
+    monkeypatch.setattr(main, "PROJECT_ROOT", tmp_path / "nonexistent_root")
+    monkeypatch.setattr(main, "BASE_DIR", tmp_path / "nonexistent_base")
+    req = MagicMock()
+    req.base_url = "http://localhost:8000/"
+    req.headers = {}
+    with pytest.raises(HTTPException) as exc_info:
+        _kiosk_bat(req, lab_id="LAB-1", roll="CS001", slot_id="slot-1", key="key123")
+    assert exc_info.value.status_code == 500
+    assert "Kiosk launcher template is missing" in exc_info.value.detail
+
+
+def test_kiosk_bat_still_works_for_safe_values(client):
+    """Verify downloading kiosk launcher works normally for valid configuration."""
+    r = client.get("/api/kiosk/launcher.bat")
+    assert r.status_code == 200
+    assert 'attachment; filename="UAI_Exam_Kiosk.bat"' in r.headers.get("Content-Disposition", "")
+    content = r.text
+    assert "SET \"SERVER_URL=" in content or "set \"SERVER_URL=" in content or "UAI" in content

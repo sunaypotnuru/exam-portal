@@ -174,31 +174,3 @@ def test_rate_limiter_hard_cap_ddos_defense():
         limiter.hit(f"k_{i}")
     # After exceeding 100,000 keys, the emergency sweep clears memory
     assert len(limiter._hits) < 1000
-
-
-def test_config_data_dir_respects_dotenv(tmp_path):
-    """Verify config _load_dotenv properly sets EXAM_DATA_DIR before DATA_DIR evaluation."""
-    import subprocess
-    import sys
-    env_file = tmp_path / ".env"
-    custom_data = tmp_path / "custom_data"
-    env_file.write_text(f"EXAM_DATA_DIR={custom_data}\n", encoding="utf-8")
-    backend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend"))
-    script = tmp_path / "check_data_dir.py"
-    script.write_text(f"""
-import os, sys
-from pathlib import Path
-sys.path.insert(0, r"{backend_path}")
-from config import _load_dotenv
-_load_dotenv(Path(r"{env_file}"))
-d = os.environ.get("EXAM_DATA_DIR", "")
-exp = r"{custom_data}"
-print("GOT:", repr(d))
-print("EXP:", repr(exp))
-assert d == exp
-print("OK")
-""", encoding="utf-8")
-    sub_env = {k: v for k, v in os.environ.items() if k != "EXAM_DATA_DIR"}
-    proc = subprocess.run([sys.executable, str(script)], env=sub_env, capture_output=True, text=True)
-    assert proc.returncode == 0, f"STDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
-    assert "OK" in proc.stdout

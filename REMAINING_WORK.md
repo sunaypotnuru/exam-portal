@@ -1,6 +1,6 @@
 # Remaining Work - UAI Lab Examinations v7
 
-Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 148 automated tests pass (12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, and high-concurrency load runs).
+Status as of 25 Oct 2026. All code, tests, HTTPS support, infrastructure hardening, and the agent .exe build script are done. 185 automated tests pass (177 passed, 8 skipped for optional external DB engines: 12 programming languages, MySQL, PostgreSQL and SQLite labs, security rules, batch injection defenses, and high-concurrency load runs).
 
 What is left cannot be done by the developers: it needs your machines, your accounts, or a decision. Nothing below is a code change unless a dry run exposes a problem.
 
@@ -37,6 +37,7 @@ What is left cannot be done by the developers: it needs your machines, your acco
 * Large Batch Archival & Evaluation: For large slots (e.g., 300+ candidates with SQL dumps), `/export-job` and `/evaluate-all?async_mode=true` provide asynchronous 202-Accepted execution with WebSocket progress streaming (`export_ready`, `evaluate_progress`) and polling, completely avoiding browser-side fetch timeouts.
 * Async Job Lifecycle & Download Idempotency: Export zip downloads are idempotent (files are retained for safe retries and multiple downloads, and pruned on slot replacement or via periodic 2-hour background sweep `_sweep_jobs()`). Missing or expired files return clean HTTP 410 Gone rather than 500. Evaluation background runners isolate worker exceptions and gracefully communicate progress and completion over WebSockets.
 * Strict Payload Size Caps: Student roster uploads enforce a strict 10 MB payload limit (HTTP 413) and 5,000-row cap; forensic evidence verification enforces a 32 MB limit.
+* Kiosk Batch Injection & Host Poisoning Prevention: Three-layer defense against batch command injection via roll numbers and Host headers in kiosk launcher scripts (`_ROLL_VALID` regex `^[A-Z0-9._\-@]+$`, `_BAT_UNSAFE` escaping guards in `_validate_bat_substitution`, and `_HOST_RE` validation in `public_base_url`), plus explicit HTTP 500 error handling when launcher templates are missing.
 
 ## Changes in the 25 Oct 2026 hardening pass
 

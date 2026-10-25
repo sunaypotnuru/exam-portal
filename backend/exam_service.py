@@ -137,6 +137,26 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
 SEVERITY_ORDER = ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
 _EVENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,47}$")
 
+# Roll numbers are embedded in batch files (kiosk launcher), SQL identifiers,
+# workspace directory names, etc. Keep them to a strict safe charset so they
+# can never break out of a quoted batch string or an SQL identifier.
+_ROLL_VALID = re.compile(r"^[A-Z0-9._\-@]+$")
+
+
+def validate_roll(raw: Any) -> str:
+    """Normalise and validate a roll number. Raises ValueError on unsafe input."""
+    clean = re.sub(r"\s+", "", str(raw or "")).upper()
+    if not clean:
+        raise ValueError("Roll number is required.")
+    if len(clean) > 40:
+        raise ValueError("Roll number is too long (max 40 characters).")
+    if not _ROLL_VALID.match(clean):
+        raise ValueError(
+            "Roll number contains unsupported characters. "
+            "Allowed: A-Z, 0-9, '.', '_', '-', '@'."
+        )
+    return clean
+
 
 # =============================================================================
 # Service
@@ -574,9 +594,10 @@ class ExamService:
         slot = self.require_slot(slot_id)
         if slot["status"] == "COMPLETED":
             raise ServiceError(409, "Exam is completed.")
-        roll = re.sub(r"\s+", "", str(data.get("roll_number", "")).upper())
-        if not roll or len(roll) > 40:
-            raise ServiceError(400, "Valid roll number required.")
+        try:
+            roll = validate_roll(data.get("roll_number", ""))
+        except ValueError as exc:
+            raise ServiceError(400, str(exc))
         name = str(data.get("full_name") or "").strip()
         password = str(data.get("password") or "").strip()
         directory = repo.select("academic_students", {"roll_number": roll}, limit=1)
