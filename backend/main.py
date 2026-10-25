@@ -25,6 +25,7 @@ import json
 import time
 import zipfile
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -37,8 +38,10 @@ from pydantic import BaseModel, Field
 import polyglot_sandbox as sandbox
 from config import (
     AGENT_TIMEOUT_SECONDS,
+    BASE_DIR,
     CLIENT_AGENT_DIR,
     CORS_ORIGINS,
+    DATA_DIR,
     FACULTY_TOKEN_HOURS,
     HEARTBEAT_TIMEOUT_SECONDS,
     LOGIN_RATE_LIMIT,
@@ -623,6 +626,29 @@ def public_base_url(request: Request) -> str:
     return base
 
 
+def _find_server_ca_cert() -> Optional[Path]:
+    """Find Caddy's root CA certificate or a manual server_ca.crt.
+    Checks:
+      1. /caddy_data/caddy/pki/authorities/local/root.crt (mounted from Caddy data volume)
+      2. PROJECT_ROOT / "server_ca.crt" (manual export or project-level cert)
+      3. PROJECT_ROOT.parent / "server_ca.crt" (fallback if backend is root)
+      4. DATA_DIR / "server_ca.crt"
+    """
+    candidates = [
+        Path("/caddy_data/caddy/pki/authorities/local/root.crt"),
+        PROJECT_ROOT / "server_ca.crt",
+        PROJECT_ROOT.parent / "server_ca.crt",
+        DATA_DIR / "server_ca.crt",
+    ]
+    for p in candidates:
+        try:
+            if p.is_file():
+                return p
+        except Exception:
+            continue
+    return None
+
+
 def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
     tpl_path = PROJECT_ROOT / "launch_exam_kiosk.bat"
     if not tpl_path.exists():
@@ -653,8 +679,8 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
             if agent_py.exists():
                 zf.write(agent_py, "proctor_agent.py")
 
-        ca_cert = PROJECT_ROOT / "server_ca.crt"
-        if ca_cert.is_file():
+        ca_cert = _find_server_ca_cert()
+        if ca_cert and ca_cert.is_file():
             zf.write(ca_cert, "server_ca.crt")
 
         instructions = (
@@ -732,8 +758,8 @@ def download_agent_exe():
 
 @app.get("/api/kiosk/server_ca.crt")
 def download_server_ca():
-    path = PROJECT_ROOT / "server_ca.crt"
-    if not path.is_file():
+    path = _find_server_ca_cert()
+    if not path or not path.is_file():
         raise HTTPException(404, "Server CA certificate not found on server.")
     return FileResponse(str(path), media_type="application/x-x509-ca-cert", filename="server_ca.crt")
 
