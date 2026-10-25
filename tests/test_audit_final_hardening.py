@@ -180,7 +180,10 @@ def test_export_zip_sanitized_test_cases():
     ]
     service.update_question_set(slot["id"], "SET_A", {"test_cases": tcs}, actor)
 
-    from backend.main import _build_export_zip
+    try:
+        from main import _build_export_zip
+    except ModuleNotFoundError:
+        from backend.main import _build_export_zip
     raw_zip = _build_export_zip(slot["id"])
     zf = zipfile.ZipFile(io.BytesIO(raw_zip))
     namelist = zf.namelist()
