@@ -50,6 +50,24 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --from=web /web/dist /app/frontend-react/dist
 COPY frontend-react/src/services/api.js /app/frontend-react/src/services/api.js
 
+# -----------------------------------------------------------------------------
+# SECURITY ARCHITECTURE & PRIVILEGE MODEL (MEDIUM-003 AUDIT REMEDIATION):
+# Container process starts with root (UID 0) within the container namespace.
+# Root is strictly required for two fundamental security mechanisms:
+#   1. Dynamic POSIX privilege dropping: The backend executes untrusted student
+#      programs under dynamically allocated, unprivileged UIDs (e.g. 200000-250000)
+#      via POSIX setuid/setgid/setgroups (CAN_DROP_PRIVS=True in polyglot_sandbox.py).
+#      Only root / CAP_SETUID can switch to arbitrary dynamic unprivileged UIDs on demand.
+#   2. Kernel network isolation: The container entrypoint configures iptables
+#      rules (-m owner --uid-owner) requiring CAP_NET_ADMIN to block untrusted code
+#      from accessing the local network, host, or internet.
+#
+# HARDENING MEASURES APPLIED:
+#   - Entire application directory is hardened and made non-writable: chmod -R go-w /app
+#   - Workspaces and data directories have restricted traversal permissions (chmod 711)
+#   - Sensitive credentials and keys have strict file modes (chmod 600)
+#   - Student code executes under isolated UIDs with strict RLIMIT_* constraints
+# -----------------------------------------------------------------------------
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod 755 /usr/local/bin/docker-entrypoint.sh \
     && rm -f /app/backend/.env \

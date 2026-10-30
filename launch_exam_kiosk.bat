@@ -126,31 +126,46 @@ del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
 
 :: ---- 3. Close prohibited applications ---------------------------------------
 echo [SECURITY] Terminating unauthorized background applications...
-for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe vivaldi.exe discord.exe telegram.exe whatsapp.exe slack.exe teams.exe ms-teams.exe zoom.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe cheatengine.exe cheatengine-x86_64.exe) do (
+for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe opera_gx.exe vivaldi.exe zen.exe thorium.exe duckduckgo.exe discord.exe discordptb.exe telegram.exe whatsapp.exe slack.exe teams.exe ms-teams.exe msteams.exe zoom.exe skype.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe obs.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe deepseek.exe grok.exe kimi.exe autohotkey.exe ahk.exe wireshark.exe fiddler.exe git-bash.exe mintty.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe cheatengine.exe cheatengine-x86_64.exe) do (
     taskkill /F /IM %%P >nul 2>&1
 )
 
 :: ---- 4. Workstation and Browser Lockdown Policies ---------------------------
 echo [SECURITY] Enforcing strict exam security policies...
 
-:: Chrome Policies (HKLM)
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v DeveloperToolsAvailability /t REG_DWORD /d 2 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v PrintingEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v BrowserGuestModeEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v IncognitoModeAvailability /t REG_DWORD /d 1 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v GenAiDefaultSettings /t REG_DWORD /d 2 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v GeminiSettings /t REG_DWORD /d 1 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v AIModeSettings /t REG_DWORD /d 1 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v SearchSuggestEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+:: Chrome Policies (HKLM and HKCU)
+for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Google\Chrome") do (
+    reg add %%R /v DeveloperToolsAvailability /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v PrintingEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v BrowserGuestModeEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v IncognitoModeAvailability /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v GenAiDefaultSettings /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v GeminiSettings /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v AIModeSettings /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v SearchSuggestEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v TranslateEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
+    reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
+)
 
-:: Edge Policies (HKLM)
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v DeveloperToolsAvailability /t REG_DWORD /d 2 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v PrintingEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v BrowserGuestModeEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v InPrivateModeAvailability /t REG_DWORD /d 1 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v HubsSidebarEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v CopilotPageContext /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v SearchSuggestEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+:: Edge Policies (HKLM and HKCU)
+for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Microsoft\Edge") do (
+    reg add %%R /v DeveloperToolsAvailability /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v PrintingEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v BrowserGuestModeEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v InPrivateModeAvailability /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v HubsSidebarEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v CopilotPageContext /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v EdgeCopilotEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v DiscoverPageContextEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ComposeInlineEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v SearchSuggestEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v TranslateEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
+    reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
+)
 
 :: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit, Explorer Keys (HKLM, HKCU, HKU)
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
@@ -219,7 +234,7 @@ set /a LAUNCHES=0
 set /a LAUNCHES+=1
 if !LAUNCHES! equ 1 if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
 echo [KIOSK] Launching locked examination display (attempt !LAUNCHES!)...
-start "" /wait "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking "%KIOSK_URL%"
+start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update --disable-speech-api "%KIOSK_URL%"
 
 :: ---- 7. Non-Deadlocking Watchdog Loop ---------------------------------------
 :: Polls browser status AND actively monitors for submission flag (finished_%ROLL%.flag).
@@ -254,16 +269,28 @@ powershell -NoProfile -Command ^
     "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 :: Remove Browser Policies (Chrome)
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings SearchSuggestEnabled) do (
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings SearchSuggestEnabled TranslateEnabled) do (
     reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
 )
+reg delete "HKLM\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Google\Chrome\URLBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Google\Chrome\URLAllowlist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLAllowlist" /f >nul 2>&1
 
 :: Remove Browser Policies (Edge)
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext SearchSuggestEnabled) do (
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext EdgeCopilotEnabled DiscoverPageContextEnabled ComposeInlineEnabled SearchSuggestEnabled TranslateEnabled) do (
     reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
 )
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge\URLAllowlist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\URLAllowlist" /f >nul 2>&1
 
 :: Restore System Policies: Task Manager, Lock Workstation, Change Password, Regedit, Explorer Keys
 reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
@@ -296,6 +323,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
+        reg delete "%%S\SOFTWARE\Policies\Google\Chrome" /f >nul 2>&1
+        reg delete "%%S\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
         if not exist "%STATE_DIR%\orig_accessibility.reg" (
             reg add "%%S\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
             reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
@@ -310,6 +339,7 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $
 
 :: Allow OS File Handles to Dissipate Before Wiping Storage
 timeout /t 2 >nul
+powershell -NoProfile -Command "Remove-Item -LiteralPath '$env:STATE_DIR' -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
 if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
 
 :: Clean up extracted files and downloaded ZIP (safe guard: never touch development repository)
@@ -319,8 +349,8 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
     del /f /q "%~dp0server_ca.crt" >nul 2>&1
     del /f /q "%~dp0README_INSTRUCTIONS.txt" >nul 2>&1
     del /f /q "%~dp0restore_workstation.bat" >nul 2>&1
-    if defined ROLL if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk_%ROLL%.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk_%ROLL%.zip" >nul 2>&1
-    if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk.zip" >nul 2>&1
+    if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" >nul 2>&1
+    if exist "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" >nul 2>&1
 )
 
 echo [DONE] Workstation unlocked and cleaned up successfully.
@@ -330,6 +360,16 @@ timeout /t 5 >nul
 
 :: Self-destruct launcher batch file and remove empty extraction directory on exit
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
-    start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1 & rmdir /q \"%~dp0\" >nul 2>&1"
+    set "FOLDER=%~dp0"
+    if "!FOLDER:~-1!"=="\" set "FOLDER=!FOLDER:~0,-1!"
+    set "IS_SPECIAL_DIR=0"
+    if /i "!FOLDER!"=="%USERPROFILE%\Downloads" set "IS_SPECIAL_DIR=1"
+    if /i "!FOLDER!"=="%USERPROFILE%\Desktop" set "IS_SPECIAL_DIR=1"
+    if /i "!FOLDER!"=="%USERPROFILE%" set "IS_SPECIAL_DIR=1"
+    if "!IS_SPECIAL_DIR!"=="1" (
+        start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1"
+    ) else (
+        start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1 & rmdir /s /q \"!FOLDER!\" >nul 2>&1"
+    )
 )
 exit /b

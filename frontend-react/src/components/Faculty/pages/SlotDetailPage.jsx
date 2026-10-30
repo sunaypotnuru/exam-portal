@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft, Rocket, Flag, Pencil, Copy, Trash2, Download, FileSpreadsheet, Eye, EyeOff, RotateCcw, UserCheck, MapPin, Clock, Layers, Activity,
-  Users, FileText, ShieldAlert, Award, GitCompare, ScrollText,
+  Users, FileText, ShieldAlert, Award, GitCompare, ScrollText, Radio,
 } from 'lucide-react';
 import { StatusBadge, Modal } from '../common';
 import { useAsync, useToast, fmtDateTime, useDebounced } from '../facultyUtils';
 import SlotFormModal from '../SlotFormModal';
+import DeleteSlotModal from '../DeleteSlotModal';
 import MonitorTab from './slot/MonitorTab';
 import CandidatesTab from './slot/CandidatesTab';
 import PapersTab from './slot/PapersTab';
@@ -39,20 +40,23 @@ function Secret({ label, value, onReveal, revealing }) {
 
 export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const toast = useToast();
-  const { data: slot, error, reload, setData } = useAsync(() => facultyApi.slot(slotId), [slotId], { interval: 30000 });
+  const { data: slotRes, error, reload, setData } = useAsync(() => facultyApi.slot(slotId), [slotId], { interval: 30000 });
+  const slot = slotRes?.slot || slotRes;
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [passwords, setPasswords] = useState(null);
   const [revealing, setRevealing] = useState(false);
   const [prevSlotId, setPrevSlotId] = useState(slotId);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [broadcastMsg, setBroadcastMsg] = useState('');
 
   if (slotId !== prevSlotId) {
     setPrevSlotId(slotId);
     setPasswords(null);
   }
   const refresh = useDebounced(reload, 1500);
-  useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'candidate_changed'].includes(m.event)) refresh(); }, [slotId]);
+  useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh(); }, [slotId]);
   const editor = user?.role !== 'INVIGILATOR';
 
   const doReveal = async () => {
@@ -82,6 +86,20 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const doComplete = () => act(() => facultyApi.complete(slot.id), (r) => `Exam concluded. ${r?.sealed ?? 0} unsubmitted workspace(s) sealed automatically.`);
   const doReopen = () => act(() => facultyApi.reopen(slot.id), () => 'Exam re-opened.');
   const doDelete = async () => { const r = await act(() => facultyApi.deleteSlot(slot.id), () => 'Slot deleted.'); if (r) go('slots'); };
+  const doBroadcast = async () => {
+    if (!broadcastMsg.trim()) return;
+    setBusy(true);
+    try {
+      await facultyApi.broadcast(slot.id, broadcastMsg.trim());
+      toast('Announcement broadcasted to all active candidates.', 'success');
+      setBroadcastOpen(false);
+      setBroadcastMsg('');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
   const doClone = async () => {
     const id = window.prompt('Exam Lab ID for the copy:', `${slot.exam_lab_id}-B`);
     if (!id) return;
@@ -119,14 +137,28 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         </div>
         <div className="f-slot-actions">
           {editor && slot.status === 'DRAFT' && <button className="f-btn f-btn-success" disabled={busy} onClick={() => setConfirm('launch')}><Rocket size={15} /> Launch exam</button>}
-          {editor && slot.status === 'LAUNCHED' && <button className="f-btn f-btn-danger" disabled={busy} onClick={() => setConfirm('complete')}><Flag size={15} /> Conclude exam</button>}
+          {editor && slot.status === 'LAUNCHED' && (
+            <>
+              <button className="f-btn f-btn-primary" onClick={() => setBroadcastOpen(true)} title="Send broadcast announcement to all candidates"><Radio size={14} /> Broadcast</button>
+              <button className="f-btn f-btn-danger" disabled={busy} onClick={() => setConfirm('complete')}><Flag size={15} /> Conclude exam</button>
+            </>
+          )}
           {editor && slot.status === 'COMPLETED' && <button className="f-btn" disabled={busy} onClick={doReopen}><RotateCcw size={15} /> Re-open</button>}
           <div className="f-btn-row">
             {editor && slot.status !== 'COMPLETED' && <button className="f-btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>}
             {editor && <button className="f-btn" onClick={doClone}><Copy size={14} /> Clone</button>}
             <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Archive ZIP</a>
             <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Results</a>
-            {editor && slot.status !== 'LAUNCHED' && <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')}><Trash2 size={14} /></button>}
+            {editor && slot.status === 'COMPLETED' && (
+              <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')} title="Delete slot and free storage">
+                <Trash2 size={14} /> Delete slot
+              </button>
+            )}
+            {editor && slot.status === 'DRAFT' && (
+              <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')} title="Delete draft slot">
+                <Trash2 size={14} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -151,6 +183,33 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         {tab === 'activity' && <ActivityTab slot={slot} />}
       </div>
 
+      {broadcastOpen && (
+        <Modal
+          title={`Broadcast announcement to ${slot.exam_lab_id}`}
+          subtitle="All active candidate screens will immediately display this announcement alert."
+          onClose={() => { setBroadcastOpen(false); setBroadcastMsg(''); }}
+          width={560}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => { setBroadcastOpen(false); setBroadcastMsg(''); }}>Cancel</button>
+              <button className="f-btn f-btn-primary" disabled={busy || !broadcastMsg.trim()} onClick={doBroadcast}>
+                <Radio size={14} /> Send broadcast
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>Announcement message</label>
+            <textarea
+              rows={4}
+              value={broadcastMsg}
+              onChange={(e) => setBroadcastMsg(e.target.value)}
+              placeholder="e.g. Please note: for Question 2, assume inputs are positive integers only. 15 minutes remaining."
+              style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid var(--f-border)', background: 'var(--f-card-bg)', color: 'var(--f-text)' }}
+            />
+          </div>
+        </Modal>
+      )}
       {editing && <SlotFormModal slot={slot} user={user} onClose={() => setEditing(false)} onSaved={(s) => { setEditing(false); setData(s.slot || s); reload(); }} />}
       {confirm === 'launch' && (
         <Modal title={`Launch ${slot.exam_lab_id}?`} onClose={() => setConfirm(null)} width={520}
@@ -167,10 +226,12 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         </Modal>
       )}
       {confirm === 'delete' && (
-        <Modal title="Delete this exam slot permanently?" onClose={() => setConfirm(null)} width={520}
-          footer={<><button className="f-btn" onClick={() => setConfirm(null)}>Cancel</button><button className="f-btn f-btn-danger" disabled={busy} onClick={doDelete}><Trash2 size={15} /> Delete forever</button></>}>
-          <p>This removes the slot, its candidates, drafts, sealed submissions, telemetry and SQL databases. <b>Download the archive ZIP first</b> if you need the records.</p>
-        </Modal>
+        <DeleteSlotModal
+          slot={slot}
+          onClose={() => setConfirm(null)}
+          onConfirmDelete={doDelete}
+          busy={busy}
+        />
       )}
     </div>
   );

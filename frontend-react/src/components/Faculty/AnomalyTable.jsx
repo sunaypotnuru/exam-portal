@@ -25,8 +25,10 @@ export default function AnomalyTable({ rows, showSlot = false, onLock, onView, l
     const a = document.createElement('a');
     a.href = url;
     a.download = `anomalies_${new Date().toISOString().slice(0, 19)}.csv`;
+    document.body.appendChild(a);
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   return (

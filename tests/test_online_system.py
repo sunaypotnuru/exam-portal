@@ -295,6 +295,7 @@ def test_kiosk_launcher_personalised(client, live_slot):
 # ---------------------------------------------------------------- submission & grading
 def test_submit_requires_finish_password_and_seals(client, fac, live_slot):
     h = auth(student_login(client, live_slot["exam_lab_id"], "UAITEST001", "pw-test", entry="enter-1"))
+    client.post("/api/student/start", headers=h)
     assert client.post("/api/student/submit", headers=h, json={"password": "viva-1"}).status_code == 401
     r = client.post("/api/student/submit", headers=h, json={"password": "finish-1", "files": [{"file_path": "sum.py", "file_content": "a, b = map(int, input().split())\nprint(a + b)\n"}]})
     assert r.status_code == 200, r.text

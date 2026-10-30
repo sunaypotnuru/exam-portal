@@ -41,14 +41,27 @@ powershell -NoProfile -Command ^
     "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -match $p -or $_.CommandLine -like '*UAIExam\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 echo [3/7] Removing Chrome and Microsoft Edge exam policies...
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings SearchSuggestEnabled) do (
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings SearchSuggestEnabled TranslateEnabled) do (
     reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
 )
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext SearchSuggestEnabled) do (
+reg delete "HKLM\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Google\Chrome\URLBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Google\Chrome\URLAllowlist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLAllowlist" /f >nul 2>&1
+
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext EdgeCopilotEnabled DiscoverPageContextEnabled ComposeInlineEnabled SearchSuggestEnabled TranslateEnabled) do (
     reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
 )
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge\URLAllowlist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\URLAllowlist" /f >nul 2>&1
 
 echo [4/7] Re-enabling Task Manager, Workstation Lock, Password Changes, and Registry Tools...
 reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
@@ -80,6 +93,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
+        reg delete "%%S\SOFTWARE\Policies\Google\Chrome" /f >nul 2>&1
+        reg delete "%%S\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
         if not exist "%STATE_DIR%\orig_accessibility.reg" (
             reg add "%%S\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 510 /f >nul 2>&1
             reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 126 /f >nul 2>&1
@@ -90,18 +105,26 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
 
 echo [6/7] Purging temporary exam cache and state files...
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 1200"
-if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
-del /q "%STATE_DIR%\finished_*.flag" >nul 2>&1
-del /q "%STATE_DIR%\session.txt" >nul 2>&1
-del /q "%STATE_DIR%\orig_accessibility.reg" >nul 2>&1
+powershell -NoProfile -Command "Remove-Item -LiteralPath '$env:STATE_DIR' -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
+if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
+if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
+    del /f /q "%~dp0uai_proctor_agent.exe" >nul 2>&1
+    del /f /q "%~dp0proctor_agent.py" >nul 2>&1
+    del /f /q "%~dp0server_ca.crt" >nul 2>&1
+    del /f /q "%~dp0README_INSTRUCTIONS.txt" >nul 2>&1
+    if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" >nul 2>&1
+    if exist "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" >nul 2>&1
+)
 
 echo [7/7] Refreshing Windows Explorer shell and policy settings...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$code = '[DllImport(\"user32.dll\")] public static extern int SendMessageTimeout(int hWnd, int msg, int wParam, string lParam, int fuFlags, int uTimeout, out int lpdwResult);'; try { $t = Add-Type -MemberDefinition $code -Name Win32SendMessage -PassThru; $res = 0; $t::SendMessageTimeout(0xffff, 0x001A, 0, 'Policy', 2, 1000, [ref]$res) } catch {}" >nul 2>&1
 
 set "RESTART_EXP=0"
-if /i "%~1"=="--restart-explorer" set "RESTART_EXP=1"
-if /i "%~1"=="-f" set "RESTART_EXP=1"
+for %%A in (%*) do (
+    if /i "%%~A"=="--restart-explorer" set "RESTART_EXP=1"
+    if /i "%%~A"=="-f" set "RESTART_EXP=1"
+)
 if "!RESTART_EXP!"=="1" (
     echo Restarting Windows Explorer...
     taskkill /F /IM explorer.exe >nul 2>&1

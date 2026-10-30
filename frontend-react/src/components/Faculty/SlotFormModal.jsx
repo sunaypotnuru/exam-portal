@@ -61,7 +61,12 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     if (!f.faculty_in_charge.trim()) { setError('Faculty in charge is required.'); return; }
     setBusy(true);
     try {
-      const body = { ...f, scheduled_start: f.scheduled_start ? new Date(f.scheduled_start).toISOString() : null };
+      let schedStart = null;
+      if (f.scheduled_start) {
+        const d = new Date(f.scheduled_start);
+        if (!isNaN(d.getTime())) schedStart = d.toISOString();
+      }
+      const body = { ...f, scheduled_start: schedStart };
       let res;
       if (editing) {
         delete body.exam_lab_id; delete body.auto_enroll;

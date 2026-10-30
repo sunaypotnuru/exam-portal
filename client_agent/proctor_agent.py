@@ -7,7 +7,7 @@ launch_exam_kiosk.bat with Administrator rights). Standard library only.
 
 Enforcement
   * Low-level keyboard hook: blocks Alt+Tab, Win key combos, Alt+Esc,
-    Ctrl+Esc, Ctrl+Shift+Esc, Alt+F4, Alt+Space, PrintScreen, Win+Shift+S,
+    Ctrl+Esc, Ctrl+ Shift+Esc, Alt+F4, Alt+Space, PrintScreen, Win+Shift+S,
     F1 (Help), F3 (Find), F6/Alt+D (Omnibox), F11 (Fullscreen),
     F12 / Ctrl+Shift+I/J/C / Ctrl+U (DevTools), Shift+F10 / Apps (Context menu),
     Ctrl+O (Open File picker), Ctrl+P (Print), Ctrl+S (Save As), Ctrl+H (History),
@@ -16,9 +16,7 @@ Enforcement
   * AltGr aware: distinguishes international character chords from paste
   * Kills prohibited applications (AI tools, IDEs, remote desktop, screen
     recorders, chat apps, other browsers, VMs, debuggers, Task Manager)
-  * Context-aware clipboard protection: automatically flushes external clipboard
-    contents when switching away from or into the exam window, while permitting
-    seamless in-editor copy/paste within the exam browser
+  * Clears the clipboard every second
   * Guaranteed foreground browser enforcement via thread input queue attachment
     and DWM Z-order elevation
 
@@ -44,6 +42,7 @@ import getpass
 import json
 import os
 import platform
+import re
 import signal
 import socket
 import struct
@@ -58,7 +57,7 @@ import uuid
 from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
-AGENT_VERSION = "7.1.1"
+AGENT_VERSION = "7.2.0"
 IS_WINDOWS = sys.platform == "win32"
 
 try:
@@ -115,16 +114,17 @@ BLACKLIST_PROCESSES = {
     "snippingtool.exe", "snippingtoolapp.exe", "screenclippinghost.exe", "screensketch.exe",
     # communication
     "discord.exe", "discordptb.exe", "discordcanary.exe", "discorddevelopment.exe", "telegram.exe", "whatsapp.exe",
-    "whatsapp.root.exe", "whatsapp.host.exe", "slack.exe", "teams.exe", "ms-teams.exe",
-    "zoom.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe",
+    "whatsapp.root.exe", "whatsapp.host.exe", "slack.exe", "teams.exe", "ms-teams.exe", "msteams.exe",
+    "zoom.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe", "skype.exe",
     # other browsers (the kiosk uses Chrome or Edge)
-    "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "iexplore.exe", "arc.exe",
+    "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "torbrowser.exe", "iexplore.exe", "arc.exe",
     "comet.exe", "dia.exe", "waterfox.exe", "librewolf.exe", "chromium.exe", "sidekick.exe", "yandex.exe", "safari.exe",
+    "zen.exe", "thorium.exe", "duckduckgo.exe", "maxthon.exe", "epicprivacybrowser.exe",
     # debuggers / sniffers / cheat tools
     "cheatengine-x86_64.exe", "cheatengine.exe", "cheatengine-i386.exe", "cheat engine.exe", "cheat engine.x86_64.exe", "cheatengine.x86_64.exe",
-    "x64dbg.exe", "x32dbg.exe", "ida64.exe", "ida.exe", "ollydbg.exe",
+    "x64dbg.exe", "x32dbg.exe", "ida64.exe", "ida.exe", "ollydbg.exe", "ghidra.exe",
     "wireshark.exe", "fiddler.exe", "fiddler everywhere.exe", "httpdebuggerui.exe", "charles.exe", "autohotkey.exe",
-    "autohotkey64.exe", "autohotkeyu64.exe",
+    "autohotkey64.exe", "autohotkeyu64.exe", "ahk.exe",
     # virtual machines
     "vmware.exe", "vmplayer.exe", "virtualbox.exe", "virtualboxvm.exe", "qemu-system-x86_64.exe",
     # virtual displays / cameras
@@ -133,6 +133,8 @@ BLACKLIST_PROCESSES = {
     "cluely.exe", "interviewcoder.exe", "leetcode wizard.exe", "finalroundai.exe", "parakeetai.exe", "chatbox.exe",
     "cherry studio.exe", "cherrystudio.exe", "warp.exe", "grok.exe", "deepseek.exe", "kimi.exe", "doubao.exe", "qwen.exe",
     "poe.exe", "boltai.exe", "raycast.exe", "monica.exe", "sider.exe",
+    "chatgpt-desktop.exe", "chatgpt desktop.exe", "claude-desktop.exe", "claude desktop.exe",
+    "gemini-desktop.exe", "gemini desktop.exe", "microsoft.copilot.exe",
     # phone mirroring / file sharing / clipboard sync
     "scrcpy.exe", "airdroid.exe",
     "localsend.exe", "snapdrop.exe", "pushbullet.exe", "ditto.exe", "clipclip.exe", "clipboardfusion.exe",
@@ -143,7 +145,7 @@ BLACKLIST_PROCESSES = {
     # Windows game bar / recorders
     "outplayed.exe", "screenrec.exe", "flashback.exe", "screentogif.exe",
     # shells, subsystems, registry and admin consoles
-    "regedit.exe", "mmc.exe", "wox.exe",
+    "regedit.exe", "mmc.exe", "wox.exe", "git-bash.exe", "mintty.exe", "wsl.exe", "wslhost.exe",
     # virtualisation helpers
     "vmware-vmx.exe", "vmware-hostd.exe", "vboxheadless.exe", "vboxsvc.exe", "windowssandbox.exe", "windowssandboxclient.exe",
     "virt-manager.exe", "genymotion.exe", "bluestacks.exe", "hd-player.exe", "nox.exe", "ldplayer.exe",
@@ -152,21 +154,71 @@ BLACKLIST_PROCESSES = {
     "androidstudio64.exe", "studio64.exe", "xcode.exe", "rubymine64.exe", "goland64.exe", "phpstorm64.exe",
     "jupyter.exe", "rstudio.exe", "matlab.exe", "mathematica.exe", "wolframalpha.exe", "photomath.exe", "geogebra.exe",
     "stickynotes.exe", "thunderbird.exe", "excel.exe", "powerpnt.exe", "acrord32.exe", "acrobat.exe", "foxitreader.exe", "sumatrapdf.exe",
+    "insomnia.exe",
 }
 
 BLACKLIST_WINDOW_TITLES = (
     "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
     "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
+    "meta ai", "v0.dev", "kimi", "qwen", "chatgpt desktop", "claude desktop", "gemini desktop",
     "stack overflow", "stackoverflow", "geeksforgeeks", "w3schools", "leetcode", "hackerrank", "codeforces",
     "programiz", "tutorialspoint", "javatpoint", "github", "gitlab", "replit", "onlinegdb", "jdoodle", "codepen",
-    "jsfiddle", "godbolt", "quora", "chegg", "coursehero", "brainly", "whatsapp", "telegram web", "discord",
+    "jsfiddle", "godbolt", "quora", "chegg", "coursehero", "brainly", "whatsapp", "telegram web", "discord", "skype",
     "google drive", "google docs", "onedrive", "dropbox", "pastebin", "gist.github", "colab", "kaggle", "jupyter",
     "google search", "- google search", "bing", "duckduckgo", "youtube", "reddit", "instagram", "facebook", "twitter",
     "mail -", "gmail", "outlook", "extensions", "developer tools", "devtools", "incognito", "inprivate",
     "cheat engine", "teamviewer", "anydesk", "slack", "obs studio", "obs 64", "streamlabs",
     "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
     "wireshark", "fiddler", "remote desktop", "quick assist",
+    "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser",
 )
+
+BLACKLIST_NAME_PATTERNS = [
+    r"cheat\s*engine",
+    r"teamviewer",
+    r"anydesk",
+    r"discord",
+    r"obs(?:-studio|\d*)",
+    r"vncviewer",
+    r"cursor",
+    r"chatgpt",
+    r"ollama",
+    r"spacedesk",
+    r"duetdisplay",
+    r"process\s*hacker",
+    r"skype",
+    r"msteams",
+    r"telegram",
+    r"whatsapp",
+    r"deepseek",
+    r"copilot",
+    r"gemini",
+    r"claude",
+    r"autohotkey",
+    r"wireshark",
+    r"fiddler",
+]
+
+_COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
+
+
+def is_blacklisted_process(name: str) -> bool:
+    """Returns True if the process name matches blacklisted executables or patterns.
+
+    Guarantees allowed system and browser binaries are never flagged.
+    """
+    if not name:
+        return False
+    low = name.lower().strip()
+    if low in FOREGROUND_ALLOWED:
+        return False
+    if low in BLACKLIST_PROCESSES:
+        return True
+    base = low[:-4] if low.endswith(".exe") else low
+    for pat in _COMPILED_BLACKLIST_PATTERNS:
+        if pat.search(base):
+            return True
+    return False
 
 FOREGROUND_ALLOWED = {
     "chrome.exe", "msedge.exe", "python.exe", "pythonw.exe", "py.exe", "conhost.exe", "cmd.exe",
@@ -288,10 +340,18 @@ def post_json(url: str, payload: Dict[str, Any], timeout: float = 6.0, ca_cert: 
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
 VK = {
-    "TAB": 0x09, "RETURN": 0x0D, "ESCAPE": 0x1B, "SPACE": 0x20, "LWIN": 0x5B, "RWIN": 0x5C,
-    "F1": 0x70, "F3": 0x72, "F4": 0x73, "F6": 0x75, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
-    "SNAPSHOT": 0x2C, "INSERT": 0x2D, "SHIFT": 0x10, "CONTROL": 0x11, "LCONTROL": 0xA2, "RCONTROL": 0xA3,
-    "MENU": 0x12, "LMENU": 0xA4, "RMENU": 0xA5, "APPS": 0x5D
+    "BACK": 0x08, "TAB": 0x09, "RETURN": 0x0D, "ESCAPE": 0x1B, "SPACE": 0x20,
+    "PRIOR": 0x21, "NEXT": 0x22, "END": 0x23, "HOME": 0x24, "LEFT": 0x25, "UP": 0x26, "RIGHT": 0x27, "DOWN": 0x28,
+    "SNAPSHOT": 0x2C, "INSERT": 0x2D, "DELETE": 0x2E,
+    "LWIN": 0x5B, "RWIN": 0x5C, "APPS": 0x5D, "SLEEP": 0x5F,
+    "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "F5": 0x74, "F6": 0x75, "F7": 0x76, "F8": 0x77,
+    "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
+    "SHIFT": 0x10, "LSHIFT": 0xA0, "RSHIFT": 0xA1,
+    "CONTROL": 0x11, "LCONTROL": 0xA2, "RCONTROL": 0xA3,
+    "MENU": 0x12, "LMENU": 0xA4, "RMENU": 0xA5,
+    "BROWSER_BACK": 0xA6, "BROWSER_FORWARD": 0xA7, "BROWSER_REFRESH": 0xA8,
+    "BROWSER_STOP": 0xA9, "BROWSER_SEARCH": 0xAA, "BROWSER_FAVORITES": 0xAB, "BROWSER_HOME": 0xAC,
+    "LAUNCH_MAIL": 0xB4, "LAUNCH_MEDIA_SELECT": 0xB5, "LAUNCH_APP1": 0xB6, "LAUNCH_APP2": 0xB7,
 }
 
 LLKHF_EXTENDED = 0x01
@@ -338,9 +398,18 @@ if IS_WINDOWS:
             ("szExeFile", ctypes.c_wchar * 260)
         ]
 
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
     LRESULT = ctypes.c_ssize_t
     HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
     WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
 
     # 64-bit safe GetWindowLongPtrW
     GetWindowLongPtrW = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
@@ -411,6 +480,18 @@ if IS_WINDOWS:
     user32.DispatchMessageW.restype = LRESULT
     user32.EnumDisplayDevicesW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(DISPLAY_DEVICEW), wintypes.DWORD]
     user32.EnumDisplayDevicesW.restype = wintypes.BOOL
+    user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.c_void_p, MONITORENUMPROC, wintypes.LPARAM]
+    user32.EnumDisplayMonitors.restype = wintypes.BOOL
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+    user32.GetMonitorInfoW.restype = wintypes.BOOL
+    user32.CreateWindowExW.argtypes = [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID
+    ]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    user32.DestroyWindow.restype = wintypes.BOOL
 
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -462,6 +543,30 @@ else:
             ("flags", ctypes.c_uint32),
             ("time", ctypes.c_uint32),
             ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [
+            ("cb", ctypes.c_uint32),
+            ("DeviceName", ctypes.c_wchar * 32),
+            ("DeviceString", ctypes.c_wchar * 128),
+            ("StateFlags", ctypes.c_uint32),
+            ("DeviceID", ctypes.c_wchar * 128),
+            ("DeviceKey", ctypes.c_wchar * 128),
+        ]
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", ctypes.c_uint32),
+            ("cntUsage", ctypes.c_uint32),
+            ("th32ProcessID", ctypes.c_uint32),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", ctypes.c_uint32),
+            ("cntThreads", ctypes.c_uint32),
+            ("th32ParentProcessID", ctypes.c_uint32),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", ctypes.c_uint32),
+            ("szExeFile", ctypes.c_wchar * 260),
         ]
 
 
@@ -644,103 +749,139 @@ def _keyboard_proc(n_code, w_param, l_param):
     Blocks all prohibited navigation, shell combos, and bypass shortcuts.
     Carefully handles AltGr chords to avoid false positive blocks on international keyboards.
     """
-    try:
-        if n_code >= 0 and _agent is not None and _agent.enforcing:
-            kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-            vk = kb.vkCode
-            flags = kb.flags
+    if n_code >= 0 and _agent is not None and _agent.enforcing:
+        kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+        vk = kb.vkCode
+        flags = kb.flags
 
-            # Prevent Windows Start Menu popup upon releasing Win key
-            if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
-                if vk in (VK["LWIN"], VK["RWIN"]):
-                    return 1
-                return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
+        # Prevent Windows Start Menu popup upon releasing Win key
+        if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
+            if vk in (VK["LWIN"], VK["RWIN"]):
+                return 1
+            return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
-            if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
-                ctrl = _down(VK["CONTROL"])
-                shift = _down(VK["SHIFT"])
-                win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
-                blocked = None
+        if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
+            ctrl = _down(VK["CONTROL"])
+            shift = _down(VK["SHIFT"])
+            win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
+            blocked = None
 
-                # 1. Volume keys: swallow silently to preserve 100% volume
-                if vk in VOLUME_KEYS:
-                    return 1
+            # 1. Volume keys and Hardware app/browser launcher keys: swallow silently
+            if vk in VOLUME_KEYS:
+                return 1
+            if vk in (0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xB4, 0xB5, 0xB6, 0xB7, 0x5F):
+                return 1
 
-                # 2. System task switching & menu escapes
-                if vk == VK["TAB"] and alt:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
-                elif vk == VK["ESCAPE"] and alt:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
-                elif vk == VK["ESCAPE"] and ctrl:
-                    desc = "Ctrl+Shift+Esc blocked" if shift else "Ctrl+Esc blocked"
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", desc, "Task Manager is prohibited.")
-                elif vk == VK["F4"] and alt:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
-                elif vk == VK["SPACE"] and alt:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
-                elif win:
-                    if shift and vk == ord("S"):
-                        blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
-                    elif vk == VK["SNAPSHOT"]:
-                        blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+PrintScreen blocked", "Screenshots are prohibited.")
-                    elif vk == VK["TAB"]:
-                        blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+Tab blocked", "Task switching is disabled.")
-                    else:
-                        blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows key blocked", "Windows shortcuts are disabled.")
+            # 2. System task switching, menu escapes, and window management
+            if vk == VK["TAB"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
+            elif vk == VK["ESCAPE"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
+            elif vk == VK["ESCAPE"] and ctrl:
+                desc = "Ctrl+Shift+Esc blocked" if shift else "Ctrl+Esc blocked"
+                blocked = ("KEYBOARD_TRAP_BLOCKED", desc, "Task Manager is prohibited.")
+            elif vk == VK["F4"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
+            elif vk == VK["F4"] and ctrl:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+F4 blocked", "Closing tabs is disabled.")
+            elif vk == VK["SPACE"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
+            elif vk == VK["RETURN"] and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Enter blocked", "Display switching is disabled.")
+            elif (vk in (VK["LEFT"], VK["RIGHT"])) and alt:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Arrow history navigation blocked", "History navigation is disabled.")
+            elif win:
+                if shift and vk == ord("S"):
+                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
                 elif vk == VK["SNAPSHOT"]:
-                    desc = "Alt+PrintScreen blocked" if alt else "PrintScreen blocked"
-                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", desc, "Screenshots are prohibited.")
-                # 3. Browser DevTools & Inspection shortcuts
-                elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"))) or (ctrl and not alt and vk == ord("U")):
-                    blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-                # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
-                elif vk == VK["F1"]:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
-                elif vk == VK["F3"]:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
-                elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
-                elif vk == VK["F11"]:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
-                # 5. Context menu key and Shift+F10
-                elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
-                # 6. Tab switching and browser navigation shortcuts
-                elif vk == VK["TAB"] and ctrl:
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
-                elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W"), ord("Q")):
-                    pref = "Ctrl+Shift+" if shift else "Ctrl+"
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
-                elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
-                    # O (Open File Picker), P (Print), S (Save As), H (History), J (Downloads)
-                    blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
-                # 7. AltGr-aware Clipboard Cut/Paste Blocking
-                elif shift and vk == VK["INSERT"]:
-                    blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
-                elif vk in (ord("V"), ord("X")):
-                    is_rmenu = _down(VK["RMENU"])
-                    is_lmenu = _down(VK["LMENU"])
-                    if ctrl:
-                        if is_rmenu:
-                            # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
-                            pass
-                        elif is_lmenu:
-                            # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
-                            blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
-                        elif Watchdog._process_name(_foreground_pid()) in Watchdog.BROWSER_NAMES:
-                            # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
-                            pass
-                        else:
-                            blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+                    blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+PrintScreen blocked", "Screenshots are prohibited.")
+                elif vk == VK["TAB"]:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+Tab blocked", "Task switching is disabled.")
+                elif ctrl and (vk in (ord("D"), VK["LEFT"], VK["RIGHT"], VK["F4"])):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Virtual Desktop shortcut blocked", "Virtual Desktops are prohibited.")
+                elif vk == ord("R"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+R (Run dialog) blocked", "Run command is disabled.")
+                elif vk == ord("E"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+E (File Explorer) blocked", "File Explorer is disabled.")
+                elif vk == ord("L"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+L (Lock Workstation) blocked", "Locking workstation is disabled.")
+                elif vk == ord("X"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+X (Power Menu) blocked", "Quick Link menu is disabled.")
+                elif vk == ord("V"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+V (Clipboard History) blocked", "Clipboard history is disabled.")
+                elif vk in (ord("D"), ord("M")):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Desktop shortcut blocked", "Minimizing is disabled.")
+                elif vk == ord("P"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+P (Display Project) blocked", "External displays are prohibited.")
+                elif vk == ord("I"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+I (Settings) blocked", "System settings are disabled.")
+                elif vk == ord("A"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+A (Action Center) blocked", "Action Center is disabled.")
+                elif vk in (ord("S"), ord("Q")):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+S (Search) blocked", "Search is disabled.")
+                else:
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows key blocked", "Windows shortcuts are disabled.")
+            elif vk == VK["SNAPSHOT"]:
+                desc = "Alt+PrintScreen blocked" if alt else "PrintScreen blocked"
+                blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", desc, "Screenshots are prohibited.")
+            # 3. Browser DevTools & Inspection shortcuts
+            elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"), ord("M"), ord("K"), ord("E"), ord("P"))) or (ctrl and not alt and vk == ord("U")):
+                blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
+            # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
+            elif vk == VK["F1"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
+            elif vk == VK["F3"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
+            elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
+            elif vk == VK["F7"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "F7 blocked", "Caret browsing is disabled.")
+            elif vk == VK["F11"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
+            # 5. Context menu key and Shift+F10
+            elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
+            # 6. Tab switching and browser navigation shortcuts
+            elif vk == VK["TAB"] and ctrl:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
+            elif ctrl and (vk in (VK["PRIOR"], VK["NEXT"])):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+PageUp/Down tab switch blocked", "Switching tabs is not allowed.")
+            elif ctrl and not alt and ord("1") <= vk <= ord("9"):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} tab switch blocked", "Switching tabs is not allowed.")
+            elif ctrl and shift and vk == VK["DELETE"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Shift+Delete blocked", "Clearing browsing data is disabled.")
+            elif ctrl and shift and vk in (ord("B"), ord("O"), ord("Y")):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+Shift+{chr(vk)} blocked", "Browser toolbars are disabled.")
+            elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W"), ord("Q")):
+                pref = "Ctrl+Shift+" if shift else "Ctrl+"
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
+            elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
+            # 7. AltGr-aware Clipboard Cut/Paste Blocking
+            elif shift and vk == VK["INSERT"]:
+                blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
+            elif vk in (ord("V"), ord("X")):
+                is_rmenu = _down(VK["RMENU"]) or bool((flags & LLKHF_EXTENDED) and vk == VK["RMENU"])
+                is_lmenu = _down(VK["LMENU"])
+                if ctrl:
+                    if is_rmenu:
+                        # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
+                        pass
+                    elif is_lmenu:
+                        # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
+                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
+                    elif _agent and _agent.is_browser_foreground():
+                        # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
+                        pass
+                    else:
+                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
 
-                if blocked:
-                    _agent.report(blocked[0], blocked[1])
-                    if blocked[2]:
-                        speak(blocked[2])
-                    return 1
-    except Exception:
-        pass
+            if blocked:
+                _agent.report(blocked[0], blocked[1])
+                if blocked[2]:
+                    speak(blocked[2])
+                return 1
 
     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
@@ -777,12 +918,17 @@ class Watchdog:
         self._audio = _AudioVolume() if IS_WINDOWS else None
         self._orig_vol: Optional[float] = None
         self._orig_mute: Optional[bool] = None
+        self._secondary_blankers: List[int] = []
 
         if self._audio:
             try:
                 self._orig_vol, self._orig_mute = self._audio.get()
             except Exception:
                 pass
+
+    def is_browser_foreground(self) -> bool:
+        """O(1) in-memory check for WH_KEYBOARD_LL to verify if browser has focus."""
+        return self._last_fg in self.BROWSER_NAMES
 
     # ---- reporting ---------------------------------------------------------
     def report(self, event_type: str, detail: str, throttle_s: float = 3.0, **extra) -> None:
@@ -794,7 +940,10 @@ class Watchdog:
             self.throttle[key] = now
             details = {"detail": detail, "agent_time": time.strftime("%Y-%m-%dT%H:%M:%S"), **extra}
             self.events.append({"event_type": event_type, "details": details})
-        print(f"[{time.strftime('%H:%M:%S')}] {event_type}: {detail}")
+        try:
+            print(f"[{time.strftime('%H:%M:%S')}] {event_type}: {detail}", flush=True)
+        except Exception:
+            pass
 
     def heartbeat_loop(self) -> None:
         failures = 0
@@ -836,14 +985,9 @@ class Watchdog:
                     for ev in reversed(batch):
                         self.events.appendleft(ev)
                 failures += 1
-                if exc.code in (401, 404):
-                    reason = "invalidated" if exc.code == 401 else "candidate not found"
-                    print(f"[AGENT] Server returned {exc.code} ({failures}/5). Agent key {reason}.")
-                    if failures >= 5:
-                        print(f"[AGENT] Agent key {reason} or session reset. Exiting security watchdog.")
-                        self.stop()
-                        return
-                    time.sleep(5)
+                if exc.code == 401:
+                    print("[AGENT] Server rejected agent key. Verify credentials.")
+                    time.sleep(10)
                     continue
             except Exception as exc:
                 with self._lock:
@@ -904,7 +1048,12 @@ class Watchdog:
     def _audit_displays() -> Dict[str, Any]:
         """Audits physical monitors, extended displays, and virtual mirroring drivers."""
         if not IS_WINDOWS:
-            return {"attached_monitors": 1, "mirroring_drivers": []}
+            return {
+                "attached_monitors": 1,
+                "mirroring_drivers": [],
+                "virtual_width": 1920,
+                "primary_width": 1920,
+            }
         attached = 0
         mirroring = []
         dev = DISPLAY_DEVICEW()
@@ -1033,9 +1182,32 @@ class Watchdog:
         name = self._process_name(pid.value)
         title_buf = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(hwnd, title_buf, 256)
+        title = title_buf.value
         self._last_fg = name
-        if name not in FOREGROUND_ALLOWED:
-            self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title_buf.value[:80]})", throttle_s=8, process=name)
+
+        me = os.getpid()
+        if name and name not in FOREGROUND_ALLOWED:
+            if is_blacklisted_process(name) and pid.value != me:
+                procs = self._process_snapshot()
+                self._kill_tree(pid.value, procs)
+                self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=3, process=name)
+                speak(f"Prohibited application {name.replace('.exe', '')} has been closed.")
+                self._focus_exam_window()
+                return
+
+            low_title = title.lower()
+            hit_title = next((w for w in BLACKLIST_WINDOW_TITLES if w in low_title), None)
+            if hit_title and not self._is_exam_title(title):
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+                if pid.value != me and name not in FOREGROUND_ALLOWED:
+                    procs = self._process_snapshot()
+                    self._kill_tree(pid.value, procs)
+                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed window with prohibited title ('{hit_title}'): {title[:60]}", throttle_s=3, process=name)
+                speak("Prohibited application closed.")
+                self._focus_exam_window()
+                return
+
+            self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=8, process=name)
             speak("Return to the examination window.")
             self._focus_exam_window()
 
@@ -1088,6 +1260,78 @@ class Watchdog:
             return False
         force_window_foreground(hwnd)
         return iconic
+
+    def _check_virtual_desktop(self) -> None:
+        """Detects if exam window has been switched away via Windows 10/11 Virtual Desktops."""
+        if not IS_WINDOWS or dwmapi is None:
+            return
+        windows = self._browser_windows()
+        for hwnd, _iconic, title in windows:
+            if self._is_exam_title(title):
+                cloaked = wintypes.DWORD()
+                if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                    if cloaked.value & 0x00000002:  # DWM_CLOAKED_SHELL / Inactive Virtual Desktop
+                        self.report("VIRTUAL_DESKTOP_SWITCH_DETECTED", "Candidate navigated to another Virtual Desktop; forcing return", throttle_s=3)
+                        speak("Virtual desktop switching is prohibited.")
+                        force_window_foreground(hwnd)
+                        break
+
+    def _ensure_secondary_blankers(self, c_monitors: int) -> None:
+        """Covers all secondary monitors with a topmost solid black window to prevent viewing cheat materials."""
+        if not IS_WINDOWS:
+            return
+        if c_monitors <= 1:
+            if self._secondary_blankers:
+                for hwnd in self._secondary_blankers:
+                    try:
+                        user32.DestroyWindow(hwnd)
+                    except Exception:
+                        pass
+                self._secondary_blankers.clear()
+            return
+
+        non_primary_rects: List[Tuple[int, int, int, int]] = []
+
+        def _enum_cb(hmon, _hdc, _lprect, _lparam):
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                if not (mi.dwFlags & 1):  # 1 is MONITORINFOF_PRIMARY
+                    left = int(mi.rcMonitor.left)
+                    top = int(mi.rcMonitor.top)
+                    width = int(mi.rcMonitor.right - mi.rcMonitor.left)
+                    height = int(mi.rcMonitor.bottom - mi.rcMonitor.top)
+                    non_primary_rects.append((left, top, width, height))
+            return True
+
+        MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+        user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(_enum_cb), 0)
+
+        if len(self._secondary_blankers) == len(non_primary_rects) and self._secondary_blankers:
+            for hwnd, (l, t, w, h) in zip(self._secondary_blankers, non_primary_rects):
+                if user32.IsWindow(hwnd):
+                    user32.SetWindowPos(hwnd, wintypes.HWND(-1), l, t, w, h, 0x0040)
+            return
+
+        for hwnd in self._secondary_blankers:
+            try:
+                user32.DestroyWindow(hwnd)
+            except Exception:
+                pass
+        self._secondary_blankers.clear()
+
+        for left, top, width, height in non_primary_rects:
+            hwnd = user32.CreateWindowExW(
+                0x00000008 | 0x00000080,  # WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+                "STATIC",
+                "UAI Exam - Secondary Display Disabled",
+                0x90000000 | 0x00000004,  # WS_VISIBLE | WS_POPUP | SS_BLACKRECT
+                left, top, width, height,
+                None, None, None, None
+            )
+            if hwnd:
+                user32.SetWindowPos(hwnd, wintypes.HWND(-1), left, top, width, height, 0x0040)
+                self._secondary_blankers.append(hwnd)
 
     def _close_blacklisted_browser_windows(self) -> None:
         """Close extra Chrome/Edge windows whose title names a prohibited website."""
@@ -1196,7 +1440,7 @@ class Watchdog:
             return
         me = os.getpid()
         for pid, _ppid, name in procs:
-            if name in BLACKLIST_PROCESSES and pid != me:
+            if is_blacklisted_process(name) and pid != me:
                 self._kill_tree(pid, procs)
                 self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{name}' (PID {pid})", throttle_s=5, process=name)
                 speak(f"Prohibited application {name.replace('.exe', '')} has been closed.")
@@ -1208,15 +1452,18 @@ class Watchdog:
             try:
                 if IS_WINDOWS:
                     disp = self._audit_displays()
-                    if disp["attached_monitors"] > 1:
-                        self.report("MULTIPLE_MONITORS_DETECTED", f"{disp['attached_monitors']} displays connected", throttle_s=20)
-                        speak("Multiple displays detected. Disconnect the second screen.")
+                    c_monitors = disp["attached_monitors"]
+                    self._ensure_secondary_blankers(c_monitors)
+                    if c_monitors > 1:
+                        self.report("MULTIPLE_MONITORS_DETECTED", f"{c_monitors} displays connected (secondary screens disabled)", throttle_s=20)
+                        speak("Multiple displays detected. Secondary display is disabled. Disconnect the second screen.")
                     if disp["mirroring_drivers"]:
                         self.report("VIRTUAL_DISPLAY_DETECTED", f"Virtual mirroring driver detected: {', '.join(disp['mirroring_drivers'])}", throttle_s=30)
                         speak("Virtual display software is prohibited.")
                     if user32.GetSystemMetrics(0x1000):
                         self.report("REMOTE_SESSION_DETECTED", "Running inside a Remote Desktop session", throttle_s=60)
 
+                    self._check_virtual_desktop()
                     self._check_foreground()
                     self._close_blacklisted_browser_windows()
                     if self._focus_exam_window(only_if_minimised=True):
@@ -1257,47 +1504,15 @@ class Watchdog:
                     warned = True
             time.sleep(1.0)
 
-    def _is_browser_foreground(self) -> bool:
-        if not IS_WINDOWS:
-            return True
-        hwnd = user32.GetForegroundWindow()
-        if not hwnd:
-            return False
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        return self._process_name(pid.value) in self.BROWSER_NAMES
-
     def clipboard_loop(self) -> None:
-        def _safe_empty_clipboard():
-            for _ in range(3):
-                try:
-                    if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
-                        try:
-                            user32.EmptyClipboard()
-                        finally:
-                            user32.CloseClipboard()
-                        break
-                except Exception:
-                    pass
-                time.sleep(0.05)
-
-        # Initial purge to wipe any pre-existing clipboard contents from prior to exam launch
-        _safe_empty_clipboard()
-        last_was_browser = True
         while self.running and IS_WINDOWS:
             try:
-                is_browser = self._is_browser_foreground()
-                # Focus transition boundary: empty clipboard whenever moving between
-                # the exam browser and external windows (in either direction).
-                # This prevents leaking exam code externally AND prevents pasting
-                # external snippets into the exam, while fully preserving internal
-                # in-editor Monaco copy/paste while focused on the browser.
-                if last_was_browser != is_browser:
-                    _safe_empty_clipboard()
-                last_was_browser = is_browser
+                if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
+                    user32.EmptyClipboard()
+                    user32.CloseClipboard()
             except Exception:
                 pass
-            time.sleep(0.5)
+            time.sleep(1.0)
 
     def keyboard_loop(self) -> None:
         global _hook_handle, _hook_thread_id
@@ -1367,6 +1582,30 @@ class Watchdog:
             except OSError:
                 pass
 
+        browser_vals = [
+            "DeveloperToolsAvailability", "PrintingEnabled", "BrowserGuestModeEnabled",
+            "IncognitoModeAvailability", "InPrivateModeAvailability", "GenAiDefaultSettings",
+            "GeminiSettings", "AIModeSettings", "SearchSuggestEnabled", "TranslateEnabled",
+            "HubsSidebarEnabled", "CopilotPageContext", "EdgeCopilotEnabled",
+            "DiscoverPageContextEnabled", "ComposeInlineEnabled",
+        ]
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for browser_key in (r"SOFTWARE\Policies\Google\Chrome", r"SOFTWARE\Policies\Microsoft\Edge"):
+                try:
+                    with winreg.OpenKey(root, browser_key, 0, winreg.KEY_SET_VALUE) as key:
+                        for val in browser_vals:
+                            try:
+                                winreg.DeleteValue(key, val)
+                            except FileNotFoundError:
+                                pass
+                except OSError:
+                    pass
+                for sub in ("URLBlocklist", "URLAllowlist", "ExtensionInstallBlocklist"):
+                    try:
+                        winreg.DeleteKey(root, f"{browser_key}\\{sub}")
+                    except OSError:
+                        pass
+
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE) as key:
                 winreg.SetValueEx(key, "ScreenSaveActive", 0, winreg.REG_SZ, "1")
@@ -1384,6 +1623,8 @@ class Watchdog:
                     winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
             except OSError:
                 pass
+
+    _restore_task_mgr_policy = _restore_system_policies
 
     def start(self) -> None:
         global _agent
@@ -1478,34 +1719,30 @@ class Watchdog:
             except Exception:
                 pass
 
-        # 3. Restore Task Manager & System Registry Policies
+        # 3. Destroy secondary display blankers
+        if IS_WINDOWS and self._secondary_blankers:
+            for hwnd in self._secondary_blankers:
+                try:
+                    user32.DestroyWindow(hwnd)
+                except Exception:
+                    pass
+            self._secondary_blankers.clear()
+
+        # 4. Restore Task Manager & System Registry Policies
         self._restore_system_policies()
 
-        # 4. Join worker threads cleanly
+        # 5. Join worker threads cleanly
         for th in self._worker_threads:
             if th.is_alive() and th != threading.current_thread():
                 th.join(timeout=0.4)
 
-        # 5. Close single-instance mutex handle
-        global _single_instance_mutex
-        if _single_instance_mutex and IS_WINDOWS:
-            try:
-                kernel32.CloseHandle(_single_instance_mutex)
-            except Exception:
-                pass
-            _single_instance_mutex = None
-
         print("[AGENT] Stopped. All hooks and policies restored cleanly.")
 
 
-_single_instance_mutex = None
-
-
 def single_instance(name: str):
-    global _single_instance_mutex
     if not IS_WINDOWS:
         return True
-    _single_instance_mutex = kernel32.CreateMutexW(None, False, name)
+    kernel32.CreateMutexW(None, False, name)
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
 
 
@@ -1534,10 +1771,7 @@ def main() -> None:
         lab = args.lab or input("Exam Lab ID (UAIEXAM-...): ").strip().upper()
         roll = roll or input("Your Roll Number: ").strip().upper()
         entry = getpass.getpass("Exam entry password: ")
-        attempts = 0
-        max_attempts = 5
-        while attempts < max_attempts:
-            attempts += 1
+        while True:
             try:
                 res = post_json(
                     f"{server}/api/agent/register",
@@ -1549,18 +1783,11 @@ def main() -> None:
                 print(f"[AGENT] Registered for {res.get('exam_title')}")
                 break
             except urllib.error.HTTPError as exc:
-                err_body = exc.read().decode(errors="ignore")[:200]
-                print(f"[AGENT] Registration failed ({exc.code}): {err_body}")
-                if attempts >= max_attempts:
-                    print(f"[AGENT] Maximum registration attempts ({max_attempts}) reached. Contact the lab invigilator.")
-                    return
-                entry = getpass.getpass(f"Exam entry password (retry {attempts}/{max_attempts}): ")
+                print(f"[AGENT] Registration failed: {exc.read().decode(errors='ignore')[:200]}")
+                entry = getpass.getpass("Exam entry password (retry): ")
             except Exception as exc:
-                print(f"[AGENT] Server unreachable ({exc}); attempt {attempts}/{max_attempts}...")
-                if attempts >= max_attempts:
-                    print(f"[AGENT] Could not contact exam server at {server} after {max_attempts} attempts. Check network connection.")
-                    return
-                time.sleep(3)
+                print(f"[AGENT] Server unreachable ({exc}); retrying in 5s...")
+                time.sleep(5)
         try:
             os.makedirs(args.state_dir, exist_ok=True)
             with open(os.path.join(args.state_dir, "session.txt"), "w") as fh:

@@ -104,7 +104,7 @@ def _interactive_sem() -> asyncio.Semaphore:
 # Path safety
 # =============================================================================
 _BAD_CHARS = re.compile(r'[<>:"|?*%\x00-\x1f]')
-_WIN_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$", re.IGNORECASE)
+_WIN_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9]|LPT[0-9])(\..*)?$", re.IGNORECASE)
 
 
 def _contained(root: Path, path: Path) -> bool:
@@ -316,6 +316,17 @@ class _UidAllocator:
         self._lock = threading.Lock()
         self._map: Dict[str, int] = {}
         bak = path.with_suffix(".json.bak")
+        if IS_POSIX and hasattr(os, "chmod"):
+            if path.exists():
+                try:
+                    os.chmod(path, 0o600)
+                except OSError:
+                    pass
+            if bak.exists():
+                try:
+                    os.chmod(bak, 0o600)
+                except OSError:
+                    pass
         if path.exists():
             try:
                 self._map = json.loads(path.read_text(encoding="utf-8"))
@@ -349,14 +360,26 @@ class _UidAllocator:
             self._map[key] = uid
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._map), encoding="utf-8")
+            if IS_POSIX and hasattr(os, "chmod"):
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
             bak = self.path.with_suffix(".json.bak")
             if self.path.exists():
                 try:
                     import shutil
                     shutil.copyfile(self.path, bak)
+                    if IS_POSIX and hasattr(os, "chmod"):
+                        os.chmod(bak, 0o600)
                 except Exception:
                     pass
             os.replace(tmp, self.path)
+            if IS_POSIX and hasattr(os, "chmod"):
+                try:
+                    os.chmod(self.path, 0o600)
+                except OSError:
+                    pass
             return uid
 
 
@@ -439,13 +462,17 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
         current.append(rel)
 
     for rel in previous:
+        try:
+            rel = safe_rel_path(rel)
+        except ValueError:
+            continue
         if rel not in current:
             if any(c == rel or c.startswith(rel.rstrip("/") + "/") for c in current):
                 continue
             try:
                 _unlink_symlink_parents(wdir, rel)
                 t_del = wdir / rel
-                if _contained(wdir, t_del.parent):
+                if _contained(wdir, t_del.parent) and _contained(wdir, t_del):
                     if t_del.is_dir() and not t_del.is_symlink():
                         shutil.rmtree(t_del, ignore_errors=True)
                     elif t_del.exists() or t_del.is_symlink():
@@ -472,13 +499,65 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
 
 def purge_workspace(slot_id: str, roll: Optional[str] = None) -> None:
     target = workspace_dir(slot_id, roll) if roll else WORKSPACES_DIR / _safe_component(slot_id)
-    shutil.rmtree(target, ignore_errors=True)
+    try:
+        resolved = target.resolve()
+        if resolved != WORKSPACES_DIR.resolve() and resolved.is_relative_to(WORKSPACES_DIR.resolve()):
+            shutil.rmtree(resolved, ignore_errors=True)
+    except Exception:
+        pass
 
 
 # =============================================================================
-# Process helpers
+# Process helpers & Environment Scrubbing
 # =============================================================================
+_BLOCKED_ENV_KEYS = {
+    "PYTHONPATH",
+    "MPLBACKEND",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+}
+
+
+def _clean_extra_env(extra: Optional[Dict[str, str]]) -> Dict[str, str]:
+    """Strip server secrets and protected sandbox variables from extra_env."""
+    if not extra:
+        return {}
+    clean: Dict[str, str] = {}
+    for k, v in extra.items():
+        if not k or not isinstance(k, str):
+            continue
+        k_upper = k.strip().upper()
+        if k in _BLOCKED_ENV_KEYS or k_upper in _BLOCKED_ENV_KEYS:
+            continue
+        if any(
+            sec in k_upper
+            for sec in (
+                "SUPABASE",
+                "APP_SECRET",
+                "HMAC",
+                "SUPER_ADMIN",
+                "ROOT_PASSWORD",
+                "JWT_SECRET",
+            )
+        ):
+            continue
+        clean[k] = str(v)
+    return clean
+
+
 def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    hooks_dir = str(Path(__file__).resolve().parent / "sandbox_hooks")
+    curr_pythonpath = os.environ.get("PYTHONPATH", "")
+    pythonpath = f"{hooks_dir}{os.pathsep}{curr_pythonpath}".rstrip(os.pathsep) if hooks_dir else curr_pythonpath
+
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": str(wdir),
@@ -492,11 +571,18 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONNOUSERSITE": "1",
         "PYTHONIOENCODING": "utf-8",
+        "PYTHONPATH": pythonpath,
         "MPLBACKEND": "Agg",
         "MPLCONFIGDIR": str(wdir / ".cache"),
         "GOCACHE": str(wdir / ".cache" / "go"),
         "GOPATH": str(wdir / ".cache" / "gopath"),
         "GO111MODULE": "off",
+        "GOMEMLIMIT": f"{max(64, MEMORY_LIMIT_MB // 2)}MiB",
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "VECLIB_MAXIMUM_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
         "HTTP_PROXY": "http://127.0.0.1:9",
         "HTTPS_PROXY": "http://127.0.0.1:9",
         "http_proxy": "http://127.0.0.1:9",
@@ -509,7 +595,7 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "C:\\Windows")
         env["WINDIR"] = os.environ.get("WINDIR", "C:\\Windows")
     if extra:
-        env.update(extra)
+        env.update(_clean_extra_env(extra))
     return env
 
 
@@ -576,6 +662,34 @@ def kill_tree(proc) -> None:
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
+
+
+def kill_uid(uid: Optional[int], exclude_pid: Optional[int] = None) -> None:
+    """Terminate all lingering, child, or detached processes belonging to this student UID.
+    Enforces complete eradication of background forks, setsid daemons, or fork bombs."""
+    if not IS_POSIX or uid is None or uid < SANDBOX_UID_BASE:
+        return
+    try:
+        # Fast path: check /proc in Python (~0.05ms) without extra process invocation
+        if os.path.isdir("/proc"):
+            for entry in os.scandir("/proc"):
+                if entry.name.isdigit():
+                    try:
+                        pid = int(entry.name)
+                        if exclude_pid and pid == exclude_pid:
+                            continue
+                        st = entry.stat()
+                        if st.st_uid == uid:
+                            os.kill(pid, signal.SIGKILL)
+                    except (OSError, ValueError):
+                        pass
+        elif shutil.which("pkill"):
+            import subprocess
+
+            cmd = ["pkill", "-9", "-u", str(uid)]
+            subprocess.run(cmd, capture_output=True, timeout=2)
+    except Exception:
+        pass
 
 
 async def _run_capture(
@@ -655,9 +769,17 @@ async def _run_capture(
             await asyncio.wait_for(proc.wait(), timeout=3)
         except asyncio.TimeoutError:
             pass
+    except Exception as exc:
+        print(f"[RUN_CAPTURE EXCEPTION] {type(exc).__name__}: {exc}")
     finally:
         if proc.returncode is None:
             kill_tree(proc)
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=1.0)
+        except Exception:
+            pass
+        if uid is not None:
+            kill_uid(uid, exclude_pid=getattr(proc, "pid", None))
 
     code = proc.returncode
     stderr = err_buf.decode("utf-8", errors="replace")
@@ -824,7 +946,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.run_cmd = [exe]
         plan.limit_memory = False
     elif lang == "php":
-        plan.run_cmd = [spec["bin"], entry]
+        plan.run_cmd = [spec["bin"], "-d", f"memory_limit={MEMORY_LIMIT_MB}M", entry]
     elif lang == "ruby":
         plan.run_cmd = [spec["bin"], entry]
     elif lang == "r":
@@ -927,7 +1049,11 @@ async def execute(
         if plan.stdin_file is not None:
             stdin_text = plan.stdin_file.read_text(encoding="utf-8", errors="replace")
         limit = timeout or EXECUTION_TIMEOUT_SECONDS
-        res = await _run_capture(plan.run_cmd, wdir, _sandbox_env(wdir, plan.env), stdin_text, limit, uid, int(limit) + 1, plan.limit_memory)
+        try:
+            res = await _run_capture(plan.run_cmd, wdir, _sandbox_env(wdir, plan.env), stdin_text, limit, uid, int(limit) + 1, plan.limit_memory)
+        finally:
+            if uid is not None:
+                kill_uid(uid)
         stdout = _scrub(res["stdout"], wdir)
         stderr = _scrub(res["stderr"], wdir)
         if plan.pre_message:
@@ -1102,6 +1228,8 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
             pass
         if proc.returncode is None:
             kill_tree(proc)
+        if uid is not None:
+            kill_uid(uid)
     try:
         await asyncio.wait_for(proc.wait(), timeout=3)
     except asyncio.TimeoutError:
@@ -1232,6 +1360,8 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
             pass
         if proc.poll() is None:
             kill_tree(proc)
+        if uid is not None:
+            kill_uid(uid)
         # Drain remaining output (EIO after child exit ends the reader).
         try:
             await asyncio.wait_for(writer_task, timeout=2)

@@ -48,7 +48,24 @@ DATA_DIR = Path(os.environ.get("EXAM_DATA_DIR", str(BASE_DIR / "temp")))
 
 
 def env_str(name: str, default: str = "") -> str:
-    return os.environ.get(name, default).strip()
+    """Read configuration string from environment variable or Docker secret file ({VAR}_FILE)."""
+    val = os.environ.get(name)
+    if val is not None and val.strip():
+        return val.strip()
+
+    # Support Docker secrets and file convention ({VAR}_FILE)
+    file_path = os.environ.get(f"{name}_FILE")
+    if file_path and file_path.strip():
+        p = Path(file_path.strip())
+        if p.is_file():
+            try:
+                return p.read_text(encoding="utf-8").strip()
+            except Exception as exc:
+                print(f"[CONFIG WARNING] Could not read secret file {p} for {name}: {exc}")
+
+    if val is not None:
+        return val.strip()
+    return default
 
 
 def env_int(name: str, default: int) -> int:
@@ -135,14 +152,15 @@ if not SUPER_ADMIN_PASSWORD:
     if _admin_pw_file.exists():
         SUPER_ADMIN_PASSWORD = _admin_pw_file.read_text().strip()
     else:
-        SUPER_ADMIN_PASSWORD = _pw_secrets.token_urlsafe(12)
+        SUPER_ADMIN_PASSWORD = _pw_secrets.token_urlsafe(16)
         _admin_pw_file.write_text(SUPER_ADMIN_PASSWORD)
     if hasattr(os, "chmod") and os.name != "nt" and _admin_pw_file.exists():
         try:
             os.chmod(_admin_pw_file, 0o600)
         except Exception:
             pass
-    print(f"[CONFIG WARNING] SUPER_ADMIN_PASSWORD is not set; generated one stored in {_admin_pw_file}. Set it in .env.")
+    print(f"[SECURITY] Initial admin password generated and stored in {_admin_pw_file}")
+    print("[SECURITY] Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production.")
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 
@@ -197,3 +215,9 @@ LOGIN_RATE_LIMIT = env_int("LOGIN_RATE_LIMIT", 12)  # attempts per 5 minutes per
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 WORKSPACES_DIR.mkdir(parents=True, exist_ok=True)
+if hasattr(os, "chmod") and os.name != "nt":
+    try:
+        os.chmod(DATA_DIR, 0o711)
+        os.chmod(WORKSPACES_DIR, 0o711)
+    except OSError:
+        pass

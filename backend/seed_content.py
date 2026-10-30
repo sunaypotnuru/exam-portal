@@ -20,7 +20,7 @@ GENERIC_SET_TEMPLATE = {
                 "def main():\n"
                 "    n = int(input())\n"
                 "    nums = list(map(int, input().split()))\n"
-                "    # TODO: compute and print the sum and the average\n\n\n"
+                "    # Student code: compute and print the sum and the average\n\n\n"
                 "if __name__ == '__main__':\n"
                 "    main()\n"
             ),
@@ -81,7 +81,7 @@ DEMO_SETS = {
                     "    for _ in range(n):\n"
                     "        name, qty, price = input().split()\n"
                     "        items.append((name, int(qty), float(price)))\n"
-                    "    # TODO: print Total and Max\n\n\n"
+                    "    # Student code: print Total and Max\n\n\n"
                     "if __name__ == '__main__':\n"
                     "    main()\n"
                 ),
@@ -110,7 +110,7 @@ DEMO_SETS = {
                     "int main() {\n"
                     "    int r, c;\n"
                     "    cin >> r >> c;\n"
-                    "    // TODO: read the matrix and print its transpose\n"
+                    "    // Student code: read the matrix and print its transpose\n"
                     "    return 0;\n"
                     "}\n"
                 ),
@@ -138,7 +138,7 @@ DEMO_SETS = {
                     "public class Main {\n"
                     "    public static void main(String[] args) {\n"
                     "        Scanner sc = new Scanner(System.in);\n"
-                    "        // TODO: process DEPOSIT x / WITHDRAW x commands until END\n"
+                    "        // Student code: process DEPOSIT x / WITHDRAW x commands until END\n"
                     "    }\n"
                     "}\n"
                 ),

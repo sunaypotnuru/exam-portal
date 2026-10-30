@@ -4,6 +4,7 @@ import { CandidateStatus, SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast, fmtDateTime } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
 import { facultyApi, downloadUrl } from '../../../../services/api';
+import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
 export default function ResultsTab({ slot, editor }) {
   const toast = useToast();
@@ -18,6 +19,20 @@ export default function ResultsTab({ slot, editor }) {
   const subMap = useMemo(() => Object.fromEntries((subs.data?.submissions || []).map((s) => [s.roll_number, s])), [subs.data]);
   const rows = (data?.candidates || []).filter((c) => !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase()));
   const submitted = rows.filter((c) => c.status === 'SUBMITTED').length;
+
+  useLiveEvent((m) => {
+    if (m.slot_id !== slot.id) return;
+    if (['submission', 'submission_removed', 'evaluation', 'candidate_changed'].includes(m.event)) {
+      reload();
+      subs.reload();
+    } else if (m.event === 'evaluate_progress') {
+      toast(`Evaluation in progress: ${m.done}/${m.total}`, 'info', 2000);
+    } else if (m.event === 'evaluate_completed') {
+      toast('Evaluation complete for all submissions.', 'success');
+      reload();
+      subs.reload();
+    }
+  }, [slot.id]);
 
   const evaluateAll = async () => {
     setBusy(true);
@@ -35,8 +50,9 @@ export default function ResultsTab({ slot, editor }) {
   };
   const saveMarks = async (c) => {
     const m = marks[c.roll_number];
+    const parsedMarks = (m?.marks === '' || m?.marks == null || isNaN(Number(m.marks))) ? null : Number(m.marks);
     try {
-      await facultyApi.marks(slot.id, c.roll_number, m?.marks === '' || m?.marks == null ? null : Number(m.marks), m?.remarks ?? subMap[c.roll_number]?.faculty_remarks ?? '');
+      await facultyApi.marks(slot.id, c.roll_number, parsedMarks, m?.remarks ?? subMap[c.roll_number]?.faculty_remarks ?? '');
       toast(`Marks saved for ${c.roll_number}`, 'success');
       setMarks((prev) => {
         const next = { ...prev };

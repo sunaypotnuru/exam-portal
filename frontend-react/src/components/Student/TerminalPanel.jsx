@@ -247,7 +247,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     ws.onclose = () => {
       flushOutput();
       wsRef.current = null;
-      if (opened && isMountedRef.current) setRun(false);
+      if (isMountedRef.current) setRun(false);
     };
 
     ws.onerror = async () => {

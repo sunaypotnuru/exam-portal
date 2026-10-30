@@ -35,10 +35,12 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import polyglot_sandbox as sandbox
 from config import (
@@ -83,7 +85,7 @@ async def lifespan(_app):
     try:
         yield
     finally:
-        for t in _background_tasks:
+        for t in list(_background_tasks):
             if not t.done():
                 t.cancel()
         if _background_tasks:
@@ -105,6 +107,27 @@ login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)
 # Per-IP ceiling across all roll numbers (stops cycling rolls to guess the shared entry password).
 ip_limiter = RateLimiter(max(LOGIN_RATE_LIMIT * 25, 300), 300)
 agent_limiter = RateLimiter(30, 60)
+# Granular rate limiter on sandbox execution to prevent DoS attacks (LOW-007)
+SANDBOX_RATE_LIMIT = int(os.environ.get("SANDBOX_RATE_LIMIT", "60"))
+sandbox_limiter = RateLimiter(SANDBOX_RATE_LIMIT, 60)
+
+
+def _sanitize_log_message(msg: Any) -> str:
+    """Sanitize log messages by redacting tokens, passwords, keys, and PII (MEDIUM-005)."""
+    if msg is None:
+        return ""
+    text = str(msg)
+    # Redact key-value secrets (e.g. password=..., secret: ..., token = ...)
+    text = re.sub(
+        r'(?i)(password|secret|key|token|bearer|service_role|auth|hash)["\']?\s*[:=]\s*["\']?[^\s,"\'\}]+',
+        r'\1=***REDACTED***',
+        text,
+    )
+    # Redact JWT tokens
+    text = re.sub(r'eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]+', '***JWT_REDACTED***', text)
+    # Redact email addresses if present
+    text = re.sub(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', '***EMAIL_REDACTED***', text)
+    return text
 
 
 @app.exception_handler(ServiceError)
@@ -119,8 +142,16 @@ async def _conflict_error(_: Request, exc: ConflictError):
 
 @app.exception_handler(DatabaseError)
 async def _db_error(_: Request, exc: DatabaseError):
-    print(f"[DATABASE ERROR] {exc}")
+    print(f"[DATABASE ERROR] {_sanitize_log_message(exc)}")
     return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable. Your work is safe in the editor — retrying automatically."})
+
+
+@app.exception_handler(Exception)
+async def _unhandled_error(_: Request, exc: Exception):
+    if isinstance(exc, (HTTPException, StarletteHTTPException, RequestValidationError)):
+        raise exc
+    print(f"[UNHANDLED SERVER ERROR] {type(exc).__name__}: {_sanitize_log_message(exc)}")
+    return JSONResponse(status_code=500, content={"detail": "An internal server error occurred."})
 
 
 @app.middleware("http")
@@ -207,7 +238,7 @@ def _resolve_student(token: Optional[str]) -> StudentCtx:
 
 
 def student_auth(request: Request) -> StudentCtx:
-    allow_query = request.method == "GET" and any(request.url.path.startswith(p) for p in ("/api/student/kiosk", "/api/student/download"))
+    allow_query = request.method == "GET" and any(request.url.path.startswith(p) for p in ("/api/student/kiosk", "/api/student/download", "/api/student/artifacts"))
     return _resolve_student(_token_from(request, allow_query=allow_query))
 
 
@@ -231,20 +262,33 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
 
 
 def faculty_auth(request: Request) -> Dict[str, Any]:
-    allow_query = request.method == "GET" and any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence", "/download"))
+    allow_query = request.method == "GET" and any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence", "/download", "/template"))
     return _resolve_faculty(_token_from(request, allow_query=allow_query))
 
 
 def faculty_editor(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
-    if user["role"] == "INVIGILATOR":
+    if user.get("role") not in ("FACULTY", "SUPER_ADMIN"):
         raise HTTPException(403, "Invigilators can monitor but not modify exam configuration.")
     return user
 
 
 def super_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
-    if user["role"] != "SUPER_ADMIN":
+    if user.get("role") != "SUPER_ADMIN":
         raise HTTPException(403, "Only the Super Administrator can do this.")
     return user
+
+
+super_admin_auth = super_admin
+
+
+def kiosk_auth(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Dependency for authenticating kiosk/agent requests via headers or query parameters."""
+    slot_id = request.headers.get("x-slot-id") or request.query_params.get("slot_id") or ""
+    roll = request.headers.get("x-roll-number") or request.query_params.get("roll_number") or ""
+    key = request.headers.get("x-agent-key") or request.query_params.get("agent_key") or ""
+    if not slot_id or not roll or not key:
+        raise HTTPException(401, "Missing kiosk authentication headers (x-slot-id, x-roll-number, x-agent-key).")
+    return _agent_ctx(slot_id, roll, key)
 
 
 # =============================================================================
@@ -566,6 +610,9 @@ def _program_env(slot, roll) -> Dict[str, str]:
 async def student_run(req: RunReq, request: Request):
     ctx = await run_in_threadpool(student_auth, request)
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
+    run_key = f"run|{ctx.slot['id']}|{ctx.cand['roll_number']}"
+    if not sandbox_limiter.hit(run_key):
+        raise HTTPException(429, "Too many code execution requests. Please wait a moment before trying again.")
     if not service.language_allowed(ctx.slot, req.entry_file):
         raise HTTPException(403, "This language is not permitted in this exam.")
     if req.files:
@@ -579,6 +626,9 @@ async def student_run(req: RunReq, request: Request):
 async def student_tests(req: TestRunReq, request: Request):
     ctx = await run_in_threadpool(student_auth, request)
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run tests")
+    test_key = f"test|{ctx.slot['id']}|{ctx.cand['roll_number']}"
+    if not sandbox_limiter.hit(test_key):
+        raise HTTPException(429, "Too many test execution requests. Please wait a moment before trying again.")
     if req.files:
         await run_in_threadpool(service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files])
     files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
@@ -609,10 +659,12 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
 
 @app.post("/api/student/submit")
 def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
-    if ctx.cand["status"] == "SUBMITTED":
+    fresh_cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+    if not fresh_cand or fresh_cand["status"] == "SUBMITTED":
         raise HTTPException(409, "Already submitted.")
-    if ctx.cand["status"] != "ACTIVE":
+    if fresh_cand["status"] != "ACTIVE":
         raise HTTPException(409, "Exam not started.")
+    ctx.cand = fresh_cand
     pw = (req.password or "").strip()
     if SUPER_ADMIN_PASSWORD and pw == SUPER_ADMIN_PASSWORD:
         raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's finish password.")
@@ -655,6 +707,74 @@ def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     sql_engines.reset(dialect, ctx.slot["id"], ctx.cand["roll_number"], sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"]))
     service.log_event(ctx.slot, ctx.cand, "SQL_DATABASE_RESET", {"detail": f"Candidate reset their {dialect} database"}, source="SERVER")
     return {"success": True}
+
+
+VISUAL_ARTIFACT_EXTS = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".html": "text/html",
+    ".htm": "text/html",
+}
+
+
+@app.get("/api/student/artifacts")
+def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
+    wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
+    if not wdir.exists():
+        return {"artifacts": []}
+    artifacts = []
+    for root, dirs, files in os.walk(wdir):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for fname in sorted(files):
+            if fname.startswith("."):
+                continue
+            ext = os.path.splitext(fname)[1].lower()
+            if ext in VISUAL_ARTIFACT_EXTS:
+                fpath = Path(root) / fname
+                try:
+                    rel_path = fpath.relative_to(wdir).as_posix()
+                    stat = fpath.stat()
+                    artifacts.append({
+                        "name": fname,
+                        "path": rel_path,
+                        "type": "image" if ext not in (".html", ".htm") else "html",
+                        "mime": VISUAL_ARTIFACT_EXTS[ext],
+                        "size": stat.st_size,
+                        "updated_at": int(stat.st_mtime * 1000),
+                    })
+                except (OSError, ValueError):
+                    pass
+    artifacts.sort(key=lambda x: x["updated_at"], reverse=True)
+    return {"artifacts": artifacts}
+
+
+@app.get("/api/student/artifacts/{file_path:path}")
+def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth)):
+    try:
+        clean_path = sandbox.safe_rel_path(file_path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    ext = os.path.splitext(clean_path)[1].lower()
+    if ext not in VISUAL_ARTIFACT_EXTS:
+        raise HTTPException(400, "Requested file type is not a viewable artifact.")
+    wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
+    target = (wdir / clean_path).resolve()
+    try:
+        if not target.is_relative_to(wdir.resolve()):
+            raise HTTPException(403, "Access denied.")
+    except Exception:
+        raise HTTPException(403, "Access denied.")
+    if not target.is_file():
+        raise HTTPException(404, "Artifact file not found.")
+    media_type = VISUAL_ARTIFACT_EXTS[ext]
+    headers = {"Cache-Control": "no-cache"}
+    if ext in (".html", ".htm"):
+        headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline' data: blob:;"
+    return FileResponse(str(target), media_type=media_type, headers=headers)
 
 
 _HOST_RE = re.compile(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$")
@@ -1303,7 +1423,8 @@ def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_auth)):
     if not rows:
         raise HTTPException(404, "No sealed submission for this candidate.")
     service.audit(user["email"], user["role"], "EVIDENCE_DOWNLOADED", slot_id, roll.upper())
-    return Response(content=rows[0]["raw_container"], media_type="text/x-python", headers={"Content-Disposition": f'attachment; filename="final_exam_submission_{roll.upper()}.py"'})
+    safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", roll)[:40]
+    return Response(content=rows[0]["raw_container"], media_type="text/x-python", headers={"Content-Disposition": f'attachment; filename="final_exam_submission_{safe_roll}.py"'})
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evaluate")
@@ -2036,6 +2157,8 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
         raise HTTPException(400, "Invalid role.")
     if len(req.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters.")
+    if email == user["email"] and req.role != "SUPER_ADMIN":
+        raise HTTPException(400, "You cannot demote your own account.")
     existing = repo.select("faculty_users", {"email": email}, limit=1)
     row = {"email": email, "password_hash": hash_password(req.password), "full_name": req.full_name.strip() or email, "role": req.role, "department": req.department, "is_active": True,
            "token_version": int(existing[0]["token_version"]) + 1 if existing else 1, "created_by": user["email"], "created_at": existing[0]["created_at"] if existing else utcnow()}
@@ -2124,7 +2247,7 @@ async def _monitor_loop():
                 if time.time() - last_deadline_scan > 10:
                     last_deadline_scan = time.time()
             except Exception as exc:
-                print(f"[MONITOR WARNING] {exc}")
+                print(f"[MONITOR WARNING] {_sanitize_log_message(exc)}")
             await asyncio.sleep(3)
     except asyncio.CancelledError:
         pass
@@ -2136,7 +2259,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         try:
             _sweep_jobs()
         except Exception as exc:
-            print(f"[SWEEP WARNING] {exc}")
+            print(f"[SWEEP WARNING] {_sanitize_log_message(exc)}")
     boot_grace = time.time() - BOOT_TIME < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
     live_slots = {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})} if scan_deadlines else None
     for key in list(presence.keys()):
@@ -2192,7 +2315,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                         try:
                             fut.result()
                         except Exception as exc:
-                            print(f"[AUTO-SUBMIT WARNING] {rn}: {exc}")
+                            print(f"[AUTO-SUBMIT WARNING] {rn}: {_sanitize_log_message(exc)}")
             for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, columns="roll_number,start_time"):
                 key = (sid, cand["roll_number"])
                 started = parse_ts(cand.get("start_time"))
@@ -2228,7 +2351,7 @@ async def _startup():
         try:
             await asyncio.to_thread(sandbox.warmup_compilers)
         except Exception as exc:
-            print(f"[COMPILER WARMUP WARNING] {exc}")
+            print(f"[COMPILER WARMUP WARNING] {_sanitize_log_message(exc)}")
 
     _background_tasks.append(asyncio.create_task(_safe_warmup()))
     print(f"[UAI EXAMS] v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
@@ -2247,9 +2370,12 @@ def spa(full_path: str):
     # Checks both exact ("api", "ws") and path-prefixed ("api/", "ws/") prefixes.
     if full_path in ("api", "ws") or full_path.startswith(("api/", "ws/")):
         raise HTTPException(404, "Not found")
-    candidate = REACT_DIST_DIR / full_path
-    if full_path and candidate.is_file() and REACT_DIST_DIR in candidate.resolve().parents:
-        return FileResponse(str(candidate))
+    candidate = (REACT_DIST_DIR / full_path).resolve()
+    try:
+        if full_path and candidate.is_file() and candidate.is_relative_to(REACT_DIST_DIR.resolve()):
+            return FileResponse(str(candidate))
+    except (ValueError, Exception):
+        pass
     index = REACT_DIST_DIR / "index.html"
     if index.exists():
         return FileResponse(str(index), headers={"Cache-Control": "no-cache"})

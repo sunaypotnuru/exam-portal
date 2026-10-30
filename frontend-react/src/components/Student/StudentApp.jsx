@@ -4,7 +4,8 @@ import StudentLoginModal from './StudentLoginModal';
 import PreExamBriefing from './PreExamBriefing';
 import StudentView from './StudentView';
 import UAILogo from '../Common/UAILogo';
-import { studentApi, tokens, wsUrl } from '../../services/api';
+import { studentApi, tokens } from '../../services/api';
+import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
 
@@ -17,11 +18,9 @@ export default function StudentApp() {
   const [state, setState] = useState(null);
   const [booting, setBooting] = useState(!!tokens.student());
   const [revoked, setRevoked] = useState('');
-  const [connected, setConnected] = useState(false);
   const [messages, setMessages] = useState([]);
   const [submission, setSubmission] = useState(null);
   const [agentOnline, setAgentOnline] = useState(false);
-  const wsRef = useRef(null);
   const stateRef = useRef(null);
   useEffect(() => {
     stateRef.current = state;
@@ -45,9 +44,12 @@ export default function StudentApp() {
         setState(withAnchor(st));
         setAgentOnline(!!st.agent_online);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!alive) return;
-        tokens.setStudent(null);
+        // Only wipe token if explicitly unauthorized (401). Preserve token on network glitches (status 0).
+        if (err?.status === 401) {
+          tokens.setStudent(null);
+        }
       })
       .finally(() => {
         if (alive) setBooting(false);
@@ -63,108 +65,94 @@ export default function StudentApp() {
     return () => window.removeEventListener('uai:student-unauthorized', onUnauthorized);
   }, []);
 
-  // Realtime channel with automatic reconnect + 5 s heartbeat.
-  useEffect(() => {
-    if (!state || revoked) return undefined;
-    let closedByUs = false;
-    let retry = 0;
-    let hbTimer = null;
-    let reconnectTimer = null;
-
-    const connect = () => {
-      const ws = new WebSocket(wsUrl('/ws/student', { token: tokens.student() }));
-      wsRef.current = ws;
-      ws.onopen = () => {
-        retry = 0;
-        setConnected(true);
-        hbTimer = setInterval(() => {
-          if (ws.readyState === 1) {
-            ws.send(JSON.stringify({ type: 'hb', visible: !document.hidden, focus: document.hasFocus(), fs: !!document.fullscreenElement }));
-          }
-        }, 5000);
-      };
-      ws.onmessage = (ev) => {
-        let msg;
-        try { msg = JSON.parse(ev.data); } catch { return; }
-        switch (msg.type) {
-          case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); break;
-          case 'tick': applyPatch({ timing: msg.timing, is_locked: msg.is_locked, is_paused: msg.is_paused, status: msg.status, violation_points: msg.violation_points }); setAgentOnline(!!msg.agent_online); break;
-          case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
-          case 'unlocked': applyPatch({ is_locked: false, lock_reason: '' }); voiceAnnouncer.speak('Your workstation has been unlocked. You may continue.', true); break;
-          case 'paused': {
-            const currentTiming = stateRef.current?.timing;
-            const elapsed = currentTiming?.localAnchor ? (Date.now() - currentTiming.localAnchor) / 1000 : 0;
-            const frozenRemaining = Math.max(0, (currentTiming?.remaining_seconds ?? 0) - elapsed);
-            applyPatch({
-              is_paused: true,
-              timing: currentTiming ? { ...currentTiming, remaining_seconds: frozenRemaining, localAnchor: Date.now() } : undefined,
-            });
-            break;
-          }
-          case 'resumed': {
-            const nextTiming = msg.timing || stateRef.current?.timing;
-            applyPatch({
-              is_paused: false,
-              timing: nextTiming ? { ...nextTiming, localAnchor: Date.now() } : undefined,
-            });
-            break;
-          }
-          case 'time_updated': {
-            applyPatch({ timing: msg.timing });
-            if (msg.message) {
-              const msgId = msg.id || `t${msg.at || Date.now()}`;
-              setMessages((prev) => {
-                if (prev.some((x) => x.id === msgId)) return prev;
-                voiceAnnouncer.speak(msg.message, true);
-                return [...prev, { id: msgId, message: msg.message, sender: 'Invigilator', created_at: msg.at || new Date().toISOString(), fresh: true }];
-              });
-            }
-            break;
-          }
-          case 'message': {
-            setMessages((prev) => {
-              if (prev.some((x) => x.id === msg.id)) return prev;
-              voiceAnnouncer.speak(`Message from invigilator: ${msg.message}`, true);
-              return [...prev, { id: msg.id, message: msg.message, sender: msg.sender, created_at: msg.at || new Date().toISOString(), fresh: true }];
-            });
-            break;
-          }
-          case 'agent_status': setAgentOnline(!!msg.online); break;
-          case 'submitted': setSubmission({ hmac_signature: msg.hmac_signature, total_files: msg.total_files, mode: msg.mode }); applyPatch({ status: 'SUBMITTED' }); break;
-          case 'unsubmitted': {
-            setSubmission(null);
-            applyPatch({ status: 'ACTIVE' });
-            studentApi.state().then((r) => {
-              const fresh = r?.state || r;
-              if (fresh?.roll_number) setState(withAnchor(fresh));
-            }).catch(() => {});
-            voiceAnnouncer.speak('Your submission has been returned by the invigilator. You may continue writing.', true);
-            break;
-          }
-          case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); break;
-          case 'session_revoked': closedByUs = true; setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;
-          default: break;
+  const handleWsMessage = useCallback((msg) => {
+    switch (msg.type) {
+      case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); break;
+      case 'tick': applyPatch({ timing: msg.timing, is_locked: msg.is_locked, is_paused: msg.is_paused, status: msg.status, violation_points: msg.violation_points }); setAgentOnline(!!msg.agent_online); break;
+      case 'lock':
+      case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
+      case 'unlock':
+      case 'unlocked': applyPatch({ is_locked: false, lock_reason: '' }); voiceAnnouncer.speak('Your workstation has been unlocked. You may continue.', true); break;
+      case 'viva_pause':
+      case 'pause':
+      case 'paused': {
+        const currentTiming = stateRef.current?.timing;
+        const elapsed = currentTiming?.localAnchor ? (Date.now() - currentTiming.localAnchor) / 1000 : 0;
+        const frozenRemaining = Math.max(0, (currentTiming?.remaining_seconds ?? 0) - elapsed);
+        applyPatch({
+          is_paused: true,
+          timing: currentTiming ? { ...currentTiming, remaining_seconds: frozenRemaining, localAnchor: Date.now() } : undefined,
+        });
+        break;
+      }
+      case 'resume':
+      case 'resumed': {
+        const nextTiming = msg.timing || stateRef.current?.timing;
+        applyPatch({
+          is_paused: false,
+          timing: nextTiming ? { ...nextTiming, localAnchor: Date.now() } : undefined,
+        });
+        break;
+      }
+      case 'extend_time':
+      case 'time_updated': {
+        applyPatch({ timing: msg.timing });
+        if (msg.message) {
+          const msgId = msg.id || `t${msg.at || Date.now()}`;
+          setMessages((prev) => {
+            if (prev.some((x) => x.id === msgId)) return prev;
+            voiceAnnouncer.speak(msg.message, true);
+            return [...prev, { id: msgId, message: msg.message, sender: 'Invigilator', created_at: msg.at || new Date().toISOString(), fresh: true }];
+          });
         }
-      };
-      ws.onclose = () => {
-        setConnected(false);
-        clearInterval(hbTimer);
-        if (closedByUs) return;
-        retry += 1;
-        reconnectTimer = setTimeout(connect, Math.min(8000, 800 * retry));
-      };
-      ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
-    };
-    connect();
-    return () => {
-      closedByUs = true;
-      clearInterval(hbTimer);
-      clearTimeout(reconnectTimer);
-      try {
-        if (wsRef.current) wsRef.current.close();
-      } catch { /* ignore */ }
-    };
-  }, [state?.roll_number, revoked, applyPatch]); // eslint-disable-line react-hooks/exhaustive-deps
+        break;
+      }
+      case 'message': {
+        setMessages((prev) => {
+          if (prev.some((x) => x.id === msg.id)) return prev;
+          voiceAnnouncer.speak(`Message from invigilator: ${msg.message}`, true);
+          return [...prev, { id: msg.id, message: msg.message, sender: msg.sender, created_at: msg.at || new Date().toISOString(), fresh: true }];
+        });
+        break;
+      }
+      case 'agent_status': setAgentOnline(!!msg.online); break;
+      case 'submitted': setSubmission({ hmac_signature: msg.hmac_signature, total_files: msg.total_files, mode: msg.mode }); applyPatch({ status: 'SUBMITTED' }); break;
+      case 'unsubmitted': {
+        setSubmission(null);
+        applyPatch({ status: 'ACTIVE' });
+        studentApi.state().then((r) => {
+          const fresh = r?.state || r;
+          if (fresh?.roll_number) setState(withAnchor(fresh));
+        }).catch(() => {});
+        voiceAnnouncer.speak('Your submission has been returned by the invigilator. You may continue writing.', true);
+        break;
+      }
+      case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); break;
+      case 'session_revoked': setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;
+      default: break;
+    }
+  }, [applyPatch]);
+
+  // Realtime channel with automatic reconnect + 5s heartbeat keepalive
+  const { connected } = useStudentSocket({
+    enabled: !!state && !revoked,
+    onMessage: handleWsMessage,
+  });
+
+  // Re-sync latest state from server on reconnect after offline jitter
+  const prevConnectedRef = useRef(false);
+  useEffect(() => {
+    if (connected && !prevConnectedRef.current && state?.roll_number) {
+      studentApi.state().then((st) => {
+        const fresh = st?.state || st;
+        if (fresh?.roll_number) {
+          setState(withAnchor(fresh));
+          setAgentOnline(!!fresh.agent_online);
+        }
+      }).catch(() => {});
+    }
+    prevConnectedRef.current = connected;
+  }, [connected, state?.roll_number]);
 
   useEffect(() => {
     if (state?.status === 'SUBMITTED' && document.fullscreenElement) {
@@ -251,7 +239,7 @@ export default function StudentApp() {
   }
 
   if (state.status === 'REGISTERED') {
-    return <PreExamBriefing state={state} agentOnline={agentOnline} connected={connected} onStarted={(st) => setState(st)} onLogout={logout} />;
+    return <PreExamBriefing state={state} agentOnline={agentOnline} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />;
   }
 
   return (

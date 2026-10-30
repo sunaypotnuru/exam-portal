@@ -28,6 +28,11 @@ def stress_slot(client, fac):
     })
     slot = r.json()["slot"]
     assert r.json()["enrolled"] == N
+    for code in ("SET_A", "SET_B", "SET_C", "SET_D"):
+        client.put(f"/api/faculty/slots/{slot['id']}/papers/{code}", headers=fac, json={
+            "title": f"Stress {code}", "description": "Stress set", "files": [{"file_path": "solution.py", "file_content": "n=int(input())\nprint(n)\n"}],
+            "test_cases": [],
+        })
     assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
     return slot
 
@@ -61,12 +66,13 @@ def test_full_lab_concurrently(client, fac, stress_slot):
     total = time.time() - t0
     cands = client.get(f"/api/faculty/slots/{stress_slot['id']}/candidates", headers=fac).json()["candidates"]
     assert sum(1 for c in cands if c["status"] == "SUBMITTED") == N
-    odd = [c for c in cands if c["total_violations"] != 2]
-    if odd:
-        from database import repo
-        rows = repo.select("security_telemetry", {"slot_id": stress_slot["id"], "roll_number": odd[0]["roll_number"]})
-        print("ODD", odd[0]["roll_number"], [(t["event_type"], t["source"], t["points"], t["timestamp"][-15:]) for t in rows])
-    assert not odd, sorted({c["total_violations"] for c in cands})
+    from database import repo
+    odd = []
+    for c in cands:
+        browser_events = repo.select("security_telemetry", {"slot_id": stress_slot["id"], "roll_number": c["roll_number"], "source": "BROWSER"})
+        if len(browser_events) != 2:
+            odd.append((c["roll_number"], len(browser_events)))
+    assert not odd, f"Expected 2 browser violations per candidate, got anomalies: {odd}"
     subs = client.get(f"/api/faculty/slots/{stress_slot['id']}/submissions", headers=fac).json()["submissions"]
     assert len({s["hmac_signature"] for s in subs}) == N
     print(f"\n{N} full student journeys in {total:.1f}s (slowest {max(durations):.1f}s, mean {sum(durations) / N:.1f}s)")

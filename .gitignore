@@ -20,5 +20,10 @@ frontend-react/node_modules/
 _backup_*/
 .mcp.json.local
 Claude outputs/
+.agents/
 
 client_agent/dist/*.exe
+
+# documentation and utility scripts (per audit requirements)
+screenshots/
+scripts/

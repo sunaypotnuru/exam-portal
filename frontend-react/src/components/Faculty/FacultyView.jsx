@@ -93,6 +93,14 @@ function FacultyLogin({ onLogin }) {
 function LiveAlerts() {
   const toast = useToast();
   useLiveEvent((m) => {
+    if (m.event === 'export_ready') {
+      toast('Full archive export is ready for download.', 'success', 8000);
+      return;
+    }
+    if (m.event === 'export_error') {
+      toast(`Export failed: ${m.error}`, 'error', 8000);
+      return;
+    }
     if (m.event !== 'telemetry' || !m.telemetry) return;
     const t = m.telemetry;
     if (['HIGH', 'CRITICAL'].includes(t.severity)) {
@@ -145,7 +153,14 @@ export default function FacultyView() {
 
   useEffect(() => {
     if (!tokens.faculty()) return;
-    facultyApi.me().then(setUser).catch(() => tokens.setFaculty(null)).finally(() => setChecking(false));
+    facultyApi.me()
+      .then(setUser)
+      .catch((err) => {
+        if (err?.status === 401) {
+          tokens.setFaculty(null);
+        }
+      })
+      .finally(() => setChecking(false));
   }, []);
 
   useEffect(() => {

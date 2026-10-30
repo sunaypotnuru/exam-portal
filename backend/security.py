@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import threading
 import time
@@ -22,7 +23,10 @@ from typing import Any, Dict, Optional
 
 from config import APP_SECRET_KEY
 
-_PBKDF2_ITERATIONS = 120_000
+try:
+    _PBKDF2_ITERATIONS = int(os.environ.get("PBKDF2_ITERATIONS", "120000"))
+except (TypeError, ValueError):
+    _PBKDF2_ITERATIONS = 120_000
 
 
 def hash_password(password: str) -> str:
@@ -68,21 +72,21 @@ def sign_token(kind: str, payload: Dict[str, Any], ttl_seconds: int) -> str:
 
 
 def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
-    if not token or "." not in token:
-        return None
-    raw, sig = token.rsplit(".", 1)
-    expected = _b64e(hmac.new(APP_SECRET_KEY, raw.encode("ascii"), hashlib.sha256).digest())
-    if not hmac.compare_digest(expected, sig):
+    if not token or not isinstance(token, str) or "." not in token:
         return None
     try:
+        raw, sig = token.rsplit(".", 1)
+        expected = _b64e(hmac.new(APP_SECRET_KEY, raw.encode("ascii"), hashlib.sha256).digest())
+        if not hmac.compare_digest(expected, sig):
+            return None
         body = json.loads(_b64d(raw))
         if not isinstance(body, dict):
             return None
         if body.get("k") != kind or int(body.get("exp", 0)) < time.time():
             return None
-    except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
+        return body
+    except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeEncodeError, UnicodeDecodeError):
         return None
-    return body
 
 
 def agent_key(slot_id: str, roll_number: str) -> str:
@@ -100,9 +104,9 @@ def derive_secret(*parts: str, length: int = 24) -> str:
 class RateLimiter:
     """Sliding-window limiter: at most `limit` hits per `window` seconds per key."""
 
-    def __init__(self, limit: int, window: float = 300.0):
+    def __init__(self, limit: int, window: float = 300.0, window_seconds: Optional[float] = None):
         self.limit = limit
-        self.window = window
+        self.window = window_seconds if window_seconds is not None else window
         self._hits: Dict[str, deque] = {}
         self._lock = threading.Lock()
         self._calls = 0

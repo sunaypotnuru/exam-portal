@@ -1,6 +1,21 @@
 #!/bin/sh
 # =============================================================================
 # UAI Lab Examinations — container entrypoint
+#
+# SECURITY ARCHITECTURE & PRIVILEGE NOTE (MEDIUM-003):
+# This container initializes and runs as root inside its isolated container
+# namespace. Root is intentionally required because:
+#   1. dynamic setuid() sandbox isolation (CAN_DROP_PRIVS in polyglot_sandbox.py)
+#      allocates distinct, non-root POSIX UIDs (200000+) per student to prevent
+#      cross-student workspace reading or tampering.
+#   2. iptables egress firewall rules require CAP_NET_ADMIN / root to enforce
+#      that student programs may ONLY reach the dedicated SQL lab instances.
+#
+# To mitigate root execution risks:
+#   - The /app tree is immutable to non-root users (chmod -R go-w /app)
+#   - Workspace directories use restricted 711 permissions
+#   - Secret files (.app_secret, .initial_admin_password, .sqlite3) are chmod 600
+#
 # Installs an egress firewall for the per-student sandbox uids: student programs
 # may ONLY reach the SQL lab servers (by IP). Everything else — internet,
 # Supabase, the exam API itself — is rejected. Requires cap_add: NET_ADMIN.
@@ -29,8 +44,10 @@ setup_firewall() {
             i=$((i + 1))
         done
         if [ -n "$ip" ]; then
-            iptables -A UAI_SANDBOX -d "$ip" -p tcp --dport "$port" -j ACCEPT
-            echo "[FIREWALL] sandbox -> $host ($ip:$port) allowed"
+            for entry_ip in $(getent hosts "$host" 2>/dev/null | awk '{print $1}'); do
+                iptables -A UAI_SANDBOX -d "$entry_ip" -p tcp --dport "$port" -j ACCEPT
+                echo "[FIREWALL] sandbox -> $host ($entry_ip:$port) allowed"
+            done
         fi
     done
     iptables -A UAI_SANDBOX -j REJECT
@@ -46,5 +63,8 @@ setup_firewall() {
 setup_firewall || echo "[FIREWALL] Warning: firewall setup returned non-zero"
 mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
 chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null || true
-chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3* "${EXAM_DATA_DIR:-/app/data}"/.app_secret "${EXAM_DATA_DIR:-/app/data}"/.initial_admin_password 2>/dev/null || true
+chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3* \
+          "${EXAM_DATA_DIR:-/app/data}"/.*secret* \
+          "${EXAM_DATA_DIR:-/app/data}"/sandbox_uids* \
+          "${EXAM_DATA_DIR:-/app/data}"/.initial_admin_password 2>/dev/null || true
 exec "$@"

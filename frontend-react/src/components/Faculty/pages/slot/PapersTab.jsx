@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle } from 'lucide-react';
+import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload } from 'lucide-react';
 import { SetBadge, Field, Empty } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
@@ -36,6 +36,38 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
     setFile(name.trim());
   };
   const removeFile = (p) => { if (window.confirm(`Remove ${p}?`)) { upd({ files: draft.files.filter((f) => f.file_path !== p) }); setFile(null); } };
+  const handleUploadResource = (e) => {
+    const uploadedFiles = Array.from(e.target.files || []);
+    if (!uploadedFiles.length) return;
+
+    let processed = 0;
+    const newFiles = [...draft.files];
+
+    uploadedFiles.forEach((f) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const content = event.target?.result || '';
+        const name = f.name;
+        const ext = name.split('.').pop()?.toLowerCase();
+        const isData = ['csv', 'tsv', 'json', 'txt', 'sql', 'dat', 'parquet'].includes(ext);
+
+        const existingIdx = newFiles.findIndex((x) => x.file_path === name);
+        if (existingIdx >= 0) {
+          newFiles[existingIdx] = { file_path: name, file_content: content, read_only: isData };
+        } else {
+          newFiles.push({ file_path: name, file_content: content, read_only: isData });
+        }
+        processed++;
+        if (processed === uploadedFiles.length) {
+          upd({ files: newFiles });
+          setFile(name);
+          toast(`Uploaded ${uploadedFiles.length} file(s) into paper set`, 'success');
+        }
+      };
+      reader.readAsText(f);
+    });
+    e.target.value = '';
+  };
   const addTest = () => upd({ test_cases: [...draft.test_cases, { id: `t${Date.now().toString(36)}`, name: `Test ${draft.test_cases.length + 1}`, entry_file: draft.files[0]?.file_path || '', stdin: '', expected_output: '', match: 'exact', hidden: false, marks: 5 }] });
 
   const save = async () => {
@@ -76,7 +108,18 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
         </section>
 
         <section className="f-card">
-          <div className="f-card-head"><h3>Starter files</h3>{!frozen && !testsOnly && <button className="f-btn sm" onClick={addFile}><FilePlus size={14} /> Add file</button>}</div>
+          <div className="f-card-head">
+            <h3>Starter files & Datasets</h3>
+            {!frozen && !testsOnly && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <button className="f-btn sm" onClick={addFile}><FilePlus size={14} /> Add file</button>
+                <label className="f-btn sm" style={{ cursor: 'pointer', margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Upload size={14} /> Upload Dataset / Resource
+                  <input type="file" multiple style={{ display: 'none' }} onChange={handleUploadResource} />
+                </label>
+              </div>
+            )}
+          </div>
           <div className="f-code-view" style={{ height: 380 }}>
             <div className="f-code-files">
               {draft.files.map((f) => (

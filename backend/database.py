@@ -223,7 +223,8 @@ class SupabaseBackend:
         offset: Optional[int] = None,
         columns: str = "*",
     ) -> List[Dict[str, Any]]:
-        params = [("select", columns)] + self._params(where)
+        safe_columns = "*" if columns == "*" else ",".join(_check_ident(c.strip()) for c in columns.split(",") if c.strip())
+        params = [("select", safe_columns)] + self._params(where)
         if order:
             params.append(
                 (
@@ -262,6 +263,9 @@ class SupabaseBackend:
         data = rows if isinstance(rows, list) else [rows]
         if not data:
             return []
+        for r in data:
+            for k in r.keys():
+                _check_ident(k)
         resp = self._request(
             "POST",
             _check_ident(table),
@@ -276,13 +280,17 @@ class SupabaseBackend:
         data = rows if isinstance(rows, list) else [rows]
         if not data:
             return []
+        for r in data:
+            for k in r.keys():
+                _check_ident(k)
+        clean_on_conflict = ",".join(_check_ident(c.strip()) for c in on_conflict.split(","))
         out: List[Dict[str, Any]] = []
         for i in range(0, len(data), 500):
             chunk = self._uniform(data[i : i + 500])
             resp = self._request(
                 "POST",
                 _check_ident(table),
-                params=[("on_conflict", on_conflict)],
+                params=[("on_conflict", clean_on_conflict)],
                 json=chunk,
                 headers={
                     "Prefer": "resolution=merge-duplicates,return=representation"
@@ -296,6 +304,8 @@ class SupabaseBackend:
             raise ValueError("update() requires a filter")
         if not values:
             return self.select(table, where=where)
+        for k in values.keys():
+            _check_ident(k)
         resp = self._request(
             "PATCH",
             _check_ident(table),
@@ -411,7 +421,9 @@ class SQLiteBackend:
         return val
 
     @staticmethod
-    def _decode_row(row: sqlite3.Row) -> Dict[str, Any]:
+    def _decode_row(row: Optional[sqlite3.Row]) -> Dict[str, Any]:
+        if row is None:
+            return {}
         d = dict(row)
         for k, v in d.items():
             if k in JSON_COLUMNS and isinstance(v, str):
@@ -462,6 +474,8 @@ class SQLiteBackend:
             sql += f" LIMIT {int(limit)}"
             if offset:
                 sql += f" OFFSET {int(offset)}"
+        elif offset:
+            sql += f" LIMIT -1 OFFSET {int(offset)}"
         with self._lock:
             try:
                 rows = self.conn.execute(sql, params).fetchall()
@@ -473,9 +487,10 @@ class SQLiteBackend:
         w, params = self._where_sql(where)
         with self._lock:
             try:
-                return self.conn.execute(
+                row = self.conn.execute(
                     f"SELECT COUNT(*) FROM {_check_ident(table)}{w}", params
-                ).fetchone()[0]
+                ).fetchone()
+                return int(row[0]) if row else 0
             except sqlite3.Error as exc:
                 raise DatabaseError(f"SQLite count error: {exc}") from exc
 
@@ -499,7 +514,9 @@ class SQLiteBackend:
                         updates = ",".join(f"{c}=excluded.{c}" for c in cols)
                         sql += f" ON CONFLICT({conflict_sql}) DO UPDATE SET {updates}"
                     cur.execute(sql + " RETURNING *", vals)
-                    out.append(self._decode_row(cur.fetchone()))
+                    fetched = cur.fetchone()
+                    if fetched is not None:
+                        out.append(self._decode_row(fetched))
                 self.conn.commit()
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()

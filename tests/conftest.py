@@ -80,7 +80,7 @@ def live_slot(client, fac):
     for code in ("SET_A", "SET_B"):
         r = client.put(f"/api/faculty/slots/{slot['id']}/papers/{code}", headers=fac, json={
             "title": f"{code} paper", "description": "Read two ints and print their sum.",
-            "files": [{"file_path": "sum.py", "file_content": "a, b = map(int, input().split())\n# TODO\n"}],
+            "files": [{"file_path": "sum.py", "file_content": "a, b = map(int, input().split())\n# Student code\n"}],
             "test_cases": [
                 {"id": "v1", "name": "visible", "entry_file": "sum.py", "stdin": "2 3\n", "expected_output": "5\n", "hidden": False, "marks": 4},
                 {"id": "h1", "name": "hidden", "entry_file": "sum.py", "stdin": "10 -4\n", "expected_output": "6\n", "hidden": True, "marks": 6},

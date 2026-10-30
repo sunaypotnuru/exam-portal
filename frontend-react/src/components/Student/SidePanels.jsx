@@ -3,12 +3,32 @@ import { BookOpen, CheckCircle2, XCircle, FlaskConical, Database, RefreshCw, Mes
 import { studentApi } from '../../services/api';
 
 export function QuestionPanel({ paper }) {
+  const [zoom, setZoom] = useState(100);
   if (!paper) return <div className="side-empty"><div className="spinner" /></div>;
   return (
     <div className="side-scroll">
-      <div className="side-title"><BookOpen size={15} /> {paper.title}</div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+        <div className="side-title" style={{ margin: 0 }}><BookOpen size={15} /> {paper.title}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+          <button
+            style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '4px', padding: '2px 6px', fontSize: '11px', cursor: 'pointer' }}
+            title="Decrease text size"
+            onClick={() => setZoom((z) => Math.max(85, z - 10))}
+          >
+            A-
+          </button>
+          <span style={{ fontSize: '11px', color: '#64748b', minWidth: '34px', textAlign: 'center' }}>{zoom}%</span>
+          <button
+            style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '4px', padding: '2px 6px', fontSize: '11px', cursor: 'pointer' }}
+            title="Increase text size"
+            onClick={() => setZoom((z) => Math.min(150, z + 10))}
+          >
+            A+
+          </button>
+        </div>
+      </div>
       <div className="side-sub">Paper {paper.set_code?.replace('_', ' ')}{paper.total_marks ? ` · Auto-graded marks: ${paper.total_marks}` : ''}</div>
-      <div className="question-text">{paper.description || 'Complete the tasks in the provided files.'}</div>
+      <div className="question-text" style={{ fontSize: `${zoom * 0.01 * 0.88}rem`, lineHeight: 1.6 }}>{paper.description || 'Complete the tasks in the provided files.'}</div>
       {paper.files?.length > 0 && (
         <>
           <div className="side-h">Provided files</div>

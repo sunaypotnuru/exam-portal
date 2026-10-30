@@ -1,0 +1,264 @@
+import json
+import uuid
+import pytest
+from starlette.testclient import TestClient
+
+from main import app
+from database import repo
+
+
+@pytest.fixture
+def parity_slot(client, fac):
+    uid = uuid.uuid4().hex[:6].upper()
+    lab_id = f"UAIEXAM-P-{uid}"
+    roll0 = f"PAR0_{uid}"
+    roll1 = f"PAR1_{uid}"
+
+    for roll, name in [(roll0, f"Tester 0 {uid}"), (roll1, f"Tester 1 {uid}")]:
+        client.post("/api/faculty/students", headers=fac, json={
+            "roll_number": roll,
+            "full_name": name,
+            "year": "1st Year",
+            "password": "pw-parity",
+        })
+    r = client.post("/api/faculty/slots", headers=fac, json={
+        "exam_lab_id": lab_id,
+        "exam_title": f"Parity Verification Exam {uid}",
+        "subject_id": "sub-001",
+        "faculty_in_charge": "Dr. Parity",
+        "target_year": "1st Year",
+        "entry_password": "enter-parity",
+        "viva_password": "viva-parity",
+        "finish_password": "finish-parity",
+        "duration_mins": 30,
+        "num_sets": 1,
+        "sql_dialect": "sqlite",
+        "max_violations": 6,
+        "auto_enroll": True,
+    })
+    assert r.status_code == 200, r.text
+    slot = r.json()["slot"]
+    client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac)
+    slot["test_roll0"] = roll0
+    slot["test_roll1"] = roll1
+    return slot
+
+
+def test_full_stack_api_alignment(client, fac, parity_slot):
+    """
+    Verify complete route alignment for every frontend API service method.
+    """
+    slot_id = parity_slot["id"]
+    roll0 = parity_slot["test_roll0"]
+
+    # 1. Faculty - slot details returns slot overview dict
+    r = client.get(f"/api/faculty/slots/{slot_id}", headers=fac)
+    assert r.status_code == 200
+    data = r.json()
+    assert (data.get("id") == slot_id) or (data.get("slot", {}).get("id") == slot_id)
+
+    # 2. Faculty - reveal passwords returns entry_password, viva_password, finish_password
+    r = client.post(f"/api/faculty/slots/{slot_id}/passwords/reveal", headers=fac)
+    assert r.status_code == 200
+    pw_data = r.json()
+    assert "entry_password" in pw_data
+    assert "viva_password" in pw_data
+    assert "finish_password" in pw_data
+    assert pw_data["entry_password"] == "enter-parity"
+
+    # 3. Faculty - candidates list returns { "candidates": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/candidates", headers=fac)
+    assert r.status_code == 200
+    assert "candidates" in r.json()
+
+    # 4. Faculty - papers list returns { "question_sets": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/papers", headers=fac)
+    assert r.status_code == 200
+    assert "question_sets" in r.json()
+
+    # 5. Faculty - submissions list returns { "submissions": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/submissions", headers=fac)
+    assert r.status_code == 200
+    assert "submissions" in r.json()
+
+    # 6. Faculty - similarity returns { "pairs": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/similarity?threshold=0.5", headers=fac)
+    assert r.status_code == 200
+    assert "pairs" in r.json()
+
+    # 7. Faculty - audit returns { "audit": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/audit", headers=fac)
+    assert r.status_code == 200
+    assert "audit" in r.json()
+
+    # 8. Faculty - candidate files returns { "files": ..., "candidate": ..., "timing": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/files", headers=fac)
+    assert r.status_code == 200
+    assert "files" in r.json()
+    assert "candidate" in r.json()
+
+    # 9. Faculty - candidate snapshots returns { "snapshots": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/snapshots", headers=fac)
+    assert r.status_code == 200
+    assert "snapshots" in r.json()
+
+    # 10. Faculty - candidate telemetry returns { "telemetry": ... }
+    r = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/telemetry", headers=fac)
+    assert r.status_code == 200
+    assert "telemetry" in r.json()
+
+
+def test_student_lifecycle_autosave_unsubmit_flow(client, fac, parity_slot):
+    """
+    Test student login -> paper -> autosave drafts -> submit -> unsubmit -> re-login -> verify drafts & timer.
+    """
+    slot_id = parity_slot["id"]
+    roll0 = parity_slot["test_roll0"]
+
+    # 1. Student Login
+    login_res = client.post("/api/student/login", json={
+        "exam_lab_id": parity_slot["exam_lab_id"],
+        "entry_password": "enter-parity",
+        "roll_number": roll0,
+        "password": "pw-parity",
+        "fingerprint": f"fp_{roll0}"
+    })
+    assert login_res.status_code == 200
+    body = login_res.json()
+    assert body["success"] is True
+    token = body["token"]
+    stu_headers = {"Authorization": f"Bearer {token}"}
+
+    # 2. Student Start
+    start_res = client.post("/api/student/start", headers=stu_headers)
+    assert start_res.status_code == 200
+    state = start_res.json()
+    assert state["status"] == "ACTIVE"
+
+    # 3. Student files & paper
+    fres = client.get("/api/student/files", headers=stu_headers).json()
+    assert "files" in fres
+    pres = client.get("/api/student/paper", headers=stu_headers).json()
+    assert "set_code" in pres
+
+    # 4. Student save draft
+    save_res = client.put("/api/student/files", headers=stu_headers, json={
+        "files": [{"file_path": "solution.py", "file_content": "print('hello world')"}],
+        "keystrokes": 20
+    })
+    assert save_res.status_code == 200
+
+    # Verify drafts persisted
+    files_res = client.get("/api/student/files", headers=stu_headers).json()
+    sol_file = next(f for f in files_res["files"] if f["file_path"] == "solution.py")
+    assert sol_file["file_content"] == "print('hello world')"
+
+    # 5. Student submit using slot's finish_password
+    sub_res = client.post("/api/student/submit", headers=stu_headers, json={
+        "password": "finish-parity",
+        "files": [{"file_path": "solution.py", "file_content": "print('hello world submitted')"}]
+    })
+    assert sub_res.status_code == 200
+    assert sub_res.json()["success"] is True
+    assert "hmac_signature" in sub_res.json()
+
+    # 6. Faculty Unsubmit Flow
+    unsub_res = client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/unsubmit", headers=fac)
+    assert unsub_res.status_code == 200
+    unsub_body = unsub_res.json()
+    assert unsub_body["success"] is True
+    assert unsub_body["candidate"]["status"] == "ACTIVE"
+
+    # 7. Student signs in again to resume session
+    relogin_res = client.post("/api/student/login", json={
+        "exam_lab_id": parity_slot["exam_lab_id"],
+        "entry_password": "enter-parity",
+        "roll_number": roll0,
+        "password": "pw-parity",
+        "fingerprint": f"fp_{roll0}"
+    })
+    assert relogin_res.status_code == 200
+    new_token = relogin_res.json()["token"]
+    new_headers = {"Authorization": f"Bearer {new_token}"}
+
+    # State restored to ACTIVE and drafts intact
+    state_restored = client.get("/api/student/state", headers=new_headers).json()
+    assert state_restored["status"] == "ACTIVE"
+    restored_files = client.get("/api/student/files", headers=new_headers).json()
+    restored_sol = next(f for f in restored_files["files"] if f["file_path"] == "solution.py")
+    assert "hello world" in restored_sol["file_content"]
+
+
+def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
+    """
+    Verify student and faculty WebSocket protocol event delivery and format parity.
+    """
+    slot_id = parity_slot["id"]
+    roll1 = parity_slot["test_roll1"]
+
+    # Student login to get token
+    login_res = client.post("/api/student/login", json={
+        "exam_lab_id": parity_slot["exam_lab_id"],
+        "entry_password": "enter-parity",
+        "roll_number": roll1,
+        "password": "pw-parity",
+        "fingerprint": f"fp_ws_{roll1}"
+    })
+    assert login_res.status_code == 200
+    stu_token = login_res.json()["token"]
+
+    # Faculty token from fixture
+    fac_token = fac["Authorization"].replace("Bearer ", "")
+
+    import concurrent.futures
+    import asyncio
+
+    # Open Faculty WS filtering by slot_id
+    try:
+        with client.websocket_connect(f"/ws/faculty?token={fac_token}&slot_id={slot_id}") as fac_ws:
+            # First message is hello
+            hello_msg = fac_ws.receive_json()
+            assert hello_msg["event"] == "hello"
+
+            # Trigger an action: lock candidate
+            client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll1}/lock", headers=fac, json={"reason": "Audit Test Lock"})
+
+            # Read faculty WS events (telemetry and candidate_changed)
+            events = [fac_ws.receive_json()["event"], fac_ws.receive_json()["event"]]
+            assert "telemetry" in events
+            assert "candidate_changed" in events
+
+            # Unlock
+            client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll1}/unlock", headers=fac)
+            unlock_events = set()
+            for _ in range(4):
+                ev = fac_ws.receive_json()
+                unlock_events.add(ev.get("event"))
+                if "candidate_changed" in unlock_events:
+                    break
+            assert "candidate_changed" in unlock_events
+            try:
+                fac_ws.close()
+            except Exception:
+                pass
+    except (concurrent.futures.CancelledError, asyncio.CancelledError):
+        pass
+
+    # Open Student WS
+    try:
+        with client.websocket_connect(f"/ws/student?token={stu_token}") as stu_ws:
+            # Initial message is state
+            first_msg = stu_ws.receive_json()
+            assert first_msg["type"] == "state"
+            assert first_msg["state"]["roll_number"] == roll1
+
+            # Student sends ping
+            stu_ws.send_json({"type": "ping"})
+            pong_msg = stu_ws.receive_json()
+            assert pong_msg["type"] == "pong"
+            try:
+                stu_ws.close()
+            except Exception:
+                pass
+    except (concurrent.futures.CancelledError, asyncio.CancelledError):
+        pass

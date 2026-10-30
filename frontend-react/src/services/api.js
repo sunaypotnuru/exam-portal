@@ -84,7 +84,7 @@ async function request(kind, method, path, body, opts = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
   if (!res.ok) {
-    const detail = (data && (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))) || res.statusText;
+    const detail = (data && (typeof data.detail === 'string' ? data.detail : data.detail ? JSON.stringify(data.detail) : data.message)) || res.statusText;
     if (res.status === 401) window.dispatchEvent(new CustomEvent(`uai:${kind}-unauthorized`, { detail }));
     throw new ApiError(res.status, detail);
   }
@@ -123,6 +123,8 @@ export const studentApi = {
   messages: () => s('GET', '/student/messages'),
   sqlInfo: () => s('GET', '/student/sql-info'),
   sqlReset: () => s('POST', '/student/sql/reset'),
+  artifacts: () => s('GET', '/student/artifacts'),
+  artifactUrl: (filePath) => `${API}/student/artifacts/${encodeURIComponent(filePath).replace(/%2F/g, '/')}?token=${enc(tokens.student() || '')}`,
   kioskUrl: () => `${API}/student/kiosk-launcher?token=${enc(tokens.student() || '')}`,
   kioskZipUrl: () => `${API}/student/kiosk-zip?token=${enc(tokens.student() || '')}`,
   downloadKioskFile: async (type = 'zip') => {

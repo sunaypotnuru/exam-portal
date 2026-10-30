@@ -537,5 +537,65 @@ def test_api_js_exports_reveal_passwords():
     assert "/passwords/reveal" in api_js
 
 
+def test_docker_secrets_convention_env_str():
+    """Verify env_str reads from {VAR}_FILE per Docker secrets convention (MEDIUM-004)."""
+    from config import env_str
+    with tempfile.NamedTemporaryFile("w+", delete=False) as f:
+        f.write("super_secret_file_value_12345\n")
+        f.flush()
+        f_path = f.name
+    try:
+        os.environ["TEST_SECRET_FILE"] = f_path
+        os.environ.pop("TEST_SECRET", None)
+        assert env_str("TEST_SECRET") == "super_secret_file_value_12345"
+        
+        # When explicit env var is set, it takes precedence
+        os.environ["TEST_SECRET"] = "explicit_override"
+        assert env_str("TEST_SECRET") == "explicit_override"
+    finally:
+        os.environ.pop("TEST_SECRET", None)
+        os.environ.pop("TEST_SECRET_FILE", None)
+        if os.path.exists(f_path):
+            os.unlink(f_path)
+
+
+def test_pbkdf2_iterations_configurable():
+    """Verify PBKDF2 iterations are configurable via env (LOW-002)."""
+    import security
+    assert security._PBKDF2_ITERATIONS >= 100_000
+    pw = "TestSecurePassword2026"
+    hashed = security.hash_password(pw)
+    assert hashed.startswith(f"pbkdf2_sha256${security._PBKDF2_ITERATIONS}$")
+    assert security.verify_password(pw, hashed) is True
+    assert security.verify_password("wrong", hashed) is False
+
+
+def test_log_sanitization_removes_sensitive_data():
+    """Verify exception and log sanitization prevents credential leakage (MEDIUM-005)."""
+    from main import _sanitize_log_message
+    assert _sanitize_log_message(None) == ""
+    sample = "DatabaseError: password='super_secret_password' failed for potnuru.sunay@universalai.in"
+    sanitized = _sanitize_log_message(sample)
+    assert "super_secret_password" not in sanitized
+    assert "potnuru.sunay@universalai.in" not in sanitized
+    assert "***REDACTED***" in sanitized
+
+    jwt_sample = "AuthError: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSJ9.1234567890abcdef"
+    assert "eyJhbGciOi" not in _sanitize_log_message(jwt_sample)
+    assert "***JWT_REDACTED***" in _sanitize_log_message(jwt_sample)
+
+
+def test_sandbox_rate_limiter():
+    """Verify sandbox code execution rate limiting protects against DoS (LOW-007)."""
+    from security import RateLimiter
+    limiter = RateLimiter(limit=3, window_seconds=60)
+    key = "run|slot-test|UAI001"
+    assert limiter.hit(key) is True
+    assert limiter.hit(key) is True
+    assert limiter.hit(key) is True
+    assert limiter.hit(key) is False  # 4th call within window is blocked
+
+
+
 
 

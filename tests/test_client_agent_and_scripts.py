@@ -35,6 +35,7 @@ from proctor_agent import (
     _create_ssl_context,
     _find_ca_cert,
     _keyboard_proc,
+    is_blacklisted_process,
 )
 
 
@@ -139,6 +140,59 @@ def test_keyboard_intercept_combinations():
     assert simulate_key(ord("N"), down_keys=(VK["CONTROL"],)) == 1
     assert "Ctrl+N" in mock_agent.report.call_args[0][1]
 
+    # 11. Ctrl+F4 (tab closing) & F7 (Caret Browsing) & Ctrl+Shift+M (DevTools responsive)
+    assert simulate_key(VK["F4"], down_keys=(VK["CONTROL"],)) == 1
+    assert "Ctrl+F4" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(VK["F7"]) == 1
+    assert "F7" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("M"), down_keys=(VK["CONTROL"], VK["SHIFT"])) == 1
+    assert "DEVTOOLS_ATTEMPT" == mock_agent.report.call_args[0][0]
+
+    # 12. Windows bypass keys: Win+R, Win+E, Win+L, Win+X, Win+V, Win+Ctrl+D, Win+Ctrl+Left
+    assert simulate_key(ord("R"), down_keys=(VK["LWIN"],)) == 1
+    assert "Win+R" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("E"), down_keys=(VK["LWIN"],)) == 1
+    assert "Win+E" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("L"), down_keys=(VK["LWIN"],)) == 1
+    assert "Win+L" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("X"), down_keys=(VK["LWIN"],)) == 1
+    assert "Win+X" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("V"), down_keys=(VK["LWIN"],)) == 1
+    assert "Win+V" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("D"), down_keys=(VK["LWIN"], VK["CONTROL"])) == 1
+    assert "Virtual Desktop" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(VK["LEFT"], down_keys=(VK["LWIN"], VK["CONTROL"])) == 1
+    assert "Virtual Desktop" in mock_agent.report.call_args[0][1]
+
+    # 13. Alt+Enter & Alt+Arrow navigation
+    assert simulate_key(VK["RETURN"], flags=LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert "Alt+Enter" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(VK["LEFT"], flags=LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert "Alt+Arrow" in mock_agent.report.call_args[0][1]
+
+    # 14. Tab navigation & Dialogs: Ctrl+PageUp, Ctrl+2, Ctrl+Shift+Delete
+    assert simulate_key(VK["PRIOR"], down_keys=(VK["CONTROL"],)) == 1
+    assert "Ctrl+PageUp/Down" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(ord("2"), down_keys=(VK["CONTROL"],)) == 1
+    assert "Ctrl+2" in mock_agent.report.call_args[0][1]
+
+    assert simulate_key(VK["DELETE"], down_keys=(VK["CONTROL"], VK["SHIFT"])) == 1
+    assert "Ctrl+Shift+Delete" in mock_agent.report.call_args[0][1]
+
+    # 15. Hardware keys (Volume, Browser) swallowed
+    assert simulate_key(0xAD) == 1
+    assert simulate_key(0xA6) == 1
+
 
 # -----------------------------------------------------------------------------
 # 2. Process & Window Scanner Audits
@@ -165,6 +219,15 @@ def test_blacklist_coverage():
     assert "slack.exe" in BLACKLIST_PROCESSES
     assert "whatsapp.exe" in BLACKLIST_PROCESSES
     assert "whatsapp.root.exe" in BLACKLIST_PROCESSES
+    assert "msteams.exe" in BLACKLIST_PROCESSES
+    assert "skype.exe" in BLACKLIST_PROCESSES
+
+    # AI Apps
+    assert "chatgpt.exe" in BLACKLIST_PROCESSES
+    assert "chatgpt-desktop.exe" in BLACKLIST_PROCESSES
+    assert "claude-desktop.exe" in BLACKLIST_PROCESSES
+    assert "gemini-desktop.exe" in BLACKLIST_PROCESSES
+    assert "deepseek.exe" in BLACKLIST_PROCESSES
 
     # Screen Capture
     assert "obs64.exe" in BLACKLIST_PROCESSES
@@ -178,6 +241,9 @@ def test_blacklist_coverage():
     assert "opera.exe" in BLACKLIST_PROCESSES
     assert "waterfox.exe" in BLACKLIST_PROCESSES
     assert "chromium.exe" in BLACKLIST_PROCESSES
+    assert "zen.exe" in BLACKLIST_PROCESSES
+    assert "thorium.exe" in BLACKLIST_PROCESSES
+    assert "duckduckgo.exe" in BLACKLIST_PROCESSES
 
 
 def test_blacklist_case_insensitivity():
@@ -187,13 +253,45 @@ def test_blacklist_case_insensitivity():
 
 
 def test_window_title_blacklist():
-    """Ensure sensitive search and tool window titles are present."""
+    """Ensure sensitive search, AI tabs, and tool window titles are present."""
     assert "cheat engine" in BLACKLIST_WINDOW_TITLES
     assert "teamviewer" in BLACKLIST_WINDOW_TITLES
     assert "anydesk" in BLACKLIST_WINDOW_TITLES
     assert "snipping tool" in BLACKLIST_WINDOW_TITLES
     assert "chatgpt" in BLACKLIST_WINDOW_TITLES
+    assert "claude" in BLACKLIST_WINDOW_TITLES
+    assert "copilot" in BLACKLIST_WINDOW_TITLES
+    assert "deepseek" in BLACKLIST_WINDOW_TITLES
+    assert "gemini" in BLACKLIST_WINDOW_TITLES
+    assert "kimi" in BLACKLIST_WINDOW_TITLES
+    assert "qwen" in BLACKLIST_WINDOW_TITLES
+    assert "meta ai" in BLACKLIST_WINDOW_TITLES
+    assert "v0.dev" in BLACKLIST_WINDOW_TITLES
     assert "devtools" in BLACKLIST_WINDOW_TITLES
+
+
+def test_blacklist_regex_patterns():
+    """Verify regex-based process name detection and case-insensitivity."""
+    # Versioned or suffixed prohibited processes
+    assert is_blacklisted_process("CheatEngine-7.5.exe")
+    assert is_blacklisted_process("cheatengine_x64.exe")
+    assert is_blacklisted_process("teamviewer_15.exe")
+    assert is_blacklisted_process("anydesk-custom.exe")
+    assert is_blacklisted_process("discord-ptb.exe")
+    assert is_blacklisted_process("obs-studio.exe")
+    assert is_blacklisted_process("vncviewer64.exe")
+    assert is_blacklisted_process("cursor-insiders.exe")
+    assert is_blacklisted_process("chatgpt-desktop.exe")
+    assert is_blacklisted_process("ollama_app.exe")
+    assert is_blacklisted_process("spacedesk-server.exe")
+    assert is_blacklisted_process("DuetDisplay.exe")
+    assert is_blacklisted_process("ProcessHacker3.exe")
+
+    # Allowed processes must never match
+    assert not is_blacklisted_process("chrome.exe")
+    assert not is_blacklisted_process("msedge.exe")
+    assert not is_blacklisted_process("python.exe")
+    assert not is_blacklisted_process("uai_proctor_agent.exe")
 
 
 def test_process_scanner_handles_psutil_exceptions(monkeypatch):
@@ -319,6 +417,38 @@ def test_batch_scripts_developer_directory_protection():
     assert 'if not exist "%~dp0tests"' in launch_bat
 
 
+def test_multimonitor_and_remote_display_detection():
+    """Verify display auditor detects physical monitors, virtual drivers, and virtual desktop size."""
+    disp = Watchdog._audit_displays()
+    assert "attached_monitors" in disp
+    assert "mirroring_drivers" in disp
+    assert "virtual_width" in disp
+    assert "primary_width" in disp
+    assert isinstance(disp["attached_monitors"], int)
+    assert isinstance(disp["mirroring_drivers"], list)
+
+
+def test_kiosk_browser_launch_non_blocking():
+    """Verify launch_exam_kiosk.bat launches browser asynchronously without blocking /wait."""
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert 'start "" "%BROWSER%" --kiosk' in launch_bat
+    assert 'start "" /wait "%BROWSER%" --kiosk' not in launch_bat
+    # Verify mandatory kiosk flags
+    assert "--kiosk" in launch_bat
+    assert "--user-data-dir=" in launch_bat
+    assert "--disable-extensions" in launch_bat
+    assert "--disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation" in launch_bat
+    assert "finished_%ROLL%.flag" in launch_bat
+
+
+def test_restore_workstation_restart_explorer_handling():
+    """Verify restore_workstation.bat handles --restart-explorer across all arguments."""
+    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    assert "for %%A in (%*) do" in restore_bat
+    assert "!RESTART_EXP!" in restore_bat
+    assert "SendMessageTimeout" in restore_bat
+
+
 def test_restore_workstation_batch_coverage():
     """Verify restore_workstation.bat covers all policies including change password & regedit."""
     restore_bat_path = PROJECT_ROOT / "restore_workstation.bat"
@@ -342,3 +472,36 @@ def test_standalone_agent_executable_built():
     if not exe_path.is_file():
         pytest.skip("Agent executable not built yet — run build_agent_exe.bat")
     assert exe_path.stat().st_size > 1_000_000, f"Binary size too small: {exe_path.stat().st_size}"
+
+
+def test_kiosk_browser_startup_security_parameters():
+    """Verify launch_exam_kiosk.bat enforces enterprise policies and Chromium security flags."""
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert "--disable-component-update" in launch_bat
+    assert "--disable-speech-api" in launch_bat
+    assert "EdgeSidebar" in launch_bat
+    assert "Copilot" in launch_bat
+    assert "TranslateEnabled" in launch_bat
+    assert "ExtensionInstallBlocklist" in launch_bat
+    assert "EdgeCopilotEnabled" in launch_bat
+    assert "URLBlocklist" in launch_bat
+    assert "URLAllowlist" in launch_bat
+
+
+def test_cleanup_and_self_destruction_safety():
+    """Verify post-exam cleanup wipes state, zip files, and self-destructs without touching repo."""
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert "UAI_Exam_Kiosk*.zip" in launch_bat
+    assert "Remove-Item" in launch_bat
+    assert "IS_SPECIAL_DIR" in launch_bat
+
+    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    assert "if not exist \"%~dp0tests\"" in restore_bat
+    assert "UAI_Exam_Kiosk*.zip" in restore_bat
+
+
+def test_stop_server_stack_teardown():
+    """Verify stop_server.bat shuts down both HTTP and HTTPS containers including Caddy."""
+    stop_bat = (PROJECT_ROOT / "stop_server.bat").read_text(encoding="utf-8")
+    assert "uai-exam-caddy" in stop_bat
+    assert "docker-compose.https.yml" in stop_bat

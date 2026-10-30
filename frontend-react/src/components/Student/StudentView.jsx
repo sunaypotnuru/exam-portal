@@ -2,12 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react';
 import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
-  Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files,
+  Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
+  HelpCircle, Sparkles,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
 import LockdownOverlay from './LockdownOverlay';
 import AssistantModal from './AssistantModal';
+import VisualizerPanel from './VisualizerPanel';
+import ImageViewer from './ImageViewer';
+import ShortcutsModal from './ShortcutsModal';
 import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel } from './SidePanels';
 import UAILogo from '../Common/UAILogo';
 import useProctoring from '../../hooks/useProctoring';
@@ -22,6 +26,8 @@ const LANG_BY_EXT = {
 };
 const RUNNABLE = { py: 'python', c: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', r: 'r', sh: 'bash', bash: 'bash', sql: 'sql' };
 const ext = (p) => (p || '').split('.').pop().toLowerCase();
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp']);
+const isImage = (p) => IMAGE_EXTS.has(ext(p));
 const monacoLang = (p) => LANG_BY_EXT[ext(p)] || 'plaintext';
 const runLang = (p) => RUNNABLE[ext(p)] || null;
 const fmt = (secs) => {
@@ -41,6 +47,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [tabs, setTabs] = useState([]);
   const [paper, setPaper] = useState(null);
   const [side, setSide] = useState('files');
+  const [visualizerRefresh, setVisualizerRefresh] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement);
   const [assistant, setAssistant] = useState(null);
   const [saveStatus, setSaveStatus] = useState('saved');
@@ -52,6 +59,13 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [renaming, setRenaming] = useState(null);
   const [disconnectedSecs, setDisconnectedSecs] = useState(0);
   const [now, setNow] = useState(() => Date.now());
+  const [terminalHeight, setTerminalHeight] = useState(240);
+  const [isDraggingH, setIsDraggingH] = useState(false);
+  const [previewWidthPct, setPreviewWidthPct] = useState(45);
+  const [isDraggingV, setIsDraggingV] = useState(false);
+  const [fontSize, setFontSize] = useState(14);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+
   const editorRef = useRef(null);
   const monacoRef = useRef(null);
   const termRef = useRef(null);
@@ -60,7 +74,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const keystrokesRef = useRef(0);
   const clipRef = useRef('');
   const internalEditRef = useRef(false);
-  const savingRef = useRef(false);
+  const savePromiseRef = useRef(null);
   const announcedRef = useRef({});
 
   useEffect(() => {
@@ -73,6 +87,64 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     setToasts((t) => [...t.slice(-3), { id, text, kind }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
   }, []);
+
+  const formatCode = useCallback(() => {
+    const ed = editorRef.current;
+    if (!ed) return;
+    const action = ed.getAction('editor.action.formatDocument');
+    if (action) {
+      action.run();
+      toast('Document formatted', 'info');
+    }
+  }, [toast]);
+
+  const startDragH = useCallback((e) => {
+    e.preventDefault();
+    setIsDraggingH(true);
+    const startY = e.clientY;
+    const startH = terminalHeight;
+
+    const onMouseMove = (moveEvent) => {
+      const deltaY = startY - moveEvent.clientY;
+      const maxHeight = Math.max(200, window.innerHeight * 0.75);
+      const newH = Math.min(maxHeight, Math.max(90, startH + deltaY));
+      setTerminalHeight(newH);
+    };
+
+    const onMouseUp = () => {
+      setIsDraggingH(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [terminalHeight]);
+
+  const startDragV = useCallback((e) => {
+    e.preventDefault();
+    setIsDraggingV(true);
+    const startX = e.clientX;
+    const editorRow = e.currentTarget.parentElement;
+    const totalWidth = editorRow ? editorRow.getBoundingClientRect().width : window.innerWidth;
+    const startPct = previewWidthPct;
+
+    const onMouseMove = (moveEvent) => {
+      const deltaX = startX - moveEvent.clientX;
+      const deltaPct = (deltaX / totalWidth) * 100;
+      const newPct = Math.min(80, Math.max(20, startPct + deltaPct));
+      setPreviewWidthPct(Math.round(newPct));
+    };
+
+    const onMouseUp = () => {
+      setIsDraggingV(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [previewWidthPct]);
 
   const workable = state.status === 'ACTIVE' && !state.is_locked && !state.is_paused && state.slot?.status === 'LAUNCHED';
 
@@ -154,44 +226,60 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   // ---- autosave -----------------------------------------------------------------------
   const saveAll = useCallback(async ({ all = false } = {}) => {
+    while (savePromiseRef.current) {
+      const pending = savePromiseRef.current;
+      try {
+        await pending;
+      } catch {
+        /* ignore previous save errors so current save can proceed */
+      }
+      if (savePromiseRef.current === pending) {
+        savePromiseRef.current = null;
+      }
+    }
+
     const dirtyPaths = Object.keys(dirtyRef.current).filter((p) => dirtyRef.current[p]);
     const paths = all ? Object.keys(contentsRef.current) : dirtyPaths;
     if (!paths.length) return true;
-    if (savingRef.current) return false;
-    savingRef.current = true;
-    setSaveStatus('saving');
-    const payload = paths.filter((p) => !readOnly.includes(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
-    const ks = keystrokesRef.current;
-    try {
-      if (payload.length) await studentApi.save(payload, ks);
-      keystrokesRef.current -= ks;
-      setDirty((d) => {
-        const n = { ...d };
-        paths.forEach((p) => {
-          if (n[p] && contentsRef.current[p] === payload.find((x) => x.file_path === p)?.file_content) {
-            delete n[p];
+
+    const runSave = async () => {
+      setSaveStatus('saving');
+      const payload = paths.filter((p) => !readOnly.includes(p) && !isImage(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
+      const ks = keystrokesRef.current;
+      try {
+        if (payload.length) await studentApi.save(payload, ks);
+        keystrokesRef.current -= ks;
+        setDirty((d) => {
+          const n = { ...d };
+          paths.forEach((p) => {
+            if (n[p] && contentsRef.current[p] === payload.find((x) => x.file_path === p)?.file_content) {
+              delete n[p];
+            }
+          });
+          const remainingDirty = Object.keys(n).filter((k) => n[k]);
+          if (!remainingDirty.length) {
+            draftStore.remove(backupKey);
+          } else {
+            try {
+              draftStore.set(backupKey, JSON.stringify(Object.fromEntries(remainingDirty.map((k) => [k, contentsRef.current[k]]))));
+            } catch { /* ignore */ }
           }
+          return n;
         });
-        const remainingDirty = Object.keys(n).filter((k) => n[k]);
-        if (!remainingDirty.length) {
-          draftStore.remove(backupKey);
-        } else {
-          try {
-            draftStore.set(backupKey, JSON.stringify(Object.fromEntries(remainingDirty.map((k) => [k, contentsRef.current[k]]))));
-          } catch { /* ignore */ }
-        }
-        return n;
-      });
-      setSaveStatus('saved');
-      setLastSaved(new Date());
-      return true;
-    } catch (e) {
-      setSaveStatus('error');
-      if (e.status && e.status !== 0 && e.status !== 503) toast(`Save failed: ${e.message}`, 'error');
-      throw e;
-    } finally {
-      savingRef.current = false;
-    }
+        setSaveStatus('saved');
+        setLastSaved(new Date());
+        return true;
+      } catch (e) {
+        setSaveStatus('error');
+        if (e.status && e.status !== 0 && e.status !== 503) toast(`Save failed: ${e.message}`, 'error');
+        throw e;
+      } finally {
+        savePromiseRef.current = null;
+      }
+    };
+
+    savePromiseRef.current = runSave();
+    return savePromiseRef.current;
   }, [backupKey, readOnly, toast]);
 
   useEffect(() => {
@@ -286,8 +374,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     const monaco = monacoRef.current;
     if (!monaco) return;
     monaco.editor.getModels().forEach((m) => {
-      const p = m.uri.path.replace(/^\//, '');
-      if (p === file || p.endsWith(`/${file}`)) {
+      const p = m?.uri?.path?.replace(/^\//, '');
+      if (p && (p === file || p.endsWith(`/${file}`))) {
         monaco.editor.setModelMarkers(m, 'uai', (diags || []).map((d) => ({
           startLineNumber: d.line, startColumn: d.column || 1, endLineNumber: d.line, endColumn: 1000,
           message: d.message, severity: d.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Error,
@@ -344,7 +432,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       await studentApi.remove(p);
       const monaco = monacoRef.current;
       if (monaco) {
-        const oldModel = monaco.editor.getModels().find((m) => m.uri.path.replace(/^\//, '') === p || m.uri.path.endsWith(`/${p}`));
+        const oldModel = monaco.editor.getModels().find((m) => {
+          const path = m?.uri?.path;
+          return path && (path.replace(/^\//, '') === p || path.endsWith(`/${p}`));
+        });
         if (oldModel) oldModel.dispose();
       }
       setFiles((f) => f.filter((x) => x.file_path !== p));
@@ -371,7 +462,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       await studentApi.rename(from, to.trim());
       const monaco = monacoRef.current;
       if (monaco) {
-        const oldModel = monaco.editor.getModels().find((m) => m.uri.path.replace(/^\//, '') === from || m.uri.path.endsWith(`/${from}`));
+        const oldModel = monaco.editor.getModels().find((m) => {
+          const path = m?.uri?.path;
+          return path && (path.replace(/^\//, '') === from || path.endsWith(`/${from}`));
+        });
         if (oldModel) oldModel.dispose();
       }
       setContents((c) => { const n = { ...c, [to.trim()]: c[from] }; delete n[from]; return n; });
@@ -434,8 +528,17 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   const activities = useMemo(() => [
     ['files', Files, 'Explorer'], ['question', BookOpen, 'Question paper'], ['tests', FlaskConical, 'Test cases'],
-    ...(hasSql ? [['db', Database, 'SQL database']] : []), ['messages', MessageSquare, 'Messages'],
+    ...(hasSql ? [['db', Database, 'SQL database']] : []),
+    ['visualizer', BarChart2, 'Plots & Visualizer'],
+    ['messages', MessageSquare, 'Messages'],
   ], [hasSql]);
+
+  const handleRunningChange = useCallback((isRunning) => {
+    setRunning(isRunning);
+    if (!isRunning) {
+      setVisualizerRefresh((k) => k + 1);
+    }
+  }, []);
 
   return (
     <div className="ide">
@@ -457,6 +560,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             <Play size={13} fill="#fff" /> {running ? 'Running…' : 'Run'}
           </button>
           {isHtml && <button className={`stu-btn sm ${showPreview ? 'stu-btn-primary' : 'stu-btn-ghost'}`} onClick={() => setShowPreview((v) => !v)}><Globe size={13} /> Preview</button>}
+          <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isImage(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
+          <button className="stu-btn stu-btn-ghost sm" onClick={() => setShowShortcuts(true)} title="Keyboard Shortcuts"><HelpCircle size={13} /> Shortcuts</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={() => saveAll().catch(() => {})} disabled={!dirtyCount || !workable}><Save size={13} /> Save</button>
           <button className="stu-btn stu-btn-warning sm" onClick={() => setAssistant('PAUSE')} disabled={!workable}><Clock size={13} /> Pause for viva</button>
           <div className="ide-user"><b>{state.full_name}</b><span className="mono">{roll}</span></div>
@@ -494,7 +599,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 }
                 return (
                   <div key={p} className={`file-row ${activeFile === p ? 'on' : ''}`} onClick={() => openFile(p)}>
-                    {readOnly.includes(p) ? <Lock size={13} /> : <FileCode size={14} />}
+                    {readOnly.includes(p) ? <Lock size={13} /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} />}
                     <span className="mono">{p}</span>
                     {dirty[p] && <i className="dirty-dot" />}
                     {!readOnly.includes(p) && workable && (
@@ -512,6 +617,15 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           {side === 'question' && <QuestionPanel paper={paper} />}
           {side === 'tests' && <TestsPanel paper={paper} onRunTests={runTests} disabled={!workable} />}
           {side === 'db' && <DatabasePanel dialect={state.slot?.sql_dialect} />}
+          {side === 'visualizer' && (
+            <VisualizerPanel
+              files={files}
+              contents={contents}
+              onOpenFile={(p) => openFile(p)}
+              onOpenSplitPreview={() => setShowPreview(true)}
+              refreshTrigger={visualizerRefresh}
+            />
+          )}
           {side === 'messages' && <MessagesPanel messages={messages} />}
         </aside>
 
@@ -520,41 +634,85 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           <div className="ide-tabs">
             {tabs.map((t) => (
               <div key={t} className={`ide-tab ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)}>
-                <FileCode size={13} /><span>{t}</span>{dirty[t] && <i className="dirty-dot" />}
+                {isImage(t) ? <ImageIcon size={13} color="#38bdf8" /> : <FileCode size={13} />}
+                <span>{t}</span>
+                {dirty[t] && <i className="dirty-dot" />}
                 <button onClick={(e) => closeTab(t, e)}><X size={12} /></button>
               </div>
             ))}
           </div>
           <div className="ide-editor-row">
-            <div className="ide-editor">
+            <div className="ide-editor" style={{ width: showPreview && isHtml ? `${100 - previewWidthPct}%` : '100%' }}>
               {activeFile ? (
-                <Editor
-                  path={activeFile}
-                  language={monacoLang(activeFile)}
-                  value={contents[activeFile] ?? ''}
-                  theme="jellyfish"
-                  beforeMount={beforeMount}
-                  onMount={onMount}
-                  onChange={handleChange}
-                  loading={<div className="side-empty"><div className="spinner" /></div>}
-                  options={{
-                    fontSize: 14, fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace", fontLigatures: true, minimap: { enabled: true },
-                    bracketPairColorization: { enabled: true }, guides: { indentation: true, bracketPairs: true }, tabSize: 4, automaticLayout: true,
-                    scrollBeyondLastLine: false, wordWrap: 'on', dragAndDrop: false, dropIntoEditor: { enabled: false }, contextmenu: false,
-                    pasteAs: { enabled: false }, readOnly: !workable || readOnly.includes(activeFile), formatOnPaste: false, copyWithSyntaxHighlighting: false,
-                  }}
-                />
+                isImage(activeFile) ? (
+                  <ImageViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} />
+                ) : (
+                  <Editor
+                    path={activeFile}
+                    language={monacoLang(activeFile)}
+                    value={contents[activeFile] ?? ''}
+                    theme="jellyfish"
+                    beforeMount={beforeMount}
+                    onMount={onMount}
+                    onChange={handleChange}
+                    loading={<div className="side-empty"><div className="spinner" /></div>}
+                    options={{
+                      fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace", fontLigatures: true, minimap: { enabled: true },
+                      bracketPairColorization: { enabled: true }, guides: { indentation: true, bracketPairs: true }, tabSize: 4, automaticLayout: true,
+                      scrollBeyondLastLine: false, wordWrap: 'on', dragAndDrop: false, dropIntoEditor: { enabled: false }, contextmenu: false,
+                      pasteAs: { enabled: false }, readOnly: !workable || readOnly.includes(activeFile), formatOnPaste: false, copyWithSyntaxHighlighting: false,
+                    }}
+                  />
+                )
               ) : <div className="side-empty">Select a file from the explorer.</div>}
             </div>
             {showPreview && isHtml && (
-              <div style={{ width: '45%' }}><WebviewPreview htmlContent={contents[activeFile] || ''} files={contents} onClose={() => setShowPreview(false)} /></div>
+              <>
+                <div
+                  className={`split-handle-v ${isDraggingV ? 'active' : ''}`}
+                  onMouseDown={startDragV}
+                  onDoubleClick={() => setPreviewWidthPct(45)}
+                  title="Drag to resize preview (Double-click to reset to 45%)"
+                />
+                <div style={{ width: `${previewWidthPct}%`, minWidth: '220px', height: '100%', display: 'flex' }}>
+                  <WebviewPreview htmlContent={contents[activeFile] || ''} files={contents} activeFile={activeFile} onClose={() => setShowPreview(false)} />
+                </div>
+              </>
             )}
           </div>
-          <div className="ide-terminal">
-            <TerminalPanel ref={termRef} entryFile={runLang(activeFile) ? activeFile : null} onBeforeRun={() => saveAll()} onDiagnostics={setDiagnostics} onRunningChange={setRunning} disabled={!canRun} />
+
+          {/* Horizontal Splitter between Editor and Terminal */}
+          <div
+            className={`split-handle-h ${isDraggingH ? 'active' : ''}`}
+            onMouseDown={startDragH}
+            onDoubleClick={() => setTerminalHeight(240)}
+            title="Drag to resize terminal (Double-click to reset to 240px)"
+          >
+            <div className="split-handle-bar" />
+          </div>
+
+          <div className="ide-terminal" style={{ height: `${terminalHeight}px` }}>
+            <TerminalPanel ref={termRef} entryFile={runLang(activeFile) ? activeFile : null} onBeforeRun={() => saveAll()} onDiagnostics={setDiagnostics} onRunningChange={handleRunningChange} disabled={!canRun} />
           </div>
         </section>
       </div>
+
+      {/* Global Drag Overlay to guarantee smooth dragging over iframes/Monaco */}
+      {(isDraggingH || isDraggingV) && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            cursor: isDraggingH ? 'row-resize' : 'col-resize',
+            userSelect: 'none',
+          }}
+          onMouseUp={() => {
+            setIsDraggingH(false);
+            setIsDraggingV(false);
+          }}
+        />
+      )}
 
       {/* ---------- status bar ---------- */}
       <footer className="ide-status">
@@ -562,6 +720,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         <span className={saveStatus === 'error' ? 'bad' : ''}><Save size={13} /> {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Save failed — retrying' : dirtyCount ? `${dirtyCount} unsaved` : `Saved${lastSaved ? ` ${lastSaved.toLocaleTimeString()}` : ''}`}</span>
         <span className={agentOnline ? 'ok' : state.slot?.require_agent ? 'bad' : ''}>{agentOnline ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />} Agent {agentOnline ? 'online' : 'offline'}</span>
         <span className={vp === 0 ? 'ok' : vp >= vmax * 0.6 ? 'bad' : 'warn'}><ShieldAlert size={13} /> Violations {vp}/{vmax}</span>
+        <span title="Editor Font Size" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+          <button style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }} onClick={() => setFontSize((s) => Math.max(11, s - 1))}>A-</button>
+          <span style={{ minWidth: '28px', textAlign: 'center' }}>{fontSize}px</span>
+          <button style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }} onClick={() => setFontSize((s) => Math.min(22, s + 1))}>A+</button>
+        </span>
         <span style={{ marginLeft: 'auto' }}>{monacoLang(activeFile).toUpperCase()}</span>
         <span>{state.slot?.faculty_in_charge}</span>
       </footer>
@@ -570,6 +733,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
       <LockdownOverlay state={state} isFullscreen={isFullscreen} connected={connected} disconnectedSecs={disconnectedSecs} agentOnline={agentOnline} timeOver={timeOver} onReenterFullscreen={reenterFs} onResumeViva={() => setAssistant('RESUME')} />
       {assistant && <AssistantModal action={assistant} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
     </div>
   );
 }

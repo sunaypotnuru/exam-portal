@@ -88,8 +88,50 @@
 .ide-tab { display: flex; align-items: center; gap: 7px; padding: 0 12px; border-right: 1px solid var(--d-border); color: #94a3b8; font-family: var(--font-mono); font-size: .78rem; cursor: pointer; border-top: 2px solid transparent; white-space: nowrap; }
 .ide-tab.on { background: #151221; color: #f8fafc; border-top-color: #38bdf8; }
 .ide-tab button { background: transparent; border: none; color: #64748b; display: inline-flex; padding: 2px; border-radius: 3px; } .ide-tab button:hover { color: #fff; background: #22314f; }
-.ide-editor-row { flex: 1; display: flex; min-height: 0; } .ide-editor { flex: 1; min-width: 0; position: relative; }
-.ide-terminal { height: 34%; min-height: 160px; max-height: 50%; }
+.ide-editor-row { flex: 1; display: flex; min-height: 0; position: relative; } .ide-editor { flex: 1; min-width: 0; position: relative; }
+.ide-terminal { min-height: 80px; max-height: 80%; display: flex; flex-direction: column; overflow: hidden; }
+.split-handle-h {
+  height: 6px;
+  background: #090e1a;
+  border-top: 1px solid var(--d-border);
+  border-bottom: 1px solid var(--d-border);
+  cursor: row-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  transition: background 0.15s ease;
+  z-index: 10;
+  flex-shrink: 0;
+}
+.split-handle-h:hover, .split-handle-h.active {
+  background: #0284c7;
+}
+.split-handle-bar {
+  width: 38px;
+  height: 2px;
+  background: #475569;
+  border-radius: 2px;
+}
+.split-handle-h:hover .split-handle-bar, .split-handle-h.active .split-handle-bar {
+  background: #ffffff;
+}
+
+.split-handle-v {
+  width: 6px;
+  background: #090e1a;
+  border-left: 1px solid var(--d-border);
+  border-right: 1px solid var(--d-border);
+  cursor: col-resize;
+  user-select: none;
+  transition: background 0.15s ease;
+  z-index: 10;
+  position: relative;
+  flex-shrink: 0;
+}
+.split-handle-v:hover, .split-handle-v.active {
+  background: #0284c7;
+}
 .ide-status { height: 26px; display: flex; align-items: center; gap: 16px; padding: 0 12px; background: #0b1730; border-top: 1px solid var(--d-border); font-size: .72rem; color: #94a3b8; }
 .ide-status span { display: inline-flex; align-items: center; gap: 5px; } .ide-status .ok { color: #6ee7b7; } .ide-status .bad { color: #fca5a5; } .ide-status .warn { color: #fcd34d; }
 .term { display: flex; flex-direction: column; height: 100%; background: #070b14; border-top: 1px solid var(--d-border); }

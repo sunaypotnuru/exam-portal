@@ -306,6 +306,10 @@ def verify_and_unpack(
             os.makedirs(extract_dir, exist_ok=True)
             resolved_target = os.path.realpath(os.path.abspath(extract_dir))
             for member in zf.infolist():
+                if (member.external_attr >> 16) & 0o120000 == 0o120000:
+                    raise PermissionError(
+                        f"[SECURITY ALERT] Symlink detected in evidence archive: {member.filename}"
+                    )
                 dest_path = os.path.realpath(
                     os.path.abspath(os.path.join(resolved_target, member.filename))
                 )

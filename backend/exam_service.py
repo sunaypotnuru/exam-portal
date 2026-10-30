@@ -167,6 +167,8 @@ class ExamService:
         self._slot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._locks: Dict[Tuple[str, str], threading.RLock] = {}
         self._locks_guard = threading.Lock()
+        self._eval_locks: Dict[Tuple[str, str], Any] = {}
+        self._eval_locks_guard = threading.Lock()
         self._event_throttle: Dict[Tuple[str, str, str], float] = {}
         self._throttle_lock = threading.Lock()
         self._last_snapshot: Dict[Tuple[str, str, str], Tuple[float, int]] = {}
@@ -179,6 +181,14 @@ class ExamService:
             if key not in self._locks:
                 self._locks[key] = threading.RLock()
             return self._locks[key]
+
+    def eval_lock_for(self, slot_id: str, roll: str):
+        import asyncio
+        key = (str(slot_id).strip(), (roll or "").strip().upper())
+        with self._eval_locks_guard:
+            if key not in self._eval_locks:
+                self._eval_locks[key] = asyncio.Lock()
+            return self._eval_locks[key]
 
     def audit(self, actor: str, role: str, action: str, slot_id: str = "", target: str = "", details: Optional[Dict] = None, ip: str = "") -> None:
         try:
@@ -837,18 +847,19 @@ class ExamService:
 
     # ------------------------------------------------------------------ guards
     def assert_can_work(self, slot, cand, action: str = "edit") -> None:
+        fresh = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
         if slot["status"] != "LAUNCHED":
             raise ServiceError(403, "The examination is not live.")
-        if cand["status"] == "SUBMITTED":
+        if fresh["status"] == "SUBMITTED":
             raise ServiceError(403, "You have already submitted.")
-        if cand["status"] != "ACTIVE":
+        if fresh["status"] != "ACTIVE":
             raise ServiceError(403, "Start the exam first.")
-        if cand["is_locked"]:
-            self.log_event(slot, cand, "ACTION_WHILE_LOCKED", {"detail": f"Tried to {action} while locked."}, source="SERVER")
+        if fresh["is_locked"]:
+            self.log_event(slot, fresh, "ACTION_WHILE_LOCKED", {"detail": f"Tried to {action} while locked."}, source="SERVER")
             raise ServiceError(423, "Your workstation is locked by the invigilator.")
-        if cand["is_paused"]:
+        if fresh["is_paused"]:
             raise ServiceError(423, "Your exam is paused for viva voce.")
-        if self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
+        if self.is_time_over(slot, fresh, grace=SUBMIT_GRACE_SECONDS):
             raise ServiceError(410, "Examination time is over.")
 
     # ------------------------------------------------------------------ drafts
@@ -873,51 +884,54 @@ class ExamService:
         return repo.select("code_drafts", {"slot_id": slot_id, "roll_number": roll.upper()}, order=[("file_path", False)])
 
     def save_drafts(self, slot, cand, files: List[Dict[str, Any]], keystrokes: int = 0) -> Dict[str, Any]:
-        self.assert_can_work(slot, cand, "save files")
-        if not files:
-            return {"saved": 0}
-        if not slot.get("allow_file_create", True):
-            existing_paths = {d["file_path"] for d in self.get_drafts(slot["id"], cand["roll_number"])}
-        else:
-            existing_paths = None
-        read_only = self._read_only_paths(slot, cand)
-        rows, now = [], utcnow()
-        for f in files[:MAX_FILES_PER_WORKSPACE]:
-            try:
-                path = safe_rel_path(f.get("file_path", ""))
-            except ValueError as exc:
-                raise ServiceError(400, f"{f.get('file_path')}: {exc}")
-            if path in read_only:
-                continue
-            if not f.get("is_directory") and detect_language(path) != "unknown" and not self.language_allowed(slot, path):
-                raise ServiceError(403, f"{path}: this language is not permitted in this exam.")
-            if existing_paths is not None and path not in existing_paths:
-                raise ServiceError(403, "Creating new files is disabled for this exam.")
-            content = f.get("file_content") or ""
-            if len(content.encode("utf-8")) > MAX_FILE_SIZE_KB * 1024:
-                raise ServiceError(413, f"{path} exceeds {MAX_FILE_SIZE_KB} KB.")
-            rows.append({"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path, "file_content": content, "is_directory": bool(f.get("is_directory", False)), "updated_at": now})
-        # De-duplicate rows by file_path (keeping the latest occurrence)
-        deduped = {}
-        for r in rows:
-            deduped[r["file_path"]] = r
-        rows = list(deduped.values())
-        total = repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
-        if total + len(rows) > MAX_FILES_PER_WORKSPACE * 2:
-            raise ServiceError(400, "Too many files in workspace.")
-        # keep stable ids for existing rows
-        existing = {d["file_path"]: d["id"] for d in repo.select("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, columns="id,file_path")}
-        if len(set(existing) | {r["file_path"] for r in rows}) > MAX_FILES_PER_WORKSPACE:
-            raise ServiceError(400, f"Workspace file limit ({MAX_FILES_PER_WORKSPACE}) reached.")
-        for r in rows:
-            r["id"] = existing.get(r["file_path"]) or _id("d")
-        repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
-        self._maybe_snapshot(slot["id"], cand["roll_number"], rows)
-        upd = {"last_seen_at": now}
-        if keystrokes:
-            upd["keystrokes"] = int(cand.get("keystrokes") or 0) + max(0, min(int(keystrokes), 20000))
-        self._update_candidate(slot["id"], cand["roll_number"], upd)
-        return {"saved": len(rows), "saved_at": now}
+        with self.lock_for(slot["id"], cand["roll_number"]):
+            fresh_cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
+            self.assert_can_work(slot, fresh_cand, "save files")
+            cand = fresh_cand
+            if not files:
+                return {"saved": 0}
+            if not slot.get("allow_file_create", True):
+                existing_paths = {d["file_path"] for d in self.get_drafts(slot["id"], cand["roll_number"])}
+            else:
+                existing_paths = None
+            read_only = self._read_only_paths(slot, cand)
+            rows, now = [], utcnow()
+            for f in files[:MAX_FILES_PER_WORKSPACE]:
+                try:
+                    path = safe_rel_path(f.get("file_path", ""))
+                except ValueError as exc:
+                    raise ServiceError(400, f"{f.get('file_path')}: {exc}")
+                if path in read_only:
+                    continue
+                if not f.get("is_directory") and detect_language(path) != "unknown" and not self.language_allowed(slot, path):
+                    raise ServiceError(403, f"{path}: this language is not permitted in this exam.")
+                if existing_paths is not None and path not in existing_paths:
+                    raise ServiceError(403, "Creating new files is disabled for this exam.")
+                content = f.get("file_content") or ""
+                if len(content.encode("utf-8")) > MAX_FILE_SIZE_KB * 1024:
+                    raise ServiceError(413, f"{path} exceeds {MAX_FILE_SIZE_KB} KB.")
+                rows.append({"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path, "file_content": content, "is_directory": bool(f.get("is_directory", False)), "updated_at": now})
+            # De-duplicate rows by file_path (keeping the latest occurrence)
+            deduped = {}
+            for r in rows:
+                deduped[r["file_path"]] = r
+            rows = list(deduped.values())
+            total = repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
+            if total + len(rows) > MAX_FILES_PER_WORKSPACE * 2:
+                raise ServiceError(400, "Too many files in workspace.")
+            # keep stable ids for existing rows
+            existing = {d["file_path"]: d["id"] for d in repo.select("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, columns="id,file_path")}
+            if len(set(existing) | {r["file_path"] for r in rows}) > MAX_FILES_PER_WORKSPACE:
+                raise ServiceError(400, f"Workspace file limit ({MAX_FILES_PER_WORKSPACE}) reached.")
+            for r in rows:
+                r["id"] = existing.get(r["file_path"]) or _id("d")
+            repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
+            self._maybe_snapshot(slot["id"], cand["roll_number"], rows)
+            upd = {"last_seen_at": now}
+            if keystrokes:
+                upd["keystrokes"] = int(cand.get("keystrokes") or 0) + max(0, min(int(keystrokes), 20000))
+            self._update_candidate(slot["id"], cand["roll_number"], upd)
+            return {"saved": len(rows), "saved_at": now}
 
     def _read_only_paths(self, slot, cand) -> set:
         qs = repo.select("question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1)
@@ -946,33 +960,39 @@ class ExamService:
                 print(f"[SNAPSHOT WARNING] {exc}")
 
     def delete_draft(self, slot, cand, path: str) -> None:
-        self.assert_can_work(slot, cand, "delete a file")
-        path = safe_rel_path(path)
-        if path in self._read_only_paths(slot, cand):
-            raise ServiceError(403, "This file is provided by the question paper and cannot be deleted.")
-        repo.delete("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path})
-        repo.delete("code_drafts", [("slot_id", "eq", slot["id"]), ("roll_number", "eq", cand["roll_number"]), ("file_path", "like", path + "/*")])
+        with self.lock_for(slot["id"], cand["roll_number"]):
+            fresh_cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
+            self.assert_can_work(slot, fresh_cand, "delete a file")
+            cand = fresh_cand
+            path = safe_rel_path(path)
+            if path in self._read_only_paths(slot, cand):
+                raise ServiceError(403, "This file is provided by the question paper and cannot be deleted.")
+            repo.delete("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path})
+            repo.delete("code_drafts", [("slot_id", "eq", slot["id"]), ("roll_number", "eq", cand["roll_number"]), ("file_path", "like", path + "/*")])
 
     def rename_draft(self, slot, cand, old: str, new: str) -> None:
-        self.assert_can_work(slot, cand, "rename a file")
-        old, new = safe_rel_path(old), safe_rel_path(new)
-        if old in self._read_only_paths(slot, cand):
-            raise ServiceError(403, "Question-paper files cannot be renamed.")
-        drafts = self.get_drafts(slot["id"], cand["roll_number"])
-        paths = {d["file_path"] for d in drafts}
-        if new in paths:
-            raise ServiceError(409, f"{new} already exists.")
-        moved = []
-        for d in drafts:
-            p = d["file_path"]
-            if p == old or p.startswith(old + "/"):
-                np = new + p[len(old):]
-                moved.append({"id": _id("d"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": np, "file_content": d["file_content"], "is_directory": d["is_directory"], "updated_at": utcnow()})
-        if not moved:
-            raise ServiceError(404, f"{old} not found.")
-        repo.upsert("code_drafts", moved, "slot_id,roll_number,file_path")
-        repo.delete("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": old})
-        repo.delete("code_drafts", [("slot_id", "eq", slot["id"]), ("roll_number", "eq", cand["roll_number"]), ("file_path", "like", old + "/*")])
+        with self.lock_for(slot["id"], cand["roll_number"]):
+            fresh_cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
+            self.assert_can_work(slot, fresh_cand, "rename a file")
+            cand = fresh_cand
+            old, new = safe_rel_path(old), safe_rel_path(new)
+            if old in self._read_only_paths(slot, cand):
+                raise ServiceError(403, "Question-paper files cannot be renamed.")
+            drafts = self.get_drafts(slot["id"], cand["roll_number"])
+            paths = {d["file_path"] for d in drafts}
+            if new in paths:
+                raise ServiceError(409, f"{new} already exists.")
+            moved = []
+            for d in drafts:
+                p = d["file_path"]
+                if p == old or p.startswith(old + "/"):
+                    np = new + p[len(old):]
+                    moved.append({"id": _id("d"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": np, "file_content": d["file_content"], "is_directory": d["is_directory"], "updated_at": utcnow()})
+            if not moved:
+                raise ServiceError(404, f"{old} not found.")
+            repo.upsert("code_drafts", moved, "slot_id,roll_number,file_path")
+            repo.delete("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": old})
+            repo.delete("code_drafts", [("slot_id", "eq", slot["id"]), ("roll_number", "eq", cand["roll_number"]), ("file_path", "like", old + "/*")])
 
     def snapshots(self, slot_id: str, roll: str, file_path: Optional[str] = None) -> List[Dict[str, Any]]:
         where: List = [("slot_id", "eq", slot_id), ("roll_number", "eq", roll.upper())]
@@ -1175,9 +1195,20 @@ class ExamService:
                 "status": "VERIFIED", "evaluation": {}, "submitted_at": utcnow(),
             }
             saved = repo.upsert("final_submissions", row, "slot_id,roll_number")[0]
-            if cand.get("is_paused"):
-                self.set_pause(slot, cand, False, "system (submission)")
-            cand = self._update_candidate(slot["id"], cand["roll_number"], {"status": "SUBMITTED", "end_time": utcnow(), "is_paused": False, "active_session_id": ""})
+            if cand.get("is_paused") and cand.get("pause_started_at"):
+                ps = parse_ts(cand.get("pause_started_at"))
+                extra = int((_now() - ps).total_seconds()) if ps else 0
+                paused_total = int(cand.get("paused_total_secs") or 0) + max(0, extra)
+            else:
+                paused_total = int(cand.get("paused_total_secs") or 0)
+            cand = self._update_candidate(slot["id"], cand["roll_number"], {
+                "status": "SUBMITTED",
+                "end_time": utcnow(),
+                "is_paused": False,
+                "pause_started_at": None,
+                "paused_total_secs": paused_total,
+                "active_session_id": "",
+            })
         ev_map = {
             "MANUAL": "EXAM_SUBMITTED",
             "TIMEOUT": "AUTO_SUBMITTED",
@@ -1248,6 +1279,10 @@ class ExamService:
                            columns="id,slot_id,roll_number,exam_lab_id,student_name,assigned_set,total_files,hmac_signature,submit_mode,submitted_by,status,evaluation,score,max_score,faculty_marks,faculty_remarks,submitted_at")
 
     def grade_submission(self, slot_id: str, roll: str, marks: Optional[float], remarks: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        import math
+        if marks is not None:
+            if math.isnan(marks) or math.isinf(marks) or marks < 0 or marks > 1000:
+                raise ServiceError(400, "Faculty marks must be a valid number between 0 and 1000.")
         rows = repo.update("final_submissions", {"faculty_marks": marks, "faculty_remarks": (remarks or "")[:2000]}, {"slot_id": slot_id, "roll_number": roll.upper()})
         if not rows:
             raise ServiceError(404, "Submission not found.")
@@ -1300,28 +1335,31 @@ class ExamService:
         import io
         import zipfile
 
-        slot = await _aio.to_thread(self.require_slot, slot_id)
-        cand = await _aio.to_thread(self.get_candidate, slot["id"], roll, True)
-        if not cand:
-            raise ServiceError(404, f"Candidate '{roll}' not found in slot.")
-        subs = await _aio.to_thread(repo.select, "final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()}, None, 1)
-        files = []
-        if subs and subs[0].get("layer2_zip_b64"):
-            try:
-                with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
-                    for info in zf.infolist():
-                        if not info.is_dir() and not info.filename.endswith("/"):
-                            files.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
-            except Exception as exc:
-                print(f"[EVALUATE] Archive decode warning for {roll}: {exc}")
-                files = []
-        if not files:
-            files = await _aio.to_thread(self.get_drafts, slot["id"], roll)
-        result = await self.run_tests(slot, cand, files, include_hidden=True)
-        if subs:
-            await _aio.to_thread(repo.update, "final_submissions", {"evaluation": result, "score": result["score"], "max_score": result["max_score"]}, {"slot_id": slot["id"], "roll_number": roll.upper()})
-        hub.publish_faculty("evaluation", slot["id"], roll_number=roll.upper(), score=result["score"], max_score=result["max_score"])
-        return result
+        async with self.eval_lock_for(slot_id, roll):
+            slot = await _aio.to_thread(self.require_slot, slot_id)
+            cand = await _aio.to_thread(self.get_candidate, slot["id"], roll, True)
+            if not cand:
+                raise ServiceError(404, f"Candidate '{roll}' not found in slot.")
+            subs = await _aio.to_thread(repo.select, "final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()}, None, 1)
+            if subs and subs[0].get("evaluation") and subs[0]["evaluation"].get("results"):
+                return subs[0]["evaluation"]
+            files = []
+            if subs and subs[0].get("layer2_zip_b64"):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
+                        for info in zf.infolist():
+                            if not info.is_dir() and not info.filename.endswith("/"):
+                                files.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
+                except Exception as exc:
+                    print(f"[EVALUATE] Archive decode warning for {roll}: {exc}")
+                    files = []
+            if not files:
+                files = await _aio.to_thread(self.get_drafts, slot["id"], roll)
+            result = await self.run_tests(slot, cand, files, include_hidden=True)
+            if subs:
+                await _aio.to_thread(repo.update, "final_submissions", {"evaluation": result, "score": result["score"], "max_score": result["max_score"]}, {"slot_id": slot["id"], "roll_number": roll.upper()})
+            hub.publish_faculty("evaluation", slot["id"], roll_number=roll.upper(), score=result["score"], max_score=result["max_score"])
+            return result
 
     @staticmethod
     def _sql_enabled(slot) -> bool:
