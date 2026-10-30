@@ -1,8 +1,8 @@
 import React, { useState, useRef } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, Download, Image as ImageIcon } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, Download, Image as ImageIcon, Maximize2, ExternalLink } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
-export default function ImageViewer({ filePath, fileInfo }) {
+export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -45,6 +45,8 @@ export default function ImageViewer({ filePath, fileInfo }) {
     document.body.removeChild(a);
   };
 
+  const isDark = theme === 'dark';
+
   return (
     <div
       ref={containerRef}
@@ -54,8 +56,8 @@ export default function ImageViewer({ filePath, fileInfo }) {
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        backgroundColor: '#0a0e17',
-        color: '#e2e8f0',
+        backgroundColor: isDark ? '#080d1a' : '#f8fafc',
+        color: isDark ? '#e2e8f0' : '#0f172a',
         overflow: 'hidden',
         userSelect: 'none',
         position: 'relative',
@@ -70,17 +72,29 @@ export default function ImageViewer({ filePath, fileInfo }) {
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '8px 16px',
-          backgroundColor: '#0f172a',
-          borderBottom: '1px solid #1e293b',
+          backgroundColor: isDark ? '#0f172a' : '#ffffff',
+          borderBottom: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
           fontSize: '13px',
           zIndex: 10,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#94a3b8' }}>
-          <ImageIcon size={16} color="#38bdf8" />
-          <span style={{ fontWeight: 600, color: '#f1f5f9' }}>{filePath}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <ImageIcon size={16} color="#0284c7" />
+          <span style={{ fontWeight: 600, color: isDark ? '#f1f5f9' : '#0f172a' }}>{filePath}</span>
+          <span
+            style={{
+              fontSize: '11px',
+              backgroundColor: isDark ? '#1e293b' : '#e0f2fe',
+              color: isDark ? '#38bdf8' : '#0369a1',
+              padding: '2px 8px',
+              borderRadius: '4px',
+              fontWeight: 600,
+            }}
+          >
+            Generated Plot
+          </span>
           {fileInfo?.size && (
-            <span style={{ fontSize: '11px', backgroundColor: '#1e293b', padding: '2px 6px', borderRadius: '4px' }}>
+            <span style={{ fontSize: '11px', color: '#64748b' }}>
               {(fileInfo.size / 1024).toFixed(1)} KB
             </span>
           )}
@@ -91,9 +105,9 @@ export default function ImageViewer({ filePath, fileInfo }) {
             onClick={zoomOut}
             title="Zoom Out"
             style={{
-              background: '#1e293b',
-              border: '1px solid #334155',
-              color: '#f8fafc',
+              background: isDark ? '#1e293b' : '#f1f5f9',
+              border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+              color: isDark ? '#f8fafc' : '#334155',
               padding: '4px 8px',
               borderRadius: '4px',
               cursor: 'pointer',
@@ -103,16 +117,16 @@ export default function ImageViewer({ filePath, fileInfo }) {
           >
             <ZoomOut size={14} />
           </button>
-          <span style={{ minWidth: '45px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
+          <span style={{ minWidth: '45px', textAlign: 'center', fontSize: '12px', color: '#64748b', fontWeight: 600 }}>
             {Math.round(scale * 100)}%
           </span>
           <button
             onClick={zoomIn}
             title="Zoom In"
             style={{
-              background: '#1e293b',
-              border: '1px solid #334155',
-              color: '#f8fafc',
+              background: isDark ? '#1e293b' : '#f1f5f9',
+              border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+              color: isDark ? '#f8fafc' : '#334155',
               padding: '4px 8px',
               borderRadius: '4px',
               cursor: 'pointer',
@@ -126,9 +140,9 @@ export default function ImageViewer({ filePath, fileInfo }) {
             onClick={resetZoom}
             title="Reset Zoom"
             style={{
-              background: '#1e293b',
-              border: '1px solid #334155',
-              color: '#f8fafc',
+              background: isDark ? '#1e293b' : '#f1f5f9',
+              border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+              color: isDark ? '#f8fafc' : '#334155',
               padding: '4px 8px',
               borderRadius: '4px',
               cursor: 'pointer',
@@ -142,7 +156,7 @@ export default function ImageViewer({ filePath, fileInfo }) {
           </button>
           <button
             onClick={handleDownload}
-            title="Download Image"
+            title="Download Graph Image"
             style={{
               background: '#0284c7',
               border: 'none',
@@ -154,7 +168,7 @@ export default function ImageViewer({ filePath, fileInfo }) {
               alignItems: 'center',
               gap: '4px',
               fontSize: '12px',
-              fontWeight: 500,
+              fontWeight: 600,
             }}
           >
             <Download size={13} /> Download
@@ -162,7 +176,7 @@ export default function ImageViewer({ filePath, fileInfo }) {
         </div>
       </div>
 
-      {/* Main Image Display Area with transparent grid pattern */}
+      {/* Main Image Display Area with subtle grid pattern */}
       <div
         style={{
           flex: 1,
@@ -171,8 +185,9 @@ export default function ImageViewer({ filePath, fileInfo }) {
           justifyContent: 'center',
           overflow: 'hidden',
           cursor: scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'default',
-          backgroundImage:
-            'radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px), radial-gradient(rgba(255, 255, 255, 0.04) 1px, #0a0e17 1px)',
+          backgroundImage: isDark
+            ? 'radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px), radial-gradient(rgba(255, 255, 255, 0.04) 1px, #080d1a 1px)'
+            : 'radial-gradient(rgba(0, 0, 0, 0.06) 1px, transparent 1px), radial-gradient(rgba(0, 0, 0, 0.03) 1px, #f8fafc 1px)',
           backgroundSize: '20px 20px',
           backgroundPosition: '0 0, 10px 10px',
         }}
@@ -182,7 +197,7 @@ export default function ImageViewer({ filePath, fileInfo }) {
         {error ? (
           <div style={{ textAlign: 'center', color: '#f87171' }}>
             <p>Failed to load image artifact.</p>
-            <p style={{ fontSize: '12px', color: '#64748b' }}>Make sure your script saved the file properly.</p>
+            <p style={{ fontSize: '12px', color: '#64748b' }}>Make sure your script saved the file properly or invoked plt.show().</p>
           </div>
         ) : (
           <img
@@ -194,10 +209,12 @@ export default function ImageViewer({ filePath, fileInfo }) {
               maxWidth: scale === 1 ? '92%' : 'none',
               maxHeight: scale === 1 ? '92%' : 'none',
               objectFit: 'contain',
-              boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.6)',
-              borderRadius: '6px',
-              border: '1px solid #1e293b',
-              backgroundColor: '#ffffff',
+              boxShadow: isDark
+                ? '0 12px 30px -5px rgba(0, 0, 0, 0.7), 0 8px 12px -6px rgba(0, 0, 0, 0.7)'
+                : '0 12px 30px -5px rgba(0, 0, 0, 0.15), 0 8px 12px -6px rgba(0, 0, 0, 0.1)',
+              borderRadius: '8px',
+              border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
+              backgroundColor: isDark ? '#0f172a' : '#ffffff',
               transform: `scale(${scale}) translate(${position.x / scale}px, ${position.y / scale}px)`,
               transition: isDragging ? 'none' : 'transform 0.15s ease-out',
               opacity: loaded ? 1 : 0,

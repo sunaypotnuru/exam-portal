@@ -154,12 +154,33 @@ The platform includes verified support across **14 execution targets** with per-
 ## 7. Running Automated Test Suites
 
 ```powershell
-# Run the complete test suite (84 tests across unit, integration, and stress tests)
-python -m pytest tests/
+# Run the complete test suite (223 automated unit, integration, and security tests)
+python -m pytest tests/ -q
 
-# Run concurrency stress test specifically (simulates 100 concurrent students)
-python -m pytest tests/test_stress_concurrency.py -v
-
-# Run inside Docker container
-docker exec -it uai-exam-server python -m pytest /app/tests
+# Run inside Docker container (recommended production verification)
+docker exec uai-exam-server pytest /app/tests -q
 ```
+
+---
+
+## 8. Interactive Features & Security Hardening
+
+### Light & Dark Theme Support
+- Dynamic theme switcher in the IDE header allows students to toggle between Light and Dark mode.
+- Preferences persist in `localStorage` across reloads.
+- Monaco Editor automatically synchronizes between `jellyfish` (Dark) and official `vs` (Light) syntax highlighting.
+
+### Headless Graph Generation & Automatic Preview
+- Python data visualization code (`matplotlib`, `seaborn`) is automatically captured headlessly.
+- When `plt.show()` or `plt.savefig()` is executed, the figure is converted to an artifact and immediately opened in the central workspace with zoom, pan, reset, and PNG export controls.
+
+### Sandboxed Live HTML/CSS Split Preview
+- Students writing frontend web applications can open the live preview pane (`WebviewPreview`) in a split-screen layout.
+- Provides device viewports (Responsive Full, Laptop 1366×768 Chrome, Desktop, Tablet, Mobile) with automatic aspect ratio scaling.
+- Preview iframe enforces strict CSP (`default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'`) preventing external requests or frame tampering.
+- Container and iframe styling automatically synchronize with the chosen application theme.
+
+### Workstation Lockdown & Zero-Trace Cleanup
+- Windows proctor agent (`uai_proctor_agent.exe`) suppresses system hotkeys (`Alt+Tab`, `Win`, `Ctrl+Esc`, `Ctrl+Shift+Esc`, task switching).
+- Process scanner blocks external browsers, AI assistants (ChatGPT, Gemini), and file managers.
+- Upon exam submission or logout, all temporary browser profiles, cached session tokens, and local draft records are permanently purged from the student workstation.

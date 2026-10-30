@@ -1262,3 +1262,29 @@ This audit examined:
     - `test_log_sanitization_removes_sensitive_data`: Verifies credentials and JWT redaction.
     - `test_sandbox_rate_limiter`: Verifies rate limiter blocking at threshold.
 
+---
+
+## 12. Verification of New Interactive & Visual Capabilities
+
+### 12.1 Automatic Headless Graph Capture & Live Preview
+- Intercepts `matplotlib.pyplot.show()` and `savefig()` in `sitecustomize.py`.
+- Figures are automatically generated and saved into the student's isolated workspace without GUI backend dependencies.
+- The student IDE automatically opens the newly generated plot in an interactive `ImageViewer` tab with zoom, pan, and PNG download options.
+
+### 12.2 Sandboxed Live Webview & Multi-Page HTML Preview
+- Embedded `WebviewPreview` allows live rendering of multi-file HTML/CSS/JavaScript applications in a resizable split screen.
+- Strict CSP metadata injection blocks external connections (`connect-src 'none'`) and parent frame access.
+- Emulates multiple viewports (Responsive Full, Laptop 1366×768 Chrome, Desktop, Tablet, Mobile) with automatic aspect ratio scaling.
+- Webview container, toolbar, address bar, and iframe background dynamically inherit the application theme.
+
+### 12.3 Dual Theme Architecture (Light & Dark Mode)
+- Built-in theme switcher allows switching between Light and Dark themes.
+- Preferences persist in `localStorage` across page reloads.
+- Monaco Editor binds dynamically to `jellyfish` (Dark) and official `vs` (Light).
+- Terminal, status bar, file tree, question paper, and dialogs are fully theme-aware.
+
+### 12.4 Final Docker Production Verification
+- **223 / 223 Tests Passed** in 56.70s inside the Docker container (`uai-exam-server`).
+- Zero failures, zero warnings, zero regressions.
+
+

@@ -1,13 +1,33 @@
 :root {
   --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Ubuntu, sans-serif;
-  /* dark (student IDE) */
+  /* dark (student IDE default) */
   --d-bg: #0b1120; --d-panel: #111a2e; --d-panel-2: #16213a; --d-border: #23314f; --d-text: #e6edf7;
   --d-muted: #8ea0bd; --d-accent: #38bdf8;
-  /* light (faculty) */
+  /* light (faculty / student light theme) */
   --l-bg: #f4f6fb; --l-card: #ffffff; --l-border: #e2e8f0; --l-text: #0f172a; --l-muted: #64748b;
   --primary: #2563eb; --primary-600: #1d4ed8; --success: #059669; --danger: #dc2626; --warning: #d97706; --info: #0284c7;
   --sev-critical: #b91c1c; --sev-high: #ea580c; --sev-medium: #d97706; --sev-low: #0284c7; --sev-info: #64748b;
+}
+
+body.theme-light {
+  --d-bg: #f8fafc;
+  --d-panel: #ffffff;
+  --d-panel-2: #f1f5f9;
+  --d-border: #e2e8f0;
+  --d-text: #0f172a;
+  --d-muted: #64748b;
+  --d-accent: #0284c7;
+}
+
+body.theme-dark {
+  --d-bg: #0b1120;
+  --d-panel: #111a2e;
+  --d-panel-2: #16213a;
+  --d-border: #23314f;
+  --d-text: #e6edf7;
+  --d-muted: #8ea0bd;
+  --d-accent: #38bdf8;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

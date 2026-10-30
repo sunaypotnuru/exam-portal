@@ -9,7 +9,7 @@ import { studentApi } from './api';
  * - Strict CSP blocking external outbound connections, fetch, form-actions, and child frames.
  * - Prevents parent frame / token exfiltration.
  */
-export function bundle(html, files) {
+export function bundle(html, files, theme = 'dark') {
   if (!html) return '';
   const resolve = (p) => (p || '').replace(/^(\.\/|\/)/, '');
 
@@ -38,15 +38,33 @@ export function bundle(html, files) {
     }
   });
 
-  // 4. Strict Content-Security-Policy to prevent token exfiltration, external network access, and parent frame tampering
+  // 4. Base theme styling to match the application color scheme when not overridden
+  const isDark = theme === 'dark';
+  const defaultBg = isDark ? '#0a0e17' : '#ffffff';
+  const defaultColor = isDark ? '#e2e8f0' : '#0f172a';
+  const themeBaseStyle = `<style data-uai-theme="base">
+  :root { color-scheme: ${isDark ? 'dark' : 'light'}; }
+  body {
+    background-color: ${defaultBg};
+    color: ${defaultColor};
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    margin: 0;
+    padding: 8px;
+  }
+</style>`;
+
+  // 5. Strict Content-Security-Policy to prevent token exfiltration, external network access, and parent frame tampering
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data: blob: ${origin}; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; manifest-src 'none'; worker-src 'none';">`;
+  
+  const injectBlock = `\n  ${cspMeta}\n  ${themeBaseStyle}`;
+
   if (/<head[^>]*>/i.test(out)) {
-    out = out.replace(/(<head[^>]*>)/i, `$1\n  ${cspMeta}`);
+    out = out.replace(/(<head[^>]*>)/i, `$1${injectBlock}`);
   } else if (/<html[^>]*>/i.test(out)) {
-    out = out.replace(/(<html[^>]*>)/i, `$1\n<head>\n  ${cspMeta}\n</head>`);
+    out = out.replace(/(<html[^>]*>)/i, `$1\n<head>${injectBlock}\n</head>`);
   } else {
-    out = `${cspMeta}\n${out}`;
+    out = `${injectBlock}\n${out}`;
   }
 
   return out;

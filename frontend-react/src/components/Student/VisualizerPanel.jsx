@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { BarChart2, Globe, RefreshCw, Download, ExternalLink } from 'lucide-react';
+import { BarChart2, Globe, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp } from 'lucide-react';
 import { studentApi } from '../../services/api';
 import { bundle } from '../../services/webviewUtils';
 
@@ -9,12 +9,15 @@ export default function VisualizerPanel({
   onOpenFile,
   onOpenSplitPreview,
   refreshTrigger = 0,
+  theme = 'dark',
 }) {
   const [tab, setTab] = useState('plots'); // 'plots' | 'web'
   const [artifacts, setArtifacts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedHtml, setSelectedHtml] = useState(null);
-  const [webRefreshKey, setWebRefreshKey] = useState(0);
+  const [expandedPlot, setExpandedPlot] = useState(null);
+
+  const isDark = theme === 'dark';
 
   const fetchArtifacts = useCallback(async () => {
     setLoading(true);
@@ -80,8 +83,8 @@ export default function VisualizerPanel({
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        backgroundColor: '#090d16',
-        color: '#e2e8f0',
+        backgroundColor: isDark ? '#080d1a' : '#f8fafc',
+        color: isDark ? '#e2e8f0' : '#0f172a',
         overflow: 'hidden',
       }}
     >
@@ -89,14 +92,14 @@ export default function VisualizerPanel({
       <div
         style={{
           padding: '12px 14px 8px',
-          borderBottom: '1px solid #1e293b',
-          backgroundColor: '#0d131f',
+          borderBottom: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
+          backgroundColor: isDark ? '#0d131f' : '#ffffff',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <BarChart2 size={16} color="#38bdf8" />
-            <span style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '0.05em', color: '#94a3b8' }}>
+            <BarChart2 size={16} color="#0284c7" />
+            <span style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '0.05em', color: isDark ? '#94a3b8' : '#475569' }}>
               VISUALIZER & OUTPUT
             </span>
           </div>
@@ -107,7 +110,7 @@ export default function VisualizerPanel({
             style={{
               background: 'transparent',
               border: 'none',
-              color: '#94a3b8',
+              color: isDark ? '#94a3b8' : '#64748b',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -124,10 +127,10 @@ export default function VisualizerPanel({
           style={{
             display: 'flex',
             gap: '4px',
-            backgroundColor: '#070a10',
+            backgroundColor: isDark ? '#050a14' : '#f1f5f9',
             padding: '3px',
             borderRadius: '6px',
-            border: '1px solid #1e293b',
+            border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
           }}
         >
           <button
@@ -140,12 +143,13 @@ export default function VisualizerPanel({
               gap: '6px',
               padding: '6px 10px',
               fontSize: '12px',
-              fontWeight: 500,
+              fontWeight: 600,
               borderRadius: '4px',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: tab === 'plots' ? '#1e293b' : 'transparent',
-              color: tab === 'plots' ? '#38bdf8' : '#64748b',
+              backgroundColor: tab === 'plots' ? (isDark ? '#1e293b' : '#ffffff') : 'transparent',
+              color: tab === 'plots' ? '#0284c7' : (isDark ? '#64748b' : '#64748b'),
+              boxShadow: tab === 'plots' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
               transition: 'all 0.15s ease',
             }}
           >
@@ -155,11 +159,11 @@ export default function VisualizerPanel({
               <span
                 style={{
                   fontSize: '10px',
-                  backgroundColor: tab === 'plots' ? '#0369a1' : '#334155',
+                  backgroundColor: '#0284c7',
                   color: '#ffffff',
                   padding: '1px 5px',
                   borderRadius: '10px',
-                  fontWeight: 600,
+                  fontWeight: 700,
                 }}
               >
                 {plots.length}
@@ -177,12 +181,13 @@ export default function VisualizerPanel({
               gap: '6px',
               padding: '6px 10px',
               fontSize: '12px',
-              fontWeight: 500,
+              fontWeight: 600,
               borderRadius: '4px',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: tab === 'web' ? '#1e293b' : 'transparent',
-              color: tab === 'web' ? '#38bdf8' : '#64748b',
+              backgroundColor: tab === 'web' ? (isDark ? '#1e293b' : '#ffffff') : 'transparent',
+              color: tab === 'web' ? '#0284c7' : (isDark ? '#64748b' : '#64748b'),
+              boxShadow: tab === 'web' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
               transition: 'all 0.15s ease',
             }}
           >
@@ -192,11 +197,11 @@ export default function VisualizerPanel({
               <span
                 style={{
                   fontSize: '10px',
-                  backgroundColor: tab === 'web' ? '#0369a1' : '#334155',
-                  color: '#ffffff',
+                  backgroundColor: isDark ? '#334155' : '#cbd5e1',
+                  color: isDark ? '#ffffff' : '#0f172a',
                   padding: '1px 5px',
                   borderRadius: '10px',
-                  fontWeight: 600,
+                  fontWeight: 700,
                 }}
               >
                 {htmlFiles.length}
@@ -225,22 +230,22 @@ export default function VisualizerPanel({
                   width: '44px',
                   height: '44px',
                   borderRadius: '12px',
-                  backgroundColor: '#111827',
-                  border: '1px solid #1f2937',
+                  backgroundColor: isDark ? '#111827' : '#f1f5f9',
+                  border: `1px solid ${isDark ? '#1f2937' : '#cbd5e1'}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   marginBottom: '12px',
-                  color: '#38bdf8',
+                  color: '#0284c7',
                 }}
               >
                 <BarChart2 size={22} />
               </div>
-              <h4 style={{ margin: '0 0 6px', color: '#cbd5e1', fontSize: '13px', fontWeight: 600 }}>
+              <h4 style={{ margin: '0 0 6px', color: isDark ? '#cbd5e1' : '#1e293b', fontSize: '13px', fontWeight: 600 }}>
                 No Plots Generated Yet
               </h4>
               <p style={{ margin: '0 0 16px', fontSize: '12px', lineHeight: '1.5', maxWidth: '240px' }}>
-                Run your Python or ML script with Matplotlib / Seaborn. Figures are auto-captured on <code style={{ color: '#38bdf8' }}>plt.show()</code>!
+                Run your Python or ML script with Matplotlib / Seaborn. Figures are auto-captured on <code style={{ color: '#0284c7' }}>plt.show()</code>!
               </p>
 
               {/* Code Snippet Helper Card */}
@@ -248,54 +253,59 @@ export default function VisualizerPanel({
                 style={{
                   width: '100%',
                   textAlign: 'left',
-                  backgroundColor: '#060a12',
-                  border: '1px solid #1e293b',
+                  backgroundColor: isDark ? '#060a12' : '#ffffff',
+                  border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
                   borderRadius: '6px',
                   padding: '10px 12px',
                   fontSize: '11px',
                   fontFamily: "'JetBrains Mono', Consolas, monospace",
-                  color: '#94a3b8',
+                  color: isDark ? '#94a3b8' : '#475569',
                 }}
               >
                 <div style={{ color: '#64748b', marginBottom: '4px' }}># Quick Example:</div>
-                <div style={{ color: '#f43f5e' }}>import <span style={{ color: '#cbd5e1' }}>matplotlib.pyplot</span> as <span style={{ color: '#cbd5e1' }}>plt</span></div>
-                <div style={{ color: '#cbd5e1' }}>plt.plot([1, 2, 3], [4, 5, 2])</div>
-                <div style={{ color: '#cbd5e1' }}>plt.title(<span style={{ color: '#10b981' }}>"Sample Plot"</span>)</div>
-                <div style={{ color: '#38bdf8', fontWeight: 600 }}>plt.show()</div>
+                <div style={{ color: '#f43f5e' }}>import <span style={{ color: isDark ? '#cbd5e1' : '#1e293b' }}>matplotlib.pyplot</span> as <span style={{ color: isDark ? '#cbd5e1' : '#1e293b' }}>plt</span></div>
+                <div style={{ color: isDark ? '#cbd5e1' : '#1e293b' }}>plt.plot([1, 2, 3], [4, 5, 2])</div>
+                <div style={{ color: isDark ? '#cbd5e1' : '#1e293b' }}>plt.title(<span style={{ color: '#059669' }}>"Sample Plot"</span>)</div>
+                <div style={{ color: '#0284c7', fontWeight: 600 }}>plt.show()</div>
               </div>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '2px' }}>
-                Click a plot to inspect or open in workspace tabs:
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Generated Figures ({plots.length}):</span>
+                <span style={{ fontSize: '10px', color: '#0284c7' }}>Click to view full graph</span>
               </div>
               {plots.map((art) => {
                 const imgUrl = studentApi.artifactUrl(art.path);
+                const isExpanded = expandedPlot === art.path;
                 return (
                   <div
                     key={art.path}
-                    onClick={() => onOpenFile && onOpenFile(art.path)}
+                    className="plot-card"
+                    data-path={art.path}
                     style={{
-                      backgroundColor: '#0c121d',
-                      border: '1px solid #1e293b',
+                      backgroundColor: isDark ? '#0d131f' : '#ffffff',
+                      border: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
                       borderRadius: '8px',
                       overflow: 'hidden',
-                      cursor: 'pointer',
-                      transition: 'border-color 0.15s ease, transform 0.1s ease',
+                      boxShadow: isDark ? 'none' : '0 2px 4px rgba(0,0,0,0.04)',
+                      transition: 'border-color 0.15s ease',
                     }}
-                    onMouseEnter={(e) => (e.currentTarget.style.borderColor = '#38bdf8')}
-                    onMouseLeave={(e) => (e.currentTarget.style.borderColor = '#1e293b')}
                   >
-                    {/* Plot Thumbnail */}
+                    {/* Plot Thumbnail / Clickable to view */}
                     <div
+                      onClick={() => onOpenFile && onOpenFile(art.path)}
+                      title="Click to open graph in editor tab"
                       style={{
-                        height: '130px',
-                        backgroundColor: '#ffffff',
+                        height: isExpanded ? '240px' : '140px',
+                        backgroundColor: isDark ? '#090d16' : '#ffffff',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         overflow: 'hidden',
                         position: 'relative',
+                        cursor: 'pointer',
+                        transition: 'height 0.2s ease',
                       }}
                     >
                       <img
@@ -309,23 +319,23 @@ export default function VisualizerPanel({
                       />
                     </div>
 
-                    {/* Metadata Footer */}
+                    {/* Metadata & Actions Footer */}
                     <div
                       style={{
                         padding: '8px 10px',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        borderTop: '1px solid #1e293b',
-                        backgroundColor: '#0d131f',
+                        borderTop: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
+                        backgroundColor: isDark ? '#0a0f19' : '#f8fafc',
                       }}
                     >
-                      <div style={{ overflow: 'hidden' }}>
+                      <div style={{ overflow: 'hidden', flex: 1 }}>
                         <div
                           style={{
                             fontSize: '12px',
                             fontWeight: 600,
-                            color: '#f1f5f9',
+                            color: isDark ? '#f1f5f9' : '#0f172a',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -340,12 +350,47 @@ export default function VisualizerPanel({
 
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <button
+                          onClick={() => setExpandedPlot(isExpanded ? null : art.path)}
+                          title={isExpanded ? "Collapse View" : "Expand View"}
+                          style={{
+                            background: isDark ? '#1e293b' : '#ffffff',
+                            border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+                            color: isDark ? '#e2e8f0' : '#334155',
+                            padding: '4px 6px',
+                            borderRadius: '4px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                          }}
+                        >
+                          {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        </button>
+                        <button
+                          onClick={() => onOpenFile && onOpenFile(art.path)}
+                          title="Open Graph in Editor Tab"
+                          style={{
+                            background: '#0284c7',
+                            border: 'none',
+                            color: '#ffffff',
+                            padding: '4px 8px',
+                            borderRadius: '4px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <Eye size={12} /> View
+                        </button>
+                        <button
                           onClick={(e) => handleDownload(e, art)}
                           title="Download Image"
                           style={{
-                            background: '#1e293b',
-                            border: '1px solid #334155',
-                            color: '#e2e8f0',
+                            background: isDark ? '#1e293b' : '#ffffff',
+                            border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+                            color: isDark ? '#e2e8f0' : '#334155',
                             padding: '4px 6px',
                             borderRadius: '4px',
                             cursor: 'pointer',
@@ -365,51 +410,30 @@ export default function VisualizerPanel({
         </div>
       )}
 
-      {/* Tab 2: Web & HTML Live Preview */}
+      {/* Tab 2: Web & HTML */}
       {tab === 'web' && (
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '12px', overflow: 'hidden' }}>
           {htmlFiles.length === 0 ? (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                textAlign: 'center',
-                padding: '32px 16px',
-                color: '#64748b',
-              }}
-            >
-              <Globe size={32} color="#334155" style={{ marginBottom: '12px' }} />
-              <h4 style={{ margin: '0 0 6px', color: '#cbd5e1', fontSize: '13px' }}>No HTML Files in Workspace</h4>
-              <p style={{ margin: 0, fontSize: '12px', maxWidth: '220px', lineHeight: '1.4' }}>
-                Create an <code style={{ color: '#38bdf8' }}>index.html</code> file in your workspace to enable live web rendering.
-              </p>
+            <div style={{ textAlign: 'center', padding: '24px 12px', color: '#64748b' }}>
+              <Globe size={24} style={{ marginBottom: '8px', color: '#0284c7' }} />
+              <h4 style={{ color: isDark ? '#cbd5e1' : '#1e293b', fontSize: '13px', marginBottom: '6px' }}>No HTML Files</h4>
+              <p style={{ fontSize: '12px', lineHeight: '1.5' }}>Create an <code style={{ color: '#0284c7' }}>index.html</code> file to preview live web applications.</p>
             </div>
           ) : (
-            <>
-              {/* File Selector & Action Bar */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 12px',
-                  backgroundColor: '#0a0e17',
-                  borderBottom: '1px solid #1e293b',
-                  gap: '8px',
-                }}
-              >
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
                 <select
                   value={activeHtmlPath || ''}
                   onChange={(e) => setSelectedHtml(e.target.value)}
                   style={{
                     flex: 1,
-                    backgroundColor: '#111827',
-                    border: '1px solid #334155',
-                    color: '#f8fafc',
+                    backgroundColor: isDark ? '#0c121d' : '#ffffff',
+                    color: isDark ? '#f1f5f9' : '#0f172a',
+                    border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
+                    borderRadius: '6px',
+                    padding: '6px 8px',
                     fontSize: '12px',
-                    padding: '4px 8px',
-                    borderRadius: '4px',
+                    fontFamily: "'JetBrains Mono', Consolas, monospace",
                   }}
                 >
                   {htmlFiles.map((f) => (
@@ -418,65 +442,54 @@ export default function VisualizerPanel({
                     </option>
                   ))}
                 </select>
-
                 <button
-                  onClick={() => setWebRefreshKey((k) => k + 1)}
-                  title="Reload Preview"
+                  onClick={onOpenSplitPreview}
+                  title="Open in Side-by-Side Split View"
                   style={{
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    color: '#94a3b8',
-                    padding: '4px 8px',
-                    borderRadius: '4px',
+                    marginLeft: '8px',
+                    backgroundColor: '#0284c7',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '6px',
+                    padding: '6px 10px',
+                    fontSize: '11px',
+                    fontWeight: 600,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '4px',
-                    fontSize: '11px',
+                    whiteSpace: 'nowrap',
                   }}
                 >
-                  <RefreshCw size={12} /> Reload
+                  <ExternalLink size={12} /> Split View
                 </button>
-
-                {onOpenSplitPreview && (
-                  <button
-                    onClick={() => onOpenSplitPreview(true)}
-                    title="Open side-by-side split screen"
-                    style={{
-                      background: '#0284c7',
-                      border: 'none',
-                      color: '#ffffff',
-                      padding: '4px 8px',
-                      borderRadius: '4px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '11px',
-                      fontWeight: 500,
-                    }}
-                  >
-                    <ExternalLink size={12} /> Split View
-                  </button>
-                )}
               </div>
 
-              {/* Embedded Sandboxed Iframe with Strict CSP & Bundling */}
-              <div style={{ flex: 1, backgroundColor: '#ffffff', overflow: 'hidden' }}>
+              {/* Sandboxed Mini Preview Container */}
+              <div
+                style={{
+                  flex: 1,
+                  border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
+                  borderRadius: '6px',
+                  overflow: 'hidden',
+                  backgroundColor: isDark ? '#0b0f19' : '#ffffff',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
                 <iframe
-                  key={webRefreshKey}
-                  title="Webview"
-                  sandbox="allow-scripts allow-modals"
+                  title="Mini HTML Preview"
+                  sandbox="allow-scripts"
                   srcDoc={doc}
                   style={{
                     width: '100%',
                     height: '100%',
                     border: 'none',
-                    backgroundColor: '#ffffff',
+                    backgroundColor: isDark ? '#0b0f19' : '#ffffff',
                   }}
                 />
               </div>
-            </>
+            </div>
           )}
         </div>
       )}

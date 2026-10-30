@@ -3,7 +3,7 @@ import Editor from '@monaco-editor/react';
 import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
-  HelpCircle, Sparkles,
+  HelpCircle, Sparkles, Sun, Moon,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
@@ -65,6 +65,23 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [isDraggingV, setIsDraggingV] = useState(false);
   const [fontSize, setFontSize] = useState(14);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('uai_theme') || 'dark';
+    }
+    return 'dark';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('uai_theme', theme);
+    } catch { /* ignore */ }
+    if (typeof document !== 'undefined') {
+      document.body.classList.remove('theme-dark', 'theme-light');
+      document.body.classList.add(`theme-${theme}`);
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+  }, [theme]);
 
   const editorRef = useRef(null);
   const monacoRef = useRef(null);
@@ -199,7 +216,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     let alive = true;
     (async () => {
       try {
-        const [fres, pres] = await Promise.all([studentApi.files(), studentApi.paper()]);
+        const [fres, pres, artRes] = await Promise.all([
+          studentApi.files(),
+          studentApi.paper(),
+          studentApi.artifacts().catch(() => ({ artifacts: [] })),
+        ]);
         if (!alive) return;
         const map = {};
         fres.files.filter((f) => !f.is_directory).forEach((f) => { map[f.file_path] = f.file_content || ''; });
@@ -208,7 +229,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           const backup = JSON.parse(draftStore.get(backupKey) || '{}');
           Object.entries(backup).forEach(([p, c]) => { if (map[p] !== c) { map[p] = c; restoredDirty[p] = true; } });
         } catch { restoredDirty = {}; }
-        const list = Object.keys(map).sort().map((p) => ({ file_path: p }));
+        const filePaths = new Set(Object.keys(map));
+        const artifacts = (artRes?.artifacts || []).filter((a) => a.type === 'image' || isImage(a.path));
+        artifacts.forEach((a) => filePaths.add(a.path));
+        const list = Array.from(filePaths).sort().map((p) => ({ file_path: p }));
         setFiles(list);
         setContents(map);
         setDirty(restoredDirty);
@@ -533,12 +557,34 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     ['messages', MessageSquare, 'Messages'],
   ], [hasSql]);
 
-  const handleRunningChange = useCallback((isRunning) => {
+  const handleRunningChange = useCallback(async (isRunning) => {
     setRunning(isRunning);
     if (!isRunning) {
       setVisualizerRefresh((k) => k + 1);
+      try {
+        const artRes = await studentApi.artifacts();
+        const artifacts = artRes?.artifacts || [];
+        const imageArtifacts = artifacts.filter((a) => a.type === 'image' || isImage(a.path));
+        if (imageArtifacts.length > 0) {
+          const latest = imageArtifacts[0];
+          setFiles((prevFiles) => {
+            const existing = new Set(prevFiles.map((f) => f.file_path));
+            const additions = imageArtifacts.filter((a) => !existing.has(a.path)).map((a) => ({ file_path: a.path }));
+            if (additions.length) {
+              return [...prevFiles, ...additions].sort((a, b) => a.file_path.localeCompare(b.file_path));
+            }
+            return prevFiles;
+          });
+          // Immediately preview the generated plot in the central workspace
+          setActiveFile(latest.path);
+          setTabs((t) => (t.includes(latest.path) ? t : [...t, latest.path]));
+          toast(`Generated plot ready: ${latest.name}`, 'info');
+        }
+      } catch {
+        /* ignore */
+      }
     }
-  }, []);
+  }, [toast]);
 
   return (
     <div className="ide">
@@ -560,6 +606,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             <Play size={13} fill="#fff" /> {running ? 'Running…' : 'Run'}
           </button>
           {isHtml && <button className={`stu-btn sm ${showPreview ? 'stu-btn-primary' : 'stu-btn-ghost'}`} onClick={() => setShowPreview((v) => !v)}><Globe size={13} /> Preview</button>}
+          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}>
+            {theme === 'dark' ? <Sun size={13} color="#f59e0b" /> : <Moon size={13} color="#3b82f6" />} {theme === 'dark' ? 'Light' : 'Dark'}
+          </button>
           <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isImage(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={() => setShowShortcuts(true)} title="Keyboard Shortcuts"><HelpCircle size={13} /> Shortcuts</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={() => saveAll().catch(() => {})} disabled={!dirtyCount || !workable}><Save size={13} /> Save</button>
@@ -624,6 +673,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               onOpenFile={(p) => openFile(p)}
               onOpenSplitPreview={() => setShowPreview(true)}
               refreshTrigger={visualizerRefresh}
+              theme={theme}
             />
           )}
           {side === 'messages' && <MessagesPanel messages={messages} />}
@@ -645,13 +695,13 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             <div className="ide-editor" style={{ width: showPreview && isHtml ? `${100 - previewWidthPct}%` : '100%' }}>
               {activeFile ? (
                 isImage(activeFile) ? (
-                  <ImageViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} />
+                  <ImageViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
                 ) : (
                   <Editor
                     path={activeFile}
                     language={monacoLang(activeFile)}
                     value={contents[activeFile] ?? ''}
-                    theme="jellyfish"
+                    theme={theme === 'dark' ? 'jellyfish' : 'vs'}
                     beforeMount={beforeMount}
                     onMount={onMount}
                     onChange={handleChange}
@@ -675,7 +725,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                   title="Drag to resize preview (Double-click to reset to 45%)"
                 />
                 <div style={{ width: `${previewWidthPct}%`, minWidth: '220px', height: '100%', display: 'flex' }}>
-                  <WebviewPreview htmlContent={contents[activeFile] || ''} files={contents} activeFile={activeFile} onClose={() => setShowPreview(false)} />
+                  <WebviewPreview htmlContent={contents[activeFile] || ''} files={contents} activeFile={activeFile} onClose={() => setShowPreview(false)} theme={theme} />
                 </div>
               </>
             )}

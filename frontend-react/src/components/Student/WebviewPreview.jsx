@@ -20,11 +20,12 @@ const VIEWPORTS = {
   mobile: { id: 'mobile', label: 'Mobile 375×667', icon: Smartphone, width: 375, height: 667 },
 };
 
-export default function WebviewPreview({ htmlContent, files, activeFile = 'index.html', onClose }) {
+export default function WebviewPreview({ htmlContent, files, activeFile = 'index.html', onClose, theme = 'dark' }) {
   const [key, setKey] = useState(0);
   const [preset, setPreset] = useState('responsive');
   const [containerSize, setContainerSize] = useState({ width: 800, height: 600 });
   const containerRef = useRef(null);
+  const isDark = theme === 'dark';
 
   useEffect(() => {
     const el = containerRef.current;
@@ -41,7 +42,7 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
     return () => ro.disconnect();
   }, []);
 
-  const doc = useMemo(() => bundle(htmlContent || '', files), [htmlContent, files, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const doc = useMemo(() => bundle(htmlContent || '', files, theme), [htmlContent, files, key, theme]);
 
   const currentVp = VIEWPORTS[preset] || VIEWPORTS.responsive;
   const isFixed = currentVp.width !== null;
@@ -63,10 +64,10 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        backgroundColor: '#0a0e17',
-        color: '#e2e8f0',
+        backgroundColor: isDark ? '#0a0e17' : '#f8fafc',
+        color: isDark ? '#e2e8f0' : '#0f172a',
         overflow: 'hidden',
-        borderLeft: '1px solid #1e293b',
+        borderLeft: isDark ? '1px solid #1e293b' : '1px solid #cbd5e1',
       }}
     >
       {/* Top Header Bar */}
@@ -78,19 +79,19 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0 10px',
-          backgroundColor: '#0f172a',
-          borderBottom: '1px solid #1e293b',
+          backgroundColor: isDark ? '#0f172a' : '#ffffff',
+          borderBottom: isDark ? '1px solid #1e293b' : '1px solid #cbd5e1',
           fontSize: '12px',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Globe size={14} color="#38bdf8" />
-          <span style={{ fontWeight: 700, color: '#f1f5f9', letterSpacing: '0.03em' }}>PREVIEW</span>
+          <span style={{ fontWeight: 700, color: isDark ? '#f1f5f9' : '#0f172a', letterSpacing: '0.03em' }}>PREVIEW</span>
           <span
             style={{
               fontSize: '10px',
-              backgroundColor: '#1e293b',
-              color: '#38bdf8',
+              backgroundColor: isDark ? '#1e293b' : '#e0f2fe',
+              color: isDark ? '#38bdf8' : '#0284c7',
               padding: '2px 6px',
               borderRadius: '4px',
               fontWeight: 600,
@@ -105,10 +106,10 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
           style={{
             display: 'flex',
             alignItems: 'center',
-            backgroundColor: '#070a10',
+            backgroundColor: isDark ? '#070a10' : '#f1f5f9',
             padding: '2px',
             borderRadius: '6px',
-            border: '1px solid #1e293b',
+            border: isDark ? '1px solid #1e293b' : '1px solid #cbd5e1',
             gap: '2px',
           }}
         >
@@ -121,8 +122,8 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
                 onClick={() => setPreset(vp.id)}
                 title={vp.label}
                 style={{
-                  background: active ? '#1e293b' : 'transparent',
-                  color: active ? '#38bdf8' : '#64748b',
+                  background: active ? (isDark ? '#1e293b' : '#ffffff') : 'transparent',
+                  color: active ? '#38bdf8' : (isDark ? '#64748b' : '#64748b'),
                   border: 'none',
                   borderRadius: '4px',
                   padding: '3px 7px',
@@ -132,6 +133,7 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
                   gap: '4px',
                   fontSize: '11px',
                   fontWeight: active ? 600 : 400,
+                  boxShadow: active && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   transition: 'all 0.15s ease',
                 }}
               >
@@ -148,9 +150,9 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
             onClick={() => setKey((k) => k + 1)}
             title="Reload Preview"
             style={{
-              background: '#1e293b',
-              border: '1px solid #334155',
-              color: '#94a3b8',
+              background: isDark ? '#1e293b' : '#ffffff',
+              border: isDark ? '1px solid #334155' : '1px solid #cbd5e1',
+              color: isDark ? '#94a3b8' : '#334155',
               padding: '4px 8px',
               borderRadius: '4px',
               cursor: 'pointer',
@@ -168,7 +170,7 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
             style={{
               background: 'transparent',
               border: 'none',
-              color: '#64748b',
+              color: isDark ? '#64748b' : '#94a3b8',
               padding: '4px',
               borderRadius: '4px',
               cursor: 'pointer',
@@ -185,22 +187,22 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
       <div
         style={{
           height: '28px',
-          backgroundColor: '#090d16',
-          borderBottom: '1px solid #1e293b',
+          backgroundColor: isDark ? '#090d16' : '#f1f5f9',
+          borderBottom: isDark ? '1px solid #1e293b' : '1px solid #cbd5e1',
           display: 'flex',
           alignItems: 'center',
           padding: '0 12px',
           fontSize: '11px',
-          color: '#64748b',
+          color: isDark ? '#64748b' : '#64748b',
           gap: '8px',
         }}
       >
         <Lock size={11} color="#10b981" />
-        <span style={{ color: '#94a3b8', fontFamily: "'JetBrains Mono', Consolas, monospace" }}>
+        <span style={{ color: isDark ? '#94a3b8' : '#334155', fontFamily: "'JetBrains Mono', Consolas, monospace" }}>
           http://localhost:3000/{activeFile || 'index.html'}
         </span>
         {isFixed && (
-          <span style={{ marginLeft: 'auto', fontSize: '10px', color: '#64748b' }}>
+          <span style={{ marginLeft: 'auto', fontSize: '10px', color: isDark ? '#64748b' : '#94a3b8' }}>
             {currentVp.width} × {currentVp.height} px {scale < 1 ? `(${Math.round(scale * 100)}%)` : ''}
           </span>
         )}
@@ -215,7 +217,7 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
           display: 'flex',
           alignItems: isFixed ? 'flex-start' : 'stretch',
           justifyContent: isFixed ? 'center' : 'stretch',
-          backgroundColor: isFixed ? '#070a12' : '#ffffff',
+          backgroundColor: isFixed ? (isDark ? '#070a12' : '#e2e8f0') : (isDark ? '#0a0e17' : '#ffffff'),
           padding: isFixed ? '16px' : '0',
           position: 'relative',
         }}
@@ -225,12 +227,12 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
             key={key}
             title="HTML Preview"
             sandbox="allow-scripts allow-modals"
-            srcDoc={doc || '<p style="font-family:sans-serif;color:#64748b;padding:20px;text-align:center;">Your webpage will render here.</p>'}
+            srcDoc={doc || `<p style="font-family:sans-serif;color:${isDark ? '#94a3b8' : '#64748b'};padding:20px;text-align:center;">Your webpage will render here.</p>`}
             style={{
               width: '100%',
               height: '100%',
               border: 'none',
-              backgroundColor: '#ffffff',
+              backgroundColor: isDark ? '#0a0e17' : '#ffffff',
             }}
           />
         ) : (
@@ -240,10 +242,10 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
               height: `${currentVp.height}px`,
               transform: `scale(${scale})`,
               transformOrigin: 'top center',
-              boxShadow: '0 20px 40px -15px rgba(0, 0, 0, 0.8), 0 0 0 1px #334155',
+              boxShadow: isDark ? '0 20px 40px -15px rgba(0, 0, 0, 0.8), 0 0 0 1px #334155' : '0 20px 40px -15px rgba(0, 0, 0, 0.15), 0 0 0 1px #cbd5e1',
               borderRadius: '8px',
               overflow: 'hidden',
-              backgroundColor: '#ffffff',
+              backgroundColor: isDark ? '#0a0e17' : '#ffffff',
               flexShrink: 0,
             }}
           >
@@ -251,12 +253,12 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
               key={key}
               title="HTML Preview Device"
               sandbox="allow-scripts allow-modals"
-              srcDoc={doc || '<p style="font-family:sans-serif;color:#64748b;padding:20px;text-align:center;">Your webpage will render here.</p>'}
+              srcDoc={doc || `<p style="font-family:sans-serif;color:${isDark ? '#94a3b8' : '#64748b'};padding:20px;text-align:center;">Your webpage will render here.</p>`}
               style={{
                 width: '100%',
                 height: '100%',
                 border: 'none',
-                backgroundColor: '#ffffff',
+                backgroundColor: isDark ? '#0a0e17' : '#ffffff',
               }}
             />
           </div>
