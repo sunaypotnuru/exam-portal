@@ -769,64 +769,68 @@ class ExamService:
             raise ServiceError(403, f"'{slot['exam_title']}' has not been launched yet. Please wait for the invigilator.")
         if slot["status"] == "COMPLETED":
             raise ServiceError(403, f"'{slot['exam_title']}' has concluded.")
-        cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
-        if not cand or not verify_password(password or "", cand["password_hash"]):
-            self.audit(clean_roll, "STUDENT", "LOGIN_FAILED", slot["id"], clean_roll, {"reason": "credentials"}, ip)
-            raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
-        if cand["status"] == "SUBMITTED":
-            raise ServiceError(403, "You have already submitted this examination.")
-        if cand["status"] == "REGISTERED" and slot.get("late_entry_mins") is not None and int(slot.get("late_entry_mins") or 0) > 0 and slot.get("launched_at"):
-            launched = parse_ts(slot["launched_at"])
-            if launched and (_now() - launched).total_seconds() > int(slot["late_entry_mins"]) * 60:
-                raise ServiceError(403, "Late entry window has closed. Contact the invigilator.")
-        if cand["status"] == "ACTIVE" and self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
-            raise ServiceError(403, "Your examination time is over. Your work has been submitted automatically.")
 
-        from main_state import presence
+        with self.lock_for(slot["id"], clean_roll):
+            cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+            if not cand or not verify_password(password or "", cand["password_hash"]):
+                self.audit(clean_roll, "STUDENT", "LOGIN_FAILED", slot["id"], clean_roll, {"reason": "credentials"}, ip)
+                raise ServiceError(401, "Invalid Exam Lab ID, entry password, roll number or password.")
+            if cand["status"] == "SUBMITTED":
+                raise ServiceError(403, "You have already submitted this examination.")
+            if cand["status"] == "REGISTERED" and slot.get("late_entry_mins") is not None and int(slot.get("late_entry_mins") or 0) > 0 and slot.get("launched_at"):
+                launched = parse_ts(slot["launched_at"])
+                if launched and (_now() - launched).total_seconds() > int(slot["late_entry_mins"]) * 60:
+                    raise ServiceError(403, "Late entry window has closed. Contact the invigilator.")
+            if cand["status"] == "ACTIVE" and self.is_time_over(slot, cand, grace=SUBMIT_GRACE_SECONDS):
+                raise ServiceError(403, "Your examination time is over. Your work has been submitted automatically.")
 
-        session_id = uuid.uuid4().hex
-        upd: Dict[str, Any] = {"active_session_id": session_id, "login_count": int(cand.get("login_count") or 0) + 1, "last_ip": ip, "last_user_agent": (user_agent or "")[:300], "last_seen_at": utcnow()}
-        if fingerprint:
-            upd["client_fingerprint"] = fingerprint[:120]
-        prev_session = cand.get("active_session_id")
-        events = []
-        if cand["status"] == "ACTIVE":
-            if prev_session and presence.get(slot["id"], cand["roll_number"])["browser_online"]:
-                events.append(("CONCURRENT_LOGIN", {"detail": "New login while the previous session was still connected — previous session terminated.", "new_ip": ip, "old_ip": cand.get("last_ip")}))
-            else:
-                events.append(("SESSION_RESUMED", {"detail": f"Re-login #{upd['login_count']}", "ip": ip}))
-            if cand.get("last_ip") and cand["last_ip"] != ip:
-                events.append(("IP_CHANGED", {"detail": f"{cand['last_ip']} → {ip}"}))
-            if fingerprint and cand.get("client_fingerprint") and cand["client_fingerprint"] != fingerprint[:120]:
-                events.append(("FINGERPRINT_CHANGED", {"detail": "Different browser/device fingerprint than earlier in this exam."}))
-        cand = self._update_candidate(slot["id"], cand["roll_number"], upd)
-        if prev_session and prev_session != session_id:
-            hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="You logged in on another device/window. This session has been closed.", session_id=prev_session)
-        for ev, det in events:
-            self.log_event(slot, cand, ev, det, source="SERVER", ip=ip)
-        self.audit(cand["roll_number"], "STUDENT", "LOGIN", slot["id"], cand["roll_number"], {"ip": ip}, ip)
-        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
-        return slot, cand, session_id
-
-    def start_exam(self, slot, cand) -> Dict[str, Any]:
-        if cand["status"] == "SUBMITTED":
-            raise ServiceError(409, "Already submitted.")
-        if cand["status"] == "ACTIVE" and cand.get("start_time"):
-            return cand
-        if slot.get("scheduled_start"):
-            st = parse_ts(slot["scheduled_start"])
-            if st and _now() < st:
-                raise ServiceError(403, f"The exam starts at {st.isoformat()}.")
-        if slot.get("require_agent"):
             from main_state import presence
 
-            if not presence.get(slot["id"], cand["roll_number"])["agent_online"]:
-                raise ServiceError(412, "The UAI security agent is not running on this workstation. Run the kiosk launcher first.")
-        cand = self._update_candidate(slot["id"], cand["roll_number"], {"status": "ACTIVE", "start_time": utcnow()})
-        self.ensure_starter_files(slot, cand)
-        self.log_event(slot, cand, "EXAM_STARTED", {"detail": "Candidate started the exam."}, source="SERVER")
-        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
-        return cand
+            session_id = uuid.uuid4().hex
+            upd: Dict[str, Any] = {"active_session_id": session_id, "login_count": int(cand.get("login_count") or 0) + 1, "last_ip": ip, "last_user_agent": (user_agent or "")[:300], "last_seen_at": utcnow()}
+            if fingerprint:
+                upd["client_fingerprint"] = fingerprint[:120]
+            prev_session = cand.get("active_session_id")
+            events = []
+            if cand["status"] == "ACTIVE":
+                if prev_session and presence.get(slot["id"], cand["roll_number"])["browser_online"]:
+                    events.append(("CONCURRENT_LOGIN", {"detail": "New login while the previous session was still connected — previous session terminated.", "new_ip": ip, "old_ip": cand.get("last_ip")}))
+                else:
+                    events.append(("SESSION_RESUMED", {"detail": f"Re-login #{upd['login_count']}", "ip": ip}))
+                if cand.get("last_ip") and cand["last_ip"] != ip:
+                    events.append(("IP_CHANGED", {"detail": f"{cand['last_ip']} → {ip}"}))
+                if fingerprint and cand.get("client_fingerprint") and cand["client_fingerprint"] != fingerprint[:120]:
+                    events.append(("FINGERPRINT_CHANGED", {"detail": "Different browser/device fingerprint than earlier in this exam."}))
+            cand = self._update_candidate(slot["id"], cand["roll_number"], upd)
+            if prev_session and prev_session != session_id:
+                hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="You logged in on another device/window. This session has been closed.", session_id=prev_session)
+            for ev, det in events:
+                self.log_event(slot, cand, ev, det, source="SERVER", ip=ip)
+            self.audit(cand["roll_number"], "STUDENT", "LOGIN", slot["id"], cand["roll_number"], {"ip": ip}, ip)
+            hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+            return slot, cand, session_id
+
+    def start_exam(self, slot, cand) -> Dict[str, Any]:
+        with self.lock_for(slot["id"], cand["roll_number"]):
+            fresh_cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
+            if fresh_cand["status"] == "SUBMITTED":
+                raise ServiceError(409, "Already submitted.")
+            if fresh_cand["status"] == "ACTIVE" and fresh_cand.get("start_time"):
+                return fresh_cand
+            if slot.get("scheduled_start"):
+                st = parse_ts(slot["scheduled_start"])
+                if st and _now() < st:
+                    raise ServiceError(403, f"The exam starts at {st.isoformat()}.")
+            if slot.get("require_agent"):
+                from main_state import presence
+
+                if not presence.get(slot["id"], fresh_cand["roll_number"])["agent_online"]:
+                    raise ServiceError(412, "The UAI security agent is not running on this workstation. Run the kiosk launcher first.")
+            cand = self._update_candidate(slot["id"], fresh_cand["roll_number"], {"status": "ACTIVE", "start_time": utcnow()})
+            self.ensure_starter_files(slot, cand)
+            self.log_event(slot, cand, "EXAM_STARTED", {"detail": "Candidate started the exam."}, source="SERVER")
+            hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+            return cand
 
     def student_state(self, slot, cand) -> Dict[str, Any]:
         langs = slot.get("allowed_languages") or []

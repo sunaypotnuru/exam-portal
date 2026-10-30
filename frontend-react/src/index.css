@@ -72,3 +72,5 @@ input, select, textarea { font-family: inherit; }
 .error-lens-line-warning { background: rgba(245, 158, 11, .12) !important; border-left: 3px solid #f59e0b !important; }
 .error-lens-msg-error { color: #fca5a5 !important; font-size: .8rem !important; font-style: italic !important; padding-left: 12px; }
 .error-lens-msg-warning { color: #fde68a !important; font-size: .8rem !important; font-style: italic !important; padding-left: 12px; }
+body.theme-light .error-lens-msg-error { color: #b91c1c !important; }
+body.theme-light .error-lens-msg-warning { color: #b45309 !important; }

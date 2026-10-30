@@ -93,6 +93,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const internalEditRef = useRef(false);
   const savePromiseRef = useRef(null);
   const announcedRef = useRef({});
+  const knownPlotsRef = useRef(new Set());
 
   useEffect(() => {
     contentsRef.current = contents;
@@ -110,8 +111,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     if (!ed) return;
     const action = ed.getAction('editor.action.formatDocument');
     if (action) {
-      action.run();
-      toast('Document formatted', 'info');
+      Promise.resolve(action.run())
+        .then(() => toast('Document formatted', 'info'))
+        .catch(() => toast('Formatting unavailable or failed for this document', 'warn'));
     }
   }, [toast]);
 
@@ -231,7 +233,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         } catch { restoredDirty = {}; }
         const filePaths = new Set(Object.keys(map));
         const artifacts = (artRes?.artifacts || []).filter((a) => a.type === 'image' || isImage(a.path));
-        artifacts.forEach((a) => filePaths.add(a.path));
+        artifacts.forEach((a) => {
+          filePaths.add(a.path);
+          knownPlotsRef.current.add(a.path);
+        });
         const list = Array.from(filePaths).sort().map((p) => ({ file_path: p }));
         setFiles(list);
         setContents(map);
@@ -523,7 +528,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     }
     if (assistant === 'PAUSE') await saveAll().catch(() => {});
     const st = await studentApi.viva(assistant, pw);
-    setState(st);
+    setState((prev) => (st ? { ...st, timing: st.timing ? { ...st.timing, localAnchor: Date.now() } : prev?.timing } : st));
     setAssistant(null);
   };
 
@@ -565,8 +570,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         const artRes = await studentApi.artifacts();
         const artifacts = artRes?.artifacts || [];
         const imageArtifacts = artifacts.filter((a) => a.type === 'image' || isImage(a.path));
+        const newImages = imageArtifacts.filter((a) => !knownPlotsRef.current.has(a.path));
+
         if (imageArtifacts.length > 0) {
-          const latest = imageArtifacts[0];
           setFiles((prevFiles) => {
             const existing = new Set(prevFiles.map((f) => f.file_path));
             const additions = imageArtifacts.filter((a) => !existing.has(a.path)).map((a) => ({ file_path: a.path }));
@@ -575,11 +581,15 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             }
             return prevFiles;
           });
-          // Immediately preview the generated plot in the central workspace
+        }
+        // Only switch active tab if a genuinely new plot was produced in this run
+        if (newImages.length > 0) {
+          const latest = newImages[0];
           setActiveFile(latest.path);
           setTabs((t) => (t.includes(latest.path) ? t : [...t, latest.path]));
           toast(`Generated plot ready: ${latest.name}`, 'info');
         }
+        imageArtifacts.forEach((a) => knownPlotsRef.current.add(a.path));
       } catch {
         /* ignore */
       }
@@ -610,12 +620,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             {theme === 'dark' ? <Sun size={13} color="#f59e0b" /> : <Moon size={13} color="#3b82f6" />} {theme === 'dark' ? 'Light' : 'Dark'}
           </button>
           <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isImage(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
-          <button className="stu-btn stu-btn-ghost sm" onClick={() => setShowShortcuts(true)} title="Keyboard Shortcuts"><HelpCircle size={13} /> Shortcuts</button>
-          <button className="stu-btn stu-btn-ghost sm" onClick={() => saveAll().catch(() => {})} disabled={!dirtyCount || !workable}><Save size={13} /> Save</button>
-          <button className="stu-btn stu-btn-warning sm" onClick={() => setAssistant('PAUSE')} disabled={!workable}><Clock size={13} /> Pause for viva</button>
-          <div className="ide-user"><b>{state.full_name}</b><span className="mono">{roll}</span></div>
           <button className="stu-btn stu-btn-ghost sm" onClick={reenterFs} title="Fullscreen"><Maximize2 size={14} /></button>
-          <button className="stu-btn stu-btn-primary sm" onClick={() => setAssistant('SUBMIT')} disabled={state.status !== 'ACTIVE' || state.is_locked}><CheckCircle size={14} /> Submit</button>
+          <div className="ide-user"><b>{state.full_name}</b><span className="mono">{roll}</span></div>
         </div>
       </header>
 
@@ -766,17 +772,67 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
       {/* ---------- status bar ---------- */}
       <footer className="ide-status">
-        <span className={connected ? 'ok' : 'bad'}>{connected ? <Wifi size={13} /> : <WifiOff size={13} />} {connected ? 'Connected' : 'Reconnecting…'}</span>
-        <span className={saveStatus === 'error' ? 'bad' : ''}><Save size={13} /> {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Save failed — retrying' : dirtyCount ? `${dirtyCount} unsaved` : `Saved${lastSaved ? ` ${lastSaved.toLocaleTimeString()}` : ''}`}</span>
-        <span className={agentOnline ? 'ok' : state.slot?.require_agent ? 'bad' : ''}>{agentOnline ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />} Agent {agentOnline ? 'online' : 'offline'}</span>
-        <span className={vp === 0 ? 'ok' : vp >= vmax * 0.6 ? 'bad' : 'warn'}><ShieldAlert size={13} /> Violations {vp}/{vmax}</span>
-        <span title="Editor Font Size" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-          <button style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }} onClick={() => setFontSize((s) => Math.max(11, s - 1))}>A-</button>
-          <span style={{ minWidth: '28px', textAlign: 'center' }}>{fontSize}px</span>
-          <button style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }} onClick={() => setFontSize((s) => Math.min(22, s + 1))}>A+</button>
-        </span>
-        <span style={{ marginLeft: 'auto' }}>{monacoLang(activeFile).toUpperCase()}</span>
-        <span>{state.slot?.faculty_in_charge}</span>
+        <div className="ide-status-left">
+          <span className={connected ? 'ok' : 'bad'}>
+            {connected ? <Wifi size={13} /> : <WifiOff size={13} />} {connected ? 'Connected' : 'Reconnecting…'}
+          </span>
+          <button
+            className="ide-status-btn"
+            onClick={() => saveAll().catch(() => {})}
+            disabled={!dirtyCount || !workable}
+            title={dirtyCount ? `${dirtyCount} unsaved change(s) - click to save` : 'All changes saved'}
+          >
+            <Save size={12} /> {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Save failed' : dirtyCount ? `${dirtyCount} unsaved` : `Saved${lastSaved ? ` ${lastSaved.toLocaleTimeString()}` : ''}`}
+          </button>
+          <button className="ide-status-btn" onClick={() => setShowShortcuts(true)} title="Keyboard Shortcuts">
+            <HelpCircle size={12} /> Shortcuts
+          </button>
+          <span className={agentOnline ? 'ok' : state.slot?.require_agent ? 'bad' : ''}>
+            {agentOnline ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />} Agent {agentOnline ? 'online' : 'offline'}
+          </span>
+        </div>
+
+        <div className="ide-status-center">
+          <span className={vp === 0 ? 'ok' : vp >= vmax * 0.6 ? 'bad' : 'warn'}>
+            <ShieldAlert size={13} /> Violations {vp}/{vmax}
+          </span>
+          <span title="Editor Font Size" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <button
+              style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
+              onClick={() => setFontSize((s) => Math.max(11, s - 1))}
+            >
+              A-
+            </button>
+            <span style={{ minWidth: '28px', textAlign: 'center' }}>{fontSize}px</span>
+            <button
+              style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
+              onClick={() => setFontSize((s) => Math.min(22, s + 1))}
+            >
+              A+
+            </button>
+          </span>
+          <span>{monacoLang(activeFile).toUpperCase()}</span>
+        </div>
+
+        <div className="ide-status-right">
+          <span>{state.slot?.faculty_in_charge}</span>
+          <button
+            className="ide-status-btn viva"
+            onClick={() => setAssistant('PAUSE')}
+            disabled={!workable}
+            title="Pause exam for oral viva examination"
+          >
+            <Clock size={12} /> Pause for Viva
+          </button>
+          <button
+            className="ide-status-btn submit"
+            onClick={() => setAssistant('SUBMIT')}
+            disabled={state.status !== 'ACTIVE' || state.is_locked}
+            title="Submit and cryptographically seal your exam"
+          >
+            <CheckCircle size={13} /> Submit Exam
+          </button>
+        </div>
       </footer>
 
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>

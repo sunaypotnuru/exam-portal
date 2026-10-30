@@ -122,7 +122,10 @@ export default function StudentApp() {
         applyPatch({ status: 'ACTIVE' });
         studentApi.state().then((r) => {
           const fresh = r?.state || r;
-          if (fresh?.roll_number) setState(withAnchor(fresh));
+          if (fresh?.roll_number) {
+            setState(withAnchor(fresh));
+            setAgentOnline(!!fresh.agent_online);
+          }
         }).catch(() => {});
         voiceAnnouncer.speak('Your submission has been returned by the invigilator. You may continue writing.', true);
         break;

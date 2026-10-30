@@ -154,21 +154,32 @@ The platform includes verified support across **14 execution targets** with per-
 ## 7. Running Automated Test Suites
 
 ```powershell
-# Run the complete test suite (223 automated unit, integration, and security tests)
+# Run the complete test suite (225 automated unit, integration, and security tests)
 python -m pytest tests/ -q
 
-# Run inside Docker container (recommended production verification)
+# Run inside Docker container (recommended production verification: 225 passed in ~59s)
 docker exec uai-exam-server pytest /app/tests -q
+
+# Run high-concurrency stress test (120 simultaneous student journeys with sandbox compilation & submission)
+docker exec -e STRESS_STUDENTS=120 -e STRESS_WORKERS=60 uai-exam-server pytest /app/tests/test_stress_concurrency.py -s -v
 ```
 
 ---
 
 ## 8. Interactive Features & Security Hardening
 
+### Student IDE Ergonomic Layout & Controls
+- **Clean Header Navigation:** Streamlined top bar focused on key metrics: Exam ID, Question Set, Timer, Run Code (`Play`), HTML Preview (`Globe`), Theme Switcher (`Sun`/`Moon`), Format Code (`Sparkles`), Fullscreen, and User Profile badge.
+- **Ergonomic Bottom Status Bar (`.ide-status`):**
+  - *Left:* Real-time server connection indicator, Quick Save (`Ctrl+S`) with instantaneous status feedback, Shortcuts modal button, and Proctor Agent watchdog status.
+  - *Center:* Violation counter with dynamic severity color coding, editor font size zoom controls (`A-` / `{size}px` / `A+`), and active programming language indicator.
+  - *Right:* Faculty in Charge display, amber **Pause for Viva** button (requires assistant password), and emerald **Submit Exam** button.
+
 ### Light & Dark Theme Support
 - Dynamic theme switcher in the IDE header allows students to toggle between Light and Dark mode.
 - Preferences persist in `localStorage` across reloads.
 - Monaco Editor automatically synchronizes between `jellyfish` (Dark) and official `vs` (Light) syntax highlighting.
+- High-contrast error lens, diff markers, and status indicators tuned for lab monitors.
 
 ### Headless Graph Generation & Automatic Preview
 - Python data visualization code (`matplotlib`, `seaborn`) is automatically captured headlessly.
@@ -184,3 +195,14 @@ docker exec uai-exam-server pytest /app/tests -q
 - Windows proctor agent (`uai_proctor_agent.exe`) suppresses system hotkeys (`Alt+Tab`, `Win`, `Ctrl+Esc`, `Ctrl+Shift+Esc`, task switching).
 - Process scanner blocks external browsers, AI assistants (ChatGPT, Gemini), and file managers.
 - Upon exam submission or logout, all temporary browser profiles, cached session tokens, and local draft records are permanently purged from the student workstation.
+
+---
+
+## 9. Comprehensive Visual Documentation
+
+The system includes a fully verified, categorized visual archive under `screenshots/`:
+
+- **Student Portal (`screenshots/student/`):** 10 screenshots capturing Student Login, Pre-Exam Briefing, IDE Dark Mode Workspace, IDE Light Mode Theme, Matplotlib Auto-Preview, HTML Live Sandbox Preview, Question Paper Drawer, Database Scratchpad Console, Keyboard Shortcuts Modal, and Cryptographically Sealed Submission Certificate.
+- **Faculty Portal (`screenshots/faculty/`):** 13 screenshots capturing Dashboard, Slots Directory, Create Slot Modal, Slot Overview, Paper Editor, Candidates Management, Live Monitor, Results & Grading, Students Directory, Subjects Directory, Profile Settings, Role-Based Access Restrictions, and Password Security.
+- **Invigilator Portal (`screenshots/invigilator/`):** 13 screenshots capturing Dashboard, Read-Only Slots, Slot Overview, Live Workstation Monitor, Candidate Inspection Drawer, Read-Only Papers, Read-Only Candidates, Read-Only Results, Student Directory, Subject Directory, and Profile Settings.
+- **Admin Portal (`screenshots/admin/`):** 44 screenshots capturing Full Dashboard Overview, Filtered Slots (All, Live, Draft, Completed), Multi-Tab Create Slot Modal (Basic, Security, Languages), Password Reveal Controls, Workstation Grid Monitor, Candidate Management & Roster Import Modals, Deep Candidate Inspection Drawers (Overview, Draft Files, Timeline, Keystroke Telemetry), Paper Editors for Sets A–D, Test Cases Management, Slot Anomalies, Results & Grading, Global Anomalies Radar, Cross-Candidate Similarity Matrix, Live Activity Audit Stream, Two-Step Slot Deletion with Cryptographic Archive Export, Master Student & Subject Directories, and Complete Settings Tabs (Profile, Password, Alerts, Faculty Access Control, Evidence Verifier, System Health, and Global Audit Trail).

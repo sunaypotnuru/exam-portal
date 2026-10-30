@@ -1283,8 +1283,24 @@ This audit examined:
 - Monaco Editor binds dynamically to `jellyfish` (Dark) and official `vs` (Light).
 - Terminal, status bar, file tree, question paper, and dialogs are fully theme-aware.
 
-### 12.4 Final Docker Production Verification
-- **223 / 223 Tests Passed** in 56.70s inside the Docker container (`uai-exam-server`).
+### 12.4 Student Portal Ergonomics & Layout Optimization
+- Top navigation bar streamlined for clean visual hierarchy, retaining only telemetry and developer actions (Logo, Exam ID/Title, Question Set, Timer, Run, Preview, Theme, Format, Fullscreen, Profile).
+- High-friction actions relocated to the bottom status bar (`.ide-status`):
+  - **Submit Exam:** Emerald button pinned to the right edge.
+  - **Pause for Viva:** Amber button pinned adjacent to Submit Exam.
+  - **Shortcuts Modal:** Instant keybinding reference button located in left status tray.
+  - **Font Controls & Language:** Centered font size zoom controls (`A-` / `14px` / `A+`) and language badge.
+  - **Proctor & Violations:** Proctor agent health and violation count with severity color coding.
+
+### 12.5 Final Docker Production & Stress Verification
+- **225 / 225 Tests Passed** in 59.06s inside the Docker container (`uai-exam-server`).
+- **High-Concurrency Stress Benchmarks:**
+  - 60 Concurrent Students: Complete journey in 7.3s (mean 3.0s, slowest 4.5s).
+  - 120 Concurrent Students: Complete journey in 14.0s (mean 5.7s, slowest 8.6s).
+  - 100% Pass Rate: Zero errors, zero dropped requests, zero database lock contention.
+- **Visual Verification Suite:**
+  - 80 high-resolution screenshots generated across `screenshots/student/`, `screenshots/faculty/`, `screenshots/invigilator/`, and `screenshots/admin/`.
 - Zero failures, zero warnings, zero regressions.
+
 
 

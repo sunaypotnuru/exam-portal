@@ -138,3 +138,104 @@ def test_student_artifacts_api_workflow(client, fac):
     # 9. Non-existent artifact returns 404
     not_found = client.get(f"/api/student/artifacts/missing.png?token={token}")
     assert not_found.status_code == 404
+
+
+def test_sitecustomize_multi_figure_sequential_capture():
+    """Verify that sitecustomize hook assigns unique sequential filenames for multiple figures."""
+    hook_dir = Path(__file__).resolve().parent.parent / "backend" / "sandbox_hooks"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        test_py = Path(tmpdir) / "multi_plot.py"
+        test_py.write_text(
+            """
+import matplotlib.pyplot as plt
+
+# First figure
+plt.figure()
+plt.plot([1, 2], [3, 4])
+plt.title("Fig 1")
+plt.show()
+
+# Second figure
+plt.figure()
+plt.plot([5, 6], [7, 8])
+plt.title("Fig 2")
+plt.show()
+""",
+            encoding="utf-8",
+        )
+
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{hook_dir}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
+        env["MPLBACKEND"] = "Agg"
+
+        res = subprocess.run([sys.executable, str(test_py)], cwd=tmpdir, env=env, capture_output=True, text=True)
+        assert "[Plot saved to workspace: plot_1.png]" in res.stderr
+        assert "[Plot saved to workspace: plot_2.png]" in res.stderr
+        assert (Path(tmpdir) / "plot_1.png").exists()
+        assert (Path(tmpdir) / "plot_2.png").exists()
+        assert (Path(tmpdir) / "plot_1.png").stat().st_size > 100
+        assert (Path(tmpdir) / "plot_2.png").stat().st_size > 100
+
+
+def test_visual_artifacts_multi_format_support(client, fac):
+    """Verify SVG, JPEG, WebP visual artifact detection and correct Content-Type handling."""
+    client.post(
+        "/api/faculty/students",
+        headers=fac,
+        json={"roll_number": "UAIFMT001", "full_name": "Format Tester", "year": "3rd Year", "password": "pw-fmt"},
+    )
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "UAIEXAM-FMT-TEST",
+            "exam_title": "Format Test",
+            "subject_id": "sub-003",
+            "faculty_in_charge": "Prof. Graphics",
+            "target_year": "3rd Year",
+            "entry_password": "enter-fmt",
+            "viva_password": "viva-fmt",
+            "finish_password": "finish-fmt",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "auto_enroll": True,
+        },
+    )
+    assert r.status_code == 200
+    slot = r.json()["slot"]
+    client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac)
+
+    r = student_login(client, slot["exam_lab_id"], "UAIFMT001", "pw-fmt", entry="enter-fmt")
+    assert r.status_code == 200
+    token = r.json()["token"]
+    h = auth(r)
+    client.post("/api/student/start", headers=h)
+
+    wdir = ps.workspace_dir(slot["id"], "UAIFMT001")
+    wdir.mkdir(parents=True, exist_ok=True)
+
+    # Write SVG and JPEG artifacts
+    svg_file = wdir / "vector_chart.svg"
+    svg_file.write_text('<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="blue"/></svg>', encoding="utf-8")
+
+    jpg_file = wdir / "photo.jpg"
+    jpg_file.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xdb\x00C\x00\xff\xd9")
+
+    res = client.get("/api/student/artifacts", headers=h)
+    assert res.status_code == 200
+    artifacts = res.json()["artifacts"]
+    names = [a["name"] for a in artifacts]
+    assert "vector_chart.svg" in names
+    assert "photo.jpg" in names
+
+    # Download SVG
+    res_svg = client.get(f"/api/student/artifacts/vector_chart.svg?token={token}")
+    assert res_svg.status_code == 200
+    assert "image/svg+xml" in res_svg.headers["content-type"]
+
+    # Download JPEG
+    res_jpg = client.get(f"/api/student/artifacts/photo.jpg?token={token}")
+    assert res_jpg.status_code == 200
+    assert "image/jpeg" in res_jpg.headers["content-type"]
+

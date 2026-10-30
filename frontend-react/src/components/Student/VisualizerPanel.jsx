@@ -45,7 +45,8 @@ export default function VisualizerPanel({
     return () => { active = false; };
   }, [refreshTrigger]);
 
-  const plots = useMemo(() => artifacts.filter((a) => a.type === 'image'), [artifacts]);
+  const isImageFile = (p) => /\.(png|jpg|jpeg|svg|gif|webp)$/i.test(p || '');
+  const plots = useMemo(() => artifacts.filter((a) => a.type === 'image' || isImageFile(a.path)), [artifacts]);
   const htmlFiles = useMemo(() => files.filter((f) => {
     const ext = (f.file_path || '').split('.').pop().toLowerCase();
     return ext === 'html' || ext === 'htm';
@@ -60,10 +61,10 @@ export default function VisualizerPanel({
 
   const doc = useMemo(() => {
     if (!activeHtmlPath || !contents[activeHtmlPath]) {
-      return '<p style="font-family:sans-serif;color:#64748b;padding:20px;text-align:center;">Loading preview...</p>';
+      return `<p style="font-family:sans-serif;color:${theme === 'dark' ? '#94a3b8' : '#64748b'};padding:20px;text-align:center;">Loading preview...</p>`;
     }
-    return bundle(contents[activeHtmlPath], contents);
-  }, [activeHtmlPath, contents]);
+    return bundle(contents[activeHtmlPath], contents, theme);
+  }, [activeHtmlPath, contents, theme]);
 
   const handleDownload = (e, art) => {
     e.stopPropagation();

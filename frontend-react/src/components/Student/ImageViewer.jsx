@@ -1,5 +1,5 @@
-import React, { useState, useRef } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, Download, Image as ImageIcon, Maximize2, ExternalLink } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { ZoomIn, ZoomOut, RotateCcw, Download, Image as ImageIcon } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
 export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
@@ -10,6 +10,14 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
   const containerRef = useRef(null);
+
+  useEffect(() => {
+    const handleGlobalMouseUp = () => setIsDragging(false);
+    if (isDragging) {
+      window.addEventListener('mouseup', handleGlobalMouseUp);
+      return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+    }
+  }, [isDragging]);
 
   const imgUrl = studentApi.artifactUrl(filePath);
 

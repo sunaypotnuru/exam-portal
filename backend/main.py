@@ -771,9 +771,14 @@ def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth
     if not target.is_file():
         raise HTTPException(404, "Artifact file not found.")
     media_type = VISUAL_ARTIFACT_EXTS[ext]
-    headers = {"Cache-Control": "no-cache"}
+    headers = {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+    }
     if ext in (".html", ".htm"):
-        headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline' data: blob:;"
+        headers["Content-Security-Policy"] = "sandbox allow-scripts allow-modals; default-src 'none'; img-src data: blob: 'self'; style-src 'unsafe-inline'; font-src data: 'self'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-src 'none';"
+    elif ext == ".svg":
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline';"
     return FileResponse(str(target), media_type=media_type, headers=headers)
 
 

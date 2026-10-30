@@ -122,7 +122,7 @@ class RateLimiter:
             if self._calls % 200 == 0:
                 self._sweep(now)
                 if len(self._hits) > 100_000:
-                    self._hits.clear()  # emergency relief under high-volume key DDoS
+                    self._hits.clear()
             q = self._hits.get(key)
             if q is not None:
                 while q and now - q[0] > self.window:

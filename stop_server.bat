@@ -21,7 +21,7 @@ if exist "docker-compose.https.yml" (
 %COMPOSE_CMD% down
 
 echo [2/2] Ensuring all exam container processes are terminated...
-docker rm -f uai-exam-server exam-mysql exam-postgres uai-exam-caddy >nul 2>&1
+docker rm -f uai-exam-server uai-exam-mysql uai-exam-postgres uai-exam-caddy exam-mysql exam-postgres >nul 2>&1
 
 echo.
 echo ===============================================================================
