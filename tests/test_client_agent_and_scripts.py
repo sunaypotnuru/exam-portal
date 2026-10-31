@@ -75,6 +75,15 @@ def test_keyboard_intercept_combinations():
             with patch.object(proctor_agent, "speak"):
                 return _keyboard_proc(0, w_param, l_param)
 
+    # 0. Ctrl+S must reach the exam IDE ("Save all") while the browser has focus, but stay blocked elsewhere
+    mock_agent.is_browser_foreground.return_value = True
+    with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0):
+        assert simulate_key(ord("S"), down_keys=(VK["CONTROL"],)) == 0
+    mock_agent.report.reset_mock()
+    mock_agent.is_browser_foreground.return_value = False
+    assert simulate_key(ord("S"), down_keys=(VK["CONTROL"],)) == 1
+    mock_agent.is_browser_foreground.return_value = True
+
     # 1. Alt+Tab
     assert simulate_key(VK["TAB"], flags=LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
     assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"

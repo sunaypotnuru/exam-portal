@@ -856,6 +856,8 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif ctrl and not alt and vk in (ord("T"), ord("N"), ord("W"), ord("Q")):
                 pref = "Ctrl+Shift+" if shift else "Ctrl+"
                 blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
+            elif ctrl and not alt and vk == ord("S") and _agent and _agent.is_browser_foreground():
+                pass  # the exam IDE's Ctrl+S "Save all" must reach the page (the page itself suppresses the browser Save dialog)
             elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
             # 7. AltGr-aware Clipboard Cut/Paste Blocking
