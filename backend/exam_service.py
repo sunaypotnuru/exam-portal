@@ -109,6 +109,8 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "USB_STORAGE_CONNECTED": ("HIGH", 2, "USB storage device connected"),
     "AGENT_TERMINATED": ("CRITICAL", 5, "Security agent was terminated"),
     "AGENT_STOPPED_CLEANLY": ("INFO", 0, "Security agent stopped after exam"),
+    "AGENT_CAPABILITIES": ("INFO", 0, "Security agent enforcement capabilities (macOS/Linux)"),
+    "KEYBOARD_HOOK_UNAVAILABLE": ("HIGH", 0, "Keyboard lock is not active on this workstation"),
     # --- server-side detections ---
     "AGENT_OFFLINE": ("CRITICAL", 4, "Security agent heartbeat lost"),
     "AGENT_ONLINE": ("INFO", 0, "Security agent connected"),

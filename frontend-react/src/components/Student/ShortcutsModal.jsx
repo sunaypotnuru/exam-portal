@@ -1,5 +1,9 @@
 import React, { useEffect } from 'react';
 import { X, Keyboard } from 'lucide-react';
+import { isMac } from '../../services/api';
+
+// Windows/Linux shortcuts are listed with Ctrl/Alt; macOS shows the matching Command/Option keys.
+const macKeys = (keys) => keys.map((k) => ({ Ctrl: '⌘', Alt: '⌥', Shift: '⇧' }[k] || k));
 
 const SHORTCUT_GROUPS = [
   {
@@ -19,7 +23,7 @@ const SHORTCUT_GROUPS = [
       { keys: ['Alt', '↑ / ↓'], desc: 'Move current line up or down' },
       { keys: ['Ctrl', 'D'], desc: 'Select next matching word / occurrence' },
       { keys: ['Ctrl', 'Z'], desc: 'Undo last edit' },
-      { keys: ['Ctrl', 'Y'], desc: 'Redo last edit' },
+      { keys: ['Ctrl', 'Y'], macKeys: ['Ctrl', 'Shift', 'Z'], desc: 'Redo last edit' },
     ],
   },
   {
@@ -140,7 +144,7 @@ export default function ShortcutsModal({ onClose }) {
                   >
                     <span style={{ color: '#cbd5e1' }}>{sc.desc}</span>
                     <div style={{ display: 'flex', gap: '4px' }}>
-                      {sc.keys.map((k, j) => (
+                      {(isMac() ? macKeys(sc.macKeys || sc.keys) : sc.keys).map((k, j) => (
                         <kbd
                           key={j}
                           style={{

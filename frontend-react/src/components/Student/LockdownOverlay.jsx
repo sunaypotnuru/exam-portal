@@ -49,7 +49,7 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
         <div className="ovl-card">
           <ShieldAlert size={54} color="#fca5a5" style={{ margin: '10px 0' }} />
           <h2>Security agent not running</h2>
-          <p>The Windows security agent on this workstation stopped responding. This has been reported. Re-run the kiosk launcher or call the invigilator.</p>
+          <p>The security agent on this workstation stopped responding. This has been reported. Re-run the kiosk launcher or call the invigilator.</p>
         </div>
       </div>
     );

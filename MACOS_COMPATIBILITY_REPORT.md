@@ -1,3 +1,5 @@
+> **Update (v7.3):** macOS and Linux student support has been implemented — see [CROSS_PLATFORM_SUPPORT.md](CROSS_PLATFORM_SUPPORT.md). The effort estimates below are historical; the agent did not need PyObjC or a full rewrite.
+
 # macOS Compatibility Analysis Report
 
 ## Executive Summary

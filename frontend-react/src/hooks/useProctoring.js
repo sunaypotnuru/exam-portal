@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { studentApi } from '../services/api';
+import { studentApi, isMac } from '../services/api';
 import { voiceAnnouncer } from '../services/voice';
 
 /**
@@ -56,34 +56,50 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       clearTimeout(blurTimer);
     };
 
+    // On macOS the Command key is the everyday modifier (Cmd+C / Cmd+S / Cmd+Z ...): it must neither be
+    // reported as a "Windows key" press nor shadow the Ctrl-based rules, and Option+Arrow / Option+letter
+    // are normal text-editing and typing combinations there.
+    const MAC = isMac();
+    const mod = (e) => e.ctrlKey || (MAC && e.metaKey);
+    const ALT_BLOCKED = MAC ? ['Tab', 'F4'] : ['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'F4', 'd', 'D'];
+    const MOD_BLOCKED = MAC ? ['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm'] : ['t', 'n', 'w', 'p', 'o', 'r', 'j'];
+    const keyOf = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    const combo = (e) => `${e.ctrlKey ? 'Ctrl+' : ''}${e.metaKey && MAC ? 'Cmd+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`;
+
     const KEY_BLOCKS = [
-      (e) => e.ctrlKey && !e.altKey && !e.shiftKey && ['t', 'n', 'w', 'p', 'o', 'r', 'j'].includes(e.key.toLowerCase()),
+      (e) => mod(e) && !e.altKey && !e.shiftKey && MOD_BLOCKED.includes(keyOf(e)),
       (e) => e.ctrlKey && e.key === 'Tab',
-      (e) => e.altKey && ['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'F4', 'd', 'D'].includes(e.key),
+      (e) => e.altKey && ALT_BLOCKED.includes(e.key),
       (e) => e.ctrlKey && ['PageUp', 'PageDown'].includes(e.key),
       (e) => ['F1', 'F3', 'F5', 'F6', 'F7', 'F10', 'F11'].includes(e.key),
-      (e) => e.ctrlKey && e.shiftKey && ['n', 'p', 't', 'w', 'b', 'Delete'].includes(e.key.length === 1 ? e.key.toLowerCase() : e.key),
+      (e) => mod(e) && e.shiftKey && ['n', 'p', 't', 'w', 'b', 'Delete'].includes(keyOf(e)),
     ];
 
     const onKey = (e) => {
-      if (e.key === 'Meta' || e.metaKey) {
+      if (!MAC && (e.key === 'Meta' || e.metaKey)) {
         e.preventDefault();
         report('WINDOWS_KEY_ATTEMPT', 'Windows/Meta key pressed');
         return;
       }
-      if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k'].includes(e.key.toLowerCase())) || (e.ctrlKey && e.key.toLowerCase() === 'u')) {
+      const k = keyOf(e);
+      const devtools = e.key === 'F12'
+        || (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k'].includes(k))
+        || (e.ctrlKey && k === 'u')
+        || (MAC && e.metaKey && e.altKey && ['KeyI', 'KeyJ', 'KeyC', 'KeyU', 'KeyK'].includes(e.code))
+        || (MAC && e.metaKey && e.shiftKey && ['KeyI', 'KeyJ', 'KeyC'].includes(e.code));
+      if (devtools) {
         e.preventDefault();
         e.stopPropagation();
-        report('DEVTOOLS_ATTEMPT', `Blocked ${e.ctrlKey ? 'Ctrl+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
+        report('DEVTOOLS_ATTEMPT', `Blocked ${combo(e)}`);
         blocked('Developer tools are disabled during the exam.');
         return;
       }
-      if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); return; } // handled by editor save
-      if (e.ctrlKey && e.key.toLowerCase() === 'f' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; }
+      if (mod(e) && k === 's') { e.preventDefault(); return; } // handled by editor save
+      if (mod(e) && k === 'f' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; }
       if (KEY_BLOCKS.some((fn) => { try { return fn(e); } catch { return false; } })) {
         e.preventDefault();
         e.stopPropagation();
-        report('TAB_SWITCH_ATTEMPT', `Blocked shortcut ${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
+        report('TAB_SWITCH_ATTEMPT', `Blocked shortcut ${combo(e)}`);
       }
     };
 

@@ -826,6 +826,34 @@ def _find_server_ca_cert() -> Optional[Path]:
 # Characters that terminate or break out of a quoted batch string, cause
 # variable expansion, or introduce a new line.
 _BAT_UNSAFE = ('"', '&', '|', '<', '>', '^', '%', '`', '!', '\r', '\n')
+# Shell launchers (macOS/Linux) accept only a strict whitelist: URL / roll / lab-id / key characters.
+_SH_SAFE = re.compile(r"^[A-Za-z0-9._~:/@\-\[\]]*$")
+
+# Platforms the student kiosk launcher is available for.
+KIOSK_TARGETS: Dict[str, Dict[str, str]] = {
+    "windows": {"template": "launch_exam_kiosk.bat", "ext": "bat", "label": "Windows 10/11"},
+    "macos": {"template": "launch_exam_kiosk.sh", "ext": "command", "label": "macOS 12+"},
+    "linux": {"template": "launch_exam_kiosk.sh", "ext": "sh", "label": "Linux (Ubuntu/Debian/Fedora, X11 or Wayland)"},
+}
+_TARGET_ALIASES = {"win": "windows", "win32": "windows", "windows": "windows", "mac": "macos", "macos": "macos", "darwin": "macos", "osx": "macos", "linux": "linux", "ubuntu": "linux", "debian": "linux", "fedora": "linux"}
+POSIX_AGENT_FILES = ("proctor_agent.py", "proctor_agent_posix.py")
+
+
+def _kiosk_target(request: Optional[Request], explicit: Optional[str] = None) -> str:
+    """Resolve the launcher platform from ?os=... or, failing that, from the browser's User-Agent."""
+    if explicit:
+        t = _TARGET_ALIASES.get(explicit.strip().lower())
+        if not t:
+            raise HTTPException(400, f"Unsupported platform '{explicit[:20]}'. Supported: windows, macos, linux.")
+        return t
+    ua = (request.headers.get("user-agent", "") if request else "").lower()
+    if "android" in ua or "iphone" in ua or "ipad" in ua or "cros" in ua:
+        return "windows"  # no agent exists for these; the briefing page explains this, the default keeps legacy behaviour
+    if "macintosh" in ua or "mac os x" in ua:
+        return "macos"
+    if "linux" in ua or "x11" in ua:
+        return "linux"
+    return "windows"
 
 
 def _validate_bat_substitution(value: str, name: str) -> str:
@@ -841,22 +869,30 @@ def _validate_bat_substitution(value: str, name: str) -> str:
     return v
 
 
-def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
-    tpl_path = PROJECT_ROOT / "launch_exam_kiosk.bat"
+def _validate_sh_substitution(value: str, name: str) -> str:
+    """Shell launchers only accept a conservative character whitelist (values land inside single quotes)."""
+    v = str(value)
+    if not _SH_SAFE.match(v):
+        bad = next((c for c in v if not _SH_SAFE.match(c)), "?")
+        raise HTTPException(500, f"Kiosk configuration error: '{name}' contains an unsafe character ({repr(bad)}). Contact the lab administrator.")
+    return v
+
+
+def _kiosk_script(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "", target: str = "windows") -> str:
+    name = KIOSK_TARGETS[target]["template"]
+    tpl_path = PROJECT_ROOT / name
     if not tpl_path.exists():
-        alt = PROJECT_ROOT.parent / "launch_exam_kiosk.bat"
-        if alt.exists():
-            tpl_path = alt
-        else:
-            tpl_path = BASE_DIR / "launch_exam_kiosk.bat"
+        alt = PROJECT_ROOT.parent / name
+        tpl_path = alt if alt.exists() else BASE_DIR / name
     if not tpl_path.exists():
         raise HTTPException(
             500,
-            "Kiosk launcher template is missing on the server "
-            "(launch_exam_kiosk.bat was not found). Contact the lab administrator.",
+            f"Kiosk launcher template is missing on the server "
+            f"({name} was not found). Contact the lab administrator.",
         )
     content = tpl_path.read_text(encoding="utf-8", errors="replace")
     base = public_base_url(request)
+    validate = _validate_bat_substitution if target == "windows" else _validate_sh_substitution
     substitutions = (
         ("__SERVER_URL__", base),
         ("__LAB_ID__", lab_id),
@@ -865,90 +901,171 @@ def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
         ("__AGENT_KEY__", key),
     )
     for placeholder, value in substitutions:
-        content = content.replace(placeholder, _validate_bat_substitution(value, placeholder.strip("_")))
-    return content.replace("\r\n", "\n").replace("\n", "\r\n")
+        content = content.replace(placeholder, validate(value, placeholder.strip("_")))
+    content = content.replace("\r\n", "\n")
+    return content.replace("\n", "\r\n") if target == "windows" else content
 
 
-def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> bytes:
+def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
+    return _kiosk_script(request, lab_id, roll, slot_id, key, "windows")
+
+
+def _launcher_filename(roll: str, target: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9._\-@]", "_", roll)[:40] if roll else ""
+    ext = KIOSK_TARGETS[target]["ext"]
+    return f"UAI_Exam_Kiosk_{safe}.{ext}" if safe else f"UAI_Exam_Kiosk.{ext}"
+
+
+def _posix_instructions(script_name: str, target: str) -> str:
+    if target == "macos":
+        steps = (
+            "1. Extract this zip into a folder (e.g. Downloads).\n"
+            f"2. Right-click '{script_name}' > Open (first time only: macOS Gatekeeper asks for confirmation),\n"
+            f"   or in Terminal:  xattr -dr com.apple.quarantine <folder>  &&  bash ./{script_name}\n"
+            "3. Enter your Mac password when asked (needed to apply browser lock-down policies).\n"
+            "4. System Settings > Privacy & Security > Accessibility AND Input Monitoring: enable 'Terminal'.\n"
+            "   (The launcher opens this page for you.) The exam cannot start until the agent reports in.\n"
+            "Requires: Google Chrome or Microsoft Edge, and Python 3.8+ (xcode-select --install).\n"
+        )
+    else:
+        steps = (
+            "1. Extract this zip into a folder.\n"
+            f"2. Open a terminal there and run:  bash ./{script_name}\n"
+            "3. Enter your password when asked (sudo is needed for the keyboard lock and browser policies).\n"
+            "Requires: Google Chrome / Chromium / Edge, Python 3.8+. Recommended: xdotool, xsel (sudo apt install xdotool xsel).\n"
+            "For full enforcement use an Xorg session; on Wayland the focus check is unavailable (keyboard lock still works).\n"
+        )
+    return (
+        "==========================================================\n"
+        "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\n"
+        "==========================================================\n\n" + steps +
+        "\nAFTER EXAM SUBMISSION the kiosk unlocks, removes temporary files and exits automatically.\n"
+        "If anything goes wrong, inform your lab assistant or invigilator.\n"
+    )
+
+
+def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "", target: str = "windows") -> bytes:
     buf = io.BytesIO()
-    bat_content = _kiosk_bat(request, lab_id, roll, slot_id, key)
+    script = _kiosk_script(request, lab_id, roll, slot_id, key, target)
+    script_name = _launcher_filename(roll, target)
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        safe_bat_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", roll)[:40] if roll else ""
-        bat_name = f"UAI_Exam_Kiosk_{safe_bat_roll}.bat" if safe_bat_roll else "UAI_Exam_Kiosk.bat"
-        zf.writestr(bat_name, bat_content)
+        if target == "windows":
+            zf.writestr(script_name, script)
 
-        # Note: restore_workstation.bat is deliberately NOT included in the student zip
-        # to prevent candidates from unlocking exam policies during an exam session.
-        # Lab assistants carry restore_workstation.bat on a secured administrative USB drive.
+            # Note: restore_workstation.bat is deliberately NOT included in the student zip
+            # to prevent candidates from unlocking exam policies during an exam session.
+            # Lab assistants carry restore_workstation.bat on a secured administrative USB drive.
 
-        agent_exe = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
-        if agent_exe.is_file():
-            zf.write(agent_exe, "uai_proctor_agent.exe")
+            agent_exe = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+            if agent_exe.is_file():
+                zf.write(agent_exe, "uai_proctor_agent.exe")
+            else:
+                agent_py = CLIENT_AGENT_DIR / "proctor_agent.py"
+                if agent_py.exists():
+                    zf.write(agent_py, "proctor_agent.py")
+            instructions = (
+                "==========================================================\r\n"
+                "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\r\n"
+                "==========================================================\r\n\r\n"
+                "QUICK START INSTRUCTIONS:\r\n"
+                "1. Extract this entire zip file to a folder on your computer\r\n"
+                "   (e.g., Downloads or Desktop).\r\n"
+                "2. Right-click on '" + script_name + "' and select:\r\n"
+                "   'Run as administrator'\r\n\r\n"
+                "IF MCAFEE OR WINDOWS DEFENDER BLOCKS EXECUTION:\r\n"
+                "- Right-click on '" + script_name + "' -> Properties -> check 'Unblock' at bottom -> OK.\r\n"
+                "- In McAfee Real-Time Scanning / Threat Alert:\r\n"
+                "  Select 'Allow this file' or 'Exclude from scan'.\r\n"
+                "- In Windows SmartScreen: Click 'More info' -> 'Run anyway'.\r\n"
+                "  (The script is a secure academic kiosk lock that requires admin\r\n"
+                "   privileges to disable shortcut-switching during the exam).\r\n\r\n"
+                "AFTER EXAM SUBMISSION:\r\n"
+                "- The kiosk will automatically unlock, clean up temporary files, and exit.\r\n"
+                "- In case of any technical issue, inform your lab assistant or invigilator.\r\n"
+            )
         else:
-            agent_py = CLIENT_AGENT_DIR / "proctor_agent.py"
-            if agent_py.exists():
-                zf.write(agent_py, "proctor_agent.py")
+            # macOS / Linux: executable launcher + the Python agent (no binary is shipped).
+            info = zipfile.ZipInfo(script_name, date_time=time.localtime()[:6])
+            info.create_system = 3
+            info.external_attr = 0o755 << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, script)
+            for fname in POSIX_AGENT_FILES:
+                src = CLIENT_AGENT_DIR / fname
+                if src.is_file():
+                    zf.write(src, fname)
+            instructions = _posix_instructions(script_name, target)
 
         ca_cert = _find_server_ca_cert()
         if ca_cert and ca_cert.is_file():
             zf.write(ca_cert, "server_ca.crt")
-
-        instructions = (
-            "==========================================================\r\n"
-            "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\r\n"
-            "==========================================================\r\n\r\n"
-            "QUICK START INSTRUCTIONS:\r\n"
-            "1. Extract this entire zip file to a folder on your computer\r\n"
-            "   (e.g., Downloads or Desktop).\r\n"
-            "2. Right-click on '" + bat_name + "' and select:\r\n"
-            "   'Run as administrator'\r\n\r\n"
-            "IF MCAFEE OR WINDOWS DEFENDER BLOCKS EXECUTION:\r\n"
-            "- Right-click on '" + bat_name + "' -> Properties -> check 'Unblock' at bottom -> OK.\r\n"
-            "- In McAfee Real-Time Scanning / Threat Alert:\r\n"
-            "  Select 'Allow this file' or 'Exclude from scan'.\r\n"
-            "- In Windows SmartScreen: Click 'More info' -> 'Run anyway'.\r\n"
-            "  (The script is a secure academic kiosk lock that requires admin\r\n"
-            "   privileges to disable shortcut-switching during the exam).\r\n\r\n"
-            "AFTER EXAM SUBMISSION:\r\n"
-            "- The kiosk will automatically unlock, clean up temporary files, and exit.\r\n"
-            "- In case of any technical issue, inform your lab assistant or invigilator.\r\n"
-        )
         zf.writestr("README_INSTRUCTIONS.txt", instructions)
     return buf.getvalue()
 
 
+def _attachment(content: Any, filename: str, media_type: str) -> Response:
+    return Response(content=content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
 @app.get("/api/student/kiosk-launcher")
-def student_kiosk(request: Request, ctx: StudentCtx = Depends(student_auth)):
-    safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", ctx.cand["roll_number"])[:40]
-    content = _kiosk_bat(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]))
-    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{safe_roll}.bat"'})
+def student_kiosk(request: Request, os_name: Optional[str] = Query(None, alias="os"), ctx: StudentCtx = Depends(student_auth)):
+    target = _kiosk_target(request, os_name)
+    content = _kiosk_script(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]), target)
+    return _attachment(content, _launcher_filename(ctx.cand["roll_number"], target), "application/octet-stream")
 
 
 @app.get("/api/student/kiosk-zip")
-def student_kiosk_zip(request: Request, ctx: StudentCtx = Depends(student_auth)):
+def student_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, alias="os"), ctx: StudentCtx = Depends(student_auth)):
+    target = _kiosk_target(request, os_name)
+    content = _kiosk_zip(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]), target)
     safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", ctx.cand["roll_number"])[:40]
-    content = _kiosk_zip(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]))
-    return Response(
-        content=content,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="UAI_Exam_Kiosk_{safe_roll}.zip"', "Cache-Control": "no-store"},
-    )
+    suffix = "" if target == "windows" else f"_{target}"
+    return _attachment(content, f"UAI_Exam_Kiosk_{safe_roll}{suffix}.zip", "application/zip")
 
 
 @app.get("/api/kiosk/launcher.bat")
+@app.get("/api/kiosk/launcher.sh")
+@app.get("/api/kiosk/launcher.command")
 @app.get("/api/kiosk/download")
-def generic_kiosk(request: Request):
-    return Response(content=_kiosk_bat(request), media_type="application/octet-stream", headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.bat"', "Cache-Control": "no-store"})
+def generic_kiosk(request: Request, os_name: Optional[str] = Query(None, alias="os")):
+    ext = request.url.path.rsplit(".", 1)[-1] if "." in request.url.path.rsplit("/", 1)[-1] else ""
+    explicit = os_name or {"bat": "windows", "command": "macos", "sh": "linux"}.get(ext)
+    target = _kiosk_target(request, explicit) if explicit else "windows"  # legacy URL without extension => Windows
+    return _attachment(_kiosk_script(request, target=target), _launcher_filename("", target), "application/octet-stream")
 
 
 @app.get("/api/kiosk/launcher.zip")
 @app.get("/api/kiosk/download.zip")
-def generic_kiosk_zip(request: Request):
-    return Response(
-        content=_kiosk_zip(request),
-        media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="UAI_Exam_Kiosk.zip"', "Cache-Control": "no-store"}
-    )
+def generic_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, alias="os")):
+    target = _kiosk_target(request, os_name) if os_name else "windows"
+    suffix = "" if target == "windows" else f"_{target}"
+    return _attachment(_kiosk_zip(request, target=target), f"UAI_Exam_Kiosk{suffix}.zip", "application/zip")
+
+
+@app.get("/api/public/platforms")
+def public_platforms():
+    """Operating systems a candidate can sit the exam on, and what the security agent enforces on each."""
+    return {
+        "platforms": [
+            {"id": "windows", "label": KIOSK_TARGETS["windows"]["label"], "launcher": ".bat / .zip", "agent": "native (.exe)",
+             "enforcement": ["keyboard lock", "process killer", "foreground lock", "clipboard flush", "volume lock", "monitor/VM/USB detection", "browser policies"]},
+            {"id": "macos", "label": KIOSK_TARGETS["macos"]["label"], "launcher": ".command / .zip", "agent": "Python 3.8+ (CGEventTap)",
+             "enforcement": ["keyboard lock (needs Accessibility permission)", "process killer", "foreground lock", "clipboard flush", "volume lock", "monitor/VM/USB detection", "browser policies", "Mission Control disabled"]},
+            {"id": "linux", "label": KIOSK_TARGETS["linux"]["label"], "launcher": ".sh / .zip", "agent": "Python 3.8+ (evdev grab, needs sudo)",
+             "enforcement": ["keyboard lock (X11 + Wayland)", "process killer", "foreground lock (X11 only)", "clipboard flush", "volume lock", "monitor/VM/USB detection", "browser policies"]},
+        ],
+        "browser_only": "Tablets, phones and Chromebooks cannot run the security agent. Faculty may switch off 'Require security agent' for a slot to allow browser-only proctoring.",
+    }
+
+
+@app.get("/api/kiosk/agent/{filename}")
+def download_agent_file(filename: str):
+    if filename not in POSIX_AGENT_FILES:
+        raise HTTPException(404, "Unknown agent file.")
+    path = CLIENT_AGENT_DIR / filename
+    if not path.is_file():
+        raise HTTPException(404, "Agent not found on server.")
+    return FileResponse(str(path), media_type="text/x-python", filename=filename)
 
 
 @app.get("/api/kiosk/proctor_agent.py")

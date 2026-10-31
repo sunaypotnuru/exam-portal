@@ -1,6 +1,7 @@
 """
 ===============================================================================
 UAI LAB EXAMINATIONS — WINDOWS OS SECURITY WATCHDOG AGENT (v7.1 Enterprise)
+(macOS and Linux are handled by proctor_agent_posix.py, started from this same entry point)
 ===============================================================================
 Runs on the student workstation next to the kiosk browser (started by
 launch_exam_kiosk.bat with Administrator rights). Standard library only.
@@ -1758,8 +1759,19 @@ def main() -> None:
     p.add_argument("--state-dir", default=os.path.join(os.environ.get("ProgramData", os.path.expanduser("~")), "UAIExam"))
     p.add_argument("--ca-cert", default="", help="Path to server_ca.crt for HTTPS verification")
     p.add_argument("--insecure-ssl", action="store_true", help="Allow unverified SSL in emergency lab setup")
+    p.add_argument("--policy", choices=("apply", "restore"), default="",
+                   help="macOS/Linux only: apply or remove the browser lockdown policies (run as root by the launcher)")
     args = p.parse_args()
     server = args.server.rstrip("/")
+
+    # The macOS/Linux implementation lives in proctor_agent_posix.py and builds on this module's Watchdog.
+    sys.modules.setdefault("proctor_agent", sys.modules[__name__])
+    if args.policy:
+        if IS_WINDOWS:
+            print("[POLICY] Browser policies are managed by the Windows launcher; nothing to do.")
+            return
+        import proctor_agent_posix
+        sys.exit(proctor_agent_posix.run_policy(args.policy, server, args.state_dir))
 
     global _GLOBAL_CA_CERT
     if args.ca_cert:
@@ -1800,7 +1812,11 @@ def main() -> None:
     if not single_instance(f"Global\\UAIExamAgent_{roll}"):
         print("[AGENT] Another agent instance is already running for this candidate.")
         return
-    Watchdog(server, slot, roll, key, args.state_dir, ca_cert=args.ca_cert).start()
+    if IS_WINDOWS:
+        Watchdog(server, slot, roll, key, args.state_dir, ca_cert=args.ca_cert).start()
+    else:
+        import proctor_agent_posix
+        proctor_agent_posix.make_watchdog(server, slot, roll, key, args.state_dir, ca_cert=args.ca_cert).start()
 
 
 if __name__ == "__main__":

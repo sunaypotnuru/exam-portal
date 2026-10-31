@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# =============================================================================
+# UAI LAB EXAMINATIONS - SECURE STUDENT KIOSK LAUNCHER for macOS and Linux (v7.3)
+# -----------------------------------------------------------------------------
+# macOS : double-click UAI_Exam_Kiosk_<roll>.command  (or: bash ./UAI_Exam_Kiosk_<roll>.command)
+# Linux : bash ./UAI_Exam_Kiosk_<roll>.sh
+# The server fills in the __PLACEHOLDERS__ below when the student downloads this file.
+# Compatible with the stock macOS bash 3.2.
+# =============================================================================
+set -u
+
+SERVER_URL='__SERVER_URL__'
+LAB_ID='__LAB_ID__'
+ROLL='__ROLL__'
+SLOT_ID='__SLOT_ID__'
+AGENT_KEY='__AGENT_KEY__'
+
+case "$SERVER_URL" in __*) SERVER_URL="http://localhost:8000/" ;; esac
+case "$LAB_ID" in __*) LAB_ID="" ;; esac
+case "$ROLL" in __*) ROLL="" ;; esac
+case "$SLOT_ID" in __*) SLOT_ID="" ;; esac
+case "$AGENT_KEY" in __*) AGENT_KEY="" ;; esac
+if [ $# -ge 1 ] && [ -n "$1" ]; then SERVER_URL="$1"; fi
+case "$SERVER_URL" in */) ;; *) SERVER_URL="$SERVER_URL/" ;; esac
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OS_NAME="$(uname -s)"
+case "$OS_NAME" in
+    Darwin) PLATFORM="macos" ;;
+    Linux)  PLATFORM="linux" ;;
+    *) echo "[ERROR] Unsupported operating system: $OS_NAME (supported: macOS, Linux, Windows)."; exit 1 ;;
+esac
+
+say_step() { printf '%s\n' "$*"; }
+fail() { printf '\n[ERROR] %s\n' "$*"; printf 'Press Enter to close...'; read -r _; exit 1; }
+
+echo "==============================================================================="
+echo "    UNIVERSAL AI UNIVERSITY - UAI LAB EXAMINATIONS - SECURE KIOSK ($PLATFORM)"
+echo "==============================================================================="
+echo "  Server : $SERVER_URL"
+[ -n "$ROLL" ] && echo "  Candidate : $ROLL   Exam : $LAB_ID"
+echo
+
+# ---- 1. prerequisites ---------------------------------------------------------------
+PY=""
+for cand in python3 python; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+        PY="$(command -v "$cand")"; break
+    fi
+done
+if [ -z "$PY" ]; then
+    if [ "$PLATFORM" = "macos" ]; then
+        fail "Python 3.8+ is required. Install it with:  xcode-select --install   (or from python.org), then run this launcher again."
+    fi
+    fail "Python 3.8+ is required. Install it (e.g. 'sudo apt install python3') and run this launcher again."
+fi
+command -v curl >/dev/null 2>&1 || fail "curl is required but was not found."
+
+STATE_DIR="$HOME/.uai_exam"
+PROFILE_DIR="$STATE_DIR/kiosk_profile"
+mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+
+CA_SRC=""
+[ -f "$HERE/server_ca.crt" ] && CA_SRC="$HERE/server_ca.crt"
+CA_FILE=""
+if [ -n "$CA_SRC" ]; then cp -f "$CA_SRC" "$STATE_DIR/server_ca.crt" && CA_FILE="$STATE_DIR/server_ca.crt"; fi
+
+curlx() { if [ -n "$CA_FILE" ]; then curl -s -f --cacert "$CA_FILE" "$@"; else curl -s -f "$@"; fi; }
+
+# ---- 2. administrator rights (browser policies; on Linux also the keyboard lock) ----------
+echo "[ELEVATION] Administrator rights are required to lock this workstation."
+sudo -v || fail "Administrator (sudo) rights are required to run the secure exam launcher."
+
+# ---- 3. agent files ----------------------------------------------------------------------
+AGENT_DIR="$STATE_DIR/agent"
+mkdir -p "$AGENT_DIR"
+for f in proctor_agent.py proctor_agent_posix.py; do
+    if [ -f "$HERE/$f" ]; then
+        cp -f "$HERE/$f" "$AGENT_DIR/$f"
+    elif [ -f "$HERE/client_agent/$f" ]; then
+        cp -f "$HERE/client_agent/$f" "$AGENT_DIR/$f"
+    else
+        curlx "${SERVER_URL}api/kiosk/agent/$f" -o "$AGENT_DIR/$f" || fail "Could not obtain $f. Verify connectivity to the exam server."
+    fi
+done
+AGENT="$AGENT_DIR/proctor_agent.py"
+
+# ---- 4. trust the server's private CA (HTTPS deployments only) -------------------------------
+CA_TRUSTED=""
+trust_ca() {
+    [ -n "$CA_SRC" ] || return 0
+    case "$SERVER_URL" in https://*) ;; *) return 0 ;; esac
+    if [ "$PLATFORM" = "macos" ]; then
+        sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$CA_SRC" >/dev/null 2>&1 && CA_TRUSTED="mac"
+    else
+        if command -v certutil >/dev/null 2>&1; then
+            mkdir -p "$HOME/.pki/nssdb"
+            [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password >/dev/null 2>&1
+            certutil -d "sql:$HOME/.pki/nssdb" -A -t "C,," -n "UAI-Exam-CA" -i "$CA_SRC" >/dev/null 2>&1 && CA_TRUSTED="nss"
+        fi
+        if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
+            sudo cp -f "$CA_SRC" /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates >/dev/null 2>&1
+        fi
+        [ -n "$CA_TRUSTED" ] || echo "[WARN] Could not install the exam CA for the browser (install libnss3-tools: 'sudo apt install libnss3-tools')."
+    fi
+}
+untrust_ca() {
+    [ -n "$CA_SRC" ] || return 0
+    if [ "$PLATFORM" = "macos" ]; then
+        [ "$CA_TRUSTED" = "mac" ] && sudo security remove-trusted-cert -d "$CA_SRC" >/dev/null 2>&1
+    else
+        command -v certutil >/dev/null 2>&1 && certutil -d "sql:$HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
+        if [ -f /usr/local/share/ca-certificates/uai-exam-ca.crt ]; then
+            sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
+        fi
+    fi
+    return 0
+}
+
+# ---- 5. registration (when the launcher was not personalised by the server) ----------------
+if [ -z "$ROLL" ]; then
+    printf 'Exam Lab ID (e.g. UAIEXAM-2026-CS101): '; read -r LAB_ID
+    printf 'Your Roll Number: '; read -r ROLL
+fi
+ROLL="$(printf '%s' "$ROLL" | tr '[:lower:]' '[:upper:]')"
+LAB_ID="$(printf '%s' "$LAB_ID" | tr '[:lower:]' '[:upper:]')"
+
+if [ -z "$AGENT_KEY" ]; then
+    TRIES=0
+    while [ -z "$AGENT_KEY" ]; do
+        TRIES=$((TRIES + 1))
+        printf 'Exam entry password (announced by invigilator): '; read -r -s ENTRY_PW; echo
+        BODY="$(LAB_ID="$LAB_ID" ENTRY_PW="$ENTRY_PW" ROLL="$ROLL" "$PY" -c 'import json,os; print(json.dumps({"exam_lab_id": os.environ["LAB_ID"], "entry_password": os.environ["ENTRY_PW"], "roll_number": os.environ["ROLL"]}))')"
+        ENTRY_PW=""
+        REG="$(curlx --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null)"
+        if [ -n "$REG" ]; then
+            SLOT_ID="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["slot_id"])' <<<"$REG" 2>/dev/null)"
+            AGENT_KEY="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["agent_key"])' <<<"$REG" 2>/dev/null)"
+            ROLL="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["roll_number"])' <<<"$REG" 2>/dev/null)"
+        fi
+        if [ -z "$AGENT_KEY" ]; then
+            echo "[AGENT] Registration failed - invalid Lab ID, roll number, entry password, or exam inactive."
+            [ "$TRIES" -ge 5 ] && fail "Maximum registration attempts exceeded. Call the invigilator."
+        fi
+    done
+    echo "[AGENT] Registered successfully for examination."
+fi
+
+FLAG="$STATE_DIR/finished_${ROLL}.flag"
+rm -f "$FLAG"
+
+# ---- 6. platform notes shown before lock-down -------------------------------------------------
+if [ "$PLATFORM" = "macos" ]; then
+    echo
+    echo "[macOS] The security agent needs the Accessibility permission to lock the keyboard."
+    echo "        System Settings > Privacy & Security > Accessibility (and Input Monitoring):"
+    echo "        enable your Terminal app. The exam does not start until the agent reports in."
+else
+    SESSION_TYPE="${XDG_SESSION_TYPE:-unknown}"
+    echo
+    echo "[Linux] Session type: $SESSION_TYPE"
+    [ "$SESSION_TYPE" = "wayland" ] && echo "        Wayland cannot report the focused window: keyboard lock, process killer and browser lock stay active; for full enforcement log in with an 'Xorg' session."
+    command -v xdotool >/dev/null 2>&1 || echo "[WARN] 'xdotool' not found - window-focus enforcement disabled (sudo apt install xdotool)."
+    if ! command -v xsel >/dev/null 2>&1 && ! command -v xclip >/dev/null 2>&1 && ! command -v wl-copy >/dev/null 2>&1; then
+        echo "[WARN] No clipboard tool (xsel/xclip/wl-clipboard) - system clipboard will not be flushed."
+    fi
+fi
+
+# ---- 7. locate the browser ------------------------------------------------------------------------
+BROWSER=""
+if [ "$PLATFORM" = "macos" ]; then
+    for b in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+             "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+             "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"; do
+        if [ -x "$b" ]; then BROWSER="$b"; break; fi
+    done
+else
+    for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge microsoft-edge-stable; do
+        if command -v "$b" >/dev/null 2>&1; then BROWSER="$(command -v "$b")"; break; fi
+    done
+    [ -z "$BROWSER" ] && [ -x /snap/bin/chromium ] && BROWSER="/snap/bin/chromium"
+fi
+[ -n "$BROWSER" ] || fail "Google Chrome, Chromium or Microsoft Edge was not found. Install one of them and run this launcher again."
+
+# ---- 8. cleanup (always runs: normal end, Ctrl+C, closed terminal) -----------------------------------
+BROWSER_PID=""
+AGENT_PID=""
+CLEANED=""
+cleanup() {
+    [ -n "$CLEANED" ] && return 0
+    CLEANED=1
+    echo
+    echo "==============================================================================="
+    echo "[RESTORE] Examination concluded. Restoring workstation..."
+    echo "==============================================================================="
+    [ -n "$BROWSER_PID" ] && kill "$BROWSER_PID" >/dev/null 2>&1
+    pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
+    # stop the agent: SIGTERM lets it release the keyboard, volume and Dock settings itself
+    if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT" >/dev/null 2>&1; else pkill -TERM -f "$AGENT" >/dev/null 2>&1; fi
+    sleep 2
+    if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT" >/dev/null 2>&1; else pkill -KILL -f "$AGENT" >/dev/null 2>&1; fi
+    sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
+    untrust_ca
+    rm -rf "$STATE_DIR" >/dev/null 2>&1
+    case "$HERE" in
+        "$HOME/Downloads"|"$HOME/Desktop"|"$HOME") ;;
+        *) if [ ! -d "$HERE/.git" ] && [ ! -d "$HERE/backend" ] && [ ! -d "$HERE/client_agent" ] && [ ! -d "$HERE/tests" ]; then
+               rm -f "$HERE/proctor_agent.py" "$HERE/proctor_agent_posix.py" "$HERE/server_ca.crt" "$HERE/README_INSTRUCTIONS.txt" >/dev/null 2>&1
+           fi ;;
+    esac
+    echo "[DONE] Workstation unlocked and cleaned up successfully."
+}
+trap 'cleanup; exit 0' HUP TERM
+trap 'cleanup' EXIT
+trap '' INT TSTP QUIT   # the candidate cannot abort the launcher with Ctrl+C / Ctrl+Z
+
+# ---- 9. lock-down ------------------------------------------------------------------------------------------
+echo "[SECURITY] Enforcing browser security policies..."
+trust_ca
+sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
+
+echo "[AGENT] Initializing proctoring agent and keyboard lock..."
+if [ "$PLATFORM" = "linux" ]; then
+    sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
+        "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
+        "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
+        "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_FILE:+--ca-cert "$CA_FILE"} >"$STATE_DIR/agent.log" 2>&1 &
+else
+    PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_FILE:+--ca-cert "$CA_FILE"} >"$STATE_DIR/agent.log" 2>&1 &
+fi
+AGENT_PID=$!
+sleep 3
+if ! kill -0 "$AGENT_PID" 2>/dev/null; then
+    echo "[ERROR] The security agent exited immediately:"; tail -n 15 "$STATE_DIR/agent.log" 2>/dev/null
+    fail "The security agent could not start. Call the invigilator."
+fi
+
+# ---- 10. kiosk browser loop ----------------------------------------------------------------------------------------
+KIOSK_URL="${SERVER_URL}?kiosk=1&lab=${LAB_ID}&roll=${ROLL}"
+rm -rf "$PROFILE_DIR" >/dev/null 2>&1
+mkdir -p "$PROFILE_DIR"
+EXTRA_FLAGS=""
+[ "$PLATFORM" = "macos" ] && EXTRA_FLAGS="--use-mock-keychain --password-store=basic"
+[ "$PLATFORM" = "linux" ] && EXTRA_FLAGS="--password-store=basic --ozone-platform-hint=auto"
+
+FAST_FAILS=0
+while :; do
+    echo "[KIOSK] Launching locked examination display..."
+    STARTED="$(date +%s)"
+    # shellcheck disable=SC2086
+    "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --disable-extensions \
+        --disable-sync --disable-translate --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose \
+        --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
+        --disable-component-update --disable-speech-api $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
+    BROWSER_PID=$!
+    while kill -0 "$BROWSER_PID" 2>/dev/null; do
+        if [ -f "$FLAG" ]; then
+            kill "$BROWSER_PID" >/dev/null 2>&1
+            pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
+            break
+        fi
+        sleep 2
+    done
+    [ -f "$FLAG" ] && break
+    if ! kill -0 "$AGENT_PID" 2>/dev/null; then
+        echo "[ERROR] The security agent stopped unexpectedly."; break
+    fi
+    if [ $(( $(date +%s) - STARTED )) -lt 5 ]; then FAST_FAILS=$((FAST_FAILS + 1)); else FAST_FAILS=0; fi
+    if [ "$FAST_FAILS" -ge 5 ]; then echo "[ERROR] The browser keeps closing immediately. Call the invigilator."; break; fi
+    echo "[KIOSK] Exam display was closed unexpectedly before submission. Re-engaging kiosk..."
+done
+
+cleanup
+sleep 3
+exit 0

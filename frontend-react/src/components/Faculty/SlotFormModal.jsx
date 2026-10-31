@@ -147,7 +147,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
         <div className="f-section-title">Security policy</div>
         <div className="f-grid2">
-          <Toggle checked={f.require_agent} onChange={set('require_agent')} label="Require Windows security agent" hint="Students cannot start (and are blocked mid-exam) unless the kiosk agent is running." />
+          <Toggle checked={f.require_agent} onChange={set('require_agent')} label="Require security agent (Windows / macOS / Linux)" hint="Students cannot start (and are blocked mid-exam) unless the kiosk agent is running." />
           <Toggle checked={f.auto_lock} onChange={set('auto_lock')} label="Auto-lock on threshold" hint="Lock a workstation automatically when its violation points reach the threshold." />
           <Toggle checked={f.allow_file_create} onChange={set('allow_file_create')} label="Students may create files" hint="Disable to restrict students to the provided starter files." />
           {!editing && <Toggle checked={f.auto_enroll} onChange={set('auto_enroll')} label="Auto-enroll target year" hint="Enroll every directory student of the target year and distribute them round-robin across sets." />}

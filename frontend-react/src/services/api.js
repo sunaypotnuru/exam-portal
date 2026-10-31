@@ -62,6 +62,29 @@ export function deviceFingerprint() {
   return `fp${h.toString(16)}${parts.length.toString(16)}`;
 }
 
+/**
+ * Which kind of workstation this browser runs on: 'windows' | 'macos' | 'linux' | 'unsupported'.
+ * 'unsupported' = phones, tablets and Chromebooks, where no security agent can run.
+ */
+export function detectPlatform() {
+  if (typeof navigator === 'undefined') return 'windows';
+  const ua = (navigator.userAgent || '').toLowerCase();
+  const plat = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
+  if (/android|iphone|ipad|ipod|cros/.test(ua) || (plat.includes('mac') && navigator.maxTouchPoints > 1)) return 'unsupported';
+  if (plat.includes('mac') || ua.includes('macintosh')) return 'macos';
+  if (plat.includes('win') || ua.includes('windows')) return 'windows';
+  if (plat.includes('linux') || ua.includes('linux') || ua.includes('x11')) return 'linux';
+  return 'windows';
+}
+
+export const isMac = () => detectPlatform() === 'macos';
+
+export const PLATFORM_META = {
+  windows: { label: 'Windows 10/11', ext: 'bat' },
+  macos: { label: 'macOS', ext: 'command' },
+  linux: { label: 'Linux', ext: 'sh' },
+};
+
 export class ApiError extends Error {
   constructor(status, detail) { super(detail); this.status = status; }
 }
@@ -125,12 +148,13 @@ export const studentApi = {
   sqlReset: () => s('POST', '/student/sql/reset'),
   artifacts: () => s('GET', '/student/artifacts'),
   artifactUrl: (filePath) => `${API}/student/artifacts/${encodeURIComponent(filePath).replace(/%2F/g, '/')}?token=${enc(tokens.student() || '')}`,
-  kioskUrl: () => `${API}/student/kiosk-launcher?token=${enc(tokens.student() || '')}`,
-  kioskZipUrl: () => `${API}/student/kiosk-zip?token=${enc(tokens.student() || '')}`,
-  downloadKioskFile: async (type = 'zip') => {
+  kioskUrl: (os = 'windows') => `${API}/student/kiosk-launcher?os=${enc(os)}&token=${enc(tokens.student() || '')}`,
+  kioskZipUrl: (os = 'windows') => `${API}/student/kiosk-zip?os=${enc(os)}&token=${enc(tokens.student() || '')}`,
+  platforms: () => request(null, 'GET', '/public/platforms'),
+  downloadKioskFile: async (type = 'zip', os = 'windows') => {
     const token = tokens.student();
     const endpoint = type === 'zip' ? '/student/kiosk-zip' : '/student/kiosk-launcher';
-    const url = `${API}${endpoint}?token=${enc(token || '')}`;
+    const url = `${API}${endpoint}?os=${enc(os)}&token=${enc(token || '')}`;
     const headers = {};
     if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -147,7 +171,7 @@ export const studentApi = {
 
     const blob = await res.blob();
     const disposition = res.headers.get('Content-Disposition') || '';
-    let filename = type === 'zip' ? 'UAI_Exam_Kiosk.zip' : 'UAI_Exam_Kiosk.bat';
+    let filename = type === 'zip' ? 'UAI_Exam_Kiosk.zip' : `UAI_Exam_Kiosk.${(PLATFORM_META[os] || PLATFORM_META.windows).ext}`;
     const match = disposition.match(/filename="?([^";]+)"?/i);
     if (match && match[1]) filename = match[1].trim();
 

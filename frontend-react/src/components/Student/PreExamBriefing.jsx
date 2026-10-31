@@ -4,8 +4,36 @@ import {
   ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2,
 } from 'lucide-react';
 import UAILogo from '../Common/UAILogo';
-import { studentApi } from '../../services/api';
+import { studentApi, detectPlatform, PLATFORM_META } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
+
+const AGENT_BLURB = {
+  windows: 'The launcher locks Windows system shortcuts (Alt+Tab, WinKey, TaskMgr), terminates prohibited apps, and isolates your browser.',
+  macos: 'The launcher locks macOS shortcuts (Cmd+Tab, Mission Control, screenshots), closes prohibited apps, and isolates your browser. It needs the Accessibility permission.',
+  linux: 'The launcher grabs the keyboard (Super, Alt+Tab, Ctrl+Alt+Fn…), closes prohibited apps, and isolates your browser. It needs sudo rights.',
+};
+
+/** Step-by-step instructions per operating system. */
+const stepsFor = (os, roll) => ({
+  windows: [
+    <><b>Download and Extract:</b> Click <b>Download .zip</b> above. Once downloaded, right-click the zip file and choose <b>Extract All…</b> (do not run directly from inside the archive).</>,
+    <><b>Run as Administrator:</b> Open the extracted folder, right-click <code>UAI_Exam_Kiosk_{roll}.bat</code> and select <b>Run as administrator</b>.</>,
+    <><b>Windows SmartScreen:</b> If a blue popup says <i>"Windows protected your PC"</i>, click <b><u>More info</u></b> then click <b>Run anyway</b>.</>,
+    <><b>Workstation Lock:</b> The kiosk agent will start, verify connectivity, and the badge above will turn <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>. You can then click the button below to start the examination.</>,
+  ],
+  macos: [
+    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it (Python 3 is required: run <code>xcode-select --install</code> once if it is missing).</>,
+    <><b>Open the launcher:</b> Right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b> → <b>Open</b> (macOS Gatekeeper asks once). Enter your Mac password when prompted.</>,
+    <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> under <b>Accessibility</b> and <b>Input Monitoring</b>. The launcher opens this page for you.</>,
+    <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
+  ],
+  linux: [
+    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and extract it. Python 3.8+ and Chrome/Chromium/Edge are required (recommended: <code>sudo apt install xdotool xsel</code>).</>,
+    <><b>Run the launcher:</b> Open a terminal in the extracted folder and run <code>bash ./UAI_Exam_Kiosk_{roll}.sh</code>. Enter your password when prompted (sudo).</>,
+    <><b>Session type:</b> Use an <b>Xorg</b> login for full window-focus enforcement. On Wayland the keyboard lock still works, but focus checks are unavailable.</>,
+    <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
+  ],
+}[os]);
 
 const RULES = [
   ['Fullscreen lockdown', 'The exam runs in fullscreen. Leaving fullscreen, switching tabs or windows is logged instantly.'],
@@ -23,19 +51,23 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
   const [error, setError] = useState('');
   const slot = state.slot || {};
   const needAgent = !!slot.require_agent;
+  const detected = detectPlatform();
+  const unsupportedDevice = detected === 'unsupported';
+  const [os, setOs] = useState(unsupportedDevice ? 'windows' : detected);
+  const launcherExt = PLATFORM_META[os].ext;
 
   const handleDownload = async (type) => {
     setError('');
     setDownloading(type);
     try {
-      await studentApi.downloadKioskFile(type);
+      await studentApi.downloadKioskFile(type, os);
     } catch (e) {
       setError(`Download failed: ${e.message}. You can try downloading directly via the link below.`);
       // Fallback: open direct URL
-      const fallbackUrl = type === 'zip' ? studentApi.kioskZipUrl() : studentApi.kioskUrl();
+      const fallbackUrl = type === 'zip' ? studentApi.kioskZipUrl(os) : studentApi.kioskUrl(os);
       const a = document.createElement('a');
       a.href = fallbackUrl;
-      a.download = `UAI_Exam_Kiosk_${state.roll_number}.${type}`;
+      a.download = `UAI_Exam_Kiosk_${state.roll_number}.${type === 'zip' ? 'zip' : launcherExt}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -100,7 +132,7 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
         <div className={`stu-agent ${agentOnline ? 'ok' : needAgent ? 'bad' : ''}`}>
           <div style={{ flex: 1 }}>
             <div className="stu-agent-title">
-              <Lock size={15} /> Windows Security Agent &amp; Kiosk Launcher
+              <Lock size={15} /> Security Agent &amp; Kiosk Launcher
               {agentOnline ? (
                 <span className="stu-pill ok"><Shield size={12} /> AGENT CONNECTED</span>
               ) : needAgent ? (
@@ -109,9 +141,29 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
                 <span className="stu-pill">OPTIONAL</span>
               )}
             </div>
-            <div className="stu-muted" style={{ fontSize: '.78rem', marginTop: 4 }}>
-              The launcher locks Windows system shortcuts (Alt+Tab, WinKey, TaskMgr), terminates prohibited apps, and isolates your browser.
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }} role="tablist" aria-label="Operating system">
+              {Object.entries(PLATFORM_META).map(([id, meta]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={os === id}
+                  className={`stu-btn sm ${os === id ? 'stu-btn-primary' : 'stu-btn-ghost'}`}
+                  onClick={() => setOs(id)}
+                >
+                  {meta.label}{detected === id ? ' (this device)' : ''}
+                </button>
+              ))}
             </div>
+            <div className="stu-muted" style={{ fontSize: '.78rem', marginTop: 6 }}>
+              {AGENT_BLURB[os]}
+            </div>
+            {unsupportedDevice && (
+              <div className="stu-muted" style={{ fontSize: '.78rem', marginTop: 6, color: '#fbbf24' }}>
+                This looks like a phone, tablet or Chromebook. The security agent cannot run on it
+                {needAgent ? ', so this exam cannot be started here — please use a Windows, macOS or Linux computer or ask the invigilator.' : '; you may continue in browser-only mode if the invigilator allows it.'}
+              </div>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <button
@@ -129,10 +181,10 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
               className="stu-btn stu-btn-ghost"
               disabled={downloading !== null}
               onClick={() => handleDownload('bat')}
-              title="Direct batch launcher script"
+              title="Direct launcher script"
             >
               {downloading === 'bat' ? <Loader2 size={14} className="spin" /> : <Terminal size={14} />}
-              {downloading === 'bat' ? 'Downloading…' : 'Download .bat'}
+              {downloading === 'bat' ? 'Downloading…' : `Download .${launcherExt}`}
             </button>
           </div>
         </div>
@@ -152,25 +204,12 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
           {showInstructions && (
             <div style={{ marginTop: 10, fontSize: '.78rem', lineHeight: '1.5', color: '#cbd5e1' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 12px', alignItems: 'start' }}>
-                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>1</span>
-                <div>
-                  <b>Download and Extract:</b> Click <b>Download .zip</b> above. Once downloaded, right-click the zip file and choose <b>Extract All…</b> (do not run directly from inside the archive).
-                </div>
-
-                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>2</span>
-                <div>
-                  <b>Run as Administrator:</b> Open the extracted folder, right-click <code>Launch_Exam_Kiosk.bat</code> (or <code>UAI_Exam_Kiosk_{state.roll_number}.bat</code>) and select <b>Run as administrator</b>.
-                </div>
-
-                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>3</span>
-                <div>
-                  <b>Windows SmartScreen:</b> If a blue popup says <i>"Windows protected your PC"</i>, click <b><u>More info</u></b> then click <b>Run anyway</b>.
-                </div>
-
-                <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>4</span>
-                <div>
-                  <b>Workstation Lock:</b> The kiosk agent will start, verify connectivity, and the badge above will turn <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>. You can then click the button below to start the examination.
-                </div>
+                {stepsFor(os, state.roll_number).map((step, i) => (
+                  <React.Fragment key={i}>
+                    <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>{i + 1}</span>
+                    <div>{step}</div>
+                  </React.Fragment>
+                ))}
               </div>
             </div>
           )}

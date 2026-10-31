@@ -38,6 +38,20 @@ Secure, high-integrity laboratory examination and proctoring platform developed 
 
 ---
 
+### Supported student devices (v7.3)
+
+| OS | Launcher | Agent | Notes |
+|---|---|---|---|
+| Windows 10/11 | `.bat` / `.zip` | native `.exe` | full enforcement |
+| macOS 12+ | `.command` / `.zip` | Python 3.8+ | needs Accessibility + Input Monitoring permission |
+| Linux (X11 / Wayland) | `.sh` / `.zip` | Python 3.8+ | needs `sudo`; focus lock on X11 only |
+| Tablet / phone / Chromebook | — | none | browser-only, only if the slot does not require the agent |
+
+Details, limits, the hardware test checklist and troubleshooting: **[CROSS_PLATFORM_SUPPORT.md](CROSS_PLATFORM_SUPPORT.md)**.
+macOS/Linux server hosts use `deploy_server.sh` / `run_server.sh` / `stop_server.sh`.
+
+---
+
 ## 2. Server Deployment Options
 
 ### Option A: Local Docker Deployment (HTTP on Port 8000) — Standard Lab

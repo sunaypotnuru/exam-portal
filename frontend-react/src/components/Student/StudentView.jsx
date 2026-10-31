@@ -15,7 +15,9 @@ import ShortcutsModal from './ShortcutsModal';
 import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel } from './SidePanels';
 import UAILogo from '../Common/UAILogo';
 import useProctoring from '../../hooks/useProctoring';
-import { studentApi, draftStore } from '../../services/api';
+import { studentApi, draftStore, isMac } from '../../services/api';
+
+const MOD = isMac() ? 'Cmd' : 'Ctrl';
 import { voiceAnnouncer } from '../../services/voice';
 import { registerJellyFishTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
 
@@ -666,7 +668,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                   </div>
                 );
               })}
-              <div className="side-hint">Ctrl+Enter run · Ctrl+S save · Ctrl+C / Ctrl+V work inside the editor only.</div>
+              <div className="side-hint">{MOD}+Enter run · {MOD}+S save · {MOD}+C / {MOD}+V work inside the editor only.</div>
             </div>
           )}
           {side === 'question' && <QuestionPanel paper={paper} />}
