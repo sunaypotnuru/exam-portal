@@ -14,5 +14,7 @@ _claude_tmp
 _to_delete
 *.log
 **/*.bat
+!launch_exam_kiosk.bat
+!restore_workstation.bat
 .agents/
 screenshots/

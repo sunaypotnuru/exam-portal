@@ -11,8 +11,8 @@ import pytest
 import threading
 import time
 from fastapi.testclient import TestClient
-from backend.main import app
-from backend.security import RateLimiter, AccountLockout
+from main import app
+from security import RateLimiter, AccountLockout
 
 
 client = TestClient(app)

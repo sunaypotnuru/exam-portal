@@ -50,6 +50,7 @@ def _make_broken_compiler(tmp_path, name):
     return str(fake)
 
 
+@pytest.mark.skipif(os.path.exists("/.dockerenv"), reason="noexec /tmp in Docker")
 def test_c_std_flag_probe_falls_back(tmp_path):
     fake = _make_fake_compiler(tmp_path, "cc", ("-std=c17",))
     ps._C_STD_CACHE.pop(fake, None)
@@ -58,6 +59,7 @@ def test_c_std_flag_probe_falls_back(tmp_path):
     assert ps._c_std_flags(broken) == []
 
 
+@pytest.mark.skipif(os.path.exists("/.dockerenv"), reason="noexec /tmp in Docker")
 def test_cpp_std_flag_probe_falls_back(tmp_path):
     fake = _make_fake_compiler(tmp_path, "cxx", ("-std=c++20",))
     ps._CPP_STD_CACHE.pop(fake, None)

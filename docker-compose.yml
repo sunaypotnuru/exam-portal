@@ -63,7 +63,7 @@ services:
         max-file: "5"
 
   exam-mysql:
-    image: mariadb:11.4.6
+    image: mariadb:11.4
     container_name: uai-exam-mysql
     restart: unless-stopped
     environment:
