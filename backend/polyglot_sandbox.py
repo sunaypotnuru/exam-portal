@@ -703,7 +703,13 @@ async def _run_capture(
     limit_memory: bool,
 ) -> Dict[str, Any]:
     """Run a command to completion with output caps and timeouts."""
+    import logging
+    logger = logging.getLogger("polyglot_sandbox")
+    
     start = time.monotonic()
+    cmd_str = ' '.join(cmd[:3]) + '...' if len(cmd) > 3 else ' '.join(cmd)
+    logger.debug(f"[RUN_CAPTURE START] {cmd_str}, timeout={timeout}s, uid={uid}, cpu_limit={cpu_seconds}s, mem_limit={limit_memory}")
+    
     kwargs: Dict[str, Any] = {}
     if os.name == "nt":
         import subprocess
@@ -720,9 +726,12 @@ async def _run_capture(
             preexec_fn=_make_preexec(uid, cpu_seconds, limit_memory),
             **kwargs,
         )
+        logger.debug(f"[RUN_CAPTURE] Process started with PID {proc.pid}")
     except FileNotFoundError:
+        logger.error(f"[RUN_CAPTURE ERROR] Toolchain not found: {cmd[0]}")
         return {"stdout": "", "stderr": f"[SYSTEM] Toolchain not installed on server: {cmd[0]}", "exit_code": -1, "duration": 0.0, "timed_out": False, "truncated": False}
     except Exception as exc:
+        logger.error(f"[RUN_CAPTURE ERROR] Cannot start process: {exc}", exc_info=True)
         return {"stdout": "", "stderr": f"[SYSTEM] Cannot start process: {exc}", "exit_code": -1, "duration": 0.0, "timed_out": False, "truncated": False}
 
     out_buf = bytearray()
@@ -786,17 +795,25 @@ async def _run_capture(
     if timed_out:
         stderr += f"\n[TIMEOUT] Program exceeded the {timeout:g}s limit and was terminated."
         code = 124
+        logger.warning(f"[RUN_CAPTURE] Process timed out after {timeout}s")
     elif IS_POSIX and code == -signal.SIGXCPU:
         stderr += "\n[CPU LIMIT] Program exceeded its CPU time limit."
+        logger.warning(f"[RUN_CAPTURE] Process hit CPU limit")
     elif IS_POSIX and code == -signal.SIGKILL and not truncated:
         stderr += "\n[KILLED] Program was killed (memory / resource limit)."
+        logger.warning(f"[RUN_CAPTURE] Process was killed (likely memory limit)")
     if truncated:
         stderr += f"\n[OUTPUT LIMIT] Output exceeded {MAX_OUTPUT_BYTES // 1024} KB and was truncated."
+        logger.warning(f"[RUN_CAPTURE] Output truncated at {MAX_OUTPUT_BYTES} bytes")
+    
+    duration = round(time.monotonic() - start, 3)
+    logger.debug(f"[RUN_CAPTURE END] Duration: {duration}s, Exit code: {code}, stdout: {len(out_buf)} bytes, stderr: {len(err_buf)} bytes")
+    
     return {
         "stdout": out_buf.decode("utf-8", errors="replace"),
         "stderr": stderr,
         "exit_code": code if code is not None else -1,
-        "duration": round(time.monotonic() - start, 3),
+        "duration": duration,
         "timed_out": timed_out,
         "truncated": truncated,
     }
@@ -975,6 +992,9 @@ def _has_main(path: Path) -> bool:
 
 async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel: str) -> Optional[Dict[str, Any]]:
     """Returns an error result dict if compilation failed, else None."""
+    import logging
+    logger = logging.getLogger("polyglot_sandbox")
+    
     if uid is not None and hasattr(os, "chown"):
         bdir = wdir / ".build"
         if bdir.exists():
@@ -984,11 +1004,24 @@ async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel:
                         os.lchown(os.path.join(root, name), uid, uid)
                     except OSError:
                         pass
+    
     env = _sandbox_env(wdir, plan.env)
-    for cmd in plan.compile_cmds:
+    
+    for idx, cmd in enumerate(plan.compile_cmds, 1):
+        cmd_str = ' '.join(cmd[:3]) + '...' if len(cmd) > 3 else ' '.join(cmd)
+        logger.info(f"[COMPILE CMD {idx}/{len(plan.compile_cmds)}] {cmd_str}")
+        logger.debug(f"[COMPILE CMD {idx}] Full command: {cmd}")
+        
+        compile_start = time.monotonic()
         res = await _run_capture(cmd, wdir, env, "", COMPILE_TIMEOUT_SECONDS, uid, int(COMPILE_TIMEOUT_SECONDS) + 5, False)
+        compile_duration = time.monotonic() - compile_start
+        
+        logger.info(f"[COMPILE CMD {idx}] Completed in {compile_duration:.3f}s, Exit code: {res['exit_code']}")
+        
         if res["exit_code"] != 0:
             text = (res["stdout"] + "\n" + res["stderr"]).replace(str(wdir) + os.sep, "").replace(str(wdir) + "/", "")
+            logger.error(f"[COMPILE FAIL {idx}] Exit code: {res['exit_code']}, Output length: {len(text)}")
+            logger.error(f"[COMPILE OUTPUT {idx}] {text[:1000]}")
             return {
                 "success": False,
                 "phase": "compile",
@@ -1001,6 +1034,8 @@ async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel:
                 "diagnostics": parse_diagnostics(text, entry_rel),
                 "is_compile_error": True,
             }
+    
+    logger.info(f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded")
     return None
 
 
@@ -1021,43 +1056,108 @@ async def execute(
     timeout: Optional[float] = None,
     extra_env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
+    import logging
+    logger = logging.getLogger("polyglot_sandbox")
+    
+    exec_id = f"{slot_id[:8]}/{roll}/{entry_file}"
+    logger.info(f"[EXECUTE START] {exec_id}")
+    start_time = time.monotonic()
+    
     try:
         entry_rel = safe_rel_path(entry_file)
     except ValueError as exc:
+        logger.error(f"[EXECUTE ERROR] {exec_id} - Invalid path: {exc}")
         return {"success": False, "stdout": "", "stderr": str(exc), "exit_code": -1, "diagnostics": []}
+    
     lang = detect_language(entry_rel)
+    logger.info(f"[EXECUTE] {exec_id} - Detected language: {lang}")
+    
     if lang == "unknown":
+        logger.error(f"[EXECUTE ERROR] {exec_id} - Unknown language for file: {entry_rel}")
         return {"success": False, "stdout": "", "stderr": f"'{entry_rel}' is not a runnable source file.", "exit_code": -1, "diagnostics": []}
 
     async with _sem():
+        logger.info(f"[EXECUTE] {exec_id} - Preparing workspace...")
+        workspace_start = time.monotonic()
         wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
+        workspace_duration = time.monotonic() - workspace_start
+        logger.info(f"[EXECUTE] {exec_id} - Workspace prepared in {workspace_duration:.3f}s, uid={uid}")
+        
         if not (wdir / entry_rel).exists():
+            logger.error(f"[EXECUTE ERROR] {exec_id} - Entry file not found: {entry_rel}")
             return {"success": False, "stdout": "", "stderr": f"Entry file '{entry_rel}' not found.", "exit_code": -1, "diagnostics": []}
+        
         try:
+            logger.info(f"[EXECUTE] {exec_id} - Building execution plan...")
             sql_ctx = await asyncio.to_thread(sql_ctx_factory, wdir) if (lang == "sql" and sql_ctx_factory) else None
             plan = build_plan(lang, entry_rel, wdir, sql_ctx)
+            logger.info(f"[EXECUTE] {exec_id} - Execution plan: compile_cmds={len(plan.compile_cmds)}, run_cmd={plan.run_cmd[0] if plan.run_cmd else 'none'}")
         except Exception as exc:
+            logger.error(f"[EXECUTE ERROR] {exec_id} - Failed to build plan: {exc}", exc_info=True)
             return {"success": False, "stdout": "", "stderr": f"[SYSTEM] {exc}", "exit_code": -1, "diagnostics": []}
+        
         if extra_env:
             plan.env = {**extra_env, **plan.env}
+            logger.debug(f"[EXECUTE] {exec_id} - Extra env vars: {list(extra_env.keys())}")
 
-        err = await compile_plan(plan, wdir, uid, entry_rel)
-        if err:
-            err["language"] = lang
-            return err
+        # Compilation phase
+        if plan.compile_cmds:
+            logger.info(f"[COMPILE START] {exec_id} - {len(plan.compile_cmds)} command(s)")
+            compile_start = time.monotonic()
+            err = await compile_plan(plan, wdir, uid, entry_rel)
+            compile_duration = time.monotonic() - compile_start
+            
+            if err:
+                logger.error(f"[COMPILE FAILED] {exec_id} - Duration: {compile_duration:.3f}s, Exit code: {err['exit_code']}")
+                logger.error(f"[COMPILE STDERR] {exec_id} - {err['stderr'][:500]}")
+                err["language"] = lang
+                return err
+            else:
+                logger.info(f"[COMPILE SUCCESS] {exec_id} - Duration: {compile_duration:.3f}s")
+        else:
+            logger.info(f"[EXECUTE] {exec_id} - No compilation required for {lang}")
+        
+        # Execution phase
         stdin_text = stdin_data or ""
         if plan.stdin_file is not None:
             stdin_text = plan.stdin_file.read_text(encoding="utf-8", errors="replace")
+            logger.info(f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes")
+        
         limit = timeout or EXECUTION_TIMEOUT_SECONDS
+        logger.info(f"[RUN START] {exec_id} - Timeout: {limit}s, Memory limit: {plan.limit_memory}")
+        run_start = time.monotonic()
+        
         try:
             res = await _run_capture(plan.run_cmd, wdir, _sandbox_env(wdir, plan.env), stdin_text, limit, uid, int(limit) + 1, plan.limit_memory)
+            run_duration = time.monotonic() - run_start
+            
+            logger.info(f"[RUN END] {exec_id} - Duration: {run_duration:.3f}s, Exit code: {res['exit_code']}, Timed out: {res['timed_out']}, Truncated: {res['truncated']}")
+            
+            if res['exit_code'] != 0:
+                logger.warning(f"[RUN FAILED] {exec_id} - Exit code: {res['exit_code']}")
+                if res['stderr']:
+                    logger.warning(f"[RUN STDERR] {exec_id} - {res['stderr'][:500]}")
+            
+            if res['timed_out']:
+                logger.error(f"[RUN TIMEOUT] {exec_id} - Exceeded {limit}s limit")
+            
+        except Exception as exc:
+            run_duration = time.monotonic() - run_start
+            logger.error(f"[RUN EXCEPTION] {exec_id} - After {run_duration:.3f}s: {exc}", exc_info=True)
+            raise
         finally:
             if uid is not None:
+                logger.debug(f"[CLEANUP] {exec_id} - Killing processes for uid {uid}")
                 kill_uid(uid)
+        
         stdout = _scrub(res["stdout"], wdir)
         stderr = _scrub(res["stderr"], wdir)
         if plan.pre_message:
             stdout = plan.pre_message + "\n" + stdout
+        
+        total_duration = time.monotonic() - start_time
+        logger.info(f"[EXECUTE END] {exec_id} - Total duration: {total_duration:.3f}s, Success: {res['exit_code'] == 0 and not res['timed_out']}")
+        
         return {
             "success": res["exit_code"] == 0 and not res["timed_out"],
             "phase": "run",

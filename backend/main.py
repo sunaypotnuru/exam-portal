@@ -22,6 +22,7 @@ import csv
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -70,6 +71,26 @@ from exam_service import EVENT_RULES, YEARS, ServiceError, service, set_codes
 from main_state import BOOT_TIME, presence
 from security import AccountLockout, RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
 from sql_engines import DIALECT_LABELS, sql_engines
+
+# Configure comprehensive logging for diagnostic purposes
+logging.basicConfig(
+    level=logging.DEBUG if os.environ.get("DEBUG") else logging.INFO,
+    format='%(asctime)s [%(levelname)8s] %(name)s:%(lineno)d - %(message)s',
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler(DATA_DIR / "exam_server.log", mode='a')
+    ]
+)
+
+# Set specific log levels for different modules
+logging.getLogger("polyglot_sandbox").setLevel(logging.DEBUG if os.environ.get("DEBUG_SANDBOX") else logging.INFO)
+logging.getLogger("exam_service").setLevel(logging.DEBUG if os.environ.get("DEBUG_SERVICE") else logging.INFO)
+logging.getLogger("uvicorn.access").setLevel(logging.WARNING)  # Reduce noise from HTTP access logs
+
+logger = logging.getLogger(__name__)
+logger.info("========================================")
+logger.info("UAI Lab Examinations Server Starting")
+logger.info("========================================")
 
 APP_VERSION = "7.0.0"
 
@@ -124,6 +145,45 @@ async def add_security_headers(request: Request, call_next):
         "frame-ancestors 'none';"
     )
     return response
+
+
+# Request timing and logging middleware for diagnostic purposes
+@app.middleware("http")
+async def request_timing_middleware(request: Request, call_next):
+    """Log API request/response timing for debugging test failures."""
+    start_time = time.monotonic()
+    request_id = secrets.token_hex(4)
+    
+    # Extract key request info
+    client_ip = request.client.host if request.client else "unknown"
+    method = request.method
+    path = request.url.path
+    
+    logger.debug(f"[REQ {request_id}] {method} {path} from {client_ip}")
+    
+    try:
+        response = await call_next(request)
+        duration = time.monotonic() - start_time
+        
+        # Log based on response status and duration
+        if duration > 5.0:
+            logger.warning(f"[REQ {request_id}] SLOW: {method} {path} - {response.status_code} in {duration:.3f}s")
+        elif response.status_code >= 500:
+            logger.error(f"[REQ {request_id}] ERROR: {method} {path} - {response.status_code} in {duration:.3f}s")
+        elif response.status_code >= 400:
+            logger.warning(f"[REQ {request_id}] CLIENT_ERROR: {method} {path} - {response.status_code} in {duration:.3f}s")
+        else:
+            logger.debug(f"[REQ {request_id}] SUCCESS: {method} {path} - {response.status_code} in {duration:.3f}s")
+        
+        # Add timing header for debugging
+        response.headers["X-Request-Time"] = f"{duration:.3f}s"
+        response.headers["X-Request-ID"] = request_id
+        
+        return response
+    except Exception as exc:
+        duration = time.monotonic() - start_time
+        logger.error(f"[REQ {request_id}] EXCEPTION: {method} {path} - {type(exc).__name__}: {exc} (after {duration:.3f}s)", exc_info=True)
+        raise
 
 
 # Multi-level rate limiting to prevent brute-force attacks (HIGH-002 fix)

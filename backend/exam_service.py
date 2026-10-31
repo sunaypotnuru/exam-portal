@@ -193,9 +193,17 @@ class ExamService:
             return self._eval_locks[key]
 
     def audit(self, actor: str, role: str, action: str, slot_id: str = "", target: str = "", details: Optional[Dict] = None, ip: str = "") -> None:
+        import logging
+        logger = logging.getLogger("exam_service")
+        
         try:
-            repo.insert("audit_log", {"id": _id("a"), "actor": actor, "actor_role": role, "action": action, "slot_id": slot_id or "", "target": target or "", "details": details or {}, "ip": ip or "", "created_at": utcnow()})
+            audit_entry = {"id": _id("a"), "actor": actor, "actor_role": role, "action": action, "slot_id": slot_id or "", "target": target or "", "details": details or {}, "ip": ip or "", "created_at": utcnow()}
+            
+            logger.info(f"[AUDIT] Actor: {actor} ({role}), Action: {action}, Slot: {slot_id or 'N/A'}, Target: {target or 'N/A'}, IP: {ip or 'N/A'}")
+            
+            repo.insert("audit_log", audit_entry)
         except Exception as exc:
+            logger.error(f"[AUDIT ERROR] Failed to log audit event: {exc}", exc_info=True)
             print(f"[AUDIT WARNING] {exc}")
 
     # ------------------------------------------------------------------ seeding
