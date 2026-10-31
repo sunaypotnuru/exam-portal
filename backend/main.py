@@ -527,7 +527,10 @@ def student_login(req: StudentLogin, request: Request):
     key = f"{ip}|{req.roll_number.strip().upper()}"
     if not login_limiter.hit(key) or not ip_limiter.hit(f"stu|{ip}"):
         raise HTTPException(429, "Too many login attempts. Wait 5 minutes or contact the invigilator.")
-    slot, cand, sid = service.student_login(req.exam_lab_id, req.entry_password, req.roll_number, req.password, ip, request.headers.get("user-agent", ""), req.fingerprint or "")
+    try:
+        slot, cand, sid = service.student_login(req.exam_lab_id, req.entry_password, req.roll_number, req.password, ip, request.headers.get("user-agent", ""), req.fingerprint or "")
+    except ConflictError:
+        raise HTTPException(409, "Another login is in progress. Please try again.")
     login_limiter.reset(key)
     token = sign_token("student", {"slot": slot["id"], "roll": cand["roll_number"], "sid": sid}, STUDENT_TOKEN_HOURS * 3600)
     return {"success": True, "token": token, "state": _student_payload(slot, cand)}

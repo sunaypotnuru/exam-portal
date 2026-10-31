@@ -37,7 +37,7 @@ from config import (
     SUPER_ADMIN_NAME,
     SUPER_ADMIN_PASSWORD,
 )
-from database import DatabaseError, parse_ts, repo, utcnow
+from database import DatabaseError, parse_ts, repo, utcnow, ConflictError
 from events import hub
 from evidence_packager import package_draft_files
 from grading import output_matches, public_view, sanitize_test_cases, similarity_report
@@ -789,10 +789,19 @@ class ExamService:
             from main_state import presence
 
             session_id = uuid.uuid4().hex
-            upd: Dict[str, Any] = {"active_session_id": session_id, "login_count": int(cand.get("login_count") or 0) + 1, "last_ip": ip, "last_user_agent": (user_agent or "")[:300], "last_seen_at": utcnow()}
+            prev_session = cand.get("active_session_id") or None  # Normalize empty string to None
+            
+            # Atomically set the new session ID to prevent race conditions
+            session_set = repo.check_and_set_session(slot["id"], clean_roll, prev_session, session_id)
+            if not session_set:
+                # Another concurrent login has already set a new session
+                raise ConflictError("Another login is in progress. Please try again.")
+            
+            # Update other candidate fields after successful session update
+            upd: Dict[str, Any] = {"login_count": int(cand.get("login_count") or 0) + 1, "last_ip": ip, "last_user_agent": (user_agent or "")[:300], "last_seen_at": utcnow()}
             if fingerprint:
                 upd["client_fingerprint"] = fingerprint[:120]
-            prev_session = cand.get("active_session_id")
+            
             events = []
             if cand["status"] == "ACTIVE":
                 if prev_session and presence.get(slot["id"], cand["roll_number"])["browser_online"]:
@@ -803,7 +812,11 @@ class ExamService:
                     events.append(("IP_CHANGED", {"detail": f"{cand['last_ip']} → {ip}"}))
                 if fingerprint and cand.get("client_fingerprint") and cand["client_fingerprint"] != fingerprint[:120]:
                     events.append(("FINGERPRINT_CHANGED", {"detail": "Different browser/device fingerprint than earlier in this exam."}))
+            
             cand = self._update_candidate(slot["id"], cand["roll_number"], upd)
+            # Update cand with the new session_id for return value
+            cand["active_session_id"] = session_id
+            
             if prev_session and prev_session != session_id:
                 hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="You logged in on another device/window. This session has been closed.", session_id=prev_session)
             for ev, det in events:

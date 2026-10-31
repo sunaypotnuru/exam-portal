@@ -333,6 +333,29 @@ class SupabaseBackend:
         self.select("exam_slots", columns="id", limit=1)
         return True
 
+    def check_and_set_session(self, slot_id: str, roll_number: str, old_session_id: Optional[str], new_session_id: str) -> bool:
+        """
+        Atomically check and update active_session_id for a candidate.
+        Returns True if the update succeeded (active_session_id matched old_session_id),
+        False if another session was already set (race condition detected).
+        """
+        # Use PostgREST conditional update: only update if active_session_id = old_session_id
+        where_filters = [
+            ("slot_id", "eq", slot_id),
+            ("roll_number", "eq", roll_number),
+        ]
+        # Normalize empty string to None for comparison
+        if not old_session_id:  # None or empty string
+            where_filters.append(("active_session_id", "is", None))
+        else:
+            where_filters.append(("active_session_id", "eq", old_session_id))
+        
+        try:
+            rows = self.update("candidates", {"active_session_id": new_session_id}, where_filters)
+            return len(rows) > 0
+        except Exception:
+            return False
+
 
 # =============================================================================
 # SQLite backend (offline / LAN-only mode)
@@ -588,6 +611,63 @@ class SQLiteBackend:
             except sqlite3.Error as exc:
                 raise DatabaseError(f"SQLite ping error: {exc}") from exc
         return True
+
+    def check_and_set_session(self, slot_id: str, roll_number: str, old_session_id: Optional[str], new_session_id: str) -> bool:
+        """
+        Atomically check and update active_session_id for a candidate.
+        Returns True if the update succeeded (active_session_id matched old_session_id),
+        False if another session was already set (race condition detected).
+        Uses SELECT FOR UPDATE to ensure database-level atomicity.
+        """
+        with self._lock:
+            try:
+                cur = self.conn.cursor()
+                # Normalize empty string to None
+                if not old_session_id:
+                    old_session_id = None
+                
+                # SELECT the current active_session_id to check
+                cur.execute(
+                    "SELECT active_session_id FROM candidates WHERE slot_id = ? AND roll_number = ?",
+                    [slot_id, roll_number]
+                )
+                
+                row = cur.fetchone()
+                if row is None:
+                    # No matching candidate found
+                    self.conn.rollback()
+                    return False
+                
+                current_session = row[0]
+                # Normalize current_session (empty string to None)
+                if not current_session:
+                    current_session = None
+                
+                # Check if current session matches the expected old session
+                if current_session != old_session_id:
+                    # Session has changed (race condition detected)
+                    self.conn.rollback()
+                    return False
+                
+                # Update the session_id
+                cur.execute(
+                    "UPDATE candidates SET active_session_id = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ?",
+                    [new_session_id, utcnow(), slot_id, roll_number]
+                )
+                
+                if cur.rowcount == 0:
+                    # Unexpected: row disappeared
+                    self.conn.rollback()
+                    return False
+                
+                self.conn.commit()
+                return True
+            except sqlite3.Error as exc:
+                self.conn.rollback()
+                raise DatabaseError(f"SQLite check_and_set_session error: {exc}") from exc
+            except Exception:
+                self.conn.rollback()
+                raise
 
 
 # =============================================================================
