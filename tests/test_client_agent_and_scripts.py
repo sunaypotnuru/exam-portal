@@ -511,6 +511,9 @@ def test_cleanup_and_self_destruction_safety():
 
 def test_stop_server_stack_teardown():
     """Verify stop_server.bat shuts down both HTTP and HTTPS containers including Caddy."""
-    stop_bat = (PROJECT_ROOT / "stop_server.bat").read_text(encoding="utf-8")
+    stop_bat_path = PROJECT_ROOT / "stop_server.bat"
+    if not stop_bat_path.exists():
+        pytest.skip("stop_server.bat not available in Docker container (expected - host-side Windows script)")
+    stop_bat = stop_bat_path.read_text(encoding="utf-8")
     assert "uai-exam-caddy" in stop_bat
     assert "docker-compose.https.yml" in stop_bat
