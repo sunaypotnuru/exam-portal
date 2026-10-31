@@ -13,3 +13,6 @@ server_ca.crt
 _claude_tmp
 _to_delete
 *.log
+**/*.bat
+.agents/
+screenshots/

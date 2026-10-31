@@ -9,7 +9,7 @@
 # =============================================================================
 
 # ---------- stage 1: frontend -------------------------------------------------
-FROM node:22-bookworm-slim AS web
+FROM node:22.15.0-bookworm-slim AS web
 WORKDIR /web
 COPY frontend-react/package.json frontend-react/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -17,7 +17,7 @@ COPY frontend-react/ ./
 RUN npm run build
 
 # ---------- stage 2: server ---------------------------------------------------
-FROM python:3.12-slim-bookworm
+FROM python:3.12.8-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
