@@ -20,7 +20,7 @@ LAB = "UAIEXAM-STRESS-01"
 @pytest.fixture(scope="module", autouse=True)
 def reset_rate_limiters_module():
     """Reset all rate limiters at module level for stress tests."""
-    from backend.main import ip_limiter, slot_limiter, login_limiter, account_lockout
+    from main import ip_limiter, slot_limiter, login_limiter, account_lockout
     # Temporarily increase limits for stress tests
     original_ip_limit = ip_limiter.limit
     ip_limiter.limit = 500  # Allow more concurrent logins for stress test
@@ -45,7 +45,7 @@ def reset_rate_limiters_module():
 @pytest.fixture(autouse=True)
 def reset_rate_limiters():
     """Reset all rate limiters before each test to prevent test interference."""
-    from backend.main import ip_limiter, slot_limiter, login_limiter, account_lockout
+    from main import ip_limiter, slot_limiter, login_limiter, account_lockout
     ip_limiter._hits.clear()
     slot_limiter._hits.clear()
     login_limiter._hits.clear()
@@ -101,7 +101,7 @@ def _journey(client, i):
 
 
 def test_full_lab_concurrently(client, fac, stress_slot):
-    from backend.main import ip_limiter
+    from main import ip_limiter
     
     # Temporarily increase IP limit for this stress test
     original_limit = ip_limiter.limit

@@ -46,11 +46,16 @@ def _run(client, stu, name, code, stdin="14\n"):
 @pytest.mark.parametrize("lang", sorted(CASES))
 def test_language_roundtrip(client, stu, lang):
     import polyglot_sandbox as sb
+    import json
     if not sb.LANGUAGES[lang]["bin"]:
         pytest.skip(f"{lang} toolchain not installed here")
     name, good, bad, fail = CASES[lang]
     r = _run(client, stu, name, good)
-    assert r["exit_code"] == 0 and "42" in r["stdout"], (lang, r)
+    if lang in ("c", "cpp", "go", "rust"):
+        print(f"\n[DEBUG {lang}] Full response: {json.dumps(r, indent=2)}")
+        assert r["exit_code"] == 0 and "42" in r["stdout"], f"stderr: {r.get('stderr', 'N/A')}"
+    else:
+        assert r["exit_code"] == 0 and "42" in r["stdout"], (lang, r)
     r = _run(client, stu, name, fail)
     assert r["exit_code"] == 3, (lang, r)
     if bad:

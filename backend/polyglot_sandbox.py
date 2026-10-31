@@ -1036,6 +1036,16 @@ async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel:
             }
     
     logger.info(f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded")
+    
+    # Make compiled binaries executable
+    if plan.run_cmd and os.path.isfile(plan.run_cmd[0]):
+        try:
+            import stat
+            os.chmod(plan.run_cmd[0], os.stat(plan.run_cmd[0]).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            logger.info(f"[COMPILE] Made executable: {plan.run_cmd[0]}")
+        except OSError as e:
+            logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
+    
     return None
 
 

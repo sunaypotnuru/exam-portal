@@ -14,7 +14,7 @@ from main import app
 @pytest.fixture(autouse=True)
 def reset_rate_limiters():
     """Reset all rate limiters before each test to prevent test interference."""
-    from backend.main import ip_limiter, slot_limiter, login_limiter, account_lockout
+    from main import ip_limiter, slot_limiter, login_limiter, account_lockout
     ip_limiter._hits.clear()
     slot_limiter._hits.clear()
     login_limiter._hits.clear()

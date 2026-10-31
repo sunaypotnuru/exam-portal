@@ -44,7 +44,7 @@ services:
       - exam_data:/app/data
       - ./client_agent/dist:/app/client_agent/dist:ro   # agent .exe built by build_agent_exe.bat (no rebuild needed)
     tmpfs:
-      - /tmp:size=1G,mode=1777
+      - /tmp:size=1G,mode=1777,exec
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://localhost:8000/api/health"]
       interval: 15s

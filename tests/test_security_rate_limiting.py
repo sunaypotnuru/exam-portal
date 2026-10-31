@@ -139,7 +139,7 @@ class TestMultiLevelRateLimiting:
     def setup_and_teardown(self):
         """Reset rate limiters before each test."""
         # Import here to access the actual limiters from main.py
-        from backend.main import ip_limiter, slot_limiter, login_limiter, account_lockout
+        from main import ip_limiter, slot_limiter, login_limiter, account_lockout
         
         # Clear all limiters
         ip_limiter._hits.clear()
@@ -233,7 +233,7 @@ class TestMultiLevelRateLimiting:
     
     def test_per_slot_rate_limit(self):
         """Per-slot rate limit should prevent distributed attacks."""
-        from backend.main import slot_limiter, ip_limiter, login_limiter
+        from main import slot_limiter, ip_limiter, login_limiter
         
         # Clear other limiters to isolate slot limiter test
         ip_limiter._hits.clear()
