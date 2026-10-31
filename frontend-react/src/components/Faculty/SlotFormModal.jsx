@@ -4,7 +4,12 @@ import { Modal, Field, Toggle } from './common';
 import { YEARS, LANGUAGE_OPTIONS, useToast } from './facultyUtils';
 import { facultyApi } from '../../services/api';
 
-const randomPw = (prefix) => `${prefix}${Math.random().toString(36).slice(2, 7)}`;
+// MEDIUM-002 FIX: Use Web Crypto API for cryptographically secure password generation
+const randomPw = (prefix) => {
+  const array = new Uint8Array(8);
+  crypto.getRandomValues(array);
+  return prefix + Array.from(array, b => b.toString(36).padStart(2, '0')).join('').slice(0, 8);
+};
 
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const editing = !!slot;

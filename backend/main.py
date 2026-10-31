@@ -103,6 +103,29 @@ app = FastAPI(
 if CORS_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
+
+# MEDIUM-003 FIX: Add HTTP security headers middleware
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """Add security headers to all HTTP responses."""
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # CSP for exam environment (strict)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "  # Monaco editor requires unsafe-eval
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "connect-src 'self' ws: wss:; "
+        "frame-ancestors 'none';"
+    )
+    return response
+
+
 # Multi-level rate limiting to prevent brute-force attacks (HIGH-002 fix)
 login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)  # Per (IP + roll_number) combination
 ip_limiter = RateLimiter(50, 300)  # Strict per-IP limit: 50 attempts per 5 min (prevents roll number cycling)
