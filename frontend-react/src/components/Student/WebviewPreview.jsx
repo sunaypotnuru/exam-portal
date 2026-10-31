@@ -42,7 +42,11 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
     return () => ro.disconnect();
   }, []);
 
-  const doc = useMemo(() => bundle(htmlContent || '', files, theme), [htmlContent, files, key, theme]);
+  const doc = useMemo(() => {
+    // Re-bundle when key changes on reload
+    void key;
+    return bundle(htmlContent || '', files, theme);
+  }, [htmlContent, files, key, theme]);
 
   const currentVp = VIEWPORTS[preset] || VIEWPORTS.responsive;
   const isFixed = currentVp.width !== null;

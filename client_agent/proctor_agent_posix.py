@@ -124,7 +124,7 @@ BLACKLIST_POSIX = {
 BLACKLIST_MAC_APPS = {
     "arc", "zen", "orion", "messages", "mail", "facetime", "screenshot", "quicktime player", "kap", "loom", "nova",
     "paste", "alfred", "raycast", "maccy", "jan", "signal", "element", "tor browser", "screen sharing",
-    "activity monitor", "terminal-notifier",
+    "activity monitor", "terminal-notifier", "notes",
 }
 
 # Never kill / never flag these, whatever else matches.

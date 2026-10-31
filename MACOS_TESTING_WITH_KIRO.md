@@ -146,7 +146,8 @@ Test the macOS agent download system:
 IMPORTANT: Before testing agent execution, read this:
 
 The agent will block keyboard shortcuts (Cmd+Tab, Cmd+Space, etc.) 
-during testing. To exit: Press Ctrl+C in Terminal.
+during testing. To exit: Submit the exam, close the terminal, or run
+`bash restore_workstation.sh` (Ctrl+C is trapped to prevent candidate bypass).
 
 Test the macOS agent:
 1. Make launcher executable: chmod +x UAI_Exam_Kiosk_test.command
@@ -154,7 +155,7 @@ Test the macOS agent:
 3. Monitor output and document each step
 4. When prompted, verify Accessibility permission setup
 5. Test keyboard blocking (Cmd+Tab should not work)
-6. Exit with Ctrl+C when testing complete
+6. Exit via exam submission or restore_workstation.sh when testing complete
 7. Verify keyboard is unlocked after exit
 
 Document any errors or unexpected behavior.

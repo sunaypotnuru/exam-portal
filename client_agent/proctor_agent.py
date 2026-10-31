@@ -1742,9 +1742,23 @@ class Watchdog:
         print("[AGENT] Stopped. All hooks and policies restored cleanly.")
 
 
-def single_instance(name: str):
+_POSIX_LOCK_FD = None
+
+
+def single_instance(name: str, state_dir: str = ""):
     if not IS_WINDOWS:
-        return True
+        try:
+            import fcntl
+            lock_dir = state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
+            os.makedirs(lock_dir, exist_ok=True)
+            safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)
+            lock_path = os.path.join(lock_dir, f"{safe_name}.lock")
+            global _POSIX_LOCK_FD
+            _POSIX_LOCK_FD = open(lock_path, "w")
+            fcntl.flock(_POSIX_LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except (ImportError, OSError):
+            return False
     kernel32.CreateMutexW(None, False, name)
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
 
@@ -1809,7 +1823,7 @@ def main() -> None:
         except OSError:
             pass
 
-    if not single_instance(f"Global\\UAIExamAgent_{roll}"):
+    if not single_instance(f"Global\\UAIExamAgent_{roll}", state_dir=args.state_dir):
         print("[AGENT] Another agent instance is already running for this candidate.")
         return
     if IS_WINDOWS:

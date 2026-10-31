@@ -83,8 +83,8 @@ The agent maintains a **BLACKLIST of 150+ applications** that will be **automati
 - ✅ **System Settings** (macOS) / Settings (Windows)
 - ✅ **Terminal** (macOS) / Command Prompt (Windows) - running the agent
 - ✅ **Calculator** (system calculator app)
-- ✅ **TextEdit** (macOS) / Notepad (Windows) - but file picker disabled
-- ✅ **Activity Monitor** (macOS) / Task Manager (Windows) - but killing disabled
+- ❌ **TextEdit** (macOS) / Prohibited text editors - terminated immediately
+- ❌ **Activity Monitor** (macOS) / Task Manager (Windows) - terminated immediately
 - ✅ **Console** / System logs
 
 ### Exam Environment

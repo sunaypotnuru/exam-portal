@@ -70,6 +70,9 @@ curlx() { if [ -n "$CA_FILE" ]; then curl -s -f --cacert "$CA_FILE" "$@"; else c
 # ---- 2. administrator rights (browser policies; on Linux also the keyboard lock) ----------
 echo "[ELEVATION] Administrator rights are required to lock this workstation."
 sudo -v || fail "Administrator (sudo) rights are required to run the secure exam launcher."
+# Keep sudo active in the background so cleanup can remove policies even after a long exam
+( while true; do sudo -n true 2>/dev/null; sleep 60; kill -0 "$$" 2>/dev/null || exit; done ) 2>/dev/null &
+SUDO_KEEPALIVE_PID=$!
 
 # ---- 3. agent files ----------------------------------------------------------------------
 AGENT_DIR="$STATE_DIR/agent"
@@ -194,6 +197,7 @@ cleanup() {
     echo "==============================================================================="
     echo "[RESTORE] Examination concluded. Restoring workstation..."
     echo "==============================================================================="
+    [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     [ -n "$BROWSER_PID" ] && kill "$BROWSER_PID" >/dev/null 2>&1
     pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
     # stop the agent: SIGTERM lets it release the keyboard, volume and Dock settings itself
@@ -234,6 +238,28 @@ sleep 3
 if ! kill -0 "$AGENT_PID" 2>/dev/null; then
     echo "[ERROR] The security agent exited immediately:"; tail -n 15 "$STATE_DIR/agent.log" 2>/dev/null
     fail "The security agent could not start. Call the invigilator."
+fi
+
+if [ "$PLATFORM" = "macos" ]; then
+    IS_TRUSTED="$("$PY" -c '
+import ctypes
+try:
+    as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
+    print("1" if as_lib.AXIsProcessTrusted() else "0")
+except Exception:
+    print("1")
+' 2>/dev/null || echo "1")"
+    if [ "$IS_TRUSTED" != "1" ]; then
+        echo
+        echo "==============================================================================="
+        echo "  [PERMISSIONS] macOS Accessibility permission required for the keyboard lock."
+        echo "  Please enable Terminal / Python in: System Settings > Privacy & Security > Accessibility"
+        echo "==============================================================================="
+        open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
+        printf "  Press Enter after granting Accessibility permission to continue..."
+        read -r _
+    fi
 fi
 
 # ---- 10. kiosk browser loop ----------------------------------------------------------------------------------------

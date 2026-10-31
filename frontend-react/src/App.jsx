@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import StudentApp from './components/Student/StudentApp';
-import FacultyView from './components/Faculty/FacultyView';
+import React, { useEffect, useState, lazy, Suspense } from 'react';
+
+const StudentApp = lazy(() => import('./components/Student/StudentApp'));
+const FacultyView = lazy(() => import('./components/Faculty/FacultyView'));
 
 const checkIsFaculty = () => {
   const path = window.location.pathname.toLowerCase();
@@ -21,5 +22,9 @@ export default function App() {
     };
   }, []);
 
-  return isFaculty ? <FacultyView /> : <StudentApp />;
+  return (
+    <Suspense fallback={<div className="stu-center" style={{ background: '#0b1120' }}><div className="spinner" /></div>}>
+      {isFaculty ? <FacultyView /> : <StudentApp />}
+    </Suspense>
+  );
 }
