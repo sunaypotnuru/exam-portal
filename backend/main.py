@@ -68,7 +68,7 @@ from events import hub
 from evidence_packager import verify_and_unpack
 from exam_service import EVENT_RULES, YEARS, ServiceError, service, set_codes
 from main_state import BOOT_TIME, presence
-from security import RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
+from security import AccountLockout, RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
 from sql_engines import DIALECT_LABELS, sql_engines
 
 APP_VERSION = "7.0.0"
@@ -103,10 +103,13 @@ app = FastAPI(
 if CORS_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)
-# Per-IP ceiling across all roll numbers (stops cycling rolls to guess the shared entry password).
-ip_limiter = RateLimiter(max(LOGIN_RATE_LIMIT * 25, 300), 300)
+# Multi-level rate limiting to prevent brute-force attacks (HIGH-002 fix)
+login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)  # Per (IP + roll_number) combination
+ip_limiter = RateLimiter(50, 300)  # Strict per-IP limit: 50 attempts per 5 min (prevents roll number cycling)
+slot_limiter = RateLimiter(200, 300)  # Per-slot limit: 200 attempts per 5 min (prevents distributed attacks)
 agent_limiter = RateLimiter(30, 60)
+# Account lockout after repeated failed attempts
+account_lockout = AccountLockout(max_failures=5, lockout_minutes=15)
 # Granular rate limiter on sandbox execution to prevent DoS attacks (LOW-007)
 SANDBOX_RATE_LIMIT = int(os.environ.get("SANDBOX_RATE_LIMIT", "60"))
 sandbox_limiter = RateLimiter(SANDBOX_RATE_LIMIT, 60)
@@ -524,14 +527,67 @@ def _student_payload(slot, cand) -> Dict[str, Any]:
 @app.post("/api/student/login")
 def student_login(req: StudentLogin, request: Request):
     ip = client_ip(request)
-    key = f"{ip}|{req.roll_number.strip().upper()}"
-    if not login_limiter.hit(key) or not ip_limiter.hit(f"stu|{ip}"):
+    roll = req.roll_number.strip().upper()
+    
+    # Multi-level rate limiting (HIGH-002 fix)
+    # Level 1: Check account lockout (highest priority)
+    if account_lockout.is_locked(roll):
+        remaining = account_lockout.get_remaining_lockout_seconds(roll)
+        minutes = remaining // 60
+        seconds = remaining % 60
+        raise HTTPException(
+            429,
+            f"Account temporarily locked due to repeated failed login attempts. "
+            f"Please try again in {minutes} minute{'s' if minutes != 1 else ''} "
+            f"and {seconds} second{'s' if seconds != 1 else ''}."
+        )
+    
+    # Level 2: Check per-IP rate limit (prevents roll number cycling attacks)
+    if not ip_limiter.hit(f"stu_login|{ip}"):
+        raise HTTPException(
+            429,
+            "Too many login attempts from your IP address. Please wait 5 minutes."
+        )
+    
+    # Level 3: Check per-slot rate limit (prevents distributed attacks)
+    if not slot_limiter.hit(f"slot|{req.exam_lab_id}"):
+        raise HTTPException(
+            429,
+            "Exam slot is experiencing high login traffic. Please wait a moment and try again."
+        )
+    
+    # Level 4: Check per-(IP+roll) rate limit (existing, for backward compatibility)
+    key = f"{ip}|{roll}"
+    if not login_limiter.hit(key):
         raise HTTPException(429, "Too many login attempts. Wait 5 minutes or contact the invigilator.")
+    
+    # Attempt login
     try:
-        slot, cand, sid = service.student_login(req.exam_lab_id, req.entry_password, req.roll_number, req.password, ip, request.headers.get("user-agent", ""), req.fingerprint or "")
+        slot, cand, sid = service.student_login(
+            req.exam_lab_id, req.entry_password, req.roll_number, req.password, 
+            ip, request.headers.get("user-agent", ""), req.fingerprint or ""
+        )
     except ConflictError:
         raise HTTPException(409, "Another login is in progress. Please try again.")
+    except ServiceError as e:
+        # Authentication failed - record failure for lockout tracking
+        if e.status == 401:  # Unauthorized (wrong password/credentials)
+            account_lockout.record_failure(roll)
+            failure_count = account_lockout.get_failure_count(roll)
+            remaining_attempts = account_lockout.max_failures - failure_count
+            if remaining_attempts > 0 and remaining_attempts <= 2:
+                # Warn user they're close to lockout
+                raise HTTPException(
+                    401,
+                    f"Invalid credentials. {remaining_attempts} attempt{'s' if remaining_attempts != 1 else ''} "
+                    f"remaining before account lockout."
+                )
+        raise  # Re-raise ServiceError for other status codes
+    
+    # Successful login - clear lockout and reset rate limiter
+    account_lockout.clear_lockout(roll)
     login_limiter.reset(key)
+    
     token = sign_token("student", {"slot": slot["id"], "roll": cand["roll_number"], "sid": sid}, STUDENT_TOKEN_HOURS * 3600)
     return {"success": True, "token": token, "state": _student_payload(slot, cand)}
 

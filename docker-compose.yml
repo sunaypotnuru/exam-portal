@@ -28,7 +28,6 @@ services:
       - "127.0.0.1:8000:8000"
     cap_add:
       - NET_ADMIN          # sandbox egress firewall (see docker-entrypoint.sh)
-    pids_limit: 32768
     stop_grace_period: 90s
     ulimits:
       nofile: { soft: 65536, hard: 65536 }
@@ -37,6 +36,7 @@ services:
         limits:
           cpus: '3.0'
           memory: 6G
+          pids: 32768
         reservations:
           cpus: '1.0'
           memory: 2G

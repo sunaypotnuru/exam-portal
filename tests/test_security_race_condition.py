@@ -18,11 +18,28 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from main import app
+from main import app, ip_limiter, slot_limiter, login_limiter, account_lockout
 from exam_service import service
 from security import sign_token
 from database import repo
 from config import SUPER_ADMIN_EMAIL
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiters():
+    """Reset all rate limiters before each test to prevent test interference."""
+    ip_limiter._hits.clear()
+    slot_limiter._hits.clear()
+    login_limiter._hits.clear()
+    account_lockout._failures.clear()
+    account_lockout._lockout_until.clear()
+    yield
+    # Clean up after test
+    ip_limiter._hits.clear()
+    slot_limiter._hits.clear()
+    login_limiter._hits.clear()
+    account_lockout._failures.clear()
+    account_lockout._lockout_until.clear()
 
 
 @pytest.fixture

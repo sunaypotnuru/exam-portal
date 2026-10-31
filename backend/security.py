@@ -154,3 +154,108 @@ class RateLimiter:
     def reset(self, key: str) -> None:
         with self._lock:
             self._hits.pop(key, None)
+
+    def get_count(self, key: str) -> int:
+        """Get current number of hits for a key within the sliding window."""
+        now = time.time()
+        with self._lock:
+            q = self._hits.get(key)
+            if q is None:
+                return 0
+            # Clean expired hits
+            while q and now - q[0] > self.window:
+                q.popleft()
+            return len(q)
+
+    def clear(self, key: str) -> None:
+        """Clear all recorded hits for a key."""
+        with self._lock:
+            self._hits.pop(key, None)
+
+
+class AccountLockout:
+    """Track failed login attempts and lock accounts after repeated failures."""
+
+    def __init__(self, max_failures: int = 5, lockout_minutes: int = 15):
+        """
+        Initialize account lockout tracker.
+        
+        Args:
+            max_failures: Number of consecutive failures before lockout
+            lockout_minutes: Duration of lockout in minutes
+        """
+        self.max_failures = max_failures
+        self.lockout_seconds = lockout_minutes * 60
+        self._failures: Dict[str, list] = defaultdict(list)
+        self._lockout_until: Dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def _clean_expired(self, now: float) -> None:
+        """Remove expired lockouts and old failure records."""
+        # Remove expired lockouts
+        expired_lockouts = [k for k, until in self._lockout_until.items() if now >= until]
+        for k in expired_lockouts:
+            del self._lockout_until[k]
+            self._failures.pop(k, None)
+        
+        # Clean old failure timestamps (older than lockout period)
+        for key, timestamps in list(self._failures.items()):
+            if key not in self._lockout_until:
+                # Keep only recent failures
+                self._failures[key] = [t for t in timestamps if now - t < self.lockout_seconds]
+                if not self._failures[key]:
+                    del self._failures[key]
+
+    def record_failure(self, roll_number: str) -> None:
+        """Record a failed login attempt for a roll number."""
+        now = time.time()
+        roll = roll_number.strip().upper()
+        
+        with self._lock:
+            self._clean_expired(now)
+            
+            # Add failure timestamp
+            self._failures[roll].append(now)
+            
+            # Check if lockout threshold reached
+            if len(self._failures[roll]) >= self.max_failures:
+                self._lockout_until[roll] = now + self.lockout_seconds
+
+    def is_locked(self, roll_number: str) -> bool:
+        """Check if an account is currently locked."""
+        now = time.time()
+        roll = roll_number.strip().upper()
+        
+        with self._lock:
+            self._clean_expired(now)
+            
+            if roll in self._lockout_until:
+                return now < self._lockout_until[roll]
+            return False
+
+    def get_remaining_lockout_seconds(self, roll_number: str) -> int:
+        """Get remaining lockout time in seconds, or 0 if not locked."""
+        now = time.time()
+        roll = roll_number.strip().upper()
+        
+        with self._lock:
+            if roll in self._lockout_until:
+                remaining = self._lockout_until[roll] - now
+                return max(0, int(remaining))
+            return 0
+
+    def clear_lockout(self, roll_number: str) -> None:
+        """Clear failed attempts and lockout for a roll number (on successful login)."""
+        roll = roll_number.strip().upper()
+        with self._lock:
+            self._failures.pop(roll, None)
+            self._lockout_until.pop(roll, None)
+
+    def get_failure_count(self, roll_number: str) -> int:
+        """Get current number of failed attempts for a roll number."""
+        now = time.time()
+        roll = roll_number.strip().upper()
+        
+        with self._lock:
+            self._clean_expired(now)
+            return len(self._failures.get(roll, []))
