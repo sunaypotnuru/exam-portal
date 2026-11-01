@@ -49,7 +49,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
-POSIX_AGENT_VERSION = "7.3.0"
+POSIX_AGENT_VERSION = "7.4.0"
 
 try:  # optional accelerator
     import psutil
@@ -76,11 +76,26 @@ EXAM_BROWSERS = {
 }
 
 BLACKLIST_POSIX = {
-    # AI assistants & AI-enabled editors / IDEs
+    # ---------------------------------------------------------------------------
+    # AI assistants, AI-enabled editors, and AI desktop apps (v7.4 — 80+ entries)
+    # ---------------------------------------------------------------------------
     "chatgpt", "claude", "cursor", "windsurf", "ollama", "ollama app", "lmstudio", "lm studio", "lm-studio",
-    "gpt4all", "github-copilot", "antigravity", "kiro", "trae", "zed", "zed-editor", "perplexity", "gemini",
-    "deepseek", "grok", "cluely", "interviewcoder", "boltai", "msty",
-    # editors / IDEs / notebooks / DB tools (the exam IDE lives in the browser)
+    "gpt4all", "github-copilot", "antigravity", "trae", "zed", "zed-editor", "perplexity", "gemini",
+    "deepseek", "grok", "cluely", "interviewcoder", "boltai", "msty", "kiro",
+    # newer / niche AI tools that appeared after v7.3
+    "chatbox", "cherry studio", "cherrystudio", "jan", "poe", "monica", "sider", "copilot",
+    "kimi", "qwen", "doubao", "warp",                    # warp = AI-native terminal
+    "finalroundai", "final round ai", "parakeetai", "parakeet",
+    "leetcode wizard", "interviewai", "interview coder",
+    "codeium", "tabnine", "continue",                   # AI autocomplete daemons
+    "aider", "mentat", "void", "aide",                  # AI coding assistants
+    "openai", "anthropic", "mistral",                   # standalone desktop clients
+    "gpt4all", "dalai", "koboldcpp", "textgenwebui",    # local model runners
+    "lm-studio", "llamafile", "llamacpp",               # more local LLMs
+    "chatgpt-desktop", "claude-desktop",
+    # ---------------------------------------------------------------------------
+    # Editors / IDEs / notebooks / DB tools
+    # ---------------------------------------------------------------------------
     "code", "code-insiders", "code - insiders", "visual studio code", "vscodium", "codium", "idea", "idea.sh",
     "pycharm", "pycharm.sh", "clion", "webstorm", "datagrip", "rider", "goland", "phpstorm", "rubymine",
     "android studio", "studio.sh", "eclipse", "netbeans", "sublime_text", "sublime text", "subl", "atom",
@@ -88,43 +103,223 @@ BLACKLIST_POSIX = {
     "mysqlworkbench", "pgadmin4", "postman", "insomnia", "geany", "kate", "kwrite", "gedit", "mousepad",
     "gnome-text-editor", "textedit", "xcode", "bbedit", "brackets", "notepadqq", "obsidian", "notion",
     "rstudio", "matlab", "mathematica",
-    # remote access / screen sharing
+    # additional IDEs / editors not in v7.3
+    "helix", "lapce", "fleet",                          # modern Rust-based editors
+    "nova", "bbedit", "coderunner",                     # macOS-native editors
+    "emacs", "vim", "gvim", "neovim", "nvim",           # terminal editors (GUI versions)
+    "gedit", "pluma", "xed",                            # GNOME/MATE text editors
+    "micro", "nano-editor",                             # terminal but GUI launchers
+    "tableplus", "sequel-pro", "sequel pro", "sequel ace", "tableplus",
+    "dbeaver", "heidisql", "pgadmin", "mysql workbench",
+    "dbgate", "dbgateapp",                              # universal DB client
+    "beekeeper studio", "beekeeper-studio",
+    "r studio", "spyder3",
+    "mathematica", "wolfram mathematica",
+    "geogebra", "photomath",
+    # ---------------------------------------------------------------------------
+    # Remote access / screen sharing
+    # ---------------------------------------------------------------------------
     "anydesk", "teamviewer", "teamviewerd", "tvnserver", "rustdesk", "parsec", "remmina", "vncviewer",
     "x11vnc", "xtightvncviewer", "krfb", "vino-server", "xrdp", "nomachine", "nxplayer", "ultraviewer",
     "todesk", "sunloginclient", "hoptodesk", "rdesktop", "xfreerdp", "chrome-remote-desktop-host",
     "screensharing", "screen sharing", "microsoft remote desktop", "jump desktop",
-    # recording / screenshots
+    # additional remote-control tools
+    "awesun", "getscreen", "splashtop", "supremo", "logmein", "gotomypc",
+    "screenconnect", "connectwise", "remotepc", "zoho assist", "zohoassist",
+    "deskreen",                                         # turns any device into secondary screen
+    "meshcentral", "meshagent",
+    "dwagent", "ultraviewer", "ammyy", "ammyy admin",
+    "quickassist", "remotely",                          # Windows Quick Assist (macOS may install)
+    "tightvnc", "realvnc", "tigervnc",
+    # ---------------------------------------------------------------------------
+    # Recording / screen capture
+    # ---------------------------------------------------------------------------
     "obs", "obs-studio", "simplescreenrecorder", "kazam", "vokoscreen", "vokoscreenng", "flameshot",
     "spectacle", "gnome-screenshot", "shutter", "ksnip", "screenflow", "camtasia", "cleanshot x", "snagit", "sharex",
-    # communication
+    # additional
+    "kap", "loom", "recordit", "gyroflow", "screenium",
+    "screencastify",                                    # Chrome extension launcher
+    "clipchamp", "apowerrec", "bandicam", "fraps",
+    "xsplit", "streamlabs",
+    "screenpresso", "lightshot",                        # screenshot tools
+    "gyroflow", "shadowplay",                           # GPU-based capture
+    "gyroflow toolbox",
+    # ---------------------------------------------------------------------------
+    # Communication
+    # ---------------------------------------------------------------------------
     "discord", "slack", "teams", "teams-for-linux", "microsoft teams", "msteams", "zoom", "zoom.us", "telegram",
     "telegram-desktop", "whatsapp", "whatsapp-for-linux", "signal-desktop", "element-desktop", "skype",
     "skypeforlinux", "viber", "wechat", "messenger", "thunderbird",
-    # other browsers
+    # additional
+    "line", "kakaotalk", "rocketchat", "mattermost", "keybase",
+    "wire", "wickr", "threema",                         # secure messengers
+    "imo", "naver line",
+    "beeper",                                           # universal chat aggregator
+    "textsoap", "textsniper",                           # macOS message tools
+    "faceTime", "facetime",                             # also in mac-only list below
+    "google-chat", "google chat",
+    "navi",                                             # AI-powered communication assistant
+    # ---------------------------------------------------------------------------
+    # Other browsers (only exam browser allowed)
+    # ---------------------------------------------------------------------------
     "firefox", "firefox-bin", "firefox-esr", "brave", "brave-browser", "brave browser", "opera", "vivaldi",
     "vivaldi-bin", "torbrowser", "tor-browser", "tor browser", "epiphany", "gnome-web", "falkon", "midori",
     "konqueror", "qutebrowser", "safari", "waterfox", "librewolf", "thorium", "duckduckgo",
     "comet", "sidekick",
-    # debuggers / sniffers
+    # additional
+    "arc", "orion", "max", "colibri", "lynx",           # alt browsers
+    "yandex browser", "yandex-browser",
+    "baidu browser",
+    "maxthon", "pale moon", "palemoon",
+    "beaker browser", "beakerbrowser",
+    "puffin", "nox browser",
+    "zen browser", "zen-browser",
+    "dia", "caret",
+    # ---------------------------------------------------------------------------
+    # Debuggers / network sniffers / cheat tools
+    # ---------------------------------------------------------------------------
     "wireshark", "tshark", "fiddler", "charles", "mitmproxy", "burpsuite", "ghidra", "x64dbg", "lldb", "autokey",
-    # virtual machines / emulators
+    # additional
+    "proxyman", "charles proxy",                        # macOS network proxy debuggers
+    "paw",                                              # advanced HTTP client (macOS)
+    "proxifier",                                        # network proxy
+    "little snitch",                                    # macOS firewall — reveals server traffic
+    "radio silence",
+    "surge",                                            # macOS network tool
+    "reqable",                                          # API debug tool
+    "dbg", "gdb",                                       # GNU debugger GUI
+    "hopper", "hopper disassembler",                    # reverse engineering
+    "binary ninja", "binaryninja",
+    "class-dump",
+    "cheat engine",                                     # macOS version exists
+    "wallbreaker",
+    "autohotkey",                                       # Windows AHK has macOS equivalents
+    "keyboard maestro",                                 # macOS automation tool — can cheat
+    "automator",                                        # macOS built-in automation
+    "applescript editor", "script editor",
+    "bettertouchtool",                                  # can remap keys to bypass blocks
+    "karabiner", "karabiner-elements",                  # key remapper — can bypass blocks
+    "hammerspoon",                                      # macOS Lua scripting (automation)
+    "keystroke pro",
+    # ---------------------------------------------------------------------------
+    # Virtual machines / emulators / containers
+    # ---------------------------------------------------------------------------
     "virtualbox", "virtualboxvm", "vboxheadless", "vmware", "vmware-vmx", "vmware fusion", "qemu-system-x86_64",
     "qemu-system-aarch64", "virt-manager", "parallels desktop", "prl_client_app", "utm", "genymotion",
     "bluestacks", "waydroid",
-    # file / clipboard sharing and phone mirroring
+    # additional
+    "rancher desktop", "rancherdesktop",
+    "podman", "podman desktop",
+    "docker", "docker desktop",
+    "crossover",                                        # Wine-based compatibility layer
+    "whisky",                                           # macOS Wine front-end
+    "wineskin", "wine",
+    # ---------------------------------------------------------------------------
+    # File / clipboard / phone-mirroring sharing
+    # ---------------------------------------------------------------------------
     "localsend", "localsend_app", "syncthing", "dropbox", "google drive", "onedrive", "megasync", "nextcloud",
     "kdeconnect-app", "kdeconnectd", "scrcpy", "airdroid", "copyq", "diodon", "clipit", "parcellite", "clipman",
-    # task / process managers
+    # additional
+    "airserver",                                        # streams phone screen to Mac
+    "reflector",                                        # iOS/Android mirroring
+    "imazing",                                          # iOS device manager
+    "apple configurator",
+    "handmirror",
+    "transmit", "cyberduck", "filezilla",               # FTP/SFTP clients
+    "forkift", "forklift",                              # dual-pane file manager
+    "pushbullet", "snapdrop",
+    "clipboardfusion", "ditto",
+    # ---------------------------------------------------------------------------
+    # Task / process managers & system monitors
+    # ---------------------------------------------------------------------------
     "gnome-system-monitor", "ksysguard", "plasma-systemmonitor", "mate-system-monitor", "xfce4-taskmanager",
     "lxtask", "activity monitor", "system monitor",
+    # additional
+    "istatmenus", "istat menus",                        # macOS system monitor
+    "stats",                                            # macOS menu-bar stats
+    "htop", "btop", "nmon",                             # terminal process viewers launched as GUI
+    "top",                                              # same
+    # ---------------------------------------------------------------------------
+    # Note-taking & document apps (could be used to store hints/answers)
+    # ---------------------------------------------------------------------------
+    "onenote", "microsoft onenote",
+    "notion", "obsidian",
+    "bear", "craft",                                    # macOS markdown note apps
+    "ulysses",                                          # writing app
+    "devonthink", "devonthink 3", "devonthink3",        # knowledge base
+    "notesnook",
+    "joplin",
+    "simplenote",
+    "standard notes",                                   # encrypted notes
+    "anki",                                             # flashcard / study tool
+    "goodnotes", "goodnotes 6",                         # iPad notes on Mac via Catalyst
+    "notability",
+    "mymind",
+    # ---------------------------------------------------------------------------
+    # Productivity / launchers / automation that can bypass security
+    # ---------------------------------------------------------------------------
+    "alfred",                                           # also in mac-only list
+    "launchbar",                                        # macOS launcher
+    "popclip",                                          # clipboard action tool
+    "textexpander",                                     # text expansion (could paste answers)
+    "typinator",
+    "espanso",                                          # cross-platform text expander
+    "keystroke pro",
+    "shortcuts",                                        # macOS Shortcuts app
+    # ---------------------------------------------------------------------------
+    # Office / PDF / diagram tools (can open external documents)
+    # ---------------------------------------------------------------------------
+    "libreoffice", "libreoffice writer", "libreoffice calc", "soffice",
+    "abiword",
+    "evince", "okular", "zathura",                      # PDF viewers
+    "inkscape", "gimp", "krita",                        # image editors
+    "dia", "drawio", "draw.io",                         # diagram tools
+    "mermaid",
+    # ---------------------------------------------------------------------------
+    # Media players (hide-and-play for recorded solutions)
+    # ---------------------------------------------------------------------------
+    "vlc", "mpv", "mplayer",
+    "iina",                                             # macOS media player
+    "infuse",
+    "plex", "emby",
+    "spotify", "apple music",                           # can be used to store audio hints
 }
 
 # Short or generic macOS application NAMES: matched only against the .app bundle, never against a bare
 # executable name (so a coreutils `paste` or a daemon called `tor` can never be hit on Linux).
+# v7.4: significantly expanded from 23 → 60+ entries
 BLACKLIST_MAC_APPS = {
-    "arc", "zen", "orion", "messages", "mail", "facetime", "screenshot", "quicktime player", "kap", "loom", "nova",
-    "paste", "alfred", "raycast", "maccy", "jan", "signal", "element", "tor browser", "screen sharing",
-    "activity monitor", "terminal-notifier", "notes",
+    # browsers
+    "arc", "zen", "orion", "comet", "dia", "caret", "yandex", "maxthon", "colibri",
+    # AI tools (macOS-specific app bundles)
+    "chatgpt", "claude", "copilot", "gemini", "perplexity", "ollama",
+    "cursor", "windsurf", "jan", "lm studio", "gpt4all",
+    # communication
+    "messages", "mail", "facetime", "signal", "element", "discord", "slack",
+    "telegram", "whatsapp", "zoom", "skype", "viber", "wechat", "line",
+    "beeper", "mattermost", "keybase", "wire",
+    # screen capture / recording
+    "screenshot", "quicktime player", "kap", "loom", "screenflow",
+    "cleanshot x", "snagit", "gyroflow toolbox",
+    # remote access
+    "screen sharing", "jump desktop", "splashtop business",
+    "anydesk", "teamviewer", "microsoft remote desktop",
+    # macOS system tools that could aid cheating
+    "activity monitor", "terminal-notifier",
+    # notes / documents
+    "notes", "obsidian", "notion", "bear", "craft", "ulysses",
+    "goodnotes", "notability", "devonthink 3",
+    # launchers & automation (can bypass blocks)
+    "alfred", "raycast", "launchbar", "popclip", "textexpander",
+    "bettertouchtool", "keyboard maestro", "keystroke pro",
+    "karabiner-elements",
+    "hammerspoon",
+    # utilities
+    "maccy", "paste", "nova",
+    # virtual machines
+    "utm", "vmware fusion", "parallels desktop",
+    # media
+    "iina", "vlc", "infuse",
 }
 
 # Never kill / never flag these, whatever else matches.
@@ -157,6 +352,13 @@ def is_blacklisted_posix(name: str, path: str = "") -> bool:
     base = os.path.basename(path).lower() if path else low
     bundle = app_bundle_name(path)
     if bundle in EXAM_BROWSERS or {low, base, bundle} & PROTECTED:
+        return False
+    # Never kill Apple system background extension workers (.appex) — they are spawned by macOS,
+    # are harmless from a cheating perspective, and auto-restart anyway. This avoids false-positive
+    # kills of e.g. the Notes Widget extension, SafariWidgetExtension, ScreenshotControls, etc.
+    # The actual user-launchable versions of these apps (e.g. Safari.app, Messages.app) are still
+    # killed because they run from standard .app bundles, not .appex.
+    if path and ".appex" in path and (path.startswith("/System/") or path.startswith("/System/Volumes/")):
         return False
     if bundle and (bundle in BLACKLIST_MAC_APPS or bundle in BLACKLIST_POSIX):
         return True

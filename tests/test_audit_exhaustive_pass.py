@@ -30,6 +30,19 @@ def test_unsubmit_unstarted_candidate_resets_registered_and_permits_start():
     }
     slot = service.create_slot(slot_data, actor)
     cand = service.add_candidate(slot["id"], {"roll_number": "UAI_UNSUB_01", "password": "pass", "full_name": "Candidate Unsub"}, actor)
+
+    # Seed a starter file into the question set BEFORE launch so ensure_starter_files has content
+    # (GENERIC_SET_TEMPLATE now starts empty by design; we explicitly add content here to test the code path)
+    sets = service.get_question_sets(slot["id"])
+    assert sets, "slot should have at least one question set"
+    set_code = sets[0]["set_code"]
+    service.update_question_set(slot["id"], set_code, {
+        "title": sets[0]["title"],
+        "description": sets[0].get("description", ""),
+        "files": [{"file_path": "solution.py", "file_content": "# write your solution here\n"}],
+        "test_cases": [],
+    }, actor)
+
     slot = service.launch_slot(slot["id"], actor)
 
     assert cand["status"] == "REGISTERED"
@@ -47,12 +60,12 @@ def test_unsubmit_unstarted_candidate_resets_registered_and_permits_start():
     assert unsubmitted["status"] == "REGISTERED"
     assert unsubmitted.get("start_time") is None
 
-    # Candidate can now cleanly start exam and starter files are generated
+    # Candidate can now cleanly start exam; starter files from the question set are seeded
     started = service.start_exam(slot, unsubmitted)
     assert started["status"] == "ACTIVE"
     assert started.get("start_time") is not None
     drafts = service.get_drafts(slot["id"], cand["roll_number"])
-    assert len(drafts) > 0
+    assert len(drafts) > 0  # ensure_starter_files must seed solution.py
 
 
 def test_unsubmit_active_candidate_restores_active():

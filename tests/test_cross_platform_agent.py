@@ -214,6 +214,11 @@ def test_blacklisted_processes_are_matched(name, path):
     ("mail", "/usr/bin/mail"), ("tor", "/usr/bin/tor"), ("peek", ""),
     ("Terminal", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
     ("", ""),
+    # macOS system app background extension workers — they have .app paths but must never be killed
+    ("com.apple.Notes.WidgetExtension", "/System/Applications/Notes.app/Contents/PlugIns/com.apple.Notes.WidgetExtension.appex/Contents/MacOS/com.apple.Notes.WidgetExtension"),
+    ("SafariWidgetExtension", "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/PlugIns/SafariWidgetExtension.appex/Contents/MacOS/SafariWidgetExtension"),
+    ("ScreenshotControls", "/System/Applications/Utilities/Screenshot.app/Contents/PlugIns/ScreenshotControls.appex/Contents/MacOS/ScreenshotControls"),
+    ("Messages Assistant Extension", "/System/Applications/Messages.app/Contents/PlugIns/Messages Assistant Extension.appex/Contents/MacOS/Messages Assistant Extension"),
 ])
 def test_safe_processes_are_never_matched(name, path):
     assert not px.is_blacklisted_posix(name, path), (name, path)

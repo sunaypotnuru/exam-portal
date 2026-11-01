@@ -58,7 +58,7 @@ import uuid
 from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
-AGENT_VERSION = "7.2.0"
+AGENT_VERSION = "7.4.0"
 IS_WINDOWS = sys.platform == "win32"
 
 try:
@@ -156,22 +156,68 @@ BLACKLIST_PROCESSES = {
     "jupyter.exe", "rstudio.exe", "matlab.exe", "mathematica.exe", "wolframalpha.exe", "photomath.exe", "geogebra.exe",
     "stickynotes.exe", "thunderbird.exe", "excel.exe", "powerpnt.exe", "acrord32.exe", "acrobat.exe", "foxitreader.exe", "sumatrapdf.exe",
     "insomnia.exe",
+    # additional v7.4 — new AI cheating tools & automation apps
+    "cluely.exe", "interviewcoder.exe", "finalroundai.exe", "final round ai.exe", "parakeetai.exe",
+    "chatbox.exe", "cherrystudio.exe", "cherry studio.exe",
+    "warp.exe",                                          # AI terminal
+    "jan.exe", "poe.exe", "monica.exe", "sider.exe",
+    "kimi.exe", "doubao.exe", "qwen.exe", "deepseek.exe",
+    "grok.exe", "perplexity.exe", "windsurf.exe", "trae.exe",
+    "continue.exe", "aider.exe", "tabnine.exe", "codeium.exe",
+    "github-copilot.exe", "copilot.exe",
+    # additional remote tools
+    "deskreen.exe", "awesun.exe", "getscreen.exe", "remotepc.exe",
+    "zohoassist.exe", "zoho assist.exe", "supremo.exe",
+    "ammyy_admin.exe", "ammyy.exe",
+    # additional debuggers / sniffers
+    "proxyman.exe", "reqable.exe", "binaryninja.exe", "binary ninja.exe",
+    "hopper.exe", "cheatengine.exe",
+    # additional note / study apps
+    "anki.exe", "obsidian.exe", "joplin.exe", "notion.exe", "onenote.exe",
+    "notion calendar.exe", "notesnook.exe",
+    # additional clipboard / sharing
+    "localsend.exe", "snapdrop.exe", "pushbullet.exe", "ditto.exe",
+    "clipboardfusion.exe", "clipclip.exe",
+    # additional VMs
+    "docker desktop.exe", "podman desktop.exe", "rancher desktop.exe",
+    # additional media
+    "vlc.exe", "spotify.exe",
+    # additional text expanders (could paste pre-stored answers)
+    "espanso.exe", "textexpander.exe",
 }
 
 BLACKLIST_WINDOW_TITLES = (
+    # AI assistants
     "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
     "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
     "meta ai", "v0.dev", "kimi", "qwen", "chatgpt desktop", "claude desktop", "gemini desktop",
+    "cluely", "interviewcoder", "interview coder", "finalroundai", "final round ai",
+    "ollama", "lm studio", "lmstudio", "jan.ai", "gpt4all", "msty",
+    "codeium", "tabnine", "github copilot", "cursor ai", "windsurf",
+    # cheating / tutor sites
     "stack overflow", "stackoverflow", "geeksforgeeks", "w3schools", "leetcode", "hackerrank", "codeforces",
     "programiz", "tutorialspoint", "javatpoint", "github", "gitlab", "replit", "onlinegdb", "jdoodle", "codepen",
-    "jsfiddle", "godbolt", "quora", "chegg", "coursehero", "brainly", "whatsapp", "telegram web", "discord", "skype",
-    "google drive", "google docs", "onedrive", "dropbox", "pastebin", "gist.github", "colab", "kaggle", "jupyter",
+    "jsfiddle", "godbolt", "quora", "chegg", "coursehero", "brainly", "numerade", "scribd",
+    "pastebin", "gist.github", "colab", "kaggle", "jupyter",
+    # communication
+    "whatsapp", "telegram web", "discord", "skype", "slack", "messenger", "signal", "viber", "wechat",
+    "beeper", "mattermost", "keybase", "rocketchat",
+    # cloud storage / docs
+    "google drive", "google docs", "onedrive", "dropbox", "icloud", "mega.nz", "box.com",
+    # search / social
     "google search", "- google search", "bing", "duckduckgo", "youtube", "reddit", "instagram", "facebook", "twitter",
-    "mail -", "gmail", "outlook", "extensions", "developer tools", "devtools", "incognito", "inprivate",
-    "cheat engine", "teamviewer", "anydesk", "slack", "obs studio", "obs 64", "streamlabs",
+    "x.com", "tiktok", "linkedin",
+    # email
+    "mail -", "gmail", "outlook", "yahoo mail",
+    # browser hints
+    "extensions", "developer tools", "devtools", "incognito", "inprivate",
+    # cheat tools / sniffers
+    "cheat engine", "teamviewer", "anydesk", "obs studio", "obs 64", "streamlabs",
     "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
-    "wireshark", "fiddler", "remote desktop", "quick assist",
-    "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser",
+    "wireshark", "fiddler", "remote desktop", "quick assist", "proxyman", "charles proxy",
+    # other browsers
+    "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser", "arc browser",
+    "yandex browser",
 )
 
 BLACKLIST_NAME_PATTERNS = [
@@ -181,7 +227,7 @@ BLACKLIST_NAME_PATTERNS = [
     r"discord",
     r"obs(?:-studio|\d*)",
     r"vncviewer",
-    r"cursor",
+    r"cursor(?:\s*ai|\s*ide)?",
     r"chatgpt",
     r"ollama",
     r"spacedesk",
@@ -198,6 +244,16 @@ BLACKLIST_NAME_PATTERNS = [
     r"autohotkey",
     r"wireshark",
     r"fiddler",
+    r"windsurf",
+    r"cluely",
+    r"interview\s*coder",
+    r"final\s*round\s*ai",
+    r"proxyman",
+    r"charles\s*proxy",
+    r"karabiner",
+    r"keyboard\s*maestro",
+    r"bettertouchtool",
+    r"hammerspoon",
 ]
 
 _COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
