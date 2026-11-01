@@ -529,7 +529,9 @@ def test_sweep_jobs_prunes_stale_files_and_metadata():
 
 
 def test_api_js_exports_reveal_passwords():
-    api_js_path = PROJECT_ROOT / "frontend-react" / "src" / "services" / "api.js"
+    api_js_path = PROJECT_ROOT / "frontend" / "src" / "services" / "api.js"
+    if not api_js_path.is_file():
+        api_js_path = PROJECT_ROOT / "frontend-react" / "src" / "services" / "api.js"
     if not api_js_path.is_file():
         pytest.skip("Frontend source tree is not mounted in container runtime")
     api_js = api_js_path.read_text(encoding="utf-8")

@@ -11,9 +11,9 @@
 # ---------- stage 1: frontend -------------------------------------------------
 FROM node:22.15.0-bookworm-slim AS web
 WORKDIR /web
-COPY frontend-react/package.json frontend-react/package-lock.json ./
+COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY frontend-react/ ./
+COPY frontend/ ./
 RUN npm run build
 
 # ---------- stage 2: server ---------------------------------------------------
@@ -47,8 +47,9 @@ COPY client_agent/ /app/client_agent/
 COPY tests/ /app/tests/
 COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat restore_workstation.sh restore_workstation.bat pytest.ini /app/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-COPY --from=web /web/dist /app/frontend-react/dist
-COPY frontend-react/src/services/api.js /app/frontend-react/src/services/api.js
+COPY --from=web /web/dist /app/frontend/dist
+COPY frontend/src/services/api.js /app/frontend/src/services/api.js
+RUN ln -s /app/frontend /app/frontend-react
 
 # -----------------------------------------------------------------------------
 # SECURITY ARCHITECTURE & PRIVILEGE MODEL (MEDIUM-003 AUDIT REMEDIATION):

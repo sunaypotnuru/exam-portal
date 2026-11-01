@@ -2,6 +2,7 @@
 **/.env
 .git
 **/node_modules
+frontend/dist
 frontend-react/dist
 backend/temp
 backend/*.sqlite3*

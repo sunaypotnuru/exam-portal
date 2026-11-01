@@ -15,6 +15,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+frontend/node_modules/
 frontend-react/node_modules/
 *.log
 _backup_*/

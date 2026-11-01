@@ -104,7 +104,7 @@ Online_Exam_Deployment/
 ├── Dockerfile                              Container definition
 ├── .env.example                            Environment template
 ├── backend/                                Python FastAPI backend
-├── frontend-react/                         React frontend
+├── frontend/                               React frontend (renamed from frontend-react)
 ├── client_agent/                           Lockdown agents
 │   ├── dist/
 │   │   └── uai_proctor_agent.exe          Windows agent (7.2 MB)

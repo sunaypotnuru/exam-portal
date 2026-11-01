@@ -40,9 +40,12 @@ if errorlevel 1 (
 )
 
 :: 4. Verify/build React frontend
-if not exist "frontend-react\dist\index.html" (
+set "FRONTEND_DIR=frontend"
+if not exist "frontend" if exist "frontend-react" set "FRONTEND_DIR=frontend-react"
+
+if not exist "%FRONTEND_DIR%\dist\index.html" (
     echo [BUILD] Building the React frontend...
-    pushd frontend-react
+    pushd "%FRONTEND_DIR%"
     call npm ci 2>nul || call npm install
     call npm run build
     if errorlevel 1 (

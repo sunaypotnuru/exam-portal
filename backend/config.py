@@ -13,7 +13,8 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
-REACT_DIST_DIR = PROJECT_ROOT / "frontend-react" / "dist"
+_cand_dist = PROJECT_ROOT / "frontend" / "dist"
+REACT_DIST_DIR = _cand_dist if _cand_dist.exists() else (PROJECT_ROOT / "frontend-react" / "dist")
 CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
 
 

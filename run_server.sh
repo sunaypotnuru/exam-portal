@@ -18,10 +18,13 @@ fi
 . .venv/bin/activate
 python -m pip install -q -r backend/requirements.txt || { echo "[ERROR] Could not install dependencies."; exit 1; }
 
-if [ ! -f frontend-react/dist/index.html ]; then
+FRONTEND_DIR="frontend"
+[ -d "frontend-react" ] && [ ! -d "frontend" ] && FRONTEND_DIR="frontend-react"
+
+if [ ! -f "$FRONTEND_DIR/dist/index.html" ]; then
     if command -v npm >/dev/null 2>&1; then
         echo "[SETUP] Building the React frontend..."
-        (cd frontend-react && npm ci --no-audit --no-fund && npm run build) || echo "[WARN] Frontend build failed."
+        (cd "$FRONTEND_DIR" && npm ci --no-audit --no-fund && npm run build) || echo "[WARN] Frontend build failed."
     else
         echo "[WARN] Node.js not found: the web UI is not built (install Node 20+ and re-run)."
     fi

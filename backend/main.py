@@ -2645,7 +2645,7 @@ def spa(full_path: str):
     index = REACT_DIST_DIR / "index.html"
     if index.exists():
         return FileResponse(str(index), headers={"Cache-Control": "no-cache"})
-    return JSONResponse({"status": "UAI Lab Examinations API is running. Build the frontend (frontend-react → npm run build)."})
+    return JSONResponse({"status": "UAI Lab Examinations API is running. Build the frontend (frontend → npm run build)."})
 
 
 if __name__ == "__main__":
