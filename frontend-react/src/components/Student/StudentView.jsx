@@ -50,7 +50,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [paper, setPaper] = useState(null);
   const [side, setSide] = useState('files');
   const [visualizerRefresh, setVisualizerRefresh] = useState(0);
-  const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement);
+  const [isFullscreen, setIsFullscreen] = useState(!!(document.fullscreenElement || document.webkitFullscreenElement));
   const [assistant, setAssistant] = useState(null);
   const [saveStatus, setSaveStatus] = useState('saved');
   const [lastSaved, setLastSaved] = useState(null);
@@ -236,11 +236,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         } catch { restoredDirty = {}; }
         const filePaths = new Set(Object.keys(map));
         const artifacts = (artRes?.artifacts || []).filter((a) => a.type === 'image' || isImage(a.path));
+        const artifactMap = new Map();
         artifacts.forEach((a) => {
           filePaths.add(a.path);
           knownPlotsRef.current.add(a.path);
+          artifactMap.set(a.path, a);
         });
-        const list = Array.from(filePaths).sort().map((p) => ({ file_path: p }));
+        const list = Array.from(filePaths).sort().map((p) => {
+          const art = artifactMap.get(p);
+          return art ? { file_path: p, size: art.size, updated_at: art.updated_at } : { file_path: p };
+        });
         setFiles(list);
         setContents(map);
         setDirty(restoredDirty);
@@ -473,7 +478,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       setFiles((f) => f.filter((x) => x.file_path !== p));
       setContents((c) => { const n = { ...c }; delete n[p]; return n; });
       setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
-      setTabs((t) => t.filter((x) => x !== p));
+      setTabs((t) => {
+        const n = t.filter((x) => x !== p);
+        if (activeFile === p) setActiveFile(n[n.length - 1] || null);
+        return n;
+      });
       try {
         const backup = JSON.parse(draftStore.get(backupKey) || '{}');
         if (backup[p]) {
@@ -481,7 +490,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           draftStore.set(backupKey, JSON.stringify(backup));
         }
       } catch { /* ignore */ }
-      if (activeFile === p) setActiveFile(null);
     } catch (e) { toast(e.message, 'error'); }
   };
   const renameFile = async () => {
@@ -518,7 +526,13 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     }));
     return studentApi.tests(id || null, allDrafts);
   };
-  const reenterFs = async () => { try { await document.documentElement.requestFullscreen(); } catch { /* ignore */ } };
+  const reenterFs = async () => {
+    try {
+      const el = document.documentElement;
+      const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (fn) await fn.call(el);
+    } catch { /* ignore */ }
+  };
   const confirmAssistant = async (pw) => {
     if (assistant === 'SUBMIT') {
       const all = Object.keys(contentsRef.current).filter((p) => !readOnly.includes(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] }));
@@ -578,7 +592,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         if (imageArtifacts.length > 0) {
           setFiles((prevFiles) => {
             const existing = new Set(prevFiles.map((f) => f.file_path));
-            const additions = imageArtifacts.filter((a) => !existing.has(a.path)).map((a) => ({ file_path: a.path }));
+            const additions = imageArtifacts
+              .filter((a) => !existing.has(a.path))
+              .map((a) => ({ file_path: a.path, size: a.size, updated_at: a.updated_at }));
             if (additions.length) {
               return [...prevFiles, ...additions].sort((a, b) => a.file_path.localeCompare(b.file_path));
             }

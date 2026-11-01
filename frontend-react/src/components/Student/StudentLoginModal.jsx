@@ -14,9 +14,9 @@ function requestFullscreen() {
 
 export default function StudentLoginModal({ onLoginSuccess }) {
   const params = new URLSearchParams(window.location.search);
-  const [examLabId, setExamLabId] = useState(params.get('lab') || '');
+  const [examLabId, setExamLabId] = useState(params.get('lab') || params.get('exam_lab_id') || '');
   const [entryPassword, setEntryPassword] = useState('');
-  const [rollNumber, setRollNumber] = useState(params.get('roll') || '');
+  const [rollNumber, setRollNumber] = useState(params.get('roll') || params.get('roll_number') || '');
   const [candidatePassword, setCandidatePassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);

@@ -54,7 +54,7 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
   const detected = detectPlatform();
   const unsupportedDevice = detected === 'unsupported';
   const [os, setOs] = useState(unsupportedDevice ? 'windows' : detected);
-  const launcherExt = PLATFORM_META[os].ext;
+  const launcherExt = PLATFORM_META[os]?.ext || 'bat';
 
   const handleDownload = async (type) => {
     setError('');

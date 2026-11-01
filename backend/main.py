@@ -708,6 +708,8 @@ def student_files(ctx: StudentCtx = Depends(student_auth)):
 
 
 @app.put("/api/student/files")
+@app.put("/api/student/save")
+@app.post("/api/student/save")
 def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
     for f in req.files:
         if not f.is_directory and sandbox.detect_language(f.file_path) != "unknown" and not service.language_allowed(ctx.slot, f.file_path):

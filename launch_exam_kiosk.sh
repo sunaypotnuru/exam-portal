@@ -197,8 +197,7 @@ cleanup() {
     echo "==============================================================================="
     echo "[RESTORE] Examination concluded. Restoring workstation..."
     echo "==============================================================================="
-    [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
-    [ -n "$BROWSER_PID" ] && kill "$BROWSER_PID" >/dev/null 2>&1
+    [ -n "${BROWSER_PID:-}" ] && kill "$BROWSER_PID" >/dev/null 2>&1
     pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
     # stop the agent: SIGTERM lets it release the keyboard, volume and Dock settings itself
     if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT" >/dev/null 2>&1; else pkill -TERM -f "$AGENT" >/dev/null 2>&1; fi
@@ -206,6 +205,7 @@ cleanup() {
     if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT" >/dev/null 2>&1; else pkill -KILL -f "$AGENT" >/dev/null 2>&1; fi
     sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
     untrust_ca
+    [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     rm -rf "$STATE_DIR" >/dev/null 2>&1
     case "$HERE" in
         "$HOME/Downloads"|"$HOME/Desktop"|"$HOME") ;;
@@ -248,8 +248,8 @@ try:
     as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
     print("1" if as_lib.AXIsProcessTrusted() else "0")
 except Exception:
-    print("1")
-' 2>/dev/null || echo "1")"
+    print("0")
+' 2>/dev/null || echo "0")"
     if [ "$IS_TRUSTED" != "1" ]; then
         echo
         echo "==============================================================================="

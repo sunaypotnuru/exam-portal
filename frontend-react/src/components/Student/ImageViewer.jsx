@@ -19,6 +19,21 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
     }
   }, [isDragging]);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      if (e.deltaY < 0) {
+        setScale((s) => Math.min(s * 1.15, 5));
+      } else {
+        setScale((s) => Math.max(s / 1.15, 0.25));
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   const imgUrl = studentApi.artifactUrl(filePath);
 
   const zoomIn = () => setScale((s) => Math.min(s * 1.25, 5));
