@@ -903,9 +903,8 @@ class ExamService:
             except (ValueError, KeyError):
                 continue
             rows.append({"id": _id("d"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": path, "file_content": f.get("file_content", ""), "is_directory": False, "updated_at": now})
-        if not rows:
-            rows.append({"id": _id("d"), "slot_id": slot["id"], "roll_number": cand["roll_number"], "file_path": "solution.py", "file_content": "# Write your solution here\n", "is_directory": False, "updated_at": now})
-        repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
+        if rows:
+            repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
 
     def get_drafts(self, slot_id: str, roll: str) -> List[Dict[str, Any]]:
         return repo.select("code_drafts", {"slot_id": slot_id, "roll_number": roll.upper()}, order=[("file_path", False)])

@@ -7,35 +7,11 @@ contain the solution.
 GENERIC_SET_TEMPLATE = {
     "title": "Paper Set {L}",
     "description": (
-        "Q1. (Edit this question in Faculty Portal → Exam Slots → Question Papers before launching.)\n\n"
-        "Write a program that reads N integers and prints their sum and average (2 decimals).\n\n"
-        "Input format:\n  first line N, second line N space-separated integers\n"
-        "Output format:\n  Sum: <sum>\n  Average: <avg>"
+        "Questions will be provided by your faculty in charge for this examination.\n\n"
+        "Create your solution files using the '+' icon in the workspace sidebar according to the permitted languages."
     ),
-    "files": [
-        {
-            "file_path": "solution.py",
-            "file_content": (
-                "# Paper Set {L} — write your solution below.\n"
-                "def main():\n"
-                "    n = int(input())\n"
-                "    nums = list(map(int, input().split()))\n"
-                "    # Student code: compute and print the sum and the average\n\n\n"
-                "if __name__ == '__main__':\n"
-                "    main()\n"
-            ),
-        }
-    ],
-    "test_cases": [
-        {"id": "t1", "name": "Sample 1", "entry_file": "solution.py", "stdin": "3\n1 2 3\n",
-         "expected_output": "Sum: 6\nAverage: 2.00\n", "match": "exact", "hidden": False, "marks": 5},
-        {"id": "t2", "name": "Single value", "entry_file": "solution.py", "stdin": "1\n10\n",
-         "expected_output": "Sum: 10\nAverage: 10.00\n", "match": "exact", "hidden": False, "marks": 5},
-        {"id": "t3", "name": "Hidden — negatives", "entry_file": "solution.py", "stdin": "4\n-1 -2 3 4\n",
-         "expected_output": "Sum: 4\nAverage: 1.00\n", "match": "exact", "hidden": True, "marks": 5},
-        {"id": "t4", "name": "Hidden — zeroes", "entry_file": "solution.py", "stdin": "3\n0 0 0\n",
-         "expected_output": "Sum: 0\nAverage: 0.00\n", "match": "exact", "hidden": True, "marks": 5},
-    ],
+    "files": [],
+    "test_cases": [],
 }
 
 DEMO_SETS = {
