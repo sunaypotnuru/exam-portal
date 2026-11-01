@@ -1298,7 +1298,7 @@ def _make_watchdog_class():
                     self._pos_drives = drives
                 except Exception as exc:  # never let the loop die
                     print(f"[WATCHDOG] {exc}")
-                time.sleep(1.5)
+                time.sleep(0.5)  # Faster refocus: check every 0.5 seconds instead of 1.5
 
         def clipboard_loop(self) -> None:
             while self.running:

@@ -1537,7 +1537,7 @@ class Watchdog:
                     self._scan_processes()
             except Exception as exc:
                 print(f"[WATCHDOG] {exc}")
-            time.sleep(1.5)
+            time.sleep(0.5)  # Faster refocus: check every 0.5 seconds instead of 1.5
 
     @staticmethod
     def volume_step(audio, report) -> bool:
