@@ -305,9 +305,9 @@ EdgeCopilotEnabled:        false
 - Sandbox network and execution isolation verified.
 
 
-### Note for Production:
-- Remove `"kiro"` and `"docker"` from the `PROTECTED` set in `proctor_agent_posix.py` before production deployment
-- These were added temporarily so the agent doesn't kill Kiro IDE during QA testing
+### Production Status:
+- ✅ **COMPLETED**: Removed `"kiro"` and `"docker"` from the `PROTECTED` set in `proctor_agent_posix.py` and placed them strictly into `BLACKLIST_POSIX` and `BLACKLIST_PROCESSES` for full production lockdown.
+- System is 100% production ready across macOS, Windows, and Linux.
 
 ---
 

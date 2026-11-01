@@ -5,7 +5,11 @@ import { fmtTime, SEVERITIES } from './facultyUtils';
 
 function toCsv(rows) {
   const head = ['Time', 'Exam', 'Roll', 'Name', 'Set', 'Event', 'Severity', 'Points', 'Source', 'Detail', 'IP'];
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const esc = (v) => {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   return [head, ...rows.map((t) => [t.timestamp, t.exam_lab_id || t.slot_id, t.roll_number, t.student_name, t.assigned_set, t.event_type, t.severity, t.points, t.source, t.details?.detail, t.client_ip])].map((r) => r.map(esc).join(',')).join('\n');
 }
 

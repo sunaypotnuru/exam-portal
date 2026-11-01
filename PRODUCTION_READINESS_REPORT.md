@@ -665,9 +665,9 @@ e293c05 - HIGH-002: Multi-level rate limiting (account, IP, slot, roll)
 - `.dockerignore` - Exception for .bat launcher files
 
 ### Frontend Security
-- `frontend-react/src/components/Faculty/SlotFormModal.jsx` - crypto.getRandomValues()
-- `frontend-react/src/components/Faculty/ToastContext.jsx` - crypto.randomUUID()
-- `frontend-react/src/components/Student/StudentView.jsx` - crypto.randomUUID()
+- `frontend/src/components/Faculty/SlotFormModal.jsx` - crypto.getRandomValues()
+- `frontend/src/components/Faculty/ToastContext.jsx` - crypto.randomUUID()
+- `frontend/src/components/Student/StudentView.jsx` - crypto.randomUUID()
 
 ### Test Improvements
 - `tests/test_audit_fixes.py` - Skip compiler flag tests in Docker

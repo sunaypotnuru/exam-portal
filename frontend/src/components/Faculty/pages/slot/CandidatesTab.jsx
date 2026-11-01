@@ -42,15 +42,20 @@ export default function CandidatesTab({ slot, editor, user }) {
       toast('No candidates enrolled to export.', 'info');
       return;
     }
+    const esc = (v) => {
+      let s = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
     const headers = ['Roll Number', 'Full Name', 'Paper Set', 'Status', 'Attendance', 'Login Count', 'Violation Points', 'Draft Files'];
     const rows = [headers.join(',')];
     list.forEach((c) => {
       const isPresent = c.status !== 'REGISTERED' || Number(c.login_count) > 0;
       rows.push([
-        `"${c.roll_number || ''}"`,
-        `"${(c.full_name || '').replace(/"/g, '""')}"`,
-        `"${c.assigned_set || ''}"`,
-        `"${c.status || ''}"`,
+        esc(c.roll_number),
+        esc(c.full_name),
+        esc(c.assigned_set),
+        esc(c.status),
         isPresent ? '"PRESENT"' : '"ABSENT"',
         c.login_count ?? 0,
         c.violation_points ?? 0,

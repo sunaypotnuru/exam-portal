@@ -266,16 +266,29 @@ try:
 except Exception:
     print("0")
 ' 2>/dev/null || echo "0")"
-    if [ "$IS_TRUSTED" != "1" ]; then
+    while [ "$IS_TRUSTED" != "1" ]; do
         echo
         echo "==============================================================================="
         echo "  [PERMISSIONS] macOS Accessibility permission required for the keyboard lock."
         echo "  Please enable Terminal / Python in: System Settings > Privacy & Security > Accessibility"
         echo "==============================================================================="
         open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
-        printf "  Press Enter after granting Accessibility permission to continue..."
+        printf "  Press Enter after granting Accessibility permission (or Ctrl+C to abort)... "
         read -r _
-    fi
+        IS_TRUSTED="$("$PY" -c '
+import ctypes
+try:
+    as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
+    print("1" if as_lib.AXIsProcessTrusted() else "0")
+except Exception:
+    print("0")
+' 2>/dev/null || echo "0")"
+        if [ "$IS_TRUSTED" != "1" ]; then
+            echo "[ERROR] Accessibility permission is still NOT granted. Keyboard lock cannot be enforced."
+        fi
+    done
+    echo "[SECURITY] Accessibility permission verified."
 fi
 
 # ---- 10. kiosk browser loop ----------------------------------------------------------------------------------------

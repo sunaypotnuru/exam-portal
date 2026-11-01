@@ -179,7 +179,8 @@ BLACKLIST_PROCESSES = {
     "localsend.exe", "snapdrop.exe", "pushbullet.exe", "ditto.exe",
     "clipboardfusion.exe", "clipclip.exe",
     # additional VMs
-    "docker desktop.exe", "podman desktop.exe", "rancher desktop.exe",
+    "docker.exe", "dockerd.exe", "docker-desktop.exe", "docker desktop.exe",
+    "com.docker.backend.exe", "com.docker.proxy.exe", "podman.exe", "podman desktop.exe", "rancher desktop.exe",
     # additional media
     "vlc.exe", "spotify.exe",
     # additional text expanders (could paste pre-stored answers)
@@ -192,6 +193,7 @@ BLACKLIST_WINDOW_TITLES = (
     "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
     "meta ai", "v0.dev", "kimi", "qwen", "chatgpt desktop", "claude desktop", "gemini desktop",
     "cluely", "interviewcoder", "interview coder", "finalroundai", "final round ai",
+    "cherry studio", "cherrystudio", "warp",
     "ollama", "lm studio", "lmstudio", "jan.ai", "gpt4all", "msty",
     "codeium", "tabnine", "github copilot", "cursor ai", "windsurf",
     # cheating / tutor sites
@@ -468,7 +470,9 @@ def restore_touchpad_gestures() -> None:
                 winreg.KEY_SET_VALUE
             )
             val = _touchpad_orig_settings.get("TouchGestureSetting", 1)
-            winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, val if isinstance(val, int) else 1)
+            if not val or not isinstance(val, int):
+                val = 1
+            winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, val)
             winreg.CloseKey(key)
         except Exception as exc:
             print(f"[TOUCHPAD] Could not restore TouchGestureSetting: {exc}")

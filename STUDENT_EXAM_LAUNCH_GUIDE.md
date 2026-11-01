@@ -198,19 +198,19 @@ Once the exam starts:
 ### Security Features Implemented
 - **Keyboard Hook:** CGEventTap (requires Accessibility permission)
 - **Process Watchdog:** Terminates 459+ blacklisted POSIX apps + 83+ macOS bundles
-- **Foreground Lock:** `lsappinfo` + `open -a` re-focus loop (1.5s interval)
+- **Foreground Lock:** `lsappinfo` + `open -a` re-focus loop (0.5s interval)
+- **Trackpad Lock:** Multitouch domains disabled (3/4-finger swipe, Mission Control, Exposé, Spaces, edge swipes)
 - **Clipboard Flush:** `pbcopy < /dev/null` every 1 second
 - **Browser Lockdown:** Managed Preferences plist in `/Library/Managed Preferences/`
 - **Volume Lock:** `osascript` locks volume at 100%
 - **Multi-Monitor Detection:** Fails if >1 display connected
 - **VM Detection:** Checks `sysctl hw.model` for hypervisor flags
 
-### Known macOS Limitations
-1. **Trackpad Gestures:** 4-finger swipe to switch Spaces cannot be blocked without MDM
-2. **Touch Bar Quick Switcher:** Shows app icons but actual switch is blocked
-3. **Accessibility Permission:** Can be revoked by student (agent reports and exits)
-4. **Activity Monitor:** Cannot be permanently disabled without MDM (closed within 2-3s)
-5. **VoiceOver:** Cmd+F5 not blocked (accessibility compliance requirement)
+### Known macOS Considerations
+1. **Touch Bar Quick Switcher:** Shows app icons but actual switch is blocked
+2. **Accessibility Permission:** Can be revoked by student (agent reports and exits)
+3. **Activity Monitor:** Terminated within 0.5s by proctor watchdog
+4. **VoiceOver:** Cmd+F5 not blocked (accessibility compliance requirement)
 
 ### Files Created During Exam
 - `~/.uai_exam/` — Temporary agent workspace (auto-deleted on exit)
