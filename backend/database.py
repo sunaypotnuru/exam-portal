@@ -339,22 +339,43 @@ class SupabaseBackend:
         Returns True if the update succeeded (active_session_id matched old_session_id),
         False if another session was already set (race condition detected).
         """
-        # Use PostgREST conditional update: only update if active_session_id = old_session_id
-        where_filters = [
-            ("slot_id", "eq", slot_id),
-            ("roll_number", "eq", roll_number),
-        ]
-        # Normalize empty string to None for comparison
-        if not old_session_id:  # None or empty string
-            where_filters.append(("active_session_id", "is", None))
+        # When old_session_id is unset (first login or resumed after submit/reset),
+        # check for empty string first (as defined in supabase_schema: DEFAULT '')
+        if not old_session_id:
+            where_empty = [
+                ("slot_id", "eq", slot_id),
+                ("roll_number", "eq", roll_number),
+                ("active_session_id", "eq", ""),
+            ]
+            try:
+                rows = self.update("candidates", {"active_session_id": new_session_id}, where_empty)
+                if len(rows) > 0:
+                    return True
+            except Exception:
+                pass
+
+            # Fallback: check for SQL NULL in case of legacy schema or direct NULL entries
+            where_null = [
+                ("slot_id", "eq", slot_id),
+                ("roll_number", "eq", roll_number),
+                ("active_session_id", "is", None),
+            ]
+            try:
+                rows = self.update("candidates", {"active_session_id": new_session_id}, where_null)
+                return len(rows) > 0
+            except Exception:
+                return False
         else:
-            where_filters.append(("active_session_id", "eq", old_session_id))
-        
-        try:
-            rows = self.update("candidates", {"active_session_id": new_session_id}, where_filters)
-            return len(rows) > 0
-        except Exception:
-            return False
+            where_filters = [
+                ("slot_id", "eq", slot_id),
+                ("roll_number", "eq", roll_number),
+                ("active_session_id", "eq", old_session_id),
+            ]
+            try:
+                rows = self.update("candidates", {"active_session_id": new_session_id}, where_filters)
+                return len(rows) > 0
+            except Exception:
+                return False
 
 
 # =============================================================================
