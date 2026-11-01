@@ -196,21 +196,22 @@ Once the exam starts:
 - **Internet:** Stable connection to exam server (minimum 2 Mbps)
 
 ### Security Features Implemented
-- **Keyboard Hook:** CGEventTap (requires Accessibility permission)
+- **Keyboard Hook:** CGEventTap (requires Accessibility permission) — blocks Cmd+Tab, Cmd+Space, Cmd+Option+Esc, Cmd+Q, Cmd+W, Cmd+H
 - **Process Watchdog:** Terminates 459+ blacklisted POSIX apps + 83+ macOS bundles
-- **Foreground Lock:** `lsappinfo` + `open -a` re-focus loop (0.5s interval)
-- **Trackpad Lock:** Multitouch domains disabled (3/4-finger swipe, Mission Control, Exposé, Spaces, edge swipes)
+- **Foreground Lock & Space Snap-Back:** `lsappinfo` + `open -a` re-focus loop (0.5s interval)
+- **Trackpad Defense:** Writes multitouch domain preferences; any swipe attempt to another Space or Desktop is intercepted by the 0.5s refocus watchdog, snapping the exam window back to the front
 - **Clipboard Flush:** `pbcopy < /dev/null` every 1 second
 - **Browser Lockdown:** Managed Preferences plist in `/Library/Managed Preferences/`
 - **Volume Lock:** `osascript` locks volume at 100%
 - **Multi-Monitor Detection:** Fails if >1 display connected
 - **VM Detection:** Checks `sysctl hw.model` for hypervisor flags
 
-### Known macOS Considerations
-1. **Touch Bar Quick Switcher:** Shows app icons but actual switch is blocked
-2. **Accessibility Permission:** Can be revoked by student (agent reports and exits)
-3. **Activity Monitor:** Terminated within 0.5s by proctor watchdog
-4. **VoiceOver:** Cmd+F5 not blocked (accessibility compliance requirement)
+### Known macOS Architecture Details
+1. **Trackpad Gestures:** On macOS, raw multitouch gesture bindings are cached directly inside the kernel/WindowServer. Without an Apple MDM configuration profile or logging out/rebooting, the OS does not dynamically unbind gestures mid-session. Therefore, macOS relies on the **0.5-second auto-refocus watchdog**: if a student swipes to another Space or Desktop, the agent immediately snaps Google Chrome / Edge back to the front within 0.5s, issues an audible voice alert, and logs a violation strike.
+2. **Touch Bar Quick Switcher:** Shows app icons but actual switch is blocked
+3. **Accessibility Permission:** Can be revoked by student (agent detects, reports violation, and exits)
+4. **Activity Monitor:** Terminated within 0.5s by proctor watchdog
+5. **VoiceOver:** Cmd+F5 not blocked (accessibility compliance requirement)
 
 ### Files Created During Exam
 - `~/.uai_exam/` — Temporary agent workspace (auto-deleted on exit)
