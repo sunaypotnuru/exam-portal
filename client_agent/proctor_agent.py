@@ -326,6 +326,126 @@ def speak(text: str) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
+def disable_touchpad_gestures() -> bool:
+    """
+    Disable three- and four-finger touchpad gestures on Windows.
+    
+    Sets registry key: HKCU\\ControlPanel\\Desktop\\TouchGestureSetting = 0
+    This immediately disables system-wide trackpad gestures without requiring restart.
+    
+    Returns:
+        True if gestures were successfully disabled, False otherwise.
+    """
+    if not IS_WINDOWS:
+        return False
+    
+    try:
+        import winreg
+        
+        # Open/create registry key
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"ControlPanel\Desktop",
+            0,
+            winreg.KEY_SET_VALUE
+        )
+        
+        # Disable three/four finger gestures
+        winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, 0)
+        winreg.CloseKey(key)
+        
+        # Try to disable additional Precision Touchpad features if key exists
+        try:
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad",
+                0,
+                winreg.KEY_SET_VALUE
+            )
+            winreg.SetValueEx(key, "ThreeFingerSwipeEnabled", 0, winreg.REG_DWORD, 0)
+            winreg.SetValueEx(key, "FourFingerSwipeEnabled", 0, winreg.REG_DWORD, 0)
+            winreg.CloseKey(key)
+        except FileNotFoundError:
+            pass  # Key doesn't exist on this machine (older Windows or non-Precision Touchpad)
+        
+        # Broadcast WM_SETTINGCHANGE to apply changes immediately without restart
+        user32 = ctypes.windll.user32
+        HWND_BROADCAST = 0xFFFF
+        WM_SETTINGCHANGE = 0x001A
+        user32.SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            ctypes.c_wchar_p("ImmersiveColorSet"),
+            0x0002,  # SMTO_ABORTIFHUNG
+            5000,    # 5 second timeout
+            None
+        )
+        
+        print("[TOUCHPAD] Three- and four-finger gestures disabled")
+        return True
+        
+    except Exception as exc:
+        print(f"[TOUCHPAD] Could not disable gestures: {exc}")
+        return False
+
+
+def restore_touchpad_gestures() -> None:
+    """
+    Restore three- and four-finger touchpad gestures on agent exit.
+    
+    Sets registry key: HKCU\\ControlPanel\\Desktop\\TouchGestureSetting = 1
+    """
+    if not IS_WINDOWS:
+        return
+    
+    try:
+        import winreg
+        
+        # Restore main gesture setting
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"ControlPanel\Desktop",
+            0,
+            winreg.KEY_SET_VALUE
+        )
+        winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, 1)
+        winreg.CloseKey(key)
+        
+        # Restore Precision Touchpad settings if they exist
+        try:
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad",
+                0,
+                winreg.KEY_SET_VALUE
+            )
+            winreg.SetValueEx(key, "ThreeFingerSwipeEnabled", 0, winreg.REG_DWORD, 1)
+            winreg.SetValueEx(key, "FourFingerSwipeEnabled", 0, winreg.REG_DWORD, 1)
+            winreg.CloseKey(key)
+        except FileNotFoundError:
+            pass
+        
+        # Broadcast change
+        user32 = ctypes.windll.user32
+        HWND_BROADCAST = 0xFFFF
+        WM_SETTINGCHANGE = 0x001A
+        user32.SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            ctypes.c_wchar_p("ImmersiveColorSet"),
+            0x0002,
+            5000,
+            None
+        )
+        
+        print("[TOUCHPAD] Three- and four-finger gestures restored")
+        
+    except Exception as exc:
+        print(f"[TOUCHPAD] Could not restore gestures: {exc}")
+
+
 # -----------------------------------------------------------------------------
 # HTTP & SSL helper
 # -----------------------------------------------------------------------------
@@ -984,6 +1104,15 @@ class Watchdog:
                 self._orig_vol, self._orig_mute = self._audio.get()
             except Exception:
                 pass
+        
+        # Disable Windows trackpad gestures (three/four finger swipes)
+        self._touchpad_disabled = False
+        if IS_WINDOWS:
+            self._touchpad_disabled = disable_touchpad_gestures()
+            if self._touchpad_disabled:
+                self.report("TOUCHPAD_GESTURES_DISABLED", 
+                           "Three- and four-finger trackpad gestures have been disabled for exam security",
+                           throttle_s=0)
 
     def is_browser_foreground(self) -> bool:
         """O(1) in-memory check for WH_KEYBOARD_LL to verify if browser has focus."""
@@ -1753,7 +1882,15 @@ class Watchdog:
                 except Exception:
                     pass
             self._restore_system_policies()
+            # Restore touchpad gestures even on early exit
+            if IS_WINDOWS and getattr(self, '_touchpad_disabled', False):
+                restore_touchpad_gestures()
             return
+        
+        # Restore touchpad gestures before stopping
+        if IS_WINDOWS and getattr(self, '_touchpad_disabled', False):
+            restore_touchpad_gestures()
+        
         self.running = False
         self.enforcing = False
 
