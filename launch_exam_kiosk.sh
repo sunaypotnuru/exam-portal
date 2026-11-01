@@ -204,6 +204,22 @@ cleanup() {
     sleep 2
     if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT" >/dev/null 2>&1; else pkill -KILL -f "$AGENT" >/dev/null 2>&1; fi
     sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
+    if [ "$PLATFORM" = "macos" ]; then
+        for key in mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
+            defaults delete com.apple.dock "$key" >/dev/null 2>&1
+        done
+        for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
+            for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
+                       TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
+                       TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
+                       TrackpadTwoFingerFromRightEdgeSwipeGesture; do
+                defaults write "$dom" "$key" -int 2 >/dev/null 2>&1
+            done
+        done
+        defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1
+        killall Dock >/dev/null 2>&1
+        killall cfprefsd >/dev/null 2>&1
+    fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     rm -rf "$STATE_DIR" >/dev/null 2>&1

@@ -21,11 +21,21 @@ sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1
 if [ "$OS_NAME" = "Darwin" ]; then
     sudo rm -f "/Library/Managed Preferences/com.google.Chrome.plist" "/Library/Managed Preferences/com.microsoft.Edge.plist"
     sudo killall cfprefsd >/dev/null 2>&1
-    # Mission Control / hot corners (user domain)
-    for key in mcx-expose-disabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
+    # Mission Control / hot corners / trackpad gestures (user domain)
+    for key in mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
         defaults delete com.apple.dock "$key" >/dev/null 2>&1
     done
+    for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
+        for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
+                   TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
+                   TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
+                   TrackpadTwoFingerFromRightEdgeSwipeGesture; do
+            defaults write "$dom" "$key" -int 2 >/dev/null 2>&1
+        done
+    done
+    defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1
     killall Dock >/dev/null 2>&1
+    killall cfprefsd >/dev/null 2>&1
     sudo security remove-trusted-cert -d "$HOME/.uai_exam/server_ca.crt" >/dev/null 2>&1
 else
     for d in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed \

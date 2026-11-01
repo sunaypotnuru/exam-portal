@@ -326,13 +326,27 @@ def speak(text: str) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
+_touchpad_orig_settings: Dict[str, Any] = {}
+
+
 def disable_touchpad_gestures() -> bool:
     """
-    Disable three- and four-finger touchpad gestures on Windows.
+    Disable three- and four-finger touchpad gestures, edge swipes, and custom tab/window gestures on Windows.
     
-    Sets registry key: HKCU\\ControlPanel\\Desktop\\TouchGestureSetting = 0
-    This immediately disables system-wide trackpad gestures without requiring restart.
-    
+    1. Sets HKCU\\Control Panel\\Desktop\\TouchGestureSetting = 0 (stops 3- and 4-finger gestures globally).
+    2. Disables Precision Touchpad slide/swipe and tap actions in:
+       HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad:
+       - ThreeFingerSlideEnabled = 0 (stops switching apps/windows via Alt+Tab, Task View, Show Desktop)
+       - FourFingerSlideEnabled = 0 (stops switching virtual desktops)
+       - ThreeFingerTapEnabled = 0
+       - FourFingerTapEnabled = 0
+       - ThreeFingerSwipeEnabled = 0
+       - FourFingerSwipeEnabled = 0
+    3. Disables edge swipes in:
+       HKLM & HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI:
+       - AllowEdgeSwipe = 0 (stops left-edge swipe for Task View and right-edge swipe for Action Center)
+    4. Broadcasts WM_SETTINGCHANGE so changes take effect immediately without reboot.
+
     Returns:
         True if gestures were successfully disabled, False otherwise.
     """
@@ -341,48 +355,91 @@ def disable_touchpad_gestures() -> bool:
     
     try:
         import winreg
+        global _touchpad_orig_settings
         
-        # Open/create registry key
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"ControlPanel\Desktop",
-            0,
-            winreg.KEY_SET_VALUE
-        )
-        
-        # Disable three/four finger gestures
-        winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, 0)
-        winreg.CloseKey(key)
-        
-        # Try to disable additional Precision Touchpad features if key exists
+        # 1. Main touch/trackpad gesture setting in Control Panel\Desktop
         try:
             key = winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
+                r"Control Panel\Desktop",
+                0,
+                winreg.KEY_READ | winreg.KEY_SET_VALUE
+            )
+            try:
+                val, _ = winreg.QueryValueEx(key, "TouchGestureSetting")
+                _touchpad_orig_settings["TouchGestureSetting"] = val
+            except FileNotFoundError:
+                _touchpad_orig_settings["TouchGestureSetting"] = 1
+            winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, 0)
+            winreg.CloseKey(key)
+        except Exception as exc:
+            print(f"[TOUCHPAD] Could not set TouchGestureSetting: {exc}")
+
+        # 2. Precision Touchpad multi-finger slide/swipe and tap gestures
+        try:
+            key = winreg.CreateKeyEx(
+                winreg.HKEY_CURRENT_USER,
                 r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad",
                 0,
-                winreg.KEY_SET_VALUE
+                winreg.KEY_READ | winreg.KEY_SET_VALUE
             )
-            winreg.SetValueEx(key, "ThreeFingerSwipeEnabled", 0, winreg.REG_DWORD, 0)
-            winreg.SetValueEx(key, "FourFingerSwipeEnabled", 0, winreg.REG_DWORD, 0)
+            ptp_keys = (
+                "ThreeFingerSlideEnabled",
+                "FourFingerSlideEnabled",
+                "ThreeFingerTapEnabled",
+                "FourFingerTapEnabled",
+                "ThreeFingerSwipeEnabled",
+                "FourFingerSwipeEnabled",
+            )
+            for k in ptp_keys:
+                try:
+                    val, _ = winreg.QueryValueEx(key, k)
+                    _touchpad_orig_settings[f"PTP_{k}"] = val
+                except FileNotFoundError:
+                    _touchpad_orig_settings[f"PTP_{k}"] = None
+                winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
             winreg.CloseKey(key)
-        except FileNotFoundError:
-            pass  # Key doesn't exist on this machine (older Windows or non-Precision Touchpad)
-        
-        # Broadcast WM_SETTINGCHANGE to apply changes immediately without restart
-        user32 = ctypes.windll.user32
-        HWND_BROADCAST = 0xFFFF
-        WM_SETTINGCHANGE = 0x001A
-        user32.SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            0,
-            ctypes.c_wchar_p("ImmersiveColorSet"),
-            0x0002,  # SMTO_ABORTIFHUNG
-            5000,    # 5 second timeout
-            None
-        )
-        
-        print("[TOUCHPAD] Three- and four-finger gestures disabled")
+        except Exception as exc:
+            print(f"[TOUCHPAD] Could not set PrecisionTouchPad values: {exc}")
+
+        # 3. EdgeUI: Disable edge swipe (swiping in from trackpad/screen edge for Task View / Action Center)
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            try:
+                key = winreg.CreateKeyEx(
+                    hive,
+                    r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI",
+                    0,
+                    winreg.KEY_READ | winreg.KEY_SET_VALUE
+                )
+                try:
+                    val, _ = winreg.QueryValueEx(key, "AllowEdgeSwipe")
+                    _touchpad_orig_settings[f"{hive_name}_AllowEdgeSwipe"] = val
+                except FileNotFoundError:
+                    _touchpad_orig_settings[f"{hive_name}_AllowEdgeSwipe"] = None
+                winreg.SetValueEx(key, "AllowEdgeSwipe", 0, winreg.REG_DWORD, 0)
+                winreg.CloseKey(key)
+            except Exception:
+                pass
+
+        # 4. Broadcast WM_SETTINGCHANGE so explorer and touch drivers apply changes immediately
+        try:
+            user32 = ctypes.windll.user32
+            HWND_BROADCAST = 0xFFFF
+            WM_SETTINGCHANGE = 0x001A
+            for param in ("TouchGestureSetting", "Policy", "ImmersiveColorSet"):
+                user32.SendMessageTimeoutW(
+                    HWND_BROADCAST,
+                    WM_SETTINGCHANGE,
+                    0,
+                    ctypes.c_wchar_p(param),
+                    0x0002,  # SMTO_ABORTIFHUNG
+                    2000,
+                    None
+                )
+        except Exception:
+            pass
+
+        print("[TOUCHPAD] Three- and four-finger gestures and edge swipes disabled")
         return True
         
     except Exception as exc:
@@ -392,27 +449,31 @@ def disable_touchpad_gestures() -> bool:
 
 def restore_touchpad_gestures() -> None:
     """
-    Restore three- and four-finger touchpad gestures on agent exit.
-    
-    Sets registry key: HKCU\\ControlPanel\\Desktop\\TouchGestureSetting = 1
+    Restore trackpad gestures, precision touchpad settings, and edge swipes on agent exit.
+    Restores original values or safe defaults (1 = enabled for gestures; deletes policy keys if not originally present).
     """
     if not IS_WINDOWS:
         return
     
     try:
         import winreg
-        
-        # Restore main gesture setting
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"ControlPanel\Desktop",
-            0,
-            winreg.KEY_SET_VALUE
-        )
-        winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, 1)
-        winreg.CloseKey(key)
-        
-        # Restore Precision Touchpad settings if they exist
+        global _touchpad_orig_settings
+
+        # 1. Restore TouchGestureSetting
+        try:
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Control Panel\Desktop",
+                0,
+                winreg.KEY_SET_VALUE
+            )
+            val = _touchpad_orig_settings.get("TouchGestureSetting", 1)
+            winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, val if isinstance(val, int) else 1)
+            winreg.CloseKey(key)
+        except Exception as exc:
+            print(f"[TOUCHPAD] Could not restore TouchGestureSetting: {exc}")
+
+        # 2. Restore PrecisionTouchPad settings
         try:
             key = winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
@@ -420,27 +481,61 @@ def restore_touchpad_gestures() -> None:
                 0,
                 winreg.KEY_SET_VALUE
             )
-            winreg.SetValueEx(key, "ThreeFingerSwipeEnabled", 0, winreg.REG_DWORD, 1)
-            winreg.SetValueEx(key, "FourFingerSwipeEnabled", 0, winreg.REG_DWORD, 1)
+            ptp_keys = (
+                "ThreeFingerSlideEnabled",
+                "FourFingerSlideEnabled",
+                "ThreeFingerTapEnabled",
+                "FourFingerTapEnabled",
+                "ThreeFingerSwipeEnabled",
+                "FourFingerSwipeEnabled",
+            )
+            for k in ptp_keys:
+                orig = _touchpad_orig_settings.get(f"PTP_{k}")
+                if orig is None:
+                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 1)
+                else:
+                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, orig)
             winreg.CloseKey(key)
-        except FileNotFoundError:
+        except Exception:
             pass
-        
-        # Broadcast change
-        user32 = ctypes.windll.user32
-        HWND_BROADCAST = 0xFFFF
-        WM_SETTINGCHANGE = 0x001A
-        user32.SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            0,
-            ctypes.c_wchar_p("ImmersiveColorSet"),
-            0x0002,
-            5000,
-            None
-        )
-        
-        print("[TOUCHPAD] Three- and four-finger gestures restored")
+
+        # 3. Restore EdgeUI AllowEdgeSwipe
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            try:
+                orig = _touchpad_orig_settings.get(f"{hive_name}_AllowEdgeSwipe")
+                if orig is None:
+                    try:
+                        key = winreg.OpenKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI", 0, winreg.KEY_SET_VALUE)
+                        winreg.DeleteValue(key, "AllowEdgeSwipe")
+                        winreg.CloseKey(key)
+                    except OSError:
+                        pass
+                else:
+                    key = winreg.OpenKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI", 0, winreg.KEY_SET_VALUE)
+                    winreg.SetValueEx(key, "AllowEdgeSwipe", 0, winreg.REG_DWORD, orig)
+                    winreg.CloseKey(key)
+            except Exception:
+                pass
+
+        # 4. Broadcast change
+        try:
+            user32 = ctypes.windll.user32
+            HWND_BROADCAST = 0xFFFF
+            WM_SETTINGCHANGE = 0x001A
+            for param in ("TouchGestureSetting", "Policy", "ImmersiveColorSet"):
+                user32.SendMessageTimeoutW(
+                    HWND_BROADCAST,
+                    WM_SETTINGCHANGE,
+                    0,
+                    ctypes.c_wchar_p(param),
+                    0x0002,
+                    2000,
+                    None
+                )
+        except Exception:
+            pass
+
+        print("[TOUCHPAD] Three- and four-finger gestures and edge swipes restored")
         
     except Exception as exc:
         print(f"[TOUCHPAD] Could not restore gestures: {exc}")
@@ -1811,6 +1906,11 @@ class Watchdog:
                     winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
             except OSError:
                 pass
+
+        try:
+            restore_touchpad_gestures()
+        except Exception:
+            pass
 
     _restore_task_mgr_policy = _restore_system_policies
 

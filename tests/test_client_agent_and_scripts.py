@@ -351,6 +351,7 @@ def test_find_ca_cert(tmp_path):
 
 def test_create_ssl_context_with_cert(tmp_path):
     """Verify SSLContext loads custom certificate without failure."""
+    pytest.importorskip("cryptography")
     dummy_ca = tmp_path / "server_ca.crt"
     # Create a real self-signed cert for valid SSLContext parsing
     from cryptography import x509
@@ -472,7 +473,23 @@ def test_restore_workstation_batch_coverage():
     assert "StickyKeys" in restore_bat
     assert "Keyboard Response" in restore_bat
     assert "ToggleKeys" in restore_bat
+    assert "TouchGestureSetting" in restore_bat
+    assert "ThreeFingerSlideEnabled" in restore_bat
+    assert "AllowEdgeSwipe" in restore_bat
     assert "explorer.exe" in restore_bat
+
+
+def test_windows_trackpad_gestures_and_edge_swipes_in_scripts():
+    """Verify both launch_exam_kiosk.bat and restore_workstation.bat manage trackpad gestures and edge swipes."""
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    for script in (launch_bat, restore_bat):
+        assert "TouchGestureSetting" in script
+        assert "ThreeFingerSlideEnabled" in script
+        assert "FourFingerSlideEnabled" in script
+        assert "ThreeFingerTapEnabled" in script
+        assert "FourFingerTapEnabled" in script
+        assert "AllowEdgeSwipe" in script
 
 
 def test_standalone_agent_executable_built():

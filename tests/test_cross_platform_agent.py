@@ -347,3 +347,50 @@ def test_linux_guard_refuses_politely_without_root():
         pytest.skip("running as root")
     msg = px.LinuxKeyboardGuard(lambda r: None, lambda: True).run(lambda: True)
     assert "root" in msg
+
+
+def test_macos_trackpad_gestures_configuration():
+    """Verify macOS trackpad and dock domains and gesture keys are comprehensively covered."""
+    WatchdogClass = px._make_watchdog_class()
+    assert "showMissionControlGestureEnabled" in WatchdogClass._DOCK_KEYS
+    assert "mcx-expose-disabled" in WatchdogClass._DOCK_KEYS
+    expected_int_keys = {
+        "TrackpadThreeFingerHorizSwipeGesture",
+        "TrackpadFourFingerHorizSwipeGesture",
+        "TrackpadThreeFingerVertSwipeGesture",
+        "TrackpadFourFingerVertSwipeGesture",
+        "TrackpadFourFingerPinchGesture",
+        "TrackpadFiveFingerPinchGesture",
+        "TrackpadTwoFingerFromRightEdgeSwipeGesture",
+    }
+    assert expected_int_keys.issubset(set(WatchdogClass._TRACKPAD_INT_KEYS))
+    assert "com.apple.AppleMultitouchTrackpad" in WatchdogClass._TRACKPAD_DOMAINS
+    assert "com.apple.driver.AppleBluetoothMultitouch.trackpad" in WatchdogClass._TRACKPAD_DOMAINS
+
+
+@posix_only
+def test_macos_trackpad_lock_and_restore_cycle(tmp_path):
+    """Verify that _dock_lock and _dock_restore save and restore trackpad gesture preferences."""
+    if sys.platform != "darwin":
+        pytest.skip("macOS-only live defaults test")
+
+    import proctor_agent
+    sys.modules.setdefault("proctor_agent", proctor_agent)
+    wd = px.make_watchdog("http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path))
+
+    state_file = tmp_path / "dock_state.json"
+    # Call _dock_lock
+    wd._dock_lock()
+    assert state_file.is_file(), "dock_state.json should be written by _dock_lock"
+    saved = json.loads(state_file.read_text())
+    assert "com.apple.AppleMultitouchTrackpad:TrackpadThreeFingerHorizSwipeGesture" in saved
+    assert "dock:mcx-expose-disabled" in saved
+
+    # Verify defaults were written to 0
+    rc, val = px._run(["defaults", "read", "com.apple.AppleMultitouchTrackpad", "TrackpadThreeFingerHorizSwipeGesture"])
+    assert rc == 0 and val.strip() == "0"
+
+    # Call _dock_restore
+    wd._dock_restore()
+    assert not state_file.exists(), "dock_state.json should be unlinked after restore"
+    assert wd._dock_saved == {}

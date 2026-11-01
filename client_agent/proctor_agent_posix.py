@@ -1326,19 +1326,45 @@ def _make_watchdog_class():
                     pass
                 time.sleep(1.0)
 
-        # ---- macOS Dock lockdown (Mission Control / hot corners), user domain, restored on exit ---
-        _DOCK_KEYS = ("mcx-expose-disabled", "wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner")
+        # ---- macOS Dock & Multitouch Trackpad lockdown, user domain, restored on exit ---
+        _DOCK_KEYS = ("mcx-expose-disabled", "showMissionControlGestureEnabled", "wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner")
+        _TRACKPAD_DOMAINS = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
+        _TRACKPAD_INT_KEYS = (
+            "TrackpadThreeFingerHorizSwipeGesture",      # 0 = disabled (swiping spaces/full screen apps)
+            "TrackpadFourFingerHorizSwipeGesture",       # 0 = disabled (swiping spaces/full screen apps)
+            "TrackpadThreeFingerVertSwipeGesture",        # 0 = disabled (Mission Control / Exposé)
+            "TrackpadFourFingerVertSwipeGesture",         # 0 = disabled (Mission Control / Exposé)
+            "TrackpadFourFingerPinchGesture",             # 0 = disabled (Launchpad)
+            "TrackpadFiveFingerPinchGesture",             # 0 = disabled (Launchpad)
+            "TrackpadTwoFingerFromRightEdgeSwipeGesture", # 0 = disabled (Notification Center)
+        )
 
         def _dock_lock(self) -> None:
             if not IS_MAC:
                 return
+            # 1. Dock and Mission Control
             for k in self._DOCK_KEYS:
                 rc, val = _run(["defaults", "read", "com.apple.dock", k])
-                self._dock_saved[k] = val if rc == 0 else None
+                self._dock_saved[f"dock:{k}"] = val if rc == 0 else None
             _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"])
-            for k in self._DOCK_KEYS[1:]:
+            _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"])
+            for k in self._DOCK_KEYS[2:]:
                 _run(["defaults", "write", "com.apple.dock", k, "-int", "0"])
+
+            # 2. Multitouch trackpad gestures (swiping spaces/windows, Exposé, Launchpad, Notification Center)
+            for dom in self._TRACKPAD_DOMAINS:
+                for k in self._TRACKPAD_INT_KEYS:
+                    rc, val = _run(["defaults", "read", dom, k])
+                    self._dock_saved[f"{dom}:{k}"] = val if rc == 0 else None
+                    _run(["defaults", "write", dom, k, "-int", "0"])
+
+            # 3. Global swipe history navigation
+            rc, val = _run(["defaults", "read", "-g", "AppleEnableSwipeNavigateWithScrolls"])
+            self._dock_saved["global:AppleEnableSwipeNavigateWithScrolls"] = val if rc == 0 else None
+            _run(["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"])
+
             _run(["killall", "Dock"])
+            _run(["killall", "cfprefsd"])
             try:
                 os.makedirs(self.state_dir, exist_ok=True)
                 with open(os.path.join(self.state_dir, "dock_state.json"), "w") as fh:
@@ -1357,13 +1383,37 @@ def _make_watchdog_class():
                         saved = json.load(fh)
                 except (OSError, ValueError):
                     return
-            for k, v in saved.items():
-                if v is None:
-                    _run(["defaults", "delete", "com.apple.dock", k])
-                else:
-                    flag = "-bool" if k == "mcx-expose-disabled" else "-int"
-                    _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
+            for entry, v in saved.items():
+                if ":" not in entry:
+                    # Legacy dock key format
+                    k = entry
+                    if v is None:
+                        _run(["defaults", "delete", "com.apple.dock", k])
+                    else:
+                        flag = "-bool" if k in ("mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
+                        _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
+                    continue
+
+                prefix, k = entry.split(":", 1)
+                if prefix == "dock":
+                    if v is None:
+                        _run(["defaults", "delete", "com.apple.dock", k])
+                    else:
+                        flag = "-bool" if k in ("mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
+                        _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
+                elif prefix in self._TRACKPAD_DOMAINS:
+                    if v is None:
+                        _run(["defaults", "delete", prefix, k])
+                    else:
+                        _run(["defaults", "write", prefix, k, "-int", str(v)])
+                elif prefix == "global":
+                    if v is None:
+                        _run(["defaults", "delete", "-g", k])
+                    else:
+                        _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")])
+
             _run(["killall", "Dock"])
+            _run(["killall", "cfprefsd"])
             self._dock_saved = {}
             try:
                 os.unlink(os.path.join(self.state_dir, "dock_state.json"))
