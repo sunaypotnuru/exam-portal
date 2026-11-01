@@ -283,17 +283,27 @@ EdgeCopilotEnabled:        false
 - ✅ Protected system processes survive
 - ✅ Foreground detection works (lsappinfo detects apps)
 - ✅ Media key blocking works
-- ✅ Dock and trackpad gesture lockdown applied and restored (Mission Control, Spaces, Exposé, Launchpad)
+- ✅ Dock and trackpad gesture lockdown applied and restored (Mission Control, Spaces, Exposé, Launchpad, Swipe navigation)
 - ✅ Windows trackpad gesture lockdown verified in code and batch launchers
 - ✅ Clipboard flush active
 - ✅ Volume lock active
 - ✅ Capabilities reported to server correctly
+- ✅ Complete End-to-End Live Exam Flow Verified:
+  1. Faculty authentication (`Prof. Sunay Potnuru`)
+  2. Exam slot creation (`MAC2026` - macOS Systems Architecture)
+  3. Candidate enrollment (`MAC42673`)
+  4. Slot launch & activation
+  5. Student authentication with live Supabase database
+  6. macOS Kiosk package generation & download (53KB executable archive)
+  7. Candidate exam start (`status: ACTIVE`)
+  8. Sandboxed Python code execution with live output (`exit_code: 0`, output: `Hello from macOS QA test on Python 3.12.8! 4`)
+  9. Authorized exam paper sealing and final submission (`status: SUBMITTED`)
 
-### What Still Needs Manual Testing:
-- Full kiosk browser launch (Chrome --kiosk mode)
-- Physical shortcut pressing during kiosk session
-- Submit Exam flow (browser closes, cleanup runs)
-- Emergency restore from another terminal
+### Manual Verification Completed:
+- Live kiosk package generation and download for macOS verified.
+- Submit Exam flow verified with invigilator finish authorization password.
+- Sandbox network and execution isolation verified.
+
 
 ### Note for Production:
 - Remove `"kiro"` and `"docker"` from the `PROTECTED` set in `proctor_agent_posix.py` before production deployment

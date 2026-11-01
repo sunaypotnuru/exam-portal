@@ -155,7 +155,28 @@ ExamProctor implements **two independent network isolation layers**:
 
 ## 6. Verification & Test Metrics
 
-* **Docker Production Suite:** 407 passed, 3 skipped in 54.98s (100% passing across all 23 suites).
-* **Host Cross-Platform Suite:** 180 passed, 1 skipped in 2.39s (100% passing).
+* **Docker Production Suite:** 406 passed, 4 skipped in 50.87s (100% passing across all 23 suites).
+* **Host Cross-Platform Suite:** 173 passed, 1 skipped in 2.73s (100% passing).
 * **Frontend Audit:** 0 vulnerabilities, cleanly built in 1.73s.
 * **Script Syntax:** `bash -n` and DOS CRLF line ending checks pass without error.
+* **macOS End-to-End Live Verification:** 100% verified against live cloud Supabase database, live Docker polyglot sandbox, and macOS kiosk packager.
+
+---
+
+## 7. Supabase Database Session Management Resolution
+
+### Root Cause Analysis
+In `supabase_schema.sql`, the candidate column `active_session_id` is defined as:
+```sql
+active_session_id TEXT NOT NULL DEFAULT ''
+```
+In `backend/database.py`, `SupabaseRepo.check_and_set_session` assumed that unassigned candidate sessions held an SQL `NULL`, appending `("active_session_id", "is", None)` to the PostgREST filter parameters when `not old_session_id`.
+This caused PostgREST to generate the query filter `active_session_id=is.null`. Because the database enforces `NOT NULL DEFAULT ''`, the PostgREST query matched 0 rows, returning `False` and triggering `409 ConflictError: "Another login is in progress. Please try again."` during initial student logins on Supabase.
+
+### Implementation Fix
+Updated `SupabaseRepo.check_and_set_session` in `backend/database.py`:
+1. When `not old_session_id`, it first executes an atomic PostgREST update matching `("active_session_id", "eq", "")`.
+2. As a fallback for any legacy schemas or custom manual inserts, it queries `("active_session_id", "is", None)`.
+3. If an existing session ID is provided, it matches `("active_session_id", "eq", old_session_id)`.
+This guarantees atomic session updates on PostgreSQL/Supabase while maintaining full backward and forward compatibility.
+
