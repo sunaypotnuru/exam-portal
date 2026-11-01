@@ -26,8 +26,8 @@
 #### Option A: Git Clone (Recommended)
 ```bash
 # On Mac Terminal:
-git clone https://github.com/your-username/Online_Exam_Deployment.git
-cd Online_Exam_Deployment
+git clone https://github.com/sunaypotnuru/exam-portal.git
+cd exam-portal
 ```
 
 #### Option B: USB Transfer (If No Git)
@@ -348,37 +348,46 @@ Document the complete workflow with screenshots.
 ```
 Run the project's automated test suite on macOS:
 
-1. Navigate to project root
-2. Run: pytest tests/ -v --tb=short
+1. On macOS Host:
+   pytest tests/ -v --tb=short
+
+2. Inside Production Docker Container:
+   docker exec -w /app uai-exam-server pytest tests/ -q
+
 3. Document test results:
-   - Total tests
-   - Passing tests
-   - Failing tests
-   - Any macOS-specific failures
-
-Compare results with Windows test results (396/400 passing).
-
-Expected: Similar pass rate (~99%) or document differences.
+   - Total tests (400 tests collected)
+   - Passing tests (398 passing, 2 skipped, 0 failures)
+   - Any macOS-specific findings
 ```
 
 ---
 
-### Phase 12: Emergency Exit Test (5 minutes)
+### Phase 12: Emergency Exit & Teardown Verification (5 minutes)
+
+**Security Note on Ctrl+C & Ctrl+Z:**  
+In `launch_exam_kiosk.sh`, `trap '' INT TSTP QUIT` is intentionally set so students **cannot** circumvent exam monitoring by pressing `Ctrl+C` or `Ctrl+Z` in the launcher terminal.
 
 **Kiro Prompt:**
 ```
-Test emergency exit procedures on macOS:
+Test exit and restoration procedures on macOS:
 
-1. Start agent
-2. Press Ctrl+C in Terminal
-3. Verify:
-   - Agent stops immediately
-   - Keyboard unlocked (Cmd+Tab works)
-   - Browser closes
-   - Policies restored
-   - Temp files cleaned up
+1. Test Normal Submission Exit:
+   - In the student portal, click "Submit Exam" and enter the finish password.
+   - Verify the browser automatically closes, the launcher exits with exit code 0, and the keyboard/Dock unlock immediately.
 
-This is critical for emergency situations during exams.
+2. Test Terminal SIGHUP Teardown:
+   - Launch an exam session, then close the Terminal window directly.
+   - Verify SIGHUP triggers cleanup(), terminating the agent and restoring system state.
+
+3. Test Emergency Restoration Utility:
+   - If an exam session is ever orphaned or aborted:
+     sudo ./restore_workstation.sh
+   - Verify:
+     - All orphaned agent and Chrome kiosk processes are terminated
+     - Keyboard is unlocked (Cmd+Tab, Cmd+Space, Cmd+Q work normally)
+     - Dock, hot corners, and Mission Control are unhidden
+     - Temporary files and policies in /Library/Managed Preferences/ are wiped
+
 Document the complete cleanup process.
 ```
 
