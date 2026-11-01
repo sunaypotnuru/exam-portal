@@ -1213,7 +1213,10 @@ def download_agent_file(filename: str):
 
 
 @app.get("/api/kiosk/proctor_agent.py")
-def download_agent():
+def download_agent(request: Request):
+    ua = request.headers.get("user-agent", "").lower()
+    if "windows" in ua or "win32" in ua:
+        raise HTTPException(403, "Windows workstations must run the compiled uai_proctor_agent.exe binary.")
     path = CLIENT_AGENT_DIR / "proctor_agent.py"
     if not path.exists():
         raise HTTPException(404, "Agent not found on server.")

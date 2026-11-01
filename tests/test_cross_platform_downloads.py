@@ -3,6 +3,7 @@ Server side of multi-OS support: the kiosk launcher / agent downloads for Window
 """
 
 import io
+import os
 import shutil
 import subprocess
 import zipfile
@@ -61,8 +62,8 @@ def test_shell_launcher_is_personalised_lf_and_valid_bash():
     assert "SERVER_URL='http://10.1.2.3:8000/'" in text and "ROLL='UAI05BT12500'" in text
     assert "LAB_ID='UAIEXAM-X-1'" in text and "SLOT_ID='slot-abc123'" in text and "AGENT_KEY='k3y_-AbC'" in text
     bash = shutil.which("bash")
-    if bash:
-        r = subprocess.run([bash, "-n"], input=text.encode(), capture_output=True)
+    if bash and os.name != "nt":
+        r = subprocess.run([bash, "-n"], input=text.encode(), capture_output=True, timeout=5)
         assert r.returncode == 0, r.stderr.decode()
 
 

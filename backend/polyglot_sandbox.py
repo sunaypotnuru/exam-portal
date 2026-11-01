@@ -156,8 +156,14 @@ def _safe_component(text: str) -> str:
 # =============================================================================
 def _which(*names: str) -> Optional[str]:
     for n in names:
+        if os.name == "nt" and n == "bash":
+            for git_bash in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+                if os.path.isfile(git_bash):
+                    return git_bash
         p = shutil.which(n)
         if p:
+            if os.name == "nt" and n == "bash" and "system32" in p.lower():
+                continue
             return p
     return None
 

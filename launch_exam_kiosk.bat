@@ -69,27 +69,12 @@ if exist "%~dp0uai_proctor_agent.exe" (
 if exist "%STATE_DIR%\uai_proctor_agent.exe" (
     for %%F in ("%STATE_DIR%\uai_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\uai_proctor_agent.exe""
 )
-if defined AGENT_CMD goto :agent_ready
-
-set "PY="
-where python >nul 2>&1 && set "PY=python"
-if not defined PY ( where py >nul 2>&1 && set "PY=py -3" )
-if not defined PY (
-    echo [ERROR] The agent .exe is not available and Python 3 is not installed. Contact the lab administrator.
+if not defined AGENT_CMD (
+    echo [ERROR] The UAI Proctor Agent binary (uai_proctor_agent.exe) could not be verified.
+    echo Please ensure the entire ZIP file was extracted or contact your invigilator.
     pause
     exit /b 1
 )
-curl -s -f %CURL_CA_FLAG% "%SERVER_URL%api/kiosk/proctor_agent.py" -o "%STATE_DIR%\proctor_agent.py"
-if not exist "%STATE_DIR%\proctor_agent.py" (
-    if exist "%~dp0proctor_agent.py" copy /y "%~dp0proctor_agent.py" "%STATE_DIR%\proctor_agent.py" >nul
-    if exist "%~dp0client_agent\proctor_agent.py" copy /y "%~dp0client_agent\proctor_agent.py" "%STATE_DIR%\proctor_agent.py" >nul
-)
-if not exist "%STATE_DIR%\proctor_agent.py" (
-    echo [ERROR] Could not obtain proctor_agent.py. Verify server connectivity.
-    pause
-    exit /b 1
-)
-set "AGENT_CMD=%PY% "%STATE_DIR%\proctor_agent.py""
 :agent_ready
 
 if not defined ROLL (
@@ -266,11 +251,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "for ($i = 0; $i -lt 15 -and -not (Busy); $i++) { Start-Sleep 1 }; " ^
     "while (Busy) { " ^
     "    $agentAlive = [bool](Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.Contains('proctor_agent.py')) }); " ^
+
     "    if (-not $agentAlive) { " ^
+
     "        Write-Host '[ERROR] Proctoring agent process died unexpectedly! Closing kiosk display.' -ForegroundColor Red; " ^
+
     "        Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
+
     "        break; " ^
+
     "    }; " ^
+
     "    if (Test-Path -LiteralPath $f) { " ^
     "        Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
     "        break; " ^
