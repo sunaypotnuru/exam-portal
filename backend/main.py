@@ -62,7 +62,6 @@ from config import (
     STUDENT_TOKEN_HOURS,
     SUBMIT_GRACE_SECONDS,
     SUPER_ADMIN_PASSWORD,
-    TRUST_PROXY_HEADERS,
 )
 from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
@@ -133,8 +132,6 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
-    if request.url.scheme == "https":
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     # CSP for exam environment (strict)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
@@ -277,14 +274,7 @@ def _is_private_peer(host: str) -> bool:
 
 
 def client_ip(request: Request) -> str:
-    peer = request.client.host if (request and request.client) else ""
-    if TRUST_PROXY_HEADERS and request and _is_private_peer(peer):
-        xfwd = request.headers.get("x-forwarded-for")
-        if xfwd:
-            return xfwd.split(",")[-1].strip()  # entry appended by our own proxy, not client-supplied
-        xreal = request.headers.get("x-real-ip")
-        if xreal:
-            return xreal.strip()
+    """Get client IP address directly from request (HTTP-only deployment, no reverse proxy)."""
     return request.client.host if (request and request.client) else ""
 
 
@@ -930,41 +920,13 @@ _HOST_RE = re.compile(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$")
 
 
 def public_base_url(request: Request) -> str:
-    """Server URL as the student's browser sees it (https when a trusted proxy terminates TLS)."""
+    """Server URL as the student's browser sees it (HTTP-only, direct connection)."""
     base = str(request.base_url).rstrip("/") + "/"
-    peer = request.client.host if request.client else ""
-    if TRUST_PROXY_HEADERS and _is_private_peer(peer):
-        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
-        if proto in ("http", "https") and not base.startswith(proto + "://"):
-            base = proto + "://" + base.split("://", 1)[1]
     # Reject obviously-bogus hostnames — the .bat embeds this value.
     host_part = base.split("://", 1)[-1].split("/", 1)[0]
     if not _HOST_RE.match(host_part):
         raise HTTPException(400, "Invalid Host header.")
     return base
-
-
-def _find_server_ca_cert() -> Optional[Path]:
-    """Find Caddy's root CA certificate or a manual server_ca.crt.
-    Checks:
-      1. /caddy_data/caddy/pki/authorities/local/root.crt (mounted from Caddy data volume)
-      2. PROJECT_ROOT / "server_ca.crt" (manual export or project-level cert)
-      3. PROJECT_ROOT.parent / "server_ca.crt" (fallback if backend is root)
-      4. DATA_DIR / "server_ca.crt"
-    """
-    candidates = [
-        Path("/caddy_data/caddy/pki/authorities/local/root.crt"),
-        PROJECT_ROOT / "server_ca.crt",
-        PROJECT_ROOT.parent / "server_ca.crt",
-        DATA_DIR / "server_ca.crt",
-    ]
-    for p in candidates:
-        try:
-            if p.is_file():
-                return p
-        except Exception:
-            continue
-    return None
 
 
 # Characters that terminate or break out of a quoted batch string, cause
@@ -1140,9 +1102,6 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
                     zf.write(src, fname)
             instructions = _posix_instructions(script_name, target)
 
-        ca_cert = _find_server_ca_cert()
-        if ca_cert and ca_cert.is_file():
-            zf.write(ca_cert, "server_ca.crt")
         zf.writestr("README_INSTRUCTIONS.txt", instructions)
     return buf.getvalue()
 
@@ -1230,14 +1189,6 @@ def download_agent_exe():
     if not path.is_file():
         raise HTTPException(404, "Agent executable has not been built on this server.")
     return FileResponse(str(path), media_type="application/octet-stream", filename="uai_proctor_agent.exe")
-
-
-@app.get("/api/kiosk/server_ca.crt")
-def download_server_ca():
-    path = _find_server_ca_cert()
-    if not path or not path.is_file():
-        raise HTTPException(404, "Server CA certificate not found on server.")
-    return FileResponse(str(path), media_type="application/x-x509-ca-cert", filename="server_ca.crt")
 
 
 # =============================================================================

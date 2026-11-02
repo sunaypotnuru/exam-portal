@@ -169,10 +169,10 @@ SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 SERVER_HOST = env_str("HOST", "0.0.0.0")
 SERVER_PORT = env_int("PORT", 8000)
 CORS_ORIGINS = [o.strip() for o in env_str("CORS_ORIGINS", "").split(",") if o.strip()]
-# Only enable behind a reverse proxy you control (and block direct access to port 8000);
-# otherwise any client could forge X-Forwarded-For to dodge rate limits and IP-change detection.
 # New exam slots require the Windows security agent (students cannot start without the kiosk launcher).
 REQUIRE_AGENT_DEFAULT = env_bool("REQUIRE_AGENT_DEFAULT", True)
+# TRUST_PROXY_HEADERS is no longer used (HTTP-only deployment, no reverse proxy).
+# Kept for backward compatibility with existing .env files, but has no effect.
 TRUST_PROXY_HEADERS = env_bool("TRUST_PROXY_HEADERS", False)
 
 # ---- Sandbox ------------------------------------------------------------------------
