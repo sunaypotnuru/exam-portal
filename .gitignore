@@ -28,3 +28,4 @@ client_agent/dist/*.exe
 # documentation and utility scripts
 scripts/
 screenshots/
+markdown_files/
