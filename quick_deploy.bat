@@ -1,19 +1,18 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title UAI Quick Deploy - Complete Automated Setup
+title UAI Quick Deploy - HTTP Server Setup
 cd /d "%~dp0"
 color 0b
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS - QUICK DEPLOY (AUTOMATED HTTPS SETUP)
+echo   UAI LAB EXAMINATIONS - QUICK DEPLOY (HTTP)
 echo ===============================================================================
 echo   This script will:
-echo   1. Set default admin password (can be changed from portal)
+echo   1. Verify Docker is running
 echo   2. Auto-detect server IP address
 echo   3. Configure Windows Firewall (if Admin)
-echo   4. Deploy HTTPS server with Caddy
-echo   5. Export CA certificate
-echo   6. Open faculty portal with credentials
+echo   4. Deploy HTTP server
+echo   5. Open admin portal
 echo ===============================================================================
 echo.
 
@@ -29,209 +28,125 @@ if errorlevel 1 (
 :: Check if .env exists
 if not exist ".env" (
     echo [ERROR] .env file not found!
-    echo         Please ensure .env file exists in project root.
+    echo         Please create .env file from .env.example
     pause
     exit /b 1
 )
 
-echo [STEP 1/8] Setting default admin password...
-echo.
-
-:: Set constant admin password
-set "NEW_PASSWORD=4kTSzWVd6M8AbJEr"
-
-:: Update .env file
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "(Get-Content .env) -replace 'SUPER_ADMIN_PASSWORD=.*', 'SUPER_ADMIN_PASSWORD=%NEW_PASSWORD%' | Set-Content .env"
-
-echo [SUCCESS] Default password set in .env
-echo          Admin can change password from portal settings
-echo.
-
-:: Detect primary LAN IP
-echo [STEP 2/8] Detecting server IP address...
-set "DETECTED_IP="
-for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "DETECTED_IP=%%i"
-
-if not defined DETECTED_IP (
-    echo [WARNING] Could not auto-detect IP. Using localhost.
-    set "DETECTED_IP=localhost"
-) else (
-    echo [SUCCESS] Detected server IP: %DETECTED_IP%
+echo [STEP 1/5] Detecting server IP address...
+:: Get primary IPv4 address (usually WiFi)
+for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4 Address" ^| findstr /v "127.0.0.1"') do (
+    set IP=%%a
+    set IP=!IP: =!
+    goto :ip_found
 )
-set "PUBLIC_HOST=%DETECTED_IP%"
-echo.
+:ip_found
 
-:: Configure Windows Firewall (if admin)
-echo [STEP 3/8] Configuring Windows Firewall...
+if not defined IP (
+    echo [WARNING] Could not detect IP address. Using localhost.
+    set "IP=127.0.0.1"
+) else (
+    echo [SUCCESS] Detected server IP: %IP%
+)
+
+echo.
+echo [STEP 2/5] Configuring Windows Firewall...
+:: Check if running as admin
 net session >nul 2>&1
-if %errorlevel% equ 0 (
-    echo [FIREWALL] Administrator privileges detected. Configuring firewall...
-    for %%P in (443 80 8000) do (
-        netsh advfirewall firewall show rule name="UAI Exam Server (Port %%P)" >nul 2>&1
-        if errorlevel 1 (
-            netsh advfirewall firewall add rule name="UAI Exam Server (Port %%P)" dir=in action=allow protocol=TCP localport=%%P profile=any >nul 2>&1
-            if not errorlevel 1 (
-                echo [FIREWALL] Port %%P opened successfully
-            )
-        ) else (
-            echo [FIREWALL] Port %%P already open
-        )
-    )
-) else (
-    echo [FIREWALL] Not running as Administrator - firewall not configured
-    echo            If students cannot connect, run as Administrator
+if %errorLevel% neq 0 (
+    echo [WARNING] Not running as Administrator. Skipping firewall configuration.
+    echo           You may need to manually allow port 8000 through Windows Firewall.
+    goto :skip_firewall
 )
-echo.
 
-:: Check Docker Compose
-echo [STEP 4/8] Checking Docker Compose...
-set "COMPOSE_CMD=docker compose"
+echo [FIREWALL] Administrator privileges detected. Configuring firewall...
+:: Delete old rules
+netsh advfirewall firewall delete rule name="UAI Exam Server - HTTP" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam Server" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam HTTPS" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam HTTP Redirect" >nul 2>&1
+
+:: Add HTTP rule
+netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=8000 >nul 2>&1
+if %errorLevel% equ 0 (
+    echo [FIREWALL] Port 8000 opened successfully
+) else (
+    echo [WARNING] Failed to open port 8000. Firewall may block student connections.
+)
+
+:skip_firewall
+
+echo.
+echo [STEP 3/5] Checking Docker Compose...
 docker compose version >nul 2>&1
 if errorlevel 1 (
-    docker-compose version >nul 2>&1
-    if not errorlevel 1 (
-        set "COMPOSE_CMD=docker-compose"
-    ) else (
-        echo [ERROR] Neither 'docker compose' nor 'docker-compose' was found.
-        pause
-        exit /b 1
-    )
-)
-echo [SUCCESS] Docker Compose available
-echo.
-
-:: Build and deploy HTTPS stack
-echo [STEP 5/8] Building and deploying HTTPS stack...
-echo            This may take 2-3 minutes...
-echo.
-
-if not exist "client_agent\dist" mkdir "client_agent\dist"
-
-%COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml up -d --build
-if errorlevel 1 (
-    echo.
-    echo [ERROR] Docker Compose deployment failed!
+    echo [ERROR] Docker Compose not available!
     pause
     exit /b 1
 )
-echo [SUCCESS] Containers started
+echo [SUCCESS] Docker Compose available
+
 echo.
-
-:: Export CA certificate
-echo [STEP 6/8] Exporting CA certificate for student devices...
-set /a CERT_TRIES=0
-:cert_wait
-set /a CERT_TRIES+=1
-timeout /t 3 >nul
-%COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "%~dp0server_ca.crt" 2>nul
-if not exist "%~dp0server_ca.crt" (
-    docker cp uai-exam-caddy:/data/caddy/pki/authorities/local/root.crt "%~dp0server_ca.crt" >nul 2>&1
-)
-for %%F in ("%~dp0server_ca.crt") do if %%~zF leq 0 del "%~dp0server_ca.crt" >nul 2>&1
-if not exist "%~dp0server_ca.crt" (
-    if %CERT_TRIES% lss 20 goto :cert_wait
-)
-
-if exist "%~dp0server_ca.crt" (
-    echo [SUCCESS] Certificate exported to server_ca.crt
-) else (
-    echo [INFO] Certificate managed in Caddy volume (also auto-served via API)
-)
-echo.
-
-:: Verify deployment
-echo [STEP 7/8] Verifying deployment health...
-set /a HEALTH_TRIES=0
-:health_wait
-set /a HEALTH_TRIES+=1
-timeout /t 3 >nul
-curl -s -k https://localhost/api/health >nul 2>&1
+echo [STEP 4/5] Building and deploying HTTP stack...
+echo            This may take 1-2 minutes...
+docker compose -f docker-compose.yml up -d --remove-orphans
 if errorlevel 1 (
-    if %HEALTH_TRIES% lss 20 goto :health_wait
-    echo [WARNING] HTTPS health check failed. Server may still be starting...
-) else (
-    echo [SUCCESS] Server is healthy and responding
-)
-echo.
-
-:: Show container status
-echo [STEP 8/8] Deployment complete! Container status:
-echo.
-%COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml ps
-echo.
-
-:: Open faculty portal
-if "%PUBLIC_HOST%"=="localhost" (
-    start "" https://localhost/faculty
-) else (
-    start "" https://%PUBLIC_HOST%/faculty
-)
-
-:: Display completion message with credentials
-cls
-color 0a
-echo ===============================================================================
-echo   ✅ QUICK DEPLOY COMPLETE! SYSTEM IS READY FOR EXAMS
-echo ===============================================================================
-echo.
-echo   🌐 HTTPS SERVER RUNNING
-echo.
-if "%PUBLIC_HOST%"=="localhost" (
-    echo   📋 Faculty Portal: https://localhost/faculty
-    echo   👨‍🎓 Students URL:   https://localhost/
-) else (
-    echo   📋 Faculty Portal: https://%PUBLIC_HOST%/faculty
-    echo   👨‍🎓 Students URL:   https://%PUBLIC_HOST%/
-)
-echo.
-echo ===============================================================================
-echo   🔐 LOGIN CREDENTIALS
-echo ===============================================================================
-echo.
-echo   Email:    potnuru.sunay@universalai.in
-echo   Password: %NEW_PASSWORD%
-echo.
-echo   ⚠️  IMPORTANT: Save this password securely!
-echo   📋 Password has been copied to clipboard
-echo.
-echo ===============================================================================
-echo   📦 CERTIFICATE FOR STUDENTS
-echo ===============================================================================
-echo.
-if exist "%~dp0server_ca.crt" (
-    echo   ✅ Certificate file: server_ca.crt
-    echo   📁 Location: %~dp0
     echo.
-    echo   📤 Distribute this file to all student devices
-    echo   🔧 Kiosk launcher will auto-install it
-) else (
-    echo   ℹ️  Certificate auto-served via backend API
-    echo   📤 Student kiosk packages include certificate automatically
+    echo [ERROR] Docker Compose deployment failed
+    echo         Check Docker Desktop and try again.
+    pause
+    exit /b 1
 )
+
+echo.
+echo [STEP 5/5] Waiting for server to be healthy...
+:wait_loop
+set /a WAIT_COUNT=0
+:wait_check
+if %WAIT_COUNT% geq 30 goto :timeout
+docker ps --filter "name=uai-exam-server" --filter "health=healthy" --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
+if errorlevel 1 (
+    set /a WAIT_COUNT+=1
+    timeout /t 1 /nobreak >nul
+    goto :wait_check
+)
+echo [SUCCESS] Server is healthy!
+
+:: Get admin credentials from .env
+for /f "tokens=2 delims==" %%a in ('findstr /c:"SUPER_ADMIN_EMAIL" .env') do set "ADMIN_EMAIL=%%a"
+for /f "tokens=2 delims==" %%a in ('findstr /c:"SUPER_ADMIN_PASSWORD" .env') do set "ADMIN_PASSWORD=%%a"
+
 echo.
 echo ===============================================================================
-echo   ✅ CONTAINERS RUNNING
+echo   DEPLOYMENT COMPLETE!
 echo ===============================================================================
 echo.
-docker compose -f docker-compose.yml -f docker-compose.https.yml ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}" 2>nul
+docker ps --filter "name=uai-exam" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 echo.
 echo ===============================================================================
+echo   Admin Portal: http://localhost:8000/
+echo   Network Access: http://%IP%:8000/
 echo.
-echo   🎉 All systems operational! Faculty portal opened in browser.
-echo.
+echo   Admin Credentials:
+echo   Email: %ADMIN_EMAIL%
+echo   Password: %ADMIN_PASSWORD%
+echo ===============================================================================
+echo   All systems operational! Faculty portal opened in browser.
 echo   Next Steps:
 echo   1. Login with credentials above
 echo   2. Create exam slot in faculty portal
-echo   3. Distribute server_ca.crt to students (if not auto-serving)
-echo   4. Students access: https://%PUBLIC_HOST%/
-echo.
+echo   3. Students access: http://%IP%:8000/
 echo ===============================================================================
+echo.
 
-:: Copy password to clipboard
-echo %NEW_PASSWORD% | clip
+:: Open browser
+start http://localhost:8000/
 
-echo Press any key to exit...
-pause >nul
-
+pause
 exit /b 0
+
+:timeout
+echo [WARNING] Server took longer than expected to start.
+echo           Check Docker logs: docker logs uai-exam-server
+pause
+exit /b 1
