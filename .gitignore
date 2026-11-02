@@ -9,6 +9,7 @@ backend/*.sqlite3*
 data/
 _claude_tmp/
 _to_delete/
+logs/
 # python / node
 __pycache__/
 *.pyc

@@ -4,12 +4,25 @@ title UAI Pre-Exam Readiness Check
 cd /d "%~dp0"
 color 0b
 
+:: Create logs directory if it doesn't exist
+if not exist "logs" mkdir "logs"
+set "LOG_FILE=logs\pre_exam_check_%DATE:~-4%%DATE:~-10,2%%DATE:~-7,2%_%TIME:~0,2%%TIME:~3,2%%TIME:~6,2%.log"
+set "LOG_FILE=%LOG_FILE: =0%"
+
 echo ===============================================================================
 echo   UAI LAB EXAMINATIONS - PRE-EXAM READINESS CHECK
 echo ===============================================================================
 echo   Running comprehensive system checks before exam starts...
+echo   Log file: %LOG_FILE%
 echo ===============================================================================
 echo.
+
+:: Log header
+echo =============================================================================== > "%LOG_FILE%"
+echo   UAI LAB EXAMINATIONS - PRE-EXAM READINESS CHECK >> "%LOG_FILE%"
+echo   Date: %DATE% %TIME% >> "%LOG_FILE%"
+echo =============================================================================== >> "%LOG_FILE%"
+echo. >> "%LOG_FILE%"
 
 set "ERRORS=0"
 set "WARNINGS=0"
@@ -18,34 +31,42 @@ set "TOTAL_CHECKS=10"
 
 :: Check 1: Docker containers running
 echo [CHECK 1/%TOTAL_CHECKS%] Docker containers status...
+echo [CHECK 1/%TOTAL_CHECKS%] Docker containers status... >> "%LOG_FILE%"
 docker ps --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
 if errorlevel 1 (
     echo   [FAIL] ❌ uai-exam-server container is not running!
+    echo   [FAIL] uai-exam-server container is not running! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
     docker ps --format "{{.Names}} {{.Status}}" | findstr "uai-exam-server.*healthy" >nul 2>&1
     if errorlevel 1 (
         echo   [WARN] ⚠️  Container running but not healthy
+        echo   [WARN] Container running but not healthy >> "%LOG_FILE%"
         set /a WARNINGS+=1
     ) else (
         echo   [PASS] ✅ Container healthy
+        echo   [PASS] Container healthy >> "%LOG_FILE%"
         set /a CHECKS_PASSED+=1
     )
 )
 
 :: Check 2: Database containers
 echo [CHECK 2/%TOTAL_CHECKS%] Database containers...
+echo [CHECK 2/%TOTAL_CHECKS%] Database containers... >> "%LOG_FILE%"
 docker ps --format "{{.Names}}" | findstr "uai-exam-postgres" >nul 2>&1
 if errorlevel 1 (
     echo   [FAIL] ❌ PostgreSQL container not running!
+    echo   [FAIL] PostgreSQL container not running! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
     docker ps --format "{{.Names}}" | findstr "uai-exam-mysql" >nul 2>&1
     if errorlevel 1 (
         echo   [WARN] ⚠️  MySQL container not running
+        echo   [WARN] MySQL container not running >> "%LOG_FILE%"
         set /a WARNINGS+=1
     ) else (
         echo   [PASS] ✅ Both databases running
+        echo   [PASS] Both databases running >> "%LOG_FILE%"
         set /a CHECKS_PASSED+=1
     )
 )
@@ -179,17 +200,30 @@ echo   Warnings:      %WARNINGS%
 echo   Failures:      %ERRORS%
 echo ===============================================================================
 
+:: Log summary
+echo. >> "%LOG_FILE%"
+echo =============================================================================== >> "%LOG_FILE%"
+echo   READINESS CHECK SUMMARY >> "%LOG_FILE%"
+echo =============================================================================== >> "%LOG_FILE%"
+echo   Total Checks:  %TOTAL_CHECKS% >> "%LOG_FILE%"
+echo   Passed:        %CHECKS_PASSED% >> "%LOG_FILE%"
+echo   Warnings:      %WARNINGS% >> "%LOG_FILE%"
+echo   Failures:      %ERRORS% >> "%LOG_FILE%"
+echo =============================================================================== >> "%LOG_FILE%"
+
 if %ERRORS% equ 0 (
     if %WARNINGS% equ 0 (
         color 0a
         echo.
         echo   STATUS: ✅ READY - System is ready for exam!
+        echo   STATUS: ✅ READY - System is ready for exam! >> "%LOG_FILE%"
         echo.
         echo   All checks passed. You can proceed with the exam.
     ) else (
         color 0e
         echo.
         echo   STATUS: ⚠️  READY WITH WARNINGS
+        echo   STATUS: ⚠️  READY WITH WARNINGS >> "%LOG_FILE%"
         echo.
         echo   System is functional but has %WARNINGS% warnings.
         echo   Review warnings above and proceed with caution.
@@ -198,6 +232,7 @@ if %ERRORS% equ 0 (
     color 0c
     echo.
     echo   STATUS: ❌ NOT READY - %ERRORS% CRITICAL ISSUES FOUND!
+    echo   STATUS: ❌ NOT READY - %ERRORS% CRITICAL ISSUES FOUND! >> "%LOG_FILE%"
     echo.
     echo   Fix critical issues above before starting exam.
     echo   Run this check again after fixing issues.
@@ -211,5 +246,16 @@ if defined SERVER_IP (
     echo   - Faculty Portal: https://%SERVER_IP%/faculty
     echo   - Local Access:   http://localhost:8000/faculty
     echo.
+    echo   QUICK REFERENCE: >> "%LOG_FILE%"
+    echo   - Students URL:  https://%SERVER_IP%/ >> "%LOG_FILE%"
+    echo   - Faculty Portal: https://%SERVER_IP%/faculty >> "%LOG_FILE%"
+    echo   - Local Access:   http://localhost:8000/faculty >> "%LOG_FILE%"
 )
-pause
+
+echo.
+echo   Log saved to: %LOG_FILE%
+echo.
+echo ===============================================================================
+echo.
+echo Press any key to exit...
+pause >nul
