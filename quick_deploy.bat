@@ -8,7 +8,7 @@ echo ===========================================================================
 echo   UAI LAB EXAMINATIONS - QUICK DEPLOY (AUTOMATED HTTPS SETUP)
 echo ===============================================================================
 echo   This script will:
-echo   1. Generate secure super admin password
+echo   1. Set default admin password (can be changed from portal)
 echo   2. Auto-detect server IP address
 echo   3. Configure Windows Firewall (if Admin)
 echo   4. Deploy HTTPS server with Caddy
@@ -34,23 +34,18 @@ if not exist ".env" (
     exit /b 1
 )
 
-echo [STEP 1/8] Generating secure super admin password...
+echo [STEP 1/8] Setting default admin password...
 echo.
 
-:: Generate strong 20-character password
-for /f "delims=" %%p in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$pw = -join ((33..126) | Get-Random -Count 20 | ForEach-Object {[char]$_}); Write-Output $pw"') do set "NEW_PASSWORD=%%p"
-
-if not defined NEW_PASSWORD (
-    echo [ERROR] Failed to generate password!
-    pause
-    exit /b 1
-)
+:: Set constant admin password
+set "NEW_PASSWORD=lonely749268"
 
 :: Update .env file
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "(Get-Content .env) -replace 'SUPER_ADMIN_PASSWORD=.*', 'SUPER_ADMIN_PASSWORD=%NEW_PASSWORD%' | Set-Content .env"
 
-echo [SUCCESS] Password generated and updated in .env
+echo [SUCCESS] Default password set in .env
+echo          Admin can change password from portal settings
 echo.
 
 :: Detect primary LAN IP
