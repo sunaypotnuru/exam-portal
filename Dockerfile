@@ -45,7 +45,7 @@ RUN pip install -r /app/backend/requirements.txt
 COPY backend/ /app/backend/
 COPY client_agent/ /app/client_agent/
 COPY tests/ /app/tests/
-COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat restore_workstation.sh restore_workstation.bat pytest.ini /app/
+COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat pytest.ini /app/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --from=web /web/dist /app/frontend/dist
 COPY frontend/src/services/api.js /app/frontend/src/services/api.js
