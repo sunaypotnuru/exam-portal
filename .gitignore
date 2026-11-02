@@ -28,4 +28,4 @@ client_agent/dist/*.exe
 # documentation and utility scripts
 scripts/
 screenshots/
-# markdown_files/ - Now tracked for technical documentation archive
+markdown_files/ 
