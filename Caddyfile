@@ -1,8 +1,8 @@
 # HTTPS front door for the exam server (used by docker-compose.https.yml).
-# {$PUBLIC_HOST} = the server's LAN IP or DNS name students type, e.g. 192.168.1.25 or exam.lab.local
+# {$PUBLIC_HOST} = :443 for all interfaces, or specific IP/hostname (e.g. 10.0.22.246, exam.lab.local)
 # "tls internal" = Caddy's own private CA (no internet needed); install its root certificate on lab PCs
 # (the kiosk launcher does this automatically when server_ca.crt is next to it).
-{$PUBLIC_HOST} {
+:443 {
 	tls internal
 	encode gzip
 
