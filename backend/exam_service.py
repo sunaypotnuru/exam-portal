@@ -211,6 +211,8 @@ class ExamService:
         if not repo.select("faculty_users", {"email": SUPER_ADMIN_EMAIL}, limit=1):
             repo.insert("faculty_users", {"email": SUPER_ADMIN_EMAIL, "password_hash": hash_password(SUPER_ADMIN_PASSWORD), "full_name": SUPER_ADMIN_NAME, "role": "SUPER_ADMIN", "department": "Computer Science & AI", "is_active": True, "token_version": 1, "created_by": "SYSTEM", "created_at": utcnow()})
             print(f"[SEED] Super-admin {SUPER_ADMIN_EMAIL} created")
+        if not SEED_DEMO_DATA:
+            return
         if repo.count("academic_subjects") == 0:
             subjects = [
                 ("sub-001", "CS301", "Database Management Systems (DBMS) Laboratory"),
@@ -222,8 +224,6 @@ class ExamService:
                 ("sub-007", "CS204", "Advanced Python Programming Laboratory"),
             ]
             repo.upsert("academic_subjects", [{"id": i, "subject_code": c, "subject_name": n, "department": "Computer Science & AI", "created_at": utcnow()} for i, c, n in subjects], "subject_code")
-        if not SEED_DEMO_DATA:
-            return
         if not repo.select("academic_students", {"roll_number": "UAI05BT12500"}, limit=1):
             repo.insert("academic_students", {"id": "stu-test-001", "roll_number": "UAI05BT12500", "full_name": "Test Candidate", "year": "3rd Year", "department": "Computer Science & AI", "section": "A", "email": "", "password_hash": hash_password("exam2026"), "created_at": utcnow()})
         if not repo.select("exam_slots", {"id": "slot-default"}, limit=1):

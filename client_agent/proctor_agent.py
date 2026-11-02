@@ -1169,7 +1169,10 @@ def _keyboard_proc(n_code, w_param, l_param):
 # -----------------------------------------------------------------------------
 class Watchdog:
     def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: str, ca_cert: Optional[str] = None):
-        self.server = server.rstrip("/")
+        server_str = server.strip().rstrip("/")
+        if not server_str.startswith("http://") and not server_str.startswith("https://"):
+            server_str = f"http://{server_str}"
+        self.server = server_str
         self._server_host = urllib.parse.urlsplit(self.server).netloc.lower()
         self.slot_id = slot_id
         self.roll = roll.upper()
@@ -2073,7 +2076,9 @@ def main() -> None:
     p.add_argument("--policy", choices=("apply", "restore"), default="",
                    help="macOS/Linux only: apply or remove the browser lockdown policies (run as root by the launcher)")
     args = p.parse_args()
-    server = args.server.rstrip("/")
+    server = args.server.strip().rstrip("/")
+    if not server.startswith("http://") and not server.startswith("https://"):
+        server = f"http://{server}"
 
     # The macOS/Linux implementation lives in proctor_agent_posix.py and builds on this module's Watchdog.
     sys.modules.setdefault("proctor_agent", sys.modules[__name__])

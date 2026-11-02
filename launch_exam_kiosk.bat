@@ -21,6 +21,7 @@ if "%ROLL:~0,2%"=="__" set "ROLL="
 if "%SLOT_ID:~0,2%"=="__" set "SLOT_ID="
 if "%AGENT_KEY:~0,2%"=="__" set "AGENT_KEY="
 if not "%~1"=="" set "SERVER_URL=%~1"
+if not "%SERVER_URL:~0,7%"=="http://" if not "%SERVER_URL:~0,8%"=="https://" set "SERVER_URL=http://%SERVER_URL%"
 if not "%SERVER_URL:~-1%"=="/" set "SERVER_URL=%SERVER_URL%/"
 
 :: ---- 1. Administrator elevation ---------------------------------------------
@@ -34,6 +35,33 @@ if %errorLevel% neq 0 (
     exit /b
 )
 cd /d "%~dp0"
+
+:: ---- 1b. Student Firewall Auto-Configuration (Port 8000 Outbound) -----------
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
+netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port 8000)" dir=out action=allow protocol=TCP remoteport=8000 >nul 2>&1
+
+:: ---- 1c. Server IP configuration (Prompts only if SERVER_URL is still localhost)
+if "%SERVER_URL%"=="http://localhost:8000/" (
+    echo.
+    echo ===============================================================================
+    echo   UAI LAB EXAMINATIONS - SERVER CONNECTION SETUP
+    echo ===============================================================================
+    echo   Default Server: %SERVER_URL%
+    set "INPUT_IP="
+    set /p "INPUT_IP=Enter Exam Server IP (e.g. 10.0.22.246 or press Enter to keep default): "
+    if defined INPUT_IP (
+        set "SERVER_URL=!INPUT_IP!"
+        if not "!SERVER_URL:~0,7!"=="http://" if not "!SERVER_URL:~0,8!"=="https://" set "SERVER_URL=http://!SERVER_URL!"
+        echo !SERVER_URL! | findstr /R ":[0-9]" >nul || (
+            if "!SERVER_URL:~-1!"=="/" (
+                set "SERVER_URL=!SERVER_URL:~0,-1!:8000/"
+            ) else (
+                set "SERVER_URL=!SERVER_URL!:8000/"
+            )
+        )
+        if not "!SERVER_URL:~-1!"=="/" set "SERVER_URL=!SERVER_URL!/"
+    )
+)
 cls
 echo ===============================================================================
 echo     UNIVERSAL AI UNIVERSITY - UAI LAB EXAMINATIONS - SECURE KIOSK
@@ -56,6 +84,7 @@ if exist "%~dp0server_ca.crt" (
 set "CURL_CA_FLAG="
 if exist "%STATE_DIR%\server_ca.crt" set "CURL_CA_FLAG=--cacert "%STATE_DIR%\server_ca.crt""
 if not defined CURL_CA_FLAG if exist "%~dp0server_ca.crt" set "CURL_CA_FLAG=--cacert "%~dp0server_ca.crt""
+if "%SERVER_URL:~0,7%"=="http://" set "CURL_CA_FLAG="
 
 echo [SETUP] Verifying security agent binary...
 if exist "%~dp0uai_proctor_agent.exe" (
@@ -212,6 +241,7 @@ echo [AGENT] Initializing proctoring agent and keyboard hooks...
 set "AGENT_EXTRA_ARGS="
 if exist "%STATE_DIR%\server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%STATE_DIR%\server_ca.crt""
 if not defined AGENT_EXTRA_ARGS if exist "%~dp0server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%~dp0server_ca.crt""
+if "%SERVER_URL:~0,7%"=="http://" set "AGENT_EXTRA_ARGS="
 start "UAI Exam Security Agent" /min %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%" %AGENT_EXTRA_ARGS%
 timeout /t 2 >nul
 

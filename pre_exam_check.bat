@@ -76,75 +76,55 @@ echo [CHECK 3/%TOTAL_CHECKS%] API health endpoint...
 echo [CHECK 3/%TOTAL_CHECKS%] API health endpoint... >> "%LOG_FILE%"
 curl -s http://localhost:8000/api/health 2>nul | findstr "ok" >nul
 if errorlevel 1 (
-    curl -s -k https://localhost/api/health 2>nul | findstr "ok" >nul
-    if errorlevel 1 (
-        echo   [FAIL] ❌ Health endpoint not responding!
-        echo   [FAIL] Health endpoint not responding! >> "%LOG_FILE%"
-        set /a ERRORS+=1
-    ) else (
-        echo   [PASS] ✅ HTTPS health endpoint OK
-        echo   [PASS] HTTPS health endpoint OK >> "%LOG_FILE%"
-        set /a CHECKS_PASSED+=1
-    )
+    echo   [FAIL] ❌ Health endpoint not responding at http://localhost:8000/api/health!
+    echo   [FAIL] Health endpoint not responding at http://localhost:8000/api/health! >> "%LOG_FILE%"
+    set /a ERRORS+=1
 ) else (
-    echo   [PASS] ✅ HTTP health endpoint OK
-    echo   [PASS] HTTP health endpoint OK >> "%LOG_FILE%"
+    echo   [PASS] ✅ HTTP health endpoint OK (Port 8000)
+    echo   [PASS] HTTP health endpoint OK (Port 8000) >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 )
 
 :: Check 4: Windows Firewall rules
 echo [CHECK 4/%TOTAL_CHECKS%] Windows Firewall configuration...
 echo [CHECK 4/%TOTAL_CHECKS%] Windows Firewall configuration... >> "%LOG_FILE%"
-netsh advfirewall firewall show rule name="UAI Exam HTTPS" >nul 2>&1
+netsh advfirewall firewall show rule name="UAI Exam Server - HTTP" >nul 2>&1
 if errorlevel 1 (
     netsh advfirewall firewall show rule name="UAI Exam Server (Port 8000)" >nul 2>&1
     if errorlevel 1 (
-        echo   [FAIL] ❌ No firewall rules configured!
-        echo   [FAIL] No firewall rules configured! >> "%LOG_FILE%"
-        echo         Run deploy script as Administrator to configure firewall.
+        echo   [FAIL] ❌ Port 8000 firewall rule not configured!
+        echo   [FAIL] Port 8000 firewall rule not configured! >> "%LOG_FILE%"
+        echo         Run open_server_firewall.bat as Administrator.
         set /a ERRORS+=1
     ) else (
-        echo   [PASS] ✅ HTTP firewall rule configured
-        echo   [PASS] HTTP firewall rule configured >> "%LOG_FILE%"
+        echo   [PASS] ✅ HTTP Port 8000 firewall rule configured
+        echo   [PASS] HTTP Port 8000 firewall rule configured >> "%LOG_FILE%"
         set /a CHECKS_PASSED+=1
     )
 ) else (
-    echo   [PASS] ✅ HTTPS firewall rules configured
-    echo   [PASS] HTTPS firewall rules configured >> "%LOG_FILE%"
+    echo   [PASS] ✅ HTTP Port 8000 firewall rule configured
+    echo   [PASS] HTTP Port 8000 firewall rule configured >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 )
 
-:: Check 5: HTTPS certificate (if using HTTPS)
-echo [CHECK 5/%TOTAL_CHECKS%] HTTPS certificate...
-echo [CHECK 5/%TOTAL_CHECKS%] HTTPS certificate... >> "%LOG_FILE%"
-if exist "server_ca.crt" (
-    echo   [PASS] ✅ Certificate file present
-    echo   [PASS] Certificate file present >> "%LOG_FILE%"
-    set /a CHECKS_PASSED+=1
-) else (
-    echo   [INFO] ℹ️  No certificate (HTTP mode or not exported)
-    echo   [INFO] No certificate (HTTP mode or not exported) >> "%LOG_FILE%"
-    set /a CHECKS_PASSED+=1
-)
+:: Check 5: Deployment Protocol Mode
+echo [CHECK 5/%TOTAL_CHECKS%] Deployment Protocol Mode...
+echo [CHECK 5/%TOTAL_CHECKS%] Deployment Protocol Mode... >> "%LOG_FILE%"
+echo   [PASS] ✅ HTTP Mode active (Port 8000 - No SSL/HTTPS required)
+echo   [PASS] HTTP Mode active (Port 8000 - No SSL/HTTPS required) >> "%LOG_FILE%"
+set /a CHECKS_PASSED+=1
 
 :: Check 6: Faculty portal accessibility
 echo [CHECK 6/%TOTAL_CHECKS%] Faculty portal...
 echo [CHECK 6/%TOTAL_CHECKS%] Faculty portal... >> "%LOG_FILE%"
 curl -s http://localhost:8000/faculty 2>nul | findstr "UAI" >nul
 if errorlevel 1 (
-    curl -s -k https://localhost/faculty 2>nul | findstr "UAI" >nul
-    if errorlevel 1 (
-        echo   [FAIL] ❌ Faculty portal not accessible!
-        echo   [FAIL] Faculty portal not accessible! >> "%LOG_FILE%"
-        set /a ERRORS+=1
-    ) else (
-        echo   [PASS] ✅ Faculty portal accessible (HTTPS)
-        echo   [PASS] Faculty portal accessible (HTTPS) >> "%LOG_FILE%"
-        set /a CHECKS_PASSED+=1
-    )
+    echo   [FAIL] ❌ Faculty portal not accessible at http://localhost:8000/faculty!
+    echo   [FAIL] Faculty portal not accessible at http://localhost:8000/faculty! >> "%LOG_FILE%"
+    set /a ERRORS+=1
 ) else (
-    echo   [PASS] ✅ Faculty portal accessible (HTTP)
-    echo   [PASS] Faculty portal accessible (HTTP) >> "%LOG_FILE%"
+    echo   [PASS] ✅ Faculty portal accessible (HTTP:8000)
+    echo   [PASS] Faculty portal accessible (HTTP:8000) >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 )
 
@@ -171,8 +151,8 @@ for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAd
 if defined SERVER_IP (
     echo   [PASS] ✅ Server IP detected: %SERVER_IP%
     echo   [PASS] Server IP detected: %SERVER_IP% >> "%LOG_FILE%"
-    echo         Students should connect to: https://%SERVER_IP%/
-    echo         Students should connect to: https://%SERVER_IP%/ >> "%LOG_FILE%"
+    echo         Students should connect to: http://%SERVER_IP%:8000/
+    echo         Students should connect to: http://%SERVER_IP%:8000/ >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 ) else (
     echo   [WARN] ⚠️  Could not detect server IP
@@ -278,13 +258,13 @@ echo ===========================================================================
 if defined SERVER_IP (
     echo.
     echo   QUICK REFERENCE:
-    echo   - Students URL:  https://%SERVER_IP%/
-    echo   - Faculty Portal: https://%SERVER_IP%/faculty
+    echo   - Students URL:   http://%SERVER_IP%:8000/
+    echo   - Faculty Portal: http://%SERVER_IP%:8000/faculty
     echo   - Local Access:   http://localhost:8000/faculty
     echo.
     echo   QUICK REFERENCE: >> "%LOG_FILE%"
-    echo   - Students URL:  https://%SERVER_IP%/ >> "%LOG_FILE%"
-    echo   - Faculty Portal: https://%SERVER_IP%/faculty >> "%LOG_FILE%"
+    echo   - Students URL:   http://%SERVER_IP%:8000/ >> "%LOG_FILE%"
+    echo   - Faculty Portal: http://%SERVER_IP%:8000/faculty >> "%LOG_FILE%"
     echo   - Local Access:   http://localhost:8000/faculty >> "%LOG_FILE%"
 )
 

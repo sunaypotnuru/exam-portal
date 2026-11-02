@@ -21,6 +21,10 @@ case "$ROLL" in __*) ROLL="" ;; esac
 case "$SLOT_ID" in __*) SLOT_ID="" ;; esac
 case "$AGENT_KEY" in __*) AGENT_KEY="" ;; esac
 if [ $# -ge 1 ] && [ -n "$1" ]; then SERVER_URL="$1"; fi
+case "$SERVER_URL" in
+    http://*|https://*) ;;
+    *) SERVER_URL="http://$SERVER_URL" ;;
+esac
 case "$SERVER_URL" in */) ;; *) SERVER_URL="$SERVER_URL/" ;; esac
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -65,7 +69,12 @@ CA_SRC=""
 CA_FILE=""
 if [ -n "$CA_SRC" ]; then cp -f "$CA_SRC" "$STATE_DIR/server_ca.crt" && CA_FILE="$STATE_DIR/server_ca.crt"; fi
 
-curlx() { if [ -n "$CA_FILE" ]; then curl -s -f --cacert "$CA_FILE" "$@"; else curl -s -f "$@"; fi; }
+curlx() {
+    case "$SERVER_URL" in
+        https://*) if [ -n "$CA_FILE" ]; then curl -s -f --cacert "$CA_FILE" "$@"; else curl -s -f "$@"; fi ;;
+        *) curl -s -f "$@" ;;
+    esac
+}
 
 # ---- 2. administrator rights (browser policies; on Linux also the keyboard lock) ----------
 echo "[ELEVATION] Administrator rights are required to lock this workstation."
@@ -241,13 +250,18 @@ trust_ca
 sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
 
 echo "[AGENT] Initializing proctoring agent and keyboard lock..."
+CA_ARG=""
+case "$SERVER_URL" in
+    https://*) [ -n "$CA_FILE" ] && CA_ARG="--ca-cert $CA_FILE" ;;
+    *) CA_ARG="" ;;
+esac
 if [ "$PLATFORM" = "linux" ]; then
     sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
         "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
         "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
-        "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_FILE:+--ca-cert "$CA_FILE"} >"$STATE_DIR/agent.log" 2>&1 &
+        "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" $CA_ARG >"$STATE_DIR/agent.log" 2>&1 &
 else
-    PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_FILE:+--ca-cert "$CA_FILE"} >"$STATE_DIR/agent.log" 2>&1 &
+    PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" $CA_ARG >"$STATE_DIR/agent.log" 2>&1 &
 fi
 AGENT_PID=$!
 sleep 3

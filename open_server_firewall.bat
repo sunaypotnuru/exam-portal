@@ -29,8 +29,16 @@ if %errorLevel% neq 0 (
 echo [FIREWALL] Configuring Windows Firewall to allow incoming connections...
 echo.
 
-:: Allow inbound TCP port 8000 (HTTP exam server)
+:: Delete any obsolete rules (including legacy HTTPS / redirect rules)
+netsh advfirewall firewall delete rule name="UAI Exam HTTPS" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTPS" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam Server - HTTPS" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam HTTP Redirect" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam Server (Port 8000)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam Server - HTTP" >nul 2>&1
+
+:: Allow inbound TCP port 8000 (HTTP exam server)
 netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=8000 >nul 2>&1
 if %errorLevel% equ 0 (
     echo [SUCCESS] Port 8000 (HTTP) - Incoming connections allowed
@@ -51,16 +59,23 @@ if %errorLevel% equ 0 (
 netsh advfirewall firewall delete rule name="UAI Exam - Python" >nul 2>&1
 netsh advfirewall firewall add rule name="UAI Exam - Python" dir=in action=allow program="C:\Program Files\Python*\python.exe" >nul 2>&1
 
+:: Detect server LAN IP
+set "SERVER_IP="
+for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "SERVER_IP=%%i"
+if not defined SERVER_IP set "SERVER_IP=localhost"
+
 echo.
 echo ===============================================================================
 echo [SUCCESS] Server firewall configured!
 echo ===============================================================================
 echo.
-echo Students can now connect to: http://10.0.22.246:8000/
+echo Students connect to: http://%SERVER_IP%:8000/
+echo Faculty portal:      http://%SERVER_IP%:8000/faculty
+echo Local access:        http://localhost:8000/
 echo.
 echo NEXT STEPS:
 echo 1. Verify server is running: docker ps
-echo 2. Test from student laptop: http://10.0.22.246:8000/student
+echo 2. Test from student laptop: http://%SERVER_IP%:8000/
 echo.
 
 pause

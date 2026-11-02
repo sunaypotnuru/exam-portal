@@ -62,6 +62,7 @@ from config import (
     STUDENT_TOKEN_HOURS,
     SUBMIT_GRACE_SECONDS,
     SUPER_ADMIN_PASSWORD,
+    TRUST_PROXY_HEADERS,
 )
 from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
@@ -120,8 +121,23 @@ app = FastAPI(
     version=APP_VERSION,
 )
 
-if CORS_ORIGINS:
-    app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+if CORS_ORIGINS and "*" not in CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+else:
+    # Accept requests from arbitrary LAN IP addresses and ports over HTTP/HTTPS (e.g. http://<IP>:8000)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^https?://.*",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 # MEDIUM-003 FIX: Add HTTP security headers middleware
@@ -132,14 +148,21 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
-    # CSP for exam environment (strict)
+    host = request.headers.get("host", "").strip()
+    if re.match(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$", host):
+        connect_endpoints = f"'self' http: ws: http://{host} ws://{host} https://{host} wss://{host}"
+    else:
+        connect_endpoints = "'self' http: ws:"
+    # CSP for exam environment (strict HTTP & WS support across LAN)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "  # Monaco editor requires unsafe-eval
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
         "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob:; "
-        "connect-src 'self' ws: wss:; "
-        "frame-ancestors 'none';"
+        "img-src 'self' data: blob:; font-src 'self' data:; "
+        "worker-src 'self' blob:; "
+        f"connect-src {connect_endpoints}; "
+        "frame-src 'self' blob: data:; frame-ancestors 'none'; "
+        "object-src 'none'; base-uri 'self'; form-action 'self'"
     )
     return response
 
@@ -241,22 +264,25 @@ async def _unhandled_error(_: Request, exc: Exception):
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
     host = request.headers.get("host", "").strip()
-    if re.match(r"^[A-Za-z0-9.\-]+(:\d+)?$", host):
-        ws_endpoints = f"'self' ws://{host} wss://{host}"
+    if re.match(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$", host):
+        connect_endpoints = f"'self' http: ws: http://{host} ws://{host} https://{host} wss://{host}"
     else:
-        ws_endpoints = "'self'"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob:; font-src 'self' data:; "
-        "worker-src 'self' blob:; "
-        f"connect-src {ws_endpoints}; "
-        "frame-src 'self' blob: data:; frame-ancestors 'none'; "
-        "object-src 'none'; base-uri 'self'; form-action 'self'"
-    )
+        connect_endpoints = "'self' http: ws:"
+    # Preserve specific sandbox CSP (e.g. from artifact download endpoints)
+    if "Content-Security-Policy" not in response.headers or response.headers["Content-Security-Policy"].startswith("default-src"):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; "
+            "worker-src 'self' blob:; "
+            f"connect-src {connect_endpoints}; "
+            "frame-src 'self' blob: data:; frame-ancestors 'none'; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'"
+        )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     if request.url.path.startswith("/api"):
@@ -274,8 +300,15 @@ def _is_private_peer(host: str) -> bool:
 
 
 def client_ip(request: Request) -> str:
-    """Get client IP address directly from request (HTTP-only deployment, no reverse proxy)."""
-    return request.client.host if (request and request.client) else ""
+    peer = request.client.host if (request and request.client) else ""
+    if TRUST_PROXY_HEADERS and request and _is_private_peer(peer):
+        xfwd = request.headers.get("x-forwarded-for")
+        if xfwd:
+            return xfwd.split(",")[-1].strip()
+        xreal = request.headers.get("x-real-ip")
+        if xreal:
+            return xreal.strip()
+    return peer
 
 
 def _token_from(request: Request, allow_query: bool = False) -> Optional[str]:
@@ -920,8 +953,13 @@ _HOST_RE = re.compile(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$")
 
 
 def public_base_url(request: Request) -> str:
-    """Server URL as the student's browser sees it (HTTP-only, direct connection)."""
+    """Server URL as the student's browser sees it (HTTP direct, follows trusted proxy if enabled)."""
     base = str(request.base_url).rstrip("/") + "/"
+    peer = request.client.host if request.client else ""
+    if TRUST_PROXY_HEADERS and _is_private_peer(peer):
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+        if proto in ("http", "https") and not base.startswith(proto + "://"):
+            base = proto + "://" + base.split("://", 1)[1]
     # Reject obviously-bogus hostnames — the .bat embeds this value.
     host_part = base.split("://", 1)[-1].split("/", 1)[0]
     if not _HOST_RE.match(host_part):
@@ -1189,6 +1227,29 @@ def download_agent_exe():
     if not path.is_file():
         raise HTTPException(404, "Agent executable has not been built on this server.")
     return FileResponse(str(path), media_type="application/octet-stream", filename="uai_proctor_agent.exe")
+
+
+def _find_server_ca_cert() -> Optional[Path]:
+    candidates = [
+        PROJECT_ROOT / "server_ca.crt",
+        PROJECT_ROOT.parent / "server_ca.crt",
+        DATA_DIR / "server_ca.crt",
+    ]
+    for p in candidates:
+        try:
+            if p.is_file():
+                return p
+        except Exception:
+            continue
+    return None
+
+
+@app.get("/api/kiosk/server_ca.crt")
+def download_server_ca():
+    path = _find_server_ca_cert()
+    if not path or not path.is_file():
+        raise HTTPException(404, "Server CA certificate not found on server.")
+    return FileResponse(str(path), media_type="application/x-x509-ca-cert", filename="server_ca.crt")
 
 
 # =============================================================================
