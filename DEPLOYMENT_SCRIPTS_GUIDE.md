@@ -12,7 +12,7 @@
 quick_deploy.bat
 ```
 
-**Default Admin Password:** `lonely749268`  
+**Default Admin Password:** Set in `.env` file (not shown for security)  
 *Change password from: Admin Portal → Settings*
 
 **What it does:**
@@ -75,7 +75,7 @@ quick_deploy.bat
 ## 🔑 Default Credentials
 
 **Email:** `potnuru.sunay@universalai.in`  
-**Password:** `lonely749268`
+**Password:** See `.env` file → `SUPER_ADMIN_PASSWORD`
 
 ⚠️ **Change password from Admin Portal** → Settings
 

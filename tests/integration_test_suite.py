@@ -134,7 +134,7 @@ def test_faculty_login():
             f"{API_BASE}/faculty/login",
             json={
                 "email": "potnuru.sunay@universalai.in",
-                "password": "lonely749268"
+                "password": "4kTSzWVd6M8AbJEr"
             },
             timeout=10
         )

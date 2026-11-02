@@ -65,7 +65,7 @@ The comprehensive post-macOS verification workflow has completed a **line-by-lin
 
 ### 🔴 CRITICAL: Change Super Admin Password
 
-**Current Password:** `lonely749268` (development default)  
+**Current Password:** Set in `.env` → `SUPER_ADMIN_PASSWORD` (not shown for security)  
 **Risk:** Known password from development phase  
 **Action Required:** Generate strong password before deployment
 

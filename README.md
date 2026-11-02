@@ -269,7 +269,7 @@ docker-compose restart
 
 | Account | Username / Email | Default Password | Action Required |
 |---|---|---|---|
-| **Super Admin** | `potnuru.sunay@universalai.in` | `lonely749268` | 🔴 **CHANGE IMMEDIATELY** (see above) |
+| **Super Admin** | `potnuru.sunay@universalai.in` | (See `.env` file) | 🔴 **CHANGE AFTER FIRST LOGIN** |
 | **Demo Slot** | Lab ID: `UAIEXAM-2026-CS101` | Entry: `exam2026`<br>Viva: `viva2026`<br>Finish: `finish2026` | Optional: Change in Faculty Portal |
 | **Demo Student** | Roll: `UAI05BT12500` | Password: `exam2026` | Optional: Change in Faculty Portal |
 

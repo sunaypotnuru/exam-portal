@@ -38,7 +38,7 @@ echo [STEP 1/8] Setting default admin password...
 echo.
 
 :: Set constant admin password
-set "NEW_PASSWORD=lonely749268"
+set "NEW_PASSWORD=4kTSzWVd6M8AbJEr"
 
 :: Update .env file
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
