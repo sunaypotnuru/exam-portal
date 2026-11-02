@@ -25,7 +25,7 @@ services:
       EXAM_DATA_DIR: /app/data
       SQLITE_PATH: /app/data/local_exam_store_v7.sqlite3
     ports:
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     cap_add:
       - NET_ADMIN          # sandbox egress firewall (see docker-entrypoint.sh)
     stop_grace_period: 90s

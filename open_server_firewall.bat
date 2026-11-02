@@ -1,0 +1,66 @@
+@echo off
+:: =============================================================================
+:: UAI Lab Examinations - Open Server Firewall (Run on Admin/Server Laptop)
+:: =============================================================================
+:: This allows student laptops to connect to your exam server
+:: =============================================================================
+
+title UAI Exam - Open Server Firewall
+color 0b
+
+echo ===============================================================================
+echo   UAI LAB EXAMINATIONS - OPEN SERVER FIREWALL
+echo ===============================================================================
+echo.
+echo This will allow student laptops to connect to your exam server.
+echo.
+
+:: Check for Administrator privileges
+net session >nul 2>&1
+if %errorLevel% neq 0 (
+    echo [ERROR] Administrator privileges required!
+    echo.
+    echo Right-click this file and select "Run as Administrator"
+    echo.
+    pause
+    exit /b 1
+)
+
+echo [FIREWALL] Configuring Windows Firewall to allow incoming connections...
+echo.
+
+:: Allow inbound TCP port 8000 (HTTP exam server)
+netsh advfirewall firewall delete rule name="UAI Exam Server - HTTP" >nul 2>&1
+netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=8000 >nul 2>&1
+if %errorLevel% equ 0 (
+    echo [SUCCESS] Port 8000 (HTTP) - Incoming connections allowed
+) else (
+    echo [WARNING] Failed to configure port 8000 rule
+)
+
+:: Allow Docker backend through firewall
+netsh advfirewall firewall delete rule name="UAI Exam - Docker Backend" >nul 2>&1
+netsh advfirewall firewall add rule name="UAI Exam - Docker Backend" dir=in action=allow program="C:\Program Files\Docker\Docker\resources\com.docker.backend.exe" >nul 2>&1
+if %errorLevel% equ 0 (
+    echo [SUCCESS] Docker backend - Allowed through firewall
+) else (
+    echo [WARNING] Docker backend rule failed (might not be needed)
+)
+
+:: Allow Python (if running outside Docker)
+netsh advfirewall firewall delete rule name="UAI Exam - Python" >nul 2>&1
+netsh advfirewall firewall add rule name="UAI Exam - Python" dir=in action=allow program="C:\Program Files\Python*\python.exe" >nul 2>&1
+
+echo.
+echo ===============================================================================
+echo [SUCCESS] Server firewall configured!
+echo ===============================================================================
+echo.
+echo Students can now connect to: http://10.0.22.246:8000/
+echo.
+echo NEXT STEPS:
+echo 1. Verify server is running: docker ps
+echo 2. Test from student laptop: http://10.0.22.246:8000/student
+echo.
+
+pause
