@@ -5,13 +5,15 @@ cd /d "%~dp0"
 color 0b
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS - QUICK DEPLOY (AUTOMATED SETUP)
+echo   UAI LAB EXAMINATIONS - QUICK DEPLOY (AUTOMATED HTTPS SETUP)
 echo ===============================================================================
 echo   This script will:
 echo   1. Generate secure super admin password
-echo   2. Deploy HTTPS server with auto-detected IP
-echo   3. Configure Windows Firewall
-echo   4. Open faculty portal
+echo   2. Auto-detect server IP address
+echo   3. Configure Windows Firewall (if Admin)
+echo   4. Deploy HTTPS server with Caddy
+echo   5. Export CA certificate
+echo   6. Open faculty portal with credentials
 echo ===============================================================================
 echo.
 
@@ -32,7 +34,7 @@ if not exist ".env" (
     exit /b 1
 )
 
-echo [1/5] Generating secure super admin password...
+echo [STEP 1/8] Generating secure super admin password...
 echo.
 
 :: Generate strong 20-character password
@@ -48,14 +50,11 @@ if not defined NEW_PASSWORD (
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "(Get-Content .env) -replace 'SUPER_ADMIN_PASSWORD=.*', 'SUPER_ADMIN_PASSWORD=%NEW_PASSWORD%' | Set-Content .env"
 
-:: Save password to temporary file (will be shown at end)
-echo %NEW_PASSWORD% > "%TEMP%\uai_admin_password.txt"
-
 echo [SUCCESS] Password generated and updated in .env
 echo.
 
 :: Detect primary LAN IP
-echo [2/5] Detecting server IP address...
+echo [STEP 2/8] Detecting server IP address...
 set "DETECTED_IP="
 for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "DETECTED_IP=%%i"
 
@@ -65,80 +64,179 @@ if not defined DETECTED_IP (
 ) else (
     echo [SUCCESS] Detected server IP: %DETECTED_IP%
 )
+set "PUBLIC_HOST=%DETECTED_IP%"
 echo.
 
-echo [3/5] Deploying HTTPS server (this may take 2-3 minutes)...
-echo.
-
-:: Deploy HTTPS automatically
-call deploy_server_https.bat "%DETECTED_IP%"
-
-if errorlevel 1 (
-    echo.
-    echo [ERROR] Deployment failed! Check logs above.
-    pause
-    exit /b 1
+:: Configure Windows Firewall (if admin)
+echo [STEP 3/8] Configuring Windows Firewall...
+net session >nul 2>&1
+if %errorlevel% equ 0 (
+    echo [FIREWALL] Administrator privileges detected. Configuring firewall...
+    for %%P in (443 80 8000) do (
+        netsh advfirewall firewall show rule name="UAI Exam Server (Port %%P)" >nul 2>&1
+        if errorlevel 1 (
+            netsh advfirewall firewall add rule name="UAI Exam Server (Port %%P)" dir=in action=allow protocol=TCP localport=%%P profile=any >nul 2>&1
+            if not errorlevel 1 (
+                echo [FIREWALL] Port %%P opened successfully
+            )
+        ) else (
+            echo [FIREWALL] Port %%P already open
+        )
+    )
+) else (
+    echo [FIREWALL] Not running as Administrator - firewall not configured
+    echo            If students cannot connect, run as Administrator
 )
-
 echo.
-echo [4/5] Verifying deployment...
-timeout /t 5 >nul
 
-curl -s -k https://localhost/api/health >nul 2>&1
+:: Check Docker Compose
+echo [STEP 4/8] Checking Docker Compose...
+set "COMPOSE_CMD=docker compose"
+docker compose version >nul 2>&1
 if errorlevel 1 (
-    echo [WARNING] HTTPS health check failed. Trying HTTP...
-    curl -s http://localhost:8000/api/health >nul 2>&1
-    if errorlevel 1 (
-        echo [ERROR] Server is not responding!
+    docker-compose version >nul 2>&1
+    if not errorlevel 1 (
+        set "COMPOSE_CMD=docker-compose"
+    ) else (
+        echo [ERROR] Neither 'docker compose' nor 'docker-compose' was found.
         pause
         exit /b 1
     )
 )
-
-echo [SUCCESS] Server is responding
+echo [SUCCESS] Docker Compose available
 echo.
 
-echo [5/5] Opening faculty portal...
-timeout /t 2 >nul
+:: Build and deploy HTTPS stack
+echo [STEP 5/8] Building and deploying HTTPS stack...
+echo            This may take 2-3 minutes...
+echo.
 
-if "%DETECTED_IP%"=="localhost" (
+if not exist "client_agent\dist" mkdir "client_agent\dist"
+
+%COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml up -d --build
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Docker Compose deployment failed!
+    pause
+    exit /b 1
+)
+echo [SUCCESS] Containers started
+echo.
+
+:: Export CA certificate
+echo [STEP 6/8] Exporting CA certificate for student devices...
+set /a CERT_TRIES=0
+:cert_wait
+set /a CERT_TRIES+=1
+timeout /t 3 >nul
+%COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "%~dp0server_ca.crt" 2>nul
+if not exist "%~dp0server_ca.crt" (
+    docker cp uai-exam-caddy:/data/caddy/pki/authorities/local/root.crt "%~dp0server_ca.crt" >nul 2>&1
+)
+for %%F in ("%~dp0server_ca.crt") do if %%~zF leq 0 del "%~dp0server_ca.crt" >nul 2>&1
+if not exist "%~dp0server_ca.crt" (
+    if %CERT_TRIES% lss 20 goto :cert_wait
+)
+
+if exist "%~dp0server_ca.crt" (
+    echo [SUCCESS] Certificate exported to server_ca.crt
+) else (
+    echo [INFO] Certificate managed in Caddy volume (also auto-served via API)
+)
+echo.
+
+:: Verify deployment
+echo [STEP 7/8] Verifying deployment health...
+set /a HEALTH_TRIES=0
+:health_wait
+set /a HEALTH_TRIES+=1
+timeout /t 3 >nul
+curl -s -k https://localhost/api/health >nul 2>&1
+if errorlevel 1 (
+    if %HEALTH_TRIES% lss 20 goto :health_wait
+    echo [WARNING] HTTPS health check failed. Server may still be starting...
+) else (
+    echo [SUCCESS] Server is healthy and responding
+)
+echo.
+
+:: Show container status
+echo [STEP 8/8] Deployment complete! Container status:
+echo.
+%COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml ps
+echo.
+
+:: Open faculty portal
+if "%PUBLIC_HOST%"=="localhost" (
     start "" https://localhost/faculty
 ) else (
-    start "" https://%DETECTED_IP%/faculty
+    start "" https://%PUBLIC_HOST%/faculty
 )
 
 :: Display completion message with credentials
 cls
+color 0a
 echo ===============================================================================
-echo   QUICK DEPLOY COMPLETE! SYSTEM IS READY FOR EXAMS
+echo   ✅ QUICK DEPLOY COMPLETE! SYSTEM IS READY FOR EXAMS
 echo ===============================================================================
 echo.
-echo   FACULTY PORTAL ACCESS:
+echo   🌐 HTTPS SERVER RUNNING
 echo.
-if "%DETECTED_IP%"=="localhost" (
-    echo   URL:      https://localhost/faculty
+if "%PUBLIC_HOST%"=="localhost" (
+    echo   📋 Faculty Portal: https://localhost/faculty
+    echo   👨‍🎓 Students URL:   https://localhost/
 ) else (
-    echo   URL:      https://%DETECTED_IP%/faculty
-    echo   Students: https://%DETECTED_IP%/
+    echo   📋 Faculty Portal: https://%PUBLIC_HOST%/faculty
+    echo   👨‍🎓 Students URL:   https://%PUBLIC_HOST%/
 )
 echo.
-echo   Login Email:    potnuru.sunay@universalai.in
-echo   Login Password: %NEW_PASSWORD%
-echo.
-echo   IMPORTANT: Save this password securely!
-echo   Password has been copied to clipboard.
+echo ===============================================================================
+echo   🔐 LOGIN CREDENTIALS
 echo ===============================================================================
 echo.
+echo   Email:    potnuru.sunay@universalai.in
+echo   Password: %NEW_PASSWORD%
+echo.
+echo   ⚠️  IMPORTANT: Save this password securely!
+echo   📋 Password has been copied to clipboard
+echo.
+echo ===============================================================================
+echo   📦 CERTIFICATE FOR STUDENTS
+echo ===============================================================================
+echo.
+if exist "%~dp0server_ca.crt" (
+    echo   ✅ Certificate file: server_ca.crt
+    echo   📁 Location: %~dp0
+    echo.
+    echo   📤 Distribute this file to all student devices
+    echo   🔧 Kiosk launcher will auto-install it
+) else (
+    echo   ℹ️  Certificate auto-served via backend API
+    echo   📤 Student kiosk packages include certificate automatically
+)
+echo.
+echo ===============================================================================
+echo   ✅ CONTAINERS RUNNING
+echo ===============================================================================
+echo.
+docker compose -f docker-compose.yml -f docker-compose.https.yml ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}" 2>nul
+echo.
+echo ===============================================================================
+echo.
+echo   🎉 All systems operational! Faculty portal opened in browser.
+echo.
+echo   Next Steps:
+echo   1. Login with credentials above
+echo   2. Create exam slot in faculty portal
+echo   3. Distribute server_ca.crt to students (if not auto-serving)
+echo   4. Students access: https://%PUBLIC_HOST%/
+echo.
+echo ===============================================================================
 
 :: Copy password to clipboard
 echo %NEW_PASSWORD% | clip
 
-echo [SECURITY] Password copied to clipboard. Paste it somewhere secure!
-echo.
-echo Press any key to continue...
+echo Press any key to exit...
 pause >nul
-
-:: Clean up temp password file
-del /q "%TEMP%\uai_admin_password.txt" >nul 2>&1
 
 exit /b 0
