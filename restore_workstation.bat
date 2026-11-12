@@ -41,7 +41,7 @@ powershell -NoProfile -Command ^
     "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -match $p -or $_.CommandLine -like '*UAIExam\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 echo [3/7] Removing Chrome and Microsoft Edge exam policies...
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings SearchSuggestEnabled TranslateEnabled) do (
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings HelpMeWriteSettings TabOrganizerSettings CreateThemesSettings AutofillPredictionImprovements LensOverlaySettings SearchSuggestEnabled DefaultSearchProviderEnabled TranslateEnabled PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled HardwareAccelerationModeEnabled DefaultPopupsSetting DefaultClipboardSetting BookmarkBarEnabled EditBookmarksEnabled PromptForDownloadLocation DefaultWebBluetoothGuardSetting DefaultWebUsbGuardSetting ScreenCaptureAllowed TaskManagerEndProcessEnabled) do (
     reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
 )
@@ -52,7 +52,7 @@ reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist" /f >
 reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLBlocklist" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLAllowlist" /f >nul 2>&1
 
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext EdgeCopilotEnabled DiscoverPageContextEnabled ComposeInlineEnabled SearchSuggestEnabled TranslateEnabled) do (
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext EdgeCopilotEnabled EdgeEntraCopilotPageContext ShowAIPromoBadge SearchContextEnabled WebWidgetAllowed DiscoverPageContextEnabled ComposeInlineEnabled SearchSuggestEnabled DefaultSearchProviderEnabled TranslateEnabled PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled HardwareAccelerationModeEnabled DefaultPopupsSetting DefaultClipboardSetting BookmarkBarEnabled EditBookmarksEnabled PromptForDownloadLocation DefaultWebBluetoothGuardSetting DefaultWebUsbGuardSetting ScreenCaptureAllowed TaskManagerEndProcessEnabled SmartScreenEnabled PreventSmartScreenPrompt) do (
     reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
 )

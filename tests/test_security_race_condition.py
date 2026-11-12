@@ -13,14 +13,12 @@ Verifies:
 """
 
 import threading
-import time
 import uuid
 import pytest
 from fastapi.testclient import TestClient
 
 from main import app, ip_limiter, slot_limiter, login_limiter, account_lockout
 from exam_service import service
-from security import sign_token
 from database import repo
 from config import SUPER_ADMIN_EMAIL
 
@@ -159,7 +157,7 @@ def test_concurrent_login_race_condition_prevented(test_slot_and_cand):
     # (not double-counted due to race conditions)
     assert final_cand["login_count"] > 0
     
-    print(f"\nRace condition test results:")
+    print("\nRace condition test results:")
     print(f"  Successes: {len(successes)}")
     print(f"  Conflicts: {len(conflicts)}")
     print(f"  Rate limits: {len(rate_limits)}")
@@ -261,7 +259,6 @@ def test_concurrent_login_with_different_ips(test_slot_and_cand):
     
     # At least one should succeed, others should be 409 or 429 or also succeed (serialized by lock)
     successes = [r for r in results if r.get("status_code") == 200]
-    conflicts = [r for r in results if r.get("status_code") == 409]
     
     assert len(successes) >= 1, f"Expected at least 1 success, got {len(successes)}"
     # In single-process testing, we might not get conflicts due to application lock
@@ -345,7 +342,7 @@ def test_concurrent_database_session_updates(test_slot_and_cand):
     failures = [r for r in results if r.get("success") is False]
     errors = [r for r in results if "error" in r]
     
-    print(f"\nDatabase-level race test:")
+    print("\nDatabase-level race test:")
     print(f"  Successes: {len(successes)}")
     print(f"  Failures: {len(failures)}")
     print(f"  Errors: {len(errors)}")
@@ -416,7 +413,7 @@ def test_concurrent_login_stress_test(test_slot_and_cand):
     assert final_cand["active_session_id"] is not None
     assert final_cand["login_count"] > 0
     
-    print(f"\nStress test results (20 concurrent logins):")
+    print("\nStress test results (20 concurrent logins):")
     print(f"  Successes: {len(successes)}")
     print(f"  Conflicts (409): {len(conflicts)}")
     print(f"  Rate limits (429): {len(rate_limits)}")

@@ -15,7 +15,7 @@ from conftest import auth, student_login
 # ---------------------------------------------------------------- auth & access control
 def test_health_and_languages(client):
     assert client.get("/api/health").json()["status"] == "ok"
-    langs = {l["id"]: l for l in client.get("/api/public/languages").json()["languages"]}
+    langs = {item["id"]: item for item in client.get("/api/public/languages").json()["languages"]}
     for lang in ("python", "c", "cpp", "java", "javascript", "sql"):
         assert lang in langs
 

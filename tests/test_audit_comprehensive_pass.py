@@ -21,19 +21,16 @@ Validates:
 ===============================================================================
 """
 
-import io
-import json
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
 import polyglot_sandbox as ps
-from database import SQLiteBackend, SupabaseBackend, repo
-from exam_service import ServiceError, service
-from main import _agent_key_ok, client_ip
+from database import SupabaseBackend, repo
+from exam_service import service
+from main import _agent_key_ok
 from main_state import presence
 from sql_engines import _SQLITE_FALLBACK_RUNNER
 

@@ -804,10 +804,10 @@ async def _run_capture(
         logger.warning(f"[RUN_CAPTURE] Process timed out after {timeout}s")
     elif IS_POSIX and code == -signal.SIGXCPU:
         stderr += "\n[CPU LIMIT] Program exceeded its CPU time limit."
-        logger.warning(f"[RUN_CAPTURE] Process hit CPU limit")
+        logger.warning("[RUN_CAPTURE] Process hit CPU limit")
     elif IS_POSIX and code == -signal.SIGKILL and not truncated:
         stderr += "\n[KILLED] Program was killed (memory / resource limit)."
-        logger.warning(f"[RUN_CAPTURE] Process was killed (likely memory limit)")
+        logger.warning("[RUN_CAPTURE] Process was killed (likely memory limit)")
     if truncated:
         stderr += f"\n[OUTPUT LIMIT] Output exceeded {MAX_OUTPUT_BYTES // 1024} KB and was truncated."
         logger.warning(f"[RUN_CAPTURE] Output truncated at {MAX_OUTPUT_BYTES} bytes")

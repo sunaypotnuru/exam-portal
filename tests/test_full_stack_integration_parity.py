@@ -1,10 +1,6 @@
-import json
 import uuid
 import pytest
-from starlette.testclient import TestClient
 
-from main import app
-from database import repo
 
 
 @pytest.fixture

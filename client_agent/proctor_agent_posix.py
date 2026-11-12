@@ -965,7 +965,8 @@ class LinuxKeyboardGuard:
             fcntl.ioctl(fd, _ioc_read(0x20 + EV_KEY, 96), buf)
         except OSError:
             return False
-        has = lambda k: bool(buf[k // 8] & (1 << (k % 8)))
+        def has(k):
+            return bool(buf[k // 8] & (1 << (k % 8)))
         return has(LX["ENTER"]) and has(LX["A"]) and has(LX["Z"]) and has(LX["SPACE"])
 
     def _open_new_keyboards(self) -> None:

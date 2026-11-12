@@ -11,7 +11,6 @@ Audits and verifies:
 """
 
 import ctypes
-import os
 import ssl
 import sys
 from pathlib import Path
@@ -24,13 +23,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
 sys.path.insert(0, str(CLIENT_AGENT_DIR))
 
-import proctor_agent
-from proctor_agent import (
+import proctor_agent  # noqa: E402
+from proctor_agent import (  # noqa: E402
     BLACKLIST_PROCESSES,
     BLACKLIST_WINDOW_TITLES,
-    FOREGROUND_ALLOWED,
     VK,
-    VOLUME_KEYS,
     Watchdog,
     _create_ssl_context,
     _find_ca_cert,

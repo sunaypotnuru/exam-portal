@@ -8,7 +8,6 @@ import pytest
 from conftest import auth, student_login
 
 import polyglot_sandbox as ps
-from main import app
 
 
 @pytest.fixture(autouse=True)

@@ -17,7 +17,6 @@ All business rules live here (the HTTP layer in main.py stays thin):
 
 from __future__ import annotations
 
-import json
 import random
 import re
 import threading
@@ -37,7 +36,7 @@ from config import (
     SUPER_ADMIN_NAME,
     SUPER_ADMIN_PASSWORD,
 )
-from database import DatabaseError, parse_ts, repo, utcnow, ConflictError
+from database import parse_ts, repo, utcnow, ConflictError
 from events import hub
 from evidence_packager import package_draft_files
 from grading import output_matches, public_view, sanitize_test_cases, similarity_report
@@ -304,7 +303,7 @@ class ExamService:
             if f in data and data[f] is not None:
                 out[f] = bool(data[f])
         if "allowed_languages" in data and data["allowed_languages"] is not None:
-            langs = [str(l).strip().lower() for l in data["allowed_languages"] if str(l).strip().lower() in LANGUAGES]
+            langs = [str(lang_item).strip().lower() for lang_item in data["allowed_languages"] if str(lang_item).strip().lower() in LANGUAGES]
             out["allowed_languages"] = langs
         if "scheduled_start" in data:
             ts = parse_ts(data.get("scheduled_start")) if data.get("scheduled_start") else None

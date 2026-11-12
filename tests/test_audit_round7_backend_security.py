@@ -13,18 +13,16 @@ Verifies:
 """
 
 import io
-import math
 import uuid
 import pytest
 import zipfile
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
-from main import app, faculty_editor, super_admin_auth, kiosk_auth
+from main import faculty_editor, super_admin_auth, kiosk_auth
 from exam_service import service, ServiceError
 from security import verify_token, sign_token, agent_key
-from database import repo, DatabaseError, _check_ident
-from evidence_packager import package_draft_files, verify_and_unpack
+from database import repo, _check_ident
+from evidence_packager import verify_and_unpack
 from polyglot_sandbox import safe_rel_path
 from config import HMAC_SECRET_KEY, SUPER_ADMIN_EMAIL
 
@@ -225,7 +223,11 @@ def test_evidence_packager_symlink_detection_in_archive(tmp_path):
         zi.external_attr = 0o120000 << 16
         zf.writestr(zi, "/etc/passwd")
 
-    import base64, hmac, hashlib, json, uuid
+    import base64
+    import hmac
+    import hashlib
+    import json
+    import uuid
     zip_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     meta = json.dumps({"roll_number": "UAISYM01", "student_name": "Test", "timestamp": "2026-01-01T00:00:00Z"})
     body = f'''# LAYER 1

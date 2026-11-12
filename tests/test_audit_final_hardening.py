@@ -7,13 +7,11 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from config import HMAC_SECRET_KEY, PROJECT_ROOT
+from config import PROJECT_ROOT
 from database import repo
-from events import EventHub, _Subscriber
+from events import EventHub
 from exam_service import ServiceError, service
-from main import APP_VERSION, app
-from main_state import presence
-import polyglot_sandbox as ps
+from main import app
 
 
 def test_clone_slot_distinct_entry_password():

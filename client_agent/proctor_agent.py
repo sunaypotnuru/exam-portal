@@ -46,7 +46,7 @@ import platform
 import re
 import signal
 import socket
-import struct
+import ssl
 import subprocess
 import sys
 import threading
@@ -55,6 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import ctypes
 from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -68,9 +69,6 @@ except ImportError:
     psutil = None
     _HAVE_PSUTIL = False
 
-import ssl
-
-import ctypes
 if IS_WINDOWS:
     from ctypes import wintypes
     import winreg
@@ -631,6 +629,8 @@ VK = {
 }
 
 LLKHF_EXTENDED = 0x01
+LLKHF_LOWER_IL_INJECTED = 0x02
+LLKHF_INJECTED = 0x10
 LLKHF_ALTDOWN = 0x20
 
 _agent: Optional["Watchdog"] = None
@@ -1037,6 +1037,13 @@ def _keyboard_proc(n_code, w_param, l_param):
             return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
         if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            # 0. Block synthetic/injected keystrokes from AutoHotkey, Python scripts, or background automation
+            if (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) and vk not in (VK["MENU"], VK["LMENU"], VK["RMENU"]):
+                if _agent:
+                    _agent.report("KEYBOARD_INJECTION_BLOCKED", f"Synthetic/injected keystroke (VK 0x{vk:02X}) blocked", throttle_s=5)
+                    speak("Automated typing tools are prohibited.")
+                return 1
+
             alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
             ctrl = _down(VK["CONTROL"])
             shift = _down(VK["SHIFT"])
@@ -1424,7 +1431,7 @@ class Watchdog:
             except OSError:
                 pass
 
-            # 3. System32\drivers Artifacts
+            # 3. System32\drivers Artifacts & Sandboxing Drivers
             sys_root = os.environ.get("SystemRoot", r"C:\Windows")
             vm_drivers = {
                 "VBoxMouse.sys": "VirtualBox Mouse Integration",
@@ -1433,11 +1440,28 @@ class Watchdog:
                 "vmhgfs.sys": "VMware Shared Folders",
                 "viostor.sys": "QEMU VirtIO Storage",
                 "prl_fs.sys": "Parallels Tools Driver",
-                "xenevtchn.sys": "Xen Bus Driver"
+                "xenevtchn.sys": "Xen Bus Driver",
+                "SbieDrv.sys": "Sandboxie Driver",
             }
             for drv, label in vm_drivers.items():
                 if os.path.exists(os.path.join(sys_root, "System32", "drivers", drv)):
                     return f"{label} ({drv})"
+
+            # 4. Sandboxie DLL / Device check
+            try:
+                if kernel32.GetModuleHandleW("SbieDll.dll") or kernel32.GetModuleHandleW("sbiedll.dll"):
+                    return "Sandboxie Container (SbieDll.dll loaded)"
+            except Exception:
+                pass
+            try:
+                with open(r"\\.\SbieDrv", "rb"):
+                    return "Sandboxie Driver Active (\\.\\SbieDrv)"
+            except PermissionError:
+                return "Sandboxie Driver Active (\\.\\SbieDrv)"
+            except FileNotFoundError:
+                pass
+            except Exception:
+                pass
         except Exception:
             pass
         return ""
@@ -1509,19 +1533,19 @@ class Watchdog:
     BROWSER_NAMES = {"chrome.exe", "msedge.exe"}
 
     @staticmethod
-    def _is_app_window(hwnd) -> bool:
-        """A real, user-visible top-level window: not owned, not a tool window, and not DWM-cloaked."""
+    def _is_app_window(hwnd, allow_cloaked: bool = False) -> bool:
+        """A real, user-visible top-level window: not owned, not a tool window, and optionally not DWM-cloaked."""
         if user32.GetWindow(hwnd, 4):  # GW_OWNER
             return False
         if GetWindowLongPtrW(hwnd, -20) & 0x00000080:  # GWL_EXSTYLE & WS_EX_TOOLWINDOW
             return False
-        if dwmapi is not None:
+        if not allow_cloaked and dwmapi is not None:
             cloaked = wintypes.DWORD()
             if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0 and cloaked.value:  # DWMWA_CLOAKED
                 return False
         return True
 
-    def _browser_windows(self) -> list:
+    def _browser_windows(self, allow_cloaked: bool = True) -> list:
         """[(hwnd, minimised, title)] for visible top-level Chrome/Edge windows in Z-order."""
         found: list = []
 
@@ -1530,7 +1554,7 @@ class Watchdog:
                 if user32.IsWindowVisible(hwnd):
                     pid = wintypes.DWORD()
                     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                    if self._process_name(pid.value) in self.BROWSER_NAMES and self._is_app_window(hwnd):
+                    if self._process_name(pid.value) in self.BROWSER_NAMES and self._is_app_window(hwnd, allow_cloaked=allow_cloaked):
                         buf = ctypes.create_unicode_buffer(300)
                         user32.GetWindowTextW(hwnd, buf, 300)
                         found.append((hwnd, bool(user32.IsIconic(hwnd)), buf.value))
@@ -1603,9 +1627,9 @@ class Watchdog:
         user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(_enum_cb), 0)
 
         if len(self._secondary_blankers) == len(non_primary_rects) and self._secondary_blankers:
-            for hwnd, (l, t, w, h) in zip(self._secondary_blankers, non_primary_rects):
+            for hwnd, (bx, by, bw, bh) in zip(self._secondary_blankers, non_primary_rects):
                 if user32.IsWindow(hwnd):
-                    user32.SetWindowPos(hwnd, wintypes.HWND(-1), l, t, w, h, 0x0040)
+                    user32.SetWindowPos(hwnd, wintypes.HWND(-1), bx, by, bw, bh, 0x0040)
             return
 
         for hwnd in self._secondary_blankers:
@@ -1987,12 +2011,14 @@ class Watchdog:
             self._flush_final()
 
     def stop(self) -> None:
+        global _hook_handle, _hook_thread_id
         if not self.running and not self.enforcing:
             if IS_WINDOWS and _hook_handle:
                 try:
                     user32.UnhookWindowsHookEx(_hook_handle)
                 except Exception:
                     pass
+                _hook_handle = None
             self._restore_system_policies()
             # Restore touchpad gestures even on early exit
             if IS_WINDOWS and getattr(self, '_touchpad_disabled', False):

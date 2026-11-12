@@ -90,7 +90,8 @@ def test_conflict_error_is_database_error():
 
 
 def test_duplicate_maps_to_409():
-    import asyncio, main
+    import asyncio
+    import main
     resp = asyncio.run(main._conflict_error(None, ConflictError("dup")))
     assert resp.status_code == 409
     resp = asyncio.run(main._db_error(None, DatabaseError("down")))
@@ -118,7 +119,9 @@ def test_client_ip_headers():
     req1.headers = {"x-forwarded-for": "9.9.9.9, 203.0.113.195"}
     req1.client = Mock(host="127.0.0.1")
     assert client_ip(req1) == "203.0.113.195"  # last hop = appended by our proxy
-    pub = Mock(); pub.headers = {"x-forwarded-for": "1.2.3.4"}; pub.client = Mock(host="8.8.8.8")
+    pub = Mock()
+    pub.headers = {"x-forwarded-for": "1.2.3.4"}
+    pub.client = Mock(host="8.8.8.8")
     assert client_ip(pub) == "8.8.8.8"  # untrusted peer cannot forge
 
     req2 = Mock()
@@ -239,7 +242,8 @@ def test_kiosk_launcher_supports_exe_and_ca(client):
 
 
 def _agent_module():
-    import importlib.util, pathlib
+    import importlib.util
+    import pathlib
     spec = importlib.util.spec_from_file_location("proctor_agent_under_test", pathlib.Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -300,7 +304,8 @@ def test_agent_required_blocks_start_until_agent_online(client, fac):
 
 
 def test_kiosk_zip_download(client):
-    import io, zipfile
+    import io
+    import zipfile
     resp = client.get("/api/kiosk/launcher.zip")
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/zip"

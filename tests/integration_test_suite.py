@@ -16,7 +16,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Dict, Optional
 
 import requests
 
@@ -462,7 +462,7 @@ def test_student_code_execution_python(token: str):
         if resp.status_code == 200:
             data = resp.json()
             # Check for either 'success' flag or 'status' field
-            if (data.get("success") == True or data.get("exit_code") == 0) and "Hello, World!" in data.get("stdout", ""):
+            if (data.get("success") or data.get("exit_code") == 0) and "Hello, World!" in data.get("stdout", ""):
                 test.pass_test({
                     "stdout": data.get("stdout"),
                     "duration": data.get("duration") or data.get("execution_time_ms")
@@ -505,7 +505,7 @@ def test_student_code_execution_java(token: str):
         )
         if resp.status_code == 200:
             data = resp.json()
-            if (data.get("success") == True or data.get("exit_code") == 0) and "Hello from Java!" in data.get("stdout", ""):
+            if (data.get("success") or data.get("exit_code") == 0) and "Hello from Java!" in data.get("stdout", ""):
                 test.pass_test({
                     "stdout": data.get("stdout"),
                     "duration": data.get("duration") or data.get("execution_time_ms")
@@ -548,7 +548,7 @@ int main() {
         )
         if resp.status_code == 200:
             data = resp.json()
-            if (data.get("success") == True or data.get("exit_code") == 0) and "Hello from C!" in data.get("stdout", ""):
+            if (data.get("success") or data.get("exit_code") == 0) and "Hello from C!" in data.get("stdout", ""):
                 test.pass_test({
                     "stdout": data.get("stdout"),
                     "duration": data.get("duration") or data.get("execution_time_ms")
@@ -696,8 +696,6 @@ def test_websocket_connection():
     test = TestResult("Real-time Monitoring", "WebSocket connection")
     try:
         # Note: WebSocket testing requires authentication token
-        # This is a basic connectivity test
-        ws_url = BASE_URL.replace("http://", "ws://").replace("https://", "wss://")
         # WebSocket would need proper auth, skipping for basic test
         test.skip_test("WebSocket requires authenticated session")
     except Exception as e:
@@ -713,7 +711,7 @@ def generate_report():
         f.write("# Integration Test Results\n\n")
         f.write(f"**Test Run:** {test_results['timestamp']}  \n")
         f.write(f"**Base URL:** {test_results['base_url']}  \n")
-        f.write(f"**Server Version:** 7.0.0  \n\n")
+        f.write("**Server Version:** 7.0.0  \n\n")
         
         f.write("## Summary\n\n")
         f.write(f"- **Total Tests:** {test_results['total_tests']}\n")
@@ -863,7 +861,7 @@ def main():
     print("\n[Phase 2: Faculty Portal Tests]")
     faculty_token = test_faculty_login()
     test_faculty_dashboard(faculty_token)
-    slots = test_list_exam_slots(faculty_token)
+    test_list_exam_slots(faculty_token)
     
     # Create test exam
     test_slot = test_create_exam_slot(faculty_token)

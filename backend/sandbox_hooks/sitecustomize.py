@@ -199,7 +199,9 @@ _apply_socket_patches()
 # 2. HEADLESS PLOT CAPTURE (Matplotlib / Seaborn / Pandas)
 # =============================================================================
 _MPL_HOOKED = False
+_GCF_HOOKED = False
 _PYPLOT_HOOKED = False
+_INSTALLING_HOOK = False
 _PLOT_LOCK = threading.Lock()
 _THREAD_LOCAL = threading.local()
 _SAVED_PLOTS_COUNT = 0
@@ -279,37 +281,68 @@ def _custom_show(*args, **kwargs):
     _auto_save_figures(source="show")
 
 
+_orig_mpl_use = None
+_orig_switch_backend = None
+
+
+def _safe_mpl_use(backend, *args, **kwargs):
+    global _orig_mpl_use
+    if str(backend).lower() not in ("agg", "svg", "pdf", "ps"):
+        if _orig_mpl_use:
+            return _orig_mpl_use("Agg", force=True)
+        return
+    if _orig_mpl_use:
+        return _orig_mpl_use(backend, *args, **kwargs)
+
+
+def _safe_switch(newbackend):
+    global _orig_switch_backend
+    if str(newbackend).lower() not in ("agg", "svg", "pdf", "ps"):
+        if _orig_switch_backend:
+            return _orig_switch_backend("Agg")
+        return
+    if _orig_switch_backend:
+        return _orig_switch_backend(newbackend)
+
+
 def _install_pyplot_hook():
-    global _MPL_HOOKED
+    global _GCF_HOOKED, _INSTALLING_HOOK, _orig_mpl_use, _orig_switch_backend
+    if _INSTALLING_HOOK:
+        return
+    _INSTALLING_HOOK = True
     try:
-        if not _MPL_HOOKED and "matplotlib" in sys.modules:
-            import matplotlib
-
-            try:
-                matplotlib.use("Agg", force=True)
-            except Exception:
-                pass
-
-            # Prevent subsequent user calls to matplotlib.use() from activating GUI backends
-            _orig_mpl_use = getattr(matplotlib, "use", None)
-            if _orig_mpl_use:
-
-                def _safe_mpl_use(backend, *args, **kwargs):
-                    if str(backend).lower() not in ("agg", "svg", "pdf", "ps"):
-                        return _orig_mpl_use("Agg", force=True)
-                    return _orig_mpl_use(backend, *args, **kwargs)
-
+        if "matplotlib" in sys.modules:
+            matplotlib = sys.modules["matplotlib"]
+            if hasattr(matplotlib, "use") and matplotlib.use is not _safe_mpl_use:
+                _orig_mpl_use = matplotlib.use
+                try:
+                    _orig_mpl_use("Agg", force=True)
+                except Exception:
+                    pass
                 matplotlib.use = _safe_mpl_use
-            _MPL_HOOKED = True
 
-        if "matplotlib._pylab_helpers" in sys.modules:
-            import matplotlib._pylab_helpers as pylab_helpers
-
+        if not _GCF_HOOKED and "matplotlib._pylab_helpers" in sys.modules:
+            pylab_helpers = sys.modules["matplotlib._pylab_helpers"]
             if not getattr(pylab_helpers.Gcf, "_uai_thread_hooked", False):
                 _orig_get_active = pylab_helpers.Gcf.get_active
                 _orig_set_active = pylab_helpers.Gcf.set_active
                 _orig_destroy = pylab_helpers.Gcf.destroy
                 _orig_destroy_all = pylab_helpers.Gcf.destroy_all
+
+                # Unregister original Gcf.destroy_all so it does not purge figures before auto-save
+                try:
+                    atexit.unregister(_orig_destroy_all)
+                except Exception:
+                    pass
+                try:
+                    atexit.unregister(pylab_helpers.Gcf.destroy_all)
+                except Exception:
+                    pass
+                try:
+                    atexit.unregister(_atexit_handler)
+                except Exception:
+                    pass
+                atexit.register(_atexit_handler)
 
                 @classmethod
                 def _sandboxed_get_active(cls):
@@ -343,27 +376,19 @@ def _install_pyplot_hook():
                 pylab_helpers.Gcf.destroy = _sandboxed_destroy
                 pylab_helpers.Gcf.destroy_all = _sandboxed_destroy_all
                 pylab_helpers.Gcf._uai_thread_hooked = True
+            _GCF_HOOKED = True
 
         if "matplotlib.pyplot" in sys.modules:
             plt = sys.modules["matplotlib.pyplot"]
-            if getattr(plt, "show", None) is not _custom_show:
+            if hasattr(plt, "show") and plt.show is not _custom_show:
                 plt.show = _custom_show
-
-                # Safely handle switch_backend calls
-                _orig_switch = getattr(plt, "switch_backend", None)
-                if _orig_switch:
-
-                    def _safe_switch(newbackend):
-                        if str(newbackend).lower() not in ("agg", "svg", "pdf", "ps"):
-                            return _orig_switch("Agg")
-                        return _orig_switch(newbackend)
-
-                    plt.switch_backend = _safe_switch
-
-            # Re-register our atexit handler so it stays atop the LIFO stack
-            atexit.register(_atexit_handler)
+            if hasattr(plt, "switch_backend") and plt.switch_backend is not _safe_switch:
+                _orig_switch_backend = plt.switch_backend
+                plt.switch_backend = _safe_switch
     except Exception:
         pass
+    finally:
+        _INSTALLING_HOOK = False
 
 
 def _atexit_handler():
@@ -379,10 +404,11 @@ _orig_import = builtins.__import__
 def _sandbox_import(name, *args, **kwargs):
     mod = _orig_import(name, *args, **kwargs)
     if (
-        "matplotlib" in name
+        "matplotlib" in sys.modules
+        or "seaborn" in sys.modules
+        or "pandas" in sys.modules
+        or "matplotlib" in name
         or "pyplot" in name
-        or name in ("seaborn", "pandas")
-        or "matplotlib.pyplot" in sys.modules
     ):
         _install_pyplot_hook()
     if name in ("socket", "_socket"):

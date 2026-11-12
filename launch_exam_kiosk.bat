@@ -156,8 +156,27 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg add %%R /v GenAiDefaultSettings /t REG_DWORD /d 2 /f >nul 2>&1
     reg add %%R /v GeminiSettings /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v AIModeSettings /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v HelpMeWriteSettings /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v TabOrganizerSettings /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v CreateThemesSettings /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v AutofillPredictionImprovements /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v LensOverlaySettings /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v SearchSuggestEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v DefaultSearchProviderEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v TranslateEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v PasswordManagerEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v AutofillAddressEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v AutofillCreditCardEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v HardwareAccelerationModeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v DefaultPopupsSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v DefaultClipboardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v BookmarkBarEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v EditBookmarksEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v PromptForDownloadLocation /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v DefaultWebBluetoothGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v DefaultWebUsbGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v ScreenCaptureAllowed /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
@@ -172,10 +191,30 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg add %%R /v HubsSidebarEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v CopilotPageContext /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v EdgeCopilotEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v EdgeEntraCopilotPageContext /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ShowAIPromoBadge /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v SearchContextEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v WebWidgetAllowed /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v DiscoverPageContextEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v ComposeInlineEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v SearchSuggestEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v DefaultSearchProviderEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v TranslateEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v PasswordManagerEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v AutofillAddressEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v AutofillCreditCardEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v HardwareAccelerationModeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v DefaultPopupsSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v DefaultClipboardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v BookmarkBarEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v EditBookmarksEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v PromptForDownloadLocation /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v DefaultWebBluetoothGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v DefaultWebUsbGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v ScreenCaptureAllowed /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v SmartScreenEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v PreventSmartScreenPrompt /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
@@ -233,8 +272,11 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerTapEnabled /t REG_DWORD /d 0 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerTapEnabled /t REG_DWORD /d 0 /f >nul 2>&1
         reg add "%%S\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+        reg add "%%S\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /t REG_DWORD /d 0 /f >nul 2>&1
     )
 )
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /t REG_DWORD /d 0 /f >nul 2>&1
 
 :start_agent
 taskkill /F /IM uai_proctor_agent.exe >nul 2>&1
@@ -269,7 +311,7 @@ set /a LAUNCHES=0
 set /a LAUNCHES+=1
 if !LAUNCHES! equ 1 if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
 echo [KIOSK] Launching locked examination display (attempt !LAUNCHES!)...
-start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update --disable-speech-api "%KIOSK_URL%"
+start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --block-new-web-contents --disable-print-preview --disable-search-engine-choice-screen --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost --autoplay-policy=no-user-gesture-required --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update --disable-speech-api "%KIOSK_URL%"
 
 :: ---- 7. Non-Deadlocking Watchdog Loop ---------------------------------------
 :: Polls browser status AND actively monitors for submission flag (finished_%ROLL%.flag).
@@ -316,7 +358,7 @@ powershell -NoProfile -Command ^
     "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 :: Remove Browser Policies (Chrome)
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings SearchSuggestEnabled TranslateEnabled) do (
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings HelpMeWriteSettings TabOrganizerSettings CreateThemesSettings AutofillPredictionImprovements LensOverlaySettings SearchSuggestEnabled DefaultSearchProviderEnabled TranslateEnabled PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled HardwareAccelerationModeEnabled DefaultPopupsSetting DefaultClipboardSetting BookmarkBarEnabled EditBookmarksEnabled PromptForDownloadLocation DefaultWebBluetoothGuardSetting DefaultWebUsbGuardSetting ScreenCaptureAllowed TaskManagerEndProcessEnabled) do (
     reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Google\Chrome" /v %%V /f >nul 2>&1
 )
@@ -328,7 +370,7 @@ reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLBlocklist" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Google\Chrome\URLAllowlist" /f >nul 2>&1
 
 :: Remove Browser Policies (Edge)
-for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext EdgeCopilotEnabled DiscoverPageContextEnabled ComposeInlineEnabled SearchSuggestEnabled TranslateEnabled) do (
+for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled InPrivateModeAvailability HubsSidebarEnabled CopilotPageContext EdgeCopilotEnabled EdgeEntraCopilotPageContext ShowAIPromoBadge SearchContextEnabled WebWidgetAllowed DiscoverPageContextEnabled ComposeInlineEnabled SearchSuggestEnabled DefaultSearchProviderEnabled TranslateEnabled PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled HardwareAccelerationModeEnabled DefaultPopupsSetting DefaultClipboardSetting BookmarkBarEnabled EditBookmarksEnabled PromptForDownloadLocation DefaultWebBluetoothGuardSetting DefaultWebUsbGuardSetting ScreenCaptureAllowed TaskManagerEndProcessEnabled SmartScreenEnabled PreventSmartScreenPrompt) do (
     reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
     reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /v %%V /f >nul 2>&1
 )
@@ -396,8 +438,11 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
+        reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
     )
 )
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
 
 :: Terminate Security Agent Processes
 taskkill /F /IM uai_proctor_agent.exe >nul 2>&1

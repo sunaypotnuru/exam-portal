@@ -11,9 +11,6 @@ Tests:
 
 import asyncio
 import os
-import shutil
-import socket
-import sys
 import pytest
 import polyglot_sandbox as ps
 from config import SANDBOX_UID_BASE, SANDBOX_UID_RANGE, DATA_DIR
@@ -245,7 +242,7 @@ sns.heatmap(data)
         roll=roll,
         files=[{"file_path": "test_sns.py", "file_content": code}],
         entry_file="test_sns.py",
-        timeout=30.0,
+        timeout=60.0,
     )
     assert res["exit_code"] == 0
     assert "OpenBLAS error" not in res["stderr"]

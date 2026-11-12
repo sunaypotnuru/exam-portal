@@ -30,6 +30,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -93,8 +94,6 @@ logger.info("UAI Lab Examinations Server Starting")
 logger.info("========================================")
 
 APP_VERSION = "7.0.0"
-
-from contextlib import asynccontextmanager
 
 
 _background_tasks: List[asyncio.Task] = []
@@ -2146,7 +2145,7 @@ def get_export_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
 
 @app.get("/api/faculty/slots/{slot_id}/export-job/{job_id}/download")
 def download_export_job(slot_id: str, job_id: str, request: Request):
-    user = faculty_auth(request)
+    _ = faculty_auth(request)
     with _export_jobs_lock:
         job = _export_jobs.get(job_id)
         if not job or job.get("slot_id") != slot_id:

@@ -319,7 +319,10 @@ while :; do
     STARTED="$(date +%s)"
     # shellcheck disable=SC2086
     "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --disable-extensions \
-        --disable-sync --disable-translate --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose \
+        --disable-sync --disable-translate --block-new-web-contents --disable-print-preview --disable-search-engine-choice-screen \
+        --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
+        --autoplay-policy=no-user-gesture-required \
+        --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
         --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
         --disable-component-update --disable-speech-api $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
     BROWSER_PID=$!

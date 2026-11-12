@@ -18,18 +18,15 @@ Comprehensive verification test suite for backend deep fixes:
 
 import asyncio
 import json
-import os
 import time
-from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
 import polyglot_sandbox as ps
-from config import APP_SECRET_KEY, HMAC_SECRET_KEY
+from config import APP_SECRET_KEY
 from database import SQLiteBackend, _pg_schema_to_sqlite, repo
 from events import EventHub, _Subscriber
-from evidence_packager import detect_language as ep_detect_language, package_draft_files, verify_and_unpack
+from evidence_packager import detect_language as ep_detect_language, package_draft_files
 from exam_service import ServiceError, service
 from grading import output_matches
 from main_state import presence

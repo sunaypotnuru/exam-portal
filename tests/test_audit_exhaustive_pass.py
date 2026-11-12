@@ -1,10 +1,7 @@
-import io
-import time
 import pytest
 from fastapi.testclient import TestClient
 
 from config import SUPER_ADMIN_PASSWORD
-from database import repo
 from events import EventHub
 from exam_service import ServiceError, service
 from main import app, _csv, _eval_jobs, _eval_jobs_lock, get_eval_job

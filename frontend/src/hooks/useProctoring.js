@@ -45,9 +45,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onBlur = () => {
       clearTimeout(blurTimer);
       blurTimer = setTimeout(() => {
-        const ae = document.activeElement;
-        // Check if focus moved into our own preview iframe or is still within document
-        if (document.hasFocus() || (ae && ae.tagName === 'IFRAME')) return;
+        // If the browser window as a whole has focus, do not report blur
+        if (document.hasFocus()) return;
         report('WINDOW_BLUR', 'Exam window lost focus');
       }, 400);
     };
@@ -62,7 +61,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const MAC = isMac();
     const mod = (e) => e.ctrlKey || (MAC && e.metaKey);
     const ALT_BLOCKED = MAC ? ['Tab', 'F4'] : ['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'F4', 'd', 'D'];
-    const MOD_BLOCKED = MAC ? ['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm'] : ['t', 'n', 'w', 'p', 'o', 'r', 'j'];
+    const MOD_BLOCKED = MAC ? ['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm', 'l', 'e', 'k', 'd', 'b'] : ['t', 'n', 'w', 'p', 'o', 'r', 'j', 'l', 'e', 'k', 'd', 'b'];
     const keyOf = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
     const combo = (e) => `${e.ctrlKey ? 'Ctrl+' : ''}${e.metaKey && MAC ? 'Cmd+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`;
 
@@ -72,13 +71,26 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       (e) => e.altKey && ALT_BLOCKED.includes(e.key),
       (e) => e.ctrlKey && ['PageUp', 'PageDown'].includes(e.key),
       (e) => ['F1', 'F3', 'F5', 'F6', 'F7', 'F10', 'F11'].includes(e.key),
-      (e) => mod(e) && e.shiftKey && ['n', 'p', 't', 'w', 'b', 'Delete'].includes(keyOf(e)),
+      (e) => mod(e) && e.shiftKey && ['n', 'p', 't', 'w', 'b', 'o', 'Delete'].includes(keyOf(e)),
     ];
 
     const onKey = (e) => {
       if (!MAC && (e.key === 'Meta' || e.metaKey)) {
         e.preventDefault();
         report('WINDOWS_KEY_ATTEMPT', 'Windows/Meta key pressed');
+        return;
+      }
+      if (e.shiftKey && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        report('TASK_MANAGER_ATTEMPT', 'Blocked Shift+Escape (Browser Task Manager)');
+        blocked('Task Manager is disabled during the exam.');
+        return;
+      }
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+        e.preventDefault();
+        e.stopPropagation();
+        report('CONTEXT_MENU', 'Context menu key blocked');
         return;
       }
       const k = keyOf(e);
@@ -96,10 +108,31 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       }
       if (mod(e) && k === 's') { e.preventDefault(); return; } // handled by editor save
       if (mod(e) && k === 'f' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; }
+      if (mod(e) && k === 'h' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; } // prevent history outside editor
       if (KEY_BLOCKS.some((fn) => { try { return fn(e); } catch { return false; } })) {
         e.preventDefault();
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', `Blocked shortcut ${combo(e)}`);
+      }
+    };
+
+    const onCopy = (e) => {
+      // If outside editor and not in permitted paste target, prevent copying exam questions
+      const isEditor = !!e.target?.closest?.('.monaco-editor');
+      if (!isEditor) {
+        e.preventDefault();
+        e.stopPropagation();
+        report('COPY_BLOCKED', 'Copying question paper content is prohibited');
+        blocked('Copying content outside the code editor is disabled.');
+      }
+    };
+
+    const onDragStart = (e) => {
+      // Prevent dragging text or elements
+      const isEditor = !!e.target?.closest?.('.monaco-editor');
+      if (!isEditor) {
+        e.preventDefault();
+        e.stopPropagation();
       }
     };
 
@@ -174,8 +207,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     window.addEventListener('focus', onFocus);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('paste', onPaste, true);
+    window.addEventListener('copy', onCopy, true);
+    window.addEventListener('cut', onCopy, true);
     window.addEventListener('drop', onDrop, true);
     window.addEventListener('dragover', onDragOver, true);
+    window.addEventListener('dragstart', onDragStart, true);
     window.addEventListener('contextmenu', onContext, true);
     window.addEventListener('beforeprint', onPrint);
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -193,8 +229,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('paste', onPaste, true);
+      window.removeEventListener('copy', onCopy, true);
+      window.removeEventListener('cut', onCopy, true);
       window.removeEventListener('drop', onDrop, true);
       window.removeEventListener('dragover', onDragOver, true);
+      window.removeEventListener('dragstart', onDragStart, true);
       window.removeEventListener('contextmenu', onContext, true);
       window.removeEventListener('beforeprint', onPrint);
       window.removeEventListener('beforeunload', onBeforeUnload);

@@ -57,7 +57,22 @@ export function bundle(html, files, theme = 'dark') {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data: blob: ${origin}; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; manifest-src 'none'; worker-src 'none';">`;
   
-  const injectBlock = `\n  ${cspMeta}\n  ${themeBaseStyle}`;
+  // 6. Hardening script to disable contextmenu, DevTools shortcuts, Shift+Esc, and drag-and-drop inside the preview iframe
+  const iframeHardeningScript = `<script data-uai-proctor="iframe-lockdown">
+(function() {
+  window.addEventListener('contextmenu', function(e) { e.preventDefault(); e.stopPropagation(); }, true);
+  window.addEventListener('keydown', function(e) {
+    var k = (e.key || '').toLowerCase();
+    if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && (k === 'i' || k === 'j' || k === 'c' || k === 'k')) || (e.ctrlKey && k === 'u') || (e.shiftKey && e.key === 'Escape')) {
+      e.preventDefault(); e.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('dragover', function(e) { e.preventDefault(); }, true);
+  window.addEventListener('drop', function(e) { e.preventDefault(); e.stopPropagation(); }, true);
+})();
+</script>`;
+
+  const injectBlock = `\n  ${cspMeta}\n  ${themeBaseStyle}\n  ${iframeHardeningScript}`;
 
   if (/<head[^>]*>/i.test(out)) {
     out = out.replace(/(<head[^>]*>)/i, `$1${injectBlock}`);

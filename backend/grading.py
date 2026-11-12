@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Dict, List
 
 
 def _norm_lines(text: str) -> List[str]:

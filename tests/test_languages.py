@@ -65,5 +65,5 @@ def test_language_roundtrip(client, stu, lang):
 
 
 def test_sql_dialects_declared(client):
-    langs = {l["id"] for l in client.get("/api/public/languages").json()["languages"]}
+    langs = {item["id"] for item in client.get("/api/public/languages").json()["languages"]}
     assert "sql" in langs

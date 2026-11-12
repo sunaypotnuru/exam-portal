@@ -1,14 +1,10 @@
 import io
 import json
-import os
 import zipfile
-import pytest
 
-from config import CLIENT_AGENT_DIR, HMAC_SECRET_KEY, PROJECT_ROOT
-from database import repo
+from config import HMAC_SECRET_KEY, PROJECT_ROOT
 from evidence_packager import package_draft_files, verify_and_unpack
 from exam_service import EVENT_RULES, service
-from main import app
 from security import RateLimiter
 import polyglot_sandbox as ps
 

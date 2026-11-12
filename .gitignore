@@ -24,7 +24,8 @@ _backup_*/
 Claude outputs/
 .agents/
 
-client_agent/dist/*.exe
+# Windows standalone proctor agent binary distribution
+!client_agent/dist/uai_proctor_agent.exe
 
 # documentation and utility scripts
 scripts/
