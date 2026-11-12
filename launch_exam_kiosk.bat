@@ -236,7 +236,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     )
 )
 
-:: ---- 5. Start security agent ------------------------------------------------
+:start_agent
+taskkill /F /IM uai_proctor_agent.exe >nul 2>&1
 echo [AGENT] Initializing proctoring agent and keyboard hooks...
 set "AGENT_EXTRA_ARGS="
 if exist "%STATE_DIR%\server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%STATE_DIR%\server_ca.crt""
@@ -300,8 +301,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "}"
 
 if exist "%STATE_DIR%\finished_%ROLL%.flag" goto :cleanup
-echo [KIOSK] Exam display was closed unexpectedly before submission. Re-engaging kiosk...
-goto :launch
+echo [KIOSK] Exam display was closed unexpectedly before submission. Re-verifying agent and kiosk...
+goto :start_agent
 
 :cleanup
 echo.

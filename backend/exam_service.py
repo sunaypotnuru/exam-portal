@@ -888,6 +888,10 @@ class ExamService:
             raise ServiceError(423, "Your exam is paused for viva voce.")
         if self.is_time_over(slot, fresh, grace=SUBMIT_GRACE_SECONDS):
             raise ServiceError(410, "Examination time is over.")
+        if slot.get("require_agent"):
+            from main_state import presence
+            if not presence.get(slot["id"], fresh["roll_number"])["agent_online"]:
+                raise ServiceError(412, "Security agent is offline. You cannot work without the proctoring agent active.")
 
     # ------------------------------------------------------------------ drafts
     def ensure_starter_files(self, slot, cand) -> None:

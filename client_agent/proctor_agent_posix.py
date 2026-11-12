@@ -396,6 +396,8 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
         return (_BLK, "Cmd+Space (Spotlight) blocked", "Search is disabled.")
     if cmd and opt and code == K["ESC"]:
         return (_BLK, "Cmd+Opt+Esc (Force Quit) blocked", "Force quit is prohibited.")
+    if shift and code == K["ESC"]:
+        return (_BLK, "Shift+Esc (Browser Task Manager) blocked", "Task Manager is prohibited.")
     if cmd and code == K["Q"]:
         return (_BLK, "Cmd+Q blocked", "Quitting is disabled.")
     if cmd and code in (K["H"], K["M"], K["W"]):
@@ -472,8 +474,9 @@ def linux_key_policy(code: int, ctrl: bool, shift: bool, alt: bool, meta: bool, 
         return (_BLK, "Alt shortcut blocked", "That shortcut is disabled.")
     if alt and K["F1"] <= code <= K["F10"] or alt and code in (K["F11"], K["F12"]):
         return (_BLK, "Alt+Function key blocked", "That shortcut is disabled.")
-    if ctrl and code == K["ESC"]:
-        return (_BLK, "Ctrl+Esc / Ctrl+Shift+Esc blocked", "Task Manager is prohibited.")
+    if (ctrl or shift) and code == K["ESC"]:
+        desc = "Ctrl+Shift+Esc blocked" if (ctrl and shift) else ("Shift+Esc (Task Manager) blocked" if shift else "Ctrl+Esc blocked")
+        return (_BLK, desc, "Task Manager is prohibited.")
     if code == K["F12"] or (ctrl and shift and code in (K["I"], K["J"], K["C"])) or (ctrl and not alt and code == K["U"]):
         return ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
     if code in (K["F1"], K["F3"], K["F6"], K["F7"], K["F11"]):
@@ -542,6 +545,20 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "HubsSidebarEnabled": False,
         "CopilotPageContext": False,
         "EdgeCopilotEnabled": False,
+        "DefaultSearchProviderEnabled": False,
+        "PasswordManagerEnabled": False,
+        "AutofillAddressEnabled": False,
+        "AutofillCreditCardEnabled": False,
+        "HardwareAccelerationModeEnabled": True,
+        "DefaultPopupsSetting": 2,
+        "DefaultClipboardSetting": 2,
+        "BookmarkBarEnabled": False,
+        "EditBookmarksEnabled": False,
+        "PromptForDownloadLocation": False,
+        "DefaultWebBluetoothGuardSetting": 2,
+        "DefaultWebUsbGuardSetting": 2,
+        "ScreenCaptureAllowed": False,
+        "TaskManagerEndProcessEnabled": False,
         "ExtensionInstallBlocklist": ["*"],
         "URLBlocklist": ["*"],
         "URLAllowlist": [origin] if origin else [],

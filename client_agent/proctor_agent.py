@@ -1054,8 +1054,13 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
             elif vk == VK["ESCAPE"] and alt:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Esc blocked", "Window cycling is disabled.")
-            elif vk == VK["ESCAPE"] and ctrl:
-                desc = "Ctrl+Shift+Esc blocked" if shift else "Ctrl+Esc blocked"
+            elif vk == VK["ESCAPE"] and (ctrl or shift):
+                if ctrl and shift:
+                    desc = "Ctrl+Shift+Esc blocked"
+                elif shift:
+                    desc = "Shift+Esc (Browser Task Manager) blocked"
+                else:
+                    desc = "Ctrl+Esc blocked"
                 blocked = ("KEYBOARD_TRAP_BLOCKED", desc, "Task Manager is prohibited.")
             elif vk == VK["F4"] and alt:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+F4 blocked", "Closing the examination window is disabled.")
