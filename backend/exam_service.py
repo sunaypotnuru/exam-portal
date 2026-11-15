@@ -339,7 +339,21 @@ class ExamService:
             raise ServiceError(400, "sql_dialect must be mysql, postgresql or sqlite")
         return out
 
+    def _assert_actor_slot_access(self, slot: Dict[str, Any], actor: Optional[Dict[str, Any]]) -> None:
+        if not actor:
+            return
+        role = actor.get("role")
+        if role == "SUPER_ADMIN":
+            return
+        if role == "INVIGILATOR":
+            email = str(actor.get("email") or "").strip().lower()
+            invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])]
+            if email not in invigs:
+                raise ServiceError(403, "Invigilators can only access slots where they are listed in assigned_invigilators.")
+
     def create_slot(self, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot create exam slots.")
         lab_id = re.sub(r"[^A-Z0-9\-_]", "", str(data.get("exam_lab_id", "")).strip().upper())
         if not lab_id:
             raise ServiceError(400, "Exam Lab ID is required.")
@@ -384,6 +398,8 @@ class ExamService:
         return slot
 
     def clone_slot(self, slot_id: str, new_lab_id: str, actor: Dict[str, Any], entry_password: Optional[str] = None) -> Dict[str, Any]:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot clone exam slots.")
         src = self.require_slot(slot_id)
         data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "allow_code_completion", "assigned_invigilators", "late_entry_mins")}
         data["exam_lab_id"] = new_lab_id
@@ -402,6 +418,8 @@ class ExamService:
         return new_slot
 
     def update_slot(self, slot_id: str, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot modify exam configuration.")
         slot = self.require_slot(slot_id)
         clean = self._clean_slot_input(data)
         if slot["status"] == "LAUNCHED":
@@ -441,6 +459,7 @@ class ExamService:
 
     def launch_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         if slot["status"] == "LAUNCHED":
             return slot
         if slot["status"] == "COMPLETED":
@@ -460,6 +479,7 @@ class ExamService:
 
     def complete_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         if slot["status"] == "COMPLETED":
             return {"slot": slot, "sealed": 0}
         sealed = 0
@@ -492,6 +512,7 @@ class ExamService:
 
     def reopen_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         if slot["status"] != "COMPLETED":
             raise ServiceError(409, "Only completed exams can be re-opened.")
         repo.update("exam_slots", {"status": "LAUNCHED", "completed_at": None, "updated_at": utcnow()}, {"id": slot["id"]})
@@ -501,6 +522,8 @@ class ExamService:
         return self.require_slot(slot["id"])
 
     def delete_slot(self, slot_id: str, actor: Dict[str, Any]) -> None:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot delete slots.")
         slot = self.require_slot(slot_id)
         if slot["status"] == "LAUNCHED":
             raise ServiceError(409, "Conclude the live exam before deleting it.")
@@ -553,6 +576,8 @@ class ExamService:
         return rows
 
     def update_question_set(self, slot_id: str, code: str, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot alter question papers.")
         slot = self.require_slot(slot_id)
         code = code.strip().upper()
         if code not in set_codes(slot["num_sets"]):
@@ -1132,6 +1157,7 @@ class ExamService:
     # ------------------------------------------------------------------ faculty controls
     def set_lock(self, slot_id: str, roll: str, locked: bool, actor: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         cand = self.get_candidate(slot["id"], roll, fresh=True)
         if not cand:
             raise ServiceError(404, "Candidate not found.")
@@ -1172,6 +1198,7 @@ class ExamService:
 
     def extend_time(self, slot_id: str, minutes: int, actor: Dict[str, Any], roll: Optional[str] = None) -> int:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         minutes = max(-120, min(240, int(minutes)))
         if roll:
             target = self.get_candidate(slot["id"], roll, fresh=True)
@@ -1195,6 +1222,7 @@ class ExamService:
 
     def reset_session(self, slot_id: str, roll: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         cand = self.get_candidate(slot["id"], roll, fresh=True)
         if not cand:
             raise ServiceError(404, "Candidate not found.")
@@ -1216,6 +1244,7 @@ class ExamService:
 
     def evacuate_candidate(self, slot_id: str, roll: str, actor: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         cand = self.get_candidate(slot["id"], roll, fresh=True)
         if not cand:
             raise ServiceError(404, "Candidate not found.")
@@ -1255,6 +1284,7 @@ class ExamService:
 
     def send_message(self, slot_id: str, message: str, actor: Dict[str, Any], roll: Optional[str] = None) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         message = (message or "").strip()[:1000]
         if not message:
             raise ServiceError(400, "Message is empty.")
@@ -1318,6 +1348,11 @@ class ExamService:
                 "paused_total_secs": paused_total,
                 "active_session_id": "",
             })
+        try:
+            import polyglot_sandbox
+            polyglot_sandbox.terminate_candidate_sessions(slot["id"], cand["roll_number"])
+        except Exception:
+            pass
         ev_map = {
             "MANUAL": "EXAM_SUBMITTED",
             "TIMEOUT": "AUTO_SUBMITTED",
@@ -1356,6 +1391,7 @@ class ExamService:
 
     def unsubmit_candidate(self, slot_id: str, roll: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         if slot["status"] != "LAUNCHED":
             raise ServiceError(409, "Candidate can only be unsubmitted while the exam is LIVE.")
         clean_roll = (roll or "").strip().upper()
@@ -1504,11 +1540,14 @@ class ExamService:
         return similarity_report(ws, threshold)
 
     # ------------------------------------------------------------------ dashboard
-    def dashboard(self) -> Dict[str, Any]:
-        slots = self.list_slots()
+    def dashboard(self, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        slots = self.list_slots(user=user)
         live = [s for s in slots if s["status"] == "LAUNCHED"]
         since = (_now() - timedelta(hours=1)).isoformat()
         recent = repo.select("security_telemetry", [("timestamp", "gt", since), ("points", "gt", 0)], order=[("timestamp", True)], limit=1000, columns="id,slot_id,severity")
+        if user and user.get("role") == "INVIGILATOR":
+            slot_ids = {s["id"] for s in slots}
+            recent = [r for r in recent if r.get("slot_id") in slot_ids]
         from main_state import presence
 
         return {

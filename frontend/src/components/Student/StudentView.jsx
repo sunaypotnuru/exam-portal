@@ -397,24 +397,44 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       const text = selText();
       clipRef.current = text;
       if (typeof window !== 'undefined') window.__uai_internal_clip = text;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+      } catch { /* ignore */ }
     });
     editor.addCommand(K | monaco.KeyCode.KeyX, () => {
       const text = selText();
       clipRef.current = text;
       if (typeof window !== 'undefined') window.__uai_internal_clip = text;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+      } catch { /* ignore */ }
       const sel = editor.getSelection();
       if (!sel) return;
       const range = sel.isEmpty() ? new monaco.Range(sel.startLineNumber, 1, sel.startLineNumber + 1, 1) : sel;
       editor.executeEdits('uai-cut', [{ range, text: '' }]);
     });
     editor.addCommand(K | monaco.KeyCode.KeyV, () => {
-      if (!clipRef.current) return;
+      const text = clipRef.current || (typeof window !== 'undefined' ? window.__uai_internal_clip : '') || '';
+      if (!text) return;
       internalEditRef.current = true;
-      editor.executeEdits('uai-paste', editor.getSelections().map((s) => ({ range: s, text: clipRef.current, forceMoveMarkers: true })));
-      setTimeout(() => { internalEditRef.current = false; }, 0);
+      if (typeof window !== 'undefined') window.__uai_pasting_internal = true;
+      editor.executeEdits('uai-paste', editor.getSelections().map((s) => ({ range: s, text, forceMoveMarkers: true })));
+      setTimeout(() => {
+        internalEditRef.current = false;
+        if (typeof window !== 'undefined') window.__uai_pasting_internal = false;
+      }, 50);
     });
     editor.addCommand(K | monaco.KeyCode.KeyS, () => { saveAll().catch(() => {}); });
     editor.addCommand(K | monaco.KeyCode.Enter, () => termRef.current && termRef.current.run());
+    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () => formatCode());
+    if (!allowCodeCompletion) {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Space, () => {});
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Space, () => {});
+    }
     editor.onDidChangeModelContent((e) => {
       if (e.isFlush) return;
       let typed = 0;
@@ -688,7 +708,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <Globe size={13} /> {activeFile === PREVIEW_TAB ? 'Code' : 'Preview'}
             </button>
           )}
-          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : t === 'light' ? 'contrast' : 'dark'))} title={`Current: ${theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}. Click to cycle.`}>
+          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'contrast' : 'light'))} title={`Current: ${theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}. Click to cycle.`}>
             {theme === 'dark' ? <Moon size={13} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={13} color="#38bdf8" /> : <Sun size={13} color="#f59e0b" />}
             {' '}{theme === 'dark' ? 'JellyFish' : theme === 'contrast' ? 'Contrast' : 'Daylight'}
           </button>
@@ -779,7 +799,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           {/* ---------- Top Question Strip ---------- */}
           {paper && (
             <div
-              className={`ide-question-strip ${questionCollapsed ? 'collapsed' : ''}`}
+              className={`ide-question-strip ${questionCollapsed ? 'collapsed' : ''} ${isDraggingQ ? 'dragging' : ''}`}
               style={{ height: questionCollapsed ? '36px' : `${questionHeight}px` }}
             >
               <div className="ide-question-header">
@@ -961,7 +981,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           </div>
 
           <div className="ide-terminal" style={{ height: `${terminalHeight}px` }}>
-            <TerminalPanel ref={termRef} entryFile={runLang(activeFile) ? activeFile : null} onBeforeRun={() => saveAll()} onDiagnostics={setDiagnostics} onRunningChange={handleRunningChange} disabled={!canRun} />
+            <TerminalPanel ref={termRef} entryFile={runLang(activeFile) ? activeFile : null} onBeforeRun={() => saveAll()} onDiagnostics={setDiagnostics} onRunningChange={handleRunningChange} disabled={!canRun} theme={theme} />
           </div>
         </section>
       </div>

@@ -185,7 +185,8 @@ BLACKLIST_PROCESSES = {
     "ollama_llama_server.exe", "lm-studio.exe", "localai.exe", "anythingllm.exe", "supermaven.exe",
     # reverse engineering, sniffers & tampering tools
     "scylla.exe", "scylla_x64.exe", "scylla_x86.exe", "artmoney.exe", "tshark.exe", "dumpcap.exe",
-    "soapui.exe", "burpsuite.exe", "burpsuitepro.exe", "httptoolkit.exe", "dnspy.console.exe",
+    "soapui.exe", "burpsuite.exe", "burpsuitepro.exe", "httptoolkit.exe", "dnspy.console.exe", "dnspy.exe",
+    "ilspy.exe", "x96dbg.exe", "tcpview.exe", "tcpview64.exe",
     "dotpeek.exe", "de4dot.exe",
     # tunneling & proxy bypass tools
     "ngrok.exe", "cloudflared.exe", "localtunnel.exe", "frpc.exe", "frps.exe",
@@ -265,6 +266,8 @@ BLACKLIST_NAME_PATTERNS = [
     r"keyboard\s*maestro",
     r"bettertouchtool",
     r"hammerspoon",
+    r"dnspy",
+    r"ilspy",
 ]
 
 _COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
@@ -643,6 +646,7 @@ LLKHF_EXTENDED = 0x01
 LLKHF_LOWER_IL_INJECTED = 0x02
 LLKHF_INJECTED = 0x10
 LLKHF_ALTDOWN = 0x20
+UAI_KEY_MAGIC = 0x554149  # 'UAI' in hex to distinguish agent-injected control keys from external automation
 
 _agent: Optional["Watchdog"] = None
 _hook_handle = None
@@ -889,8 +893,8 @@ def force_window_foreground(hwnd: int) -> bool:
 
     try:
         # Simulate Alt keydown/keyup to unlock foreground activation heuristic
-        user32.keybd_event(VK["MENU"], 0, 0, 0)
-        user32.keybd_event(VK["MENU"], 0, 0x0002, 0)
+        user32.keybd_event(VK["MENU"], 0, 0, UAI_KEY_MAGIC)
+        user32.keybd_event(VK["MENU"], 0, 0x0002, UAI_KEY_MAGIC)
 
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
@@ -1042,6 +1046,13 @@ def _keyboard_proc(n_code, w_param, l_param):
         kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
         vk = kb.vkCode
         flags = kb.flags
+
+        # Allow agent's own injected control keys (switcher dismissal VK_ESCAPE, foreground unlock VK_MENU)
+        if kb.dwExtraInfo == UAI_KEY_MAGIC:
+            if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
+                return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
+            if vk in (VK["ESCAPE"], VK["MENU"], VK["LMENU"], VK["RMENU"]):
+                return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
         # Prevent Windows Start Menu popup upon releasing Win key
         if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
@@ -1534,8 +1545,8 @@ class Watchdog:
 
         # 1. Instant dismissal of Touchpad Gestures, Task View, and Windows Shell Switchers
         if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland"):
-            user32.keybd_event(0x1B, 0, 0, 0)  # VK_ESCAPE Down
-            user32.keybd_event(0x1B, 0, 2, 0)  # VK_ESCAPE Up
+            user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)  # VK_ESCAPE Down
+            user32.keybd_event(0x1B, 0, 2, UAI_KEY_MAGIC)  # VK_ESCAPE Up
             try:
                 user32.ShowWindow(hwnd, 0)     # SW_HIDE
             except Exception:
@@ -1546,7 +1557,7 @@ class Watchdog:
             return
 
         # 2. Suppression of rogue File Explorer windows and Common Open/Save dialogs (#32770)
-        if cls == "#32770" or (name == "explorer.exe" and ("CabinetWClass" in cls or "ExploreWClass" in cls)):
+        if cls == "#32770" or cls in ("CabinetWClass", "ExploreWClass") or (name == "explorer.exe" and ("CabinetWClass" in cls or "ExploreWClass" in cls)):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             self.report("EXPLORER_ACCESS_BLOCKED", f"Blocked unauthorized File Explorer window / dialog ({cls}): {title[:60]}", throttle_s=4)
             speak("File Explorer is not permitted.")
@@ -1945,6 +1956,16 @@ class Watchdog:
                 with winreg.OpenKey(root, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", 0, winreg.KEY_SET_VALUE) as key:
                     try:
                         winreg.DeleteValue(key, "NoWinKeys")
+                    except FileNotFoundError:
+                        pass
+            except OSError:
+                pass
+
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, r"SOFTWARE\Policies\Microsoft\Windows\System", 0, winreg.KEY_SET_VALUE) as key:
+                    try:
+                        winreg.DeleteValue(key, "AllowClipboardHistory")
                     except FileNotFoundError:
                         pass
             except OSError:

@@ -27,8 +27,8 @@ export default function SlotsPage({ go, user }) {
     <div className="f-page">
       <div className="f-page-head">
         <div>
-          <h1>Exam Slots</h1>
-          <p>All laboratory examinations with their subject and faculty in charge. Open a slot to monitor it live.</p>
+          <h1>{user?.role === 'INVIGILATOR' ? 'My Exam Duties' : 'Exam Slots'}</h1>
+          <p>{user?.role === 'INVIGILATOR' ? 'All laboratory examinations assigned to you. Open a slot to monitor candidates live.' : 'All laboratory examinations with their subject and faculty in charge. Open a slot to monitor it live.'}</p>
         </div>
         {user?.role !== 'INVIGILATOR' && <button className="f-btn f-btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> Create exam slot</button>}
       </div>

@@ -262,3 +262,48 @@ def test_visual_artifacts_multi_format_support(client, fac):
     assert res_jpg.status_code == 200
     assert "image/jpeg" in res_jpg.headers["content-type"]
 
+
+def test_polyglot_sandbox_env_qt_and_java_headless():
+    """Verify that sandbox env configures QT_QPA_PLATFORM offscreen and Java runs with -Djava.awt.headless=true."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmpdir:
+        wdir = Path(tmpdir)
+        env = ps._sandbox_env(wdir)
+        assert env.get("QT_QPA_PLATFORM") == "offscreen"
+        assert env.get("MPLBACKEND") == "Agg"
+
+        # Check Java build plan
+        java_src = wdir / "PlotApp.java"
+        java_src.write_text("public class PlotApp { public static void main(String[] args) {} }", encoding="utf-8")
+        if ps.LANGUAGES.get("java", {}).get("bin"):
+            plan = ps.build_plan("java", "PlotApp.java", wdir)
+            assert "-Djava.awt.headless=true" in plan.run_cmd
+
+
+def test_candidate_process_registry_and_termination():
+    """Verify active process registration, retrieval, and termination."""
+    import subprocess
+    import sys
+
+    slot_id = "test-term-slot"
+    roll = "TERM01"
+
+    # Start a dummy process
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+    try:
+        ps.register_active_process(slot_id, roll, proc)
+        key = (slot_id, roll.upper())
+        assert key in ps._active_processes
+        assert proc in ps._active_processes[key]
+
+        # Terminate sessions
+        ps.terminate_candidate_sessions(slot_id, roll)
+        assert key not in ps._active_processes
+        assert proc.poll() is not None or proc.returncode is not None
+    finally:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+

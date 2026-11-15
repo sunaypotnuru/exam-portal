@@ -190,7 +190,7 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
         </div>
 
         {/* Step-by-step launcher instructions */}
-        <div style={{ margin: '14px 0', border: '1px solid rgba(56, 189, 248, 0.2)', borderRadius: 8, background: 'rgba(15, 23, 42, 0.6)', padding: 12 }}>
+        <div className="stu-steps-box">
           <div
             onClick={() => setShowInstructions((v) => !v)}
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
@@ -202,7 +202,7 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
           </div>
 
           {showInstructions && (
-            <div style={{ marginTop: 10, fontSize: '.78rem', lineHeight: '1.5', color: '#cbd5e1' }}>
+            <div style={{ marginTop: 10, fontSize: '.78rem', lineHeight: '1.5' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 12px', alignItems: 'start' }}>
                 {stepsFor(os, state.roll_number).map((step, i) => (
                   <React.Fragment key={i}>

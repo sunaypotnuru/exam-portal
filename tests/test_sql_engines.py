@@ -5,6 +5,11 @@ import pytest
 from conftest import auth, student_login
 
 SCRIPTS = {
+    "sqlite": (
+        "DROP TABLE IF EXISTS emp;\nCREATE TABLE emp(id INT PRIMARY KEY, name VARCHAR(20), sal INT);\n"
+        "INSERT INTO emp VALUES (1,'Asha',100),(2,'Ravi',250);\n"
+        "UPDATE emp SET sal = sal + 5;\n"
+        "SELECT SUM(sal) AS total FROM emp;\n", "360"),
     "mysql": (
         "DROP TABLE IF EXISTS emp;\nCREATE TABLE emp(id INT PRIMARY KEY, name VARCHAR(20), sal INT);\n"
         "INSERT INTO emp VALUES (1,'Asha',100),(2,'Ravi',250);\n"
@@ -19,30 +24,32 @@ SCRIPTS = {
 CHECK_OTHER = "SELECT COUNT(*) AS c FROM emp;\n"
 
 
-def _slot(client, fac, dialect, n):
+def _slot(client, fac, dialect, n, rolls):
     lab = f"UAIEXAM-SQL-{dialect[:2].upper()}"
     r = client.post("/api/faculty/slots", headers=fac, json={
         "exam_lab_id": lab, "exam_title": f"SQL {dialect}", "subject_id": "sub-002", "faculty_in_charge": "Dr. T",
         "target_year": "3rd Year", "entry_password": "enter-1", "viva_password": "viva-1", "finish_password": "finish-1",
-        "duration_mins": 30, "num_sets": 1, "sql_dialect": dialect, "max_violations": 50, "rolls": ["SQLTEST00", "SQLTEST01"]})
+        "duration_mins": 30, "num_sets": 1, "sql_dialect": dialect, "max_violations": 50, "rolls": rolls})
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
     assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
     return slot
 
 
-@pytest.mark.parametrize("dialect", ["mysql", "postgresql"])
+@pytest.mark.parametrize("dialect", ["sqlite", "mysql", "postgresql"])
 def test_sql_dialect_lab(client, fac, dialect):
     from sql_engines import sql_engines
     ok, msg = sql_engines.status(dialect, force=True)
     if not ok:
         pytest.skip(f"{dialect} server unavailable: {msg}")
-    for i in range(2):
-        client.post("/api/faculty/students", headers=fac, json={"roll_number": f"SQLTEST{i:02d}", "full_name": f"T{i}", "year": "3rd Year", "password": "pw-test"})
-    slot = _slot(client, fac, dialect, 2)
+    r0 = f"SQL{dialect[:2].upper()}00"
+    r1 = f"SQL{dialect[:2].upper()}01"
+    for r_num in (r0, r1):
+        client.post("/api/faculty/students", headers=fac, json={"roll_number": r_num, "full_name": r_num, "year": "3rd Year", "password": "pw-test"})
+    slot = _slot(client, fac, dialect, 2, [r0, r1])
     script, expect = SCRIPTS[dialect]
-    h1 = auth(student_login(client, slot["exam_lab_id"], "SQLTEST00", "pw-test", entry="enter-1"))
-    h2 = auth(student_login(client, slot["exam_lab_id"], "SQLTEST01", "pw-test", entry="enter-1"))
+    h1 = auth(student_login(client, slot["exam_lab_id"], r0, "pw-test", entry="enter-1"))
+    h2 = auth(student_login(client, slot["exam_lab_id"], r1, "pw-test", entry="enter-1"))
     for h in (h1, h2):
         assert client.post("/api/student/start", headers=h).json()["status"] == "ACTIVE"
     client.put("/api/student/files", headers=h1, json={"files": [{"file_path": "lab.sql", "file_content": script}]})

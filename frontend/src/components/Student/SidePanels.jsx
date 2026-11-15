@@ -11,7 +11,7 @@ export function QuestionPanel({ paper }) {
         <div className="side-title" style={{ margin: 0 }}><BookOpen size={15} /> {paper.title}</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
           <button
-            style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '4px', padding: '2px 6px', fontSize: '11px', cursor: 'pointer' }}
+            className="side-zoom-btn"
             title="Decrease text size"
             onClick={() => setZoom((z) => Math.max(85, z - 10))}
           >
@@ -19,7 +19,7 @@ export function QuestionPanel({ paper }) {
           </button>
           <span style={{ fontSize: '11px', color: '#64748b', minWidth: '34px', textAlign: 'center' }}>{zoom}%</span>
           <button
-            style={{ background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', borderRadius: '4px', padding: '2px 6px', fontSize: '11px', cursor: 'pointer' }}
+            className="side-zoom-btn"
             title="Increase text size"
             onClick={() => setZoom((z) => Math.min(150, z + 10))}
           >

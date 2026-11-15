@@ -65,8 +65,8 @@ def test_keyboard_intercept_combinations():
     WM_KEYUP = 0x0101
     LLKHF_ALTDOWN = 0x20
 
-    def simulate_key(vk_code, flags=0, w_param=WM_KEYDOWN, down_keys=()):
-        kb = KBDLLHOOKSTRUCT(vkCode=vk_code, scanCode=0, flags=flags, time=0, dwExtraInfo=0)
+    def simulate_key(vk_code, flags=0, w_param=WM_KEYDOWN, down_keys=(), extra_info=0):
+        kb = KBDLLHOOKSTRUCT(vkCode=vk_code, scanCode=0, flags=flags, time=0, dwExtraInfo=extra_info)
         l_param = ctypes.addressof(kb)
         with patch.object(proctor_agent, "_down", side_effect=lambda k: k in down_keys):
             with patch.object(proctor_agent, "speak"):
@@ -199,6 +199,20 @@ def test_keyboard_intercept_combinations():
     assert simulate_key(0xAD) == 1
     assert simulate_key(0xA6) == 1
 
+    # 16. Win+D (Show Desktop)
+    assert simulate_key(ord("D"), down_keys=(VK["LWIN"],)) == 1
+    assert "Desktop shortcut blocked" in mock_agent.report.call_args[0][1]
+
+    # 17. Synthetic injection: unauthorized injected key blocked
+    LLKHF_INJECTED = proctor_agent.LLKHF_INJECTED
+    assert simulate_key(VK["ESCAPE"], flags=LLKHF_INJECTED, extra_info=0) == 1
+    assert mock_agent.report.call_args[0][0] == "KEYBOARD_INJECTION_BLOCKED"
+
+    # 18. Agent-authorized injection (UAI_KEY_MAGIC): VK_ESCAPE passes through to dismiss switcher
+    with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0) as mock_next:
+        assert simulate_key(VK["ESCAPE"], flags=LLKHF_INJECTED, extra_info=proctor_agent.UAI_KEY_MAGIC) == 0
+        assert mock_next.called
+
 
 # -----------------------------------------------------------------------------
 # 2. Process & Window Scanner Audits
@@ -250,6 +264,15 @@ def test_blacklist_coverage():
     assert "zen.exe" in BLACKLIST_PROCESSES
     assert "thorium.exe" in BLACKLIST_PROCESSES
     assert "duckduckgo.exe" in BLACKLIST_PROCESSES
+
+    # Bluetooth, Tunneling, and Reverse Engineering / Debuggers
+    assert "fsquirt.exe" in BLACKLIST_PROCESSES
+    assert "ngrok.exe" in BLACKLIST_PROCESSES
+    assert "cloudflared.exe" in BLACKLIST_PROCESSES
+    assert "dnspy.exe" in BLACKLIST_PROCESSES
+    assert "ilspy.exe" in BLACKLIST_PROCESSES
+    assert "x96dbg.exe" in BLACKLIST_PROCESSES
+    assert "tcpview.exe" in BLACKLIST_PROCESSES
 
 
 def test_blacklist_case_insensitivity():
@@ -539,8 +562,140 @@ def test_reactive_touchpad_gesture_and_explorer_suppression():
     content = agent_path.read_text(encoding="utf-8")
     assert "MultitaskingViewFrame" in content
     assert "TaskSwitcherWnd" in content
+    assert "XamlExplorerHostIslandWindow" in content
+    assert "Shell_Flyout" in content
+    assert "TopLevelWindowForOverflowXamlIsland" in content
     assert "TOUCHPAD_GESTURE_ATTEMPT" in content
     assert "EXPLORER_ACCESS_BLOCKED" in content
     assert "#32770" in content
+    assert "CabinetWClass" in content
+    assert "ExploreWClass" in content
     assert "fsquirt.exe" in content
     assert "ngrok.exe" in content
+    assert "cloudflared.exe" in content
+    assert "dnspy.exe" in content
+    assert "UAI_KEY_MAGIC" in content
+
+
+def test_reactive_touchpad_gesture_behavior(tmp_path):
+    """Verify behavioral execution of reactive touchpad gesture dismissal in _check_foreground."""
+    agent = Watchdog(
+        server="http://localhost:8000",
+        slot_id="slot-1",
+        roll="CS101",
+        key="key123",
+        state_dir=str(tmp_path)
+    )
+
+    test_classes = [
+        "MultitaskingViewFrame",
+        "TaskSwitcherWnd",
+        "XamlExplorerHostIslandWindow",
+        "Shell_Flyout",
+        "TopLevelWindowForOverflowXamlIsland",
+    ]
+
+    def _set_buf(val):
+        def _cb(_h, b, _sz):
+            b.value = val
+            return len(val)
+        return _cb
+
+    for cls_name in test_classes:
+        agent.events.clear()
+        agent.throttle.clear()
+        mock_hwnd = 12345
+        with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd):
+            with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", return_value=1):
+                with patch.object(agent, "_process_name", return_value="explorer.exe"):
+                    with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Switcher")):
+                        with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf(cls_name)):
+                            with patch.object(proctor_agent.user32, "keybd_event") as mock_keybd:
+                                with patch.object(proctor_agent.user32, "ShowWindow") as mock_show:
+                                    with patch.object(agent, "_focus_exam_window") as mock_focus:
+                                        with patch.object(proctor_agent, "speak"):
+                                            agent._check_foreground()
+
+                                            # Must inject VK_ESCAPE (0x1B) with UAI_KEY_MAGIC down & up
+                                            assert mock_keybd.call_count == 2
+                                            mock_keybd.assert_any_call(0x1B, 0, 0, proctor_agent.UAI_KEY_MAGIC)
+                                            mock_keybd.assert_any_call(0x1B, 0, 2, proctor_agent.UAI_KEY_MAGIC)
+
+                                            # Must call ShowWindow(SW_HIDE=0)
+                                            mock_show.assert_called_with(mock_hwnd, 0)
+
+                                            # Must refocus exam window
+                                            assert mock_focus.called
+
+                                            # Must record proctoring alert
+                                            assert any(e["event_type"] == "TOUCHPAD_GESTURE_ATTEMPT" for e in agent.events)
+
+
+def test_file_explorer_and_dialog_trap_behavior(tmp_path):
+    """Verify behavioral suppression of #32770 dialogs and File Explorer windows via WM_CLOSE."""
+    agent = Watchdog(
+        server="http://localhost:8000",
+        slot_id="slot-1",
+        roll="CS101",
+        key="key123",
+        state_dir=str(tmp_path)
+    )
+
+    scenarios = [
+        ("#32770", "Open File", "chrome.exe"),
+        ("CabinetWClass", "Documents", "explorer.exe"),
+        ("ExploreWClass", "File Explorer", "explorer.exe"),
+    ]
+
+    def _set_buf(val):
+        def _cb(_h, b, _sz):
+            b.value = val
+            return len(val)
+        return _cb
+
+    for cls_name, win_title, proc_name in scenarios:
+        agent.events.clear()
+        agent.throttle.clear()
+        mock_hwnd = 54321
+        with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd):
+            with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", return_value=1):
+                with patch.object(agent, "_process_name", return_value=proc_name):
+                    with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf(win_title)):
+                        with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf(cls_name)):
+                            with patch.object(proctor_agent.user32, "PostMessageW") as mock_post:
+                                with patch.object(agent, "_focus_exam_window") as mock_focus:
+                                    with patch.object(proctor_agent, "speak"):
+                                        agent._check_foreground()
+
+                                        # Must post WM_CLOSE (0x0010)
+                                        mock_post.assert_called_once_with(mock_hwnd, 0x0010, 0, 0)
+
+                                        # Must refocus exam window
+                                        assert mock_focus.called
+
+                                        # Must record EXPLORER_ACCESS_BLOCKED
+                                        assert any(e["event_type"] == "EXPLORER_ACCESS_BLOCKED" for e in agent.events)
+
+
+def test_watchdog_loop_rate():
+    """Verify watchdog loop sleep rate is 0.4s (400ms)."""
+    agent_path = Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py"
+    content = agent_path.read_text(encoding="utf-8")
+    assert "time.sleep(0.4)" in content
+
+
+def test_launch_student_locked_exam_script():
+    """Verify client_agent/launch_student_locked_exam.bat exists and correctly references kiosk batch launcher."""
+    script_path = CLIENT_AGENT_DIR / "launch_student_locked_exam.bat"
+    assert script_path.is_file()
+    content = script_path.read_text(encoding="utf-8")
+    assert "launch_exam_kiosk.bat" in content
+    assert "%~1" in content
+
+
+def test_restore_workstation_clipboard_history_policy():
+    """Verify restore_workstation.bat includes AllowClipboardHistory policy deletion across HKLM, HKCU, and HKU."""
+    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    assert 'reg delete "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat
+    assert 'reg delete "HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat
+    assert 'reg delete "%%S\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat

@@ -45,6 +45,7 @@ from config import (
     DATA_DIR,
     EXECUTION_TIMEOUT_SECONDS,
     INTERACTIVE_CPU_SECONDS,
+    INTERACTIVE_IDLE_SECONDS,
     INTERACTIVE_TIMEOUT_SECONDS,
     MAX_CONCURRENT_EXECUTIONS,
     MAX_OUTPUT_BYTES,
@@ -580,6 +581,7 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "PYTHONPATH": pythonpath,
         "MPLBACKEND": "Agg",
         "MPLCONFIGDIR": str(wdir / ".cache"),
+        "QT_QPA_PLATFORM": "offscreen",
         "TF_CPP_MIN_LOG_LEVEL": "2",
         "TF_ENABLE_ONEDNN_OPTS": "0",
         "GOCACHE": str(wdir / ".cache" / "go"),
@@ -701,6 +703,56 @@ def kill_uid(uid: Optional[int], exclude_pid: Optional[int] = None) -> None:
         pass
 
 
+# =============================================================================
+# Active Process Registry & Session Teardown
+# =============================================================================
+_active_processes: Dict[Tuple[str, str], set] = {}
+_active_processes_lock = threading.Lock()
+
+
+def register_active_process(slot_id: str, roll: str, proc: Any) -> None:
+    if not slot_id or not roll or proc is None:
+        return
+    key = (slot_id, roll.upper())
+    with _active_processes_lock:
+        if key not in _active_processes:
+            _active_processes[key] = set()
+        _active_processes[key].add(proc)
+
+
+def unregister_active_process(slot_id: str, roll: str, proc: Any) -> None:
+    if not slot_id or not roll or proc is None:
+        return
+    key = (slot_id, roll.upper())
+    with _active_processes_lock:
+        procs = _active_processes.get(key)
+        if procs:
+            procs.discard(proc)
+            if not procs:
+                _active_processes.pop(key, None)
+
+
+def terminate_candidate_sessions(slot_id: str, roll: str) -> None:
+    """Terminate all active batch and interactive terminal processes for a candidate
+    immediately upon submission, lock, or tab close."""
+    if not slot_id or not roll:
+        return
+    key = (slot_id, roll.upper())
+    with _active_processes_lock:
+        procs = list(_active_processes.pop(key, set()))
+    for proc in procs:
+        try:
+            kill_tree(proc)
+        except Exception:
+            pass
+    if CAN_DROP_PRIVS:
+        try:
+            uid = _uids.uid_for(f"{slot_id}|{roll.upper()}")
+            kill_uid(uid)
+        except Exception:
+            pass
+
+
 async def _run_capture(
     cmd: List[str],
     cwd: Path,
@@ -710,6 +762,7 @@ async def _run_capture(
     uid: Optional[int],
     cpu_seconds: int,
     limit_memory: bool,
+    candidate_key: Optional[Tuple[str, str]] = None,
 ) -> Dict[str, Any]:
     """Run a command to completion with output caps and timeouts."""
     import logging
@@ -736,6 +789,8 @@ async def _run_capture(
             **kwargs,
         )
         logger.debug(f"[RUN_CAPTURE] Process started with PID {proc.pid}")
+        if candidate_key:
+            register_active_process(candidate_key[0], candidate_key[1], proc)
     except FileNotFoundError:
         logger.error(f"[RUN_CAPTURE ERROR] Toolchain not found: {cmd[0]}")
         return {"stdout": "", "stderr": f"[SYSTEM] Toolchain not installed on server: {cmd[0]}", "exit_code": -1, "duration": 0.0, "timed_out": False, "truncated": False}
@@ -790,6 +845,8 @@ async def _run_capture(
     except Exception as exc:
         print(f"[RUN_CAPTURE EXCEPTION] {type(exc).__name__}: {exc}")
     finally:
+        if candidate_key and 'proc' in locals():
+            unregister_active_process(candidate_key[0], candidate_key[1], proc)
         if proc.returncode is None:
             kill_tree(proc)
         try:
@@ -944,7 +1001,7 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
             cls = matches[-1].group(1) if matches else stem
         main_cls = f"{pkg.group(1)}.{cls}" if pkg else cls
         java_bin = _sibling_binary(spec["bin"], "java") or "java"
-        plan.run_cmd = [java_bin, f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m", "-Xss64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", out_dir, main_cls]
+        plan.run_cmd = [java_bin, "-Djava.awt.headless=true", f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m", "-Xss64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", out_dir, main_cls]
         plan.limit_memory = False
     elif lang == "javascript":
         plan.run_cmd = [spec["bin"], entry]
@@ -1147,7 +1204,7 @@ async def execute(
         run_start = time.monotonic()
         
         try:
-            res = await _run_capture(plan.run_cmd, wdir, _sandbox_env(wdir, plan.env), stdin_text, limit, uid, int(limit) + 1, plan.limit_memory)
+            res = await _run_capture(plan.run_cmd, wdir, _sandbox_env(wdir, plan.env), stdin_text, limit, uid, int(limit) + 1, plan.limit_memory, candidate_key=(slot_id, roll))
             run_duration = time.monotonic() - run_start
             
             logger.info(f"[RUN END] {exec_id} - Duration: {run_duration:.3f}s, Exit code: {res['exit_code']}, Timed out: {res['timed_out']}, Truncated: {res['truncated']}")
@@ -1250,14 +1307,16 @@ async def interactive_session(
 
         if not plan.interactive or not IS_POSIX:
             # Pipe mode: stream output, forward stdin lines (Windows / SQL batch).
-            await _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_finish)
+            await _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_finish, slot_id=slot_id, roll=roll)
             return
-        await _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, rows, on_finish)
+        await _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, rows, on_finish, slot_id=slot_id, roll=roll)
 
 
-async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_finish):
+async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_finish, slot_id: str = "", roll: str = ""):
     send = websocket.send_json
     start = time.monotonic()
+    last_activity = time.monotonic()
+    idle_timed_out = False
     kwargs: Dict[str, Any] = {}
     if os.name == "nt":
         import subprocess
@@ -1270,6 +1329,8 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             preexec_fn=_make_preexec(uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory), **kwargs,
         )
+        if slot_id and roll:
+            register_active_process(slot_id, roll, proc)
     except Exception as exc:
         await send({"type": "error", "data": f"Cannot start program ({plan.run_cmd[0]}): {exc}"})
         return
@@ -1277,12 +1338,13 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
     stderr_acc = []
 
     async def pump(stream, kind):
-        nonlocal sent
+        nonlocal sent, last_activity
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         while True:
             chunk = await stream.read(4096)
             if not chunk:
                 break
+            last_activity = time.monotonic()
             sent += len(chunk)
             text = _scrub(decoder.decode(chunk), wdir)
             if kind == "stderr":
@@ -1298,6 +1360,7 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
                 break
 
     async def stdin_loop():
+        nonlocal last_activity
         if plan.stdin_file is not None:
             try:
                 proc.stdin.write(plan.stdin_file.read_bytes())
@@ -1311,9 +1374,10 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
             except Exception:
                 kill_tree(proc)
                 return
+            last_activity = time.monotonic()
             mtype = msg.get("type")
             if mtype == "stdin" and plan.stdin_file is None:
-                data = normalize_stdin(msg.get("data", ""))
+                data = normalize_stdin(str(msg.get("data", ""))[:65536])
                 try:
                     proc.stdin.write(data.encode("utf-8"))
                     await proc.stdin.drain()
@@ -1331,7 +1395,21 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
                 kill_tree(proc)
                 return
 
+    async def idle_checker():
+        nonlocal idle_timed_out
+        while proc.returncode is None:
+            await asyncio.sleep(1.0)
+            if time.monotonic() - last_activity > INTERACTIVE_IDLE_SECONDS:
+                idle_timed_out = True
+                try:
+                    await send({"type": "stderr", "data": f"\r\n[IDLE TIMEOUT] Session closed after {int(INTERACTIVE_IDLE_SECONDS)}s of inactivity.\r\n"})
+                except Exception:
+                    pass
+                kill_tree(proc)
+                break
+
     stdin_task = asyncio.create_task(stdin_loop())
+    idle_task = asyncio.create_task(idle_checker())
     timed_out = False
     try:
         await asyncio.wait_for(asyncio.gather(pump(proc.stdout, "stdout"), pump(proc.stderr, "stderr"), proc.wait()), timeout=timeout)
@@ -1341,10 +1419,14 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
         await send({"type": "stderr", "data": f"\r\n[TIMEOUT] Session exceeded {timeout:g}s and was terminated.\r\n"})
     finally:
         stdin_task.cancel()
-        try:
-            await stdin_task
-        except (asyncio.CancelledError, Exception):
-            pass
+        idle_task.cancel()
+        for t in (stdin_task, idle_task):
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
+        if slot_id and roll:
+            unregister_active_process(slot_id, roll, proc)
         if proc.returncode is None:
             kill_tree(proc)
         if uid is not None:
@@ -1353,17 +1435,17 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
         await asyncio.wait_for(proc.wait(), timeout=3)
     except asyncio.TimeoutError:
         pass
-    code = 124 if timed_out else (proc.returncode if proc.returncode is not None else -1)
+    code = 124 if (timed_out or idle_timed_out) else (proc.returncode if proc.returncode is not None else -1)
     diags = parse_diagnostics("".join(stderr_acc), entry_rel)
     try:
         await send({"type": "exit", "exit_code": code, "duration": round(time.monotonic() - start, 3), "diagnostics": diags})
     except Exception:
         pass
     if on_finish:
-        on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": timed_out})
+        on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": (timed_out or idle_timed_out)})
 
 
-async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, rows, on_finish):
+async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, rows, on_finish, slot_id: str = "", roll: str = ""):
     import subprocess
 
     send = websocket.send_json
@@ -1374,12 +1456,16 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
     except OSError:
         pass
     start = time.monotonic()
+    last_activity = time.monotonic()
+    idle_timed_out = False
     try:
         proc = subprocess.Popen(
             plan.run_cmd, cwd=str(wdir), env=env,
             stdin=slave, stdout=slave, stderr=slave, close_fds=True,
             preexec_fn=_make_preexec(uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, controlling_tty=True),
         )
+        if slot_id and roll:
+            register_active_process(slot_id, roll, proc)
     except Exception as exc:
         os.close(master)
         os.close(slave)
@@ -1388,14 +1474,17 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
     os.close(slave)
     os.set_blocking(master, False)
 
-    out_q: asyncio.Queue = asyncio.Queue()
+    out_q: asyncio.Queue = asyncio.Queue(maxsize=32)
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     total = 0
+    total_read = 0
+    reading_paused = False
     captured: List[str] = []
 
     def on_readable():
+        nonlocal reading_paused, total_read, last_activity
         try:
-            data = os.read(master, 65536)
+            data = os.read(master, 16384)
         except BlockingIOError:
             return
         except OSError:
@@ -1405,46 +1494,99 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
                 loop.remove_reader(master)
             except Exception:
                 pass
-            out_q.put_nowait(None)
+            try:
+                out_q.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
             return
-        out_q.put_nowait(data)
+        last_activity = time.monotonic()
+        total_read += len(data)
+        if total_read > MAX_OUTPUT_BYTES:
+            try:
+                loop.remove_reader(master)
+            except Exception:
+                pass
+            kill_tree(proc)
+            try:
+                out_q.put_nowait(None)
+            except Exception:
+                pass
+            return
+        try:
+            out_q.put_nowait(data)
+        except asyncio.QueueFull:
+            try:
+                loop.remove_reader(master)
+                reading_paused = True
+            except Exception:
+                pass
 
     loop.add_reader(master, on_readable)
 
     async def writer():
-        nonlocal total
+        nonlocal total, reading_paused
         while True:
             data = await out_q.get()
             if data is None:
                 return
+            if reading_paused and out_q.qsize() < 16:
+                try:
+                    loop.add_reader(master, on_readable)
+                    reading_paused = False
+                except Exception:
+                    pass
             total += len(data)
             text = _scrub(decoder.decode(data), wdir)
             if len(captured) < 400:
                 captured.append(text)
-            await send({"type": "stdout", "data": text})
+            try:
+                await send({"type": "stdout", "data": text})
+            except Exception:
+                kill_tree(proc)
+                return
             if total > MAX_OUTPUT_BYTES:
-                await send({"type": "stderr", "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n"})
+                try:
+                    await send({"type": "stderr", "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n"})
+                except Exception:
+                    pass
                 kill_tree(proc)
                 return
 
     async def reader():
+        nonlocal last_activity
         while True:
             try:
                 msg = await websocket.receive_json()
             except Exception:
                 kill_tree(proc)
                 return
+            last_activity = time.monotonic()
             mtype = msg.get("type")
             if mtype == "stdin":
-                data = str(msg.get("data", ""))
-                try:
-                    os.write(master, data.encode("utf-8"))
-                except OSError:
-                    return
+                data_bytes = str(msg.get("data", ""))[:65536].encode("utf-8")
+                total_written = 0
+                while total_written < len(data_bytes):
+                    try:
+                        n = os.write(master, data_bytes[total_written:])
+                        if n > 0:
+                            total_written += n
+                        else:
+                            break
+                    except (BlockingIOError, InterruptedError):
+                        await asyncio.sleep(0.01)
+                    except OSError as exc:
+                        import errno
+                        if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                            await asyncio.sleep(0.01)
+                            continue
+                        # Slave closed or terminal disconnected
+                        return
             elif mtype == "resize":
                 try:
-                    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", int(msg.get("rows", 30)), int(msg.get("cols", 120)), 0, 0))
-                except (OSError, ValueError):
+                    r_val = max(5, min(300, int(msg.get("rows", 30))))
+                    c_val = max(20, min(500, int(msg.get("cols", 120))))
+                    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", r_val, c_val, 0, 0))
+                except Exception:
                     pass
             elif mtype == "eof":
                 try:
@@ -1456,8 +1598,17 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
                 return
 
     async def waiter():
+        nonlocal idle_timed_out
         while proc.poll() is None:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+            if time.monotonic() - last_activity > INTERACTIVE_IDLE_SECONDS:
+                idle_timed_out = True
+                try:
+                    await send({"type": "stderr", "data": f"\r\n[IDLE TIMEOUT] Terminal session closed after {int(INTERACTIVE_IDLE_SECONDS)}s of inactivity.\r\n"})
+                except Exception:
+                    pass
+                kill_tree(proc)
+                break
 
     writer_task = asyncio.create_task(writer())
     reader_task = asyncio.create_task(reader())
@@ -1477,6 +1628,8 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
             await reader_task
         except (asyncio.CancelledError, Exception):
             pass
+        if slot_id and roll:
+            unregister_active_process(slot_id, roll, proc)
         if proc.poll() is None:
             kill_tree(proc)
         if uid is not None:
@@ -1501,7 +1654,7 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
     code = proc.returncode
     if code is None:
         code = -1
-    if timed_out:
+    if timed_out or idle_timed_out:
         code = 124
     if IS_POSIX and code == -signal.SIGXCPU:
         try:
@@ -1514,4 +1667,4 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
     except Exception:
         pass
     if on_finish:
-        on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": timed_out})
+        on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": (timed_out or idle_timed_out)})

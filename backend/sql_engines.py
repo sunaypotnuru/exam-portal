@@ -54,17 +54,96 @@ DIALECT_LABELS = {
 
 _SQLITE_FALLBACK_RUNNER = r"""
 import sqlite3, sys
+
+def split_sql(script):
+    statements = []
+    buf = []
+    in_single = False
+    in_double = False
+    in_line_comment = False
+    in_block_comment = False
+    i = 0
+    n = len(script)
+    while i < n:
+        c = script[i]
+        nxt = script[i+1] if i + 1 < n else ''
+        if in_line_comment:
+            buf.append(c)
+            if c == '\n':
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            buf.append(c)
+            if c == '*' and nxt == '/':
+                buf.append('/')
+                i += 2
+                in_block_comment = False
+                continue
+            i += 1
+            continue
+        if in_single:
+            buf.append(c)
+            if c == "'":
+                if nxt == "'":
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                in_single = False
+            i += 1
+            continue
+        if in_double:
+            buf.append(c)
+            if c == '"':
+                if nxt == '"':
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                in_double = False
+            i += 1
+            continue
+        if c == '-' and nxt == '-':
+            in_line_comment = True
+            buf.append(c)
+            buf.append(nxt)
+            i += 2
+            continue
+        if c == '/' and nxt == '*':
+            in_block_comment = True
+            buf.append(c)
+            buf.append(nxt)
+            i += 2
+            continue
+        if c == "'":
+            in_single = True
+            buf.append(c)
+            i += 1
+            continue
+        if c == '"':
+            in_double = True
+            buf.append(c)
+            i += 1
+            continue
+        if c == ';':
+            buf.append(c)
+            stmt = ''.join(buf).strip()
+            if stmt and stmt != ';':
+                statements.append(stmt)
+            buf = []
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    rem = ''.join(buf).strip()
+    if rem and rem != ';':
+        statements.append(rem)
+    return statements
+
 db = sqlite3.connect('lab_workspace.sqlite')
 cur = db.cursor()
 script = sys.stdin.read()
-buf = ''
-for line in script.splitlines(True):
-    buf += line
-    if not sqlite3.complete_statement(buf):
-        continue
-    stmt = buf.strip(); buf = ''
-    if not stmt or stmt == ';':
-        continue
+
+def run_stmt(stmt):
     print(stmt)
     try:
         cur.execute(stmt)
@@ -78,32 +157,17 @@ for line in script.splitlines(True):
                 print('| ' + ' | '.join(str(v).ljust(w[i]) for i, v in enumerate(r)) + ' |')
             print(sep); print(f'{len(rows)} row(s)')
         else:
-            db.commit(); print(f'OK ({cur.rowcount if cur.rowcount >= 0 else 0} row(s) affected)')
+            db.commit()
+            print(f'OK ({cur.rowcount if cur.rowcount >= 0 else 0} row(s) affected)')
     except Exception as e:
         print(f'Error: {e}', file=sys.stderr)
     print()
-if buf.strip():
-    stmt = buf.strip()
-    if not stmt.endswith(';'):
-        stmt += ';'
-    print(stmt)
-    try:
-        cur.execute(stmt)
-        if cur.description:
-            cols = [d[0] for d in cur.description]
-            rows = cur.fetchall()
-            w = [max(len(str(c)), *(len(str(r[i])) for r in rows)) if rows else len(str(c)) for i, c in enumerate(cols)]
-            sep = '+' + '+'.join('-' * (x + 2) for x in w) + '+'
-            print(sep); print('| ' + ' | '.join(str(c).ljust(w[i]) for i, c in enumerate(cols)) + ' |'); print(sep)
-            for r in rows:
-                print('| ' + ' | '.join(str(v).ljust(w[i]) for i, v in enumerate(r)) + ' |')
-            print(sep); print(f'{len(rows)} row(s)')
-        else:
-            db.commit(); print(f'OK ({cur.rowcount if cur.rowcount >= 0 else 0} row(s) affected)')
-    except Exception as e:
-        print(f'Error: {e}', file=sys.stderr)
-    print()
-db.commit(); db.close()
+
+for stmt in split_sql(script):
+    run_stmt(stmt)
+
+db.commit()
+db.close()
 """
 
 

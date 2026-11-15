@@ -326,6 +326,80 @@ body.theme-light .side-input input {
   border-color: #3b82f6;
   color: #0f172a;
 }
+body.theme-light .stu-login-bg {
+  background: radial-gradient(1200px 600px at 10% 0%, #e0f2fe 0%, transparent 60%), radial-gradient(900px 500px at 100% 100%, #e2e8f0 0%, transparent 55%), var(--d-bg);
+}
+body.theme-light .stu-grid4 {
+  background: #f8fafc;
+  border-color: var(--d-border);
+  color: #0f172a;
+}
+body.theme-light .stu-grid4 span {
+  color: #64748b;
+}
+body.theme-light .stu-grid4 b {
+  color: #0f172a;
+}
+body.theme-light .stu-instructions {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+body.theme-light .stu-h4 {
+  color: #475569;
+}
+body.theme-light .stu-rules {
+  color: #475569;
+}
+body.theme-light .stu-rules b {
+  color: #0f172a;
+}
+body.theme-light .stu-agent {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+body.theme-light .stu-agent.ok {
+  border-color: #059669;
+  background: #f0fdf4;
+}
+body.theme-light .stu-agent.bad {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+body.theme-light .stu-agent-title {
+  color: #0f172a;
+}
+body.theme-light .stu-pill {
+  background: #e2e8f0;
+  color: #475569;
+}
+body.theme-light .stu-pill.ok {
+  background: #dcfce7;
+  color: #166534;
+}
+body.theme-light .stu-pill.bad {
+  background: #fee2e2;
+  color: #991b1b;
+}
+body.theme-light .stu-mini {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+body.theme-light .stu-steps-box {
+  background: #f8fafc;
+  border-color: #bfdbfe;
+  color: #334155;
+}
+body.theme-light .side-zoom-btn {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+body.theme-light .side-zoom-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
 
 /* ======================== CONTRAST THEME STYLING ======================== */
 body.theme-contrast .ide {
@@ -466,6 +540,10 @@ body.theme-light .sidebar-split-handle.active {
   overflow: hidden;
   flex-shrink: 0;
   transition: height 0.08s ease;
+}
+
+.ide-question-strip.dragging {
+  transition: none !important;
 }
 
 .ide-question-strip.collapsed {
@@ -720,5 +798,30 @@ body.theme-light .sample-card-sec pre {
   background: #f1f5f9;
   border-color: #e2e8f0;
   color: #0f172a;
+}
+
+.stu-steps-box {
+  margin: 14px 0;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.6);
+  padding: 12px;
+  color: #cbd5e1;
+}
+
+.side-zoom-btn {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #94a3b8;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.side-zoom-btn:hover {
+  background: #334155;
+  color: #f1f5f9;
 }
 

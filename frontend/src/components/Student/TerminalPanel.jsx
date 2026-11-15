@@ -5,6 +5,75 @@ import '@xterm/xterm/css/xterm.css';
 import { Play, Square, Trash2, Terminal as TerminalIcon } from 'lucide-react';
 import { tokens, wsUrl, studentApi } from '../../services/api';
 
+const XTERM_THEMES = {
+  light: {
+    background: '#f8fafc',
+    foreground: '#0f172a',
+    cursor: '#0284c7',
+    selectionBackground: 'rgba(2, 132, 199, 0.25)',
+    black: '#0f172a',
+    red: '#dc2626',
+    green: '#16a34a',
+    yellow: '#d97706',
+    blue: '#2563eb',
+    magenta: '#9333ea',
+    cyan: '#0284c7',
+    white: '#f8fafc',
+    brightBlack: '#64748b',
+    brightRed: '#ef4444',
+    brightGreen: '#22c55e',
+    brightYellow: '#f59e0b',
+    brightBlue: '#3b82f6',
+    brightMagenta: '#a855f7',
+    brightCyan: '#06b6d4',
+    brightWhite: '#0f172a',
+  },
+  dark: {
+    background: '#070b14',
+    foreground: '#e2e8f0',
+    cursor: '#38bdf8',
+    selectionBackground: 'rgba(56,189,248,.3)',
+    black: '#0f172a',
+    red: '#f87171',
+    green: '#4ade80',
+    yellow: '#facc15',
+    blue: '#60a5fa',
+    magenta: '#c084fc',
+    cyan: '#38bdf8',
+    white: '#f8fafc',
+    brightBlack: '#64748b',
+    brightRed: '#fca5a5',
+    brightGreen: '#86efac',
+    brightYellow: '#fde047',
+    brightBlue: '#93c5fd',
+    brightMagenta: '#d8b4fe',
+    brightCyan: '#67e8f9',
+    brightWhite: '#ffffff',
+  },
+  contrast: {
+    background: '#000000',
+    foreground: '#ffffff',
+    cursor: '#60a5fa',
+    selectionBackground: 'rgba(96,165,250,.45)',
+    black: '#000000',
+    red: '#ff4d4f',
+    green: '#52c41a',
+    yellow: '#faad14',
+    blue: '#1890ff',
+    magenta: '#722ed1',
+    cyan: '#13c2c2',
+    white: '#ffffff',
+    brightBlack: '#8c8c8c',
+    brightRed: '#ff7875',
+    brightGreen: '#73d13d',
+    brightYellow: '#ffc53d',
+    brightBlue: '#40a9ff',
+    brightMagenta: '#9254de',
+    brightCyan: '#36cfc9',
+    brightWhite: '#ffffff',
+  },
+};
+
 /**
  * High-performance interactive execution terminal.
  * Features:
@@ -13,7 +82,7 @@ import { tokens, wsUrl, studentApi } from '../../services/api';
  * - Interactive stdin buffering & immediate Ctrl+C interrupt handling.
  * - Automatic PTY resizing and leak-free resource lifecycle.
  */
-const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun, onDiagnostics, onRunningChange, disabled }, ref) {
+const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun, onDiagnostics, onRunningChange, disabled, theme = 'light' }, ref) {
   const hostRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -25,6 +94,14 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   const outputQueueRef = useRef([]);
   const animFrameRef = useRef(null);
   const isMountedRef = useRef(true);
+
+  const themeRef = useRef(theme);
+  useEffect(() => {
+    themeRef.current = theme;
+    if (termRef.current) {
+      termRef.current.options.theme = XTERM_THEMES[theme] || XTERM_THEMES.light;
+    }
+  }, [theme]);
 
   const setRun = (v) => {
     setRunning(v);
@@ -56,18 +133,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       convertEol: true, // Prevents staircase effect on batch/pipe mode output
       scrollback: 5000,
       fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-      theme: {
-        background: '#070b14',
-        foreground: '#e2e8f0',
-        cursor: '#38bdf8',
-        selectionBackground: 'rgba(56,189,248,.3)',
-        red: '#f87171',
-        green: '#4ade80',
-        yellow: '#facc15',
-        blue: '#60a5fa',
-        magenta: '#c084fc',
-        cyan: '#38bdf8',
-      },
+      theme: XTERM_THEMES[themeRef.current] || XTERM_THEMES.light,
     });
 
     const fit = new FitAddon();

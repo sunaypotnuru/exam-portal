@@ -249,3 +249,182 @@ HMAC_SIGNATURE = "{sig}"
     with pytest.raises(PermissionError) as exc:
         verify_and_unpack(container, extract_dir=str(tmp_path))
     assert "symlink" in str(exc.value).lower()
+
+
+def test_invigilator_unassigned_slot_access_denied(client, test_slot_and_cand):
+    slot, cand = test_slot_and_cand
+    inv_email = "inv_unassigned@test.com"
+    repo.upsert("faculty_users", {
+        "email": inv_email,
+        "password_hash": "dummy",
+        "full_name": "Unassigned Invigilator",
+        "role": "INVIGILATOR",
+        "is_active": True,
+        "token_version": 1,
+        "created_at": "2026-01-01T00:00:00Z",
+    }, "email")
+
+    token = sign_token("faculty", {"email": inv_email, "tv": 1}, 3600)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Slot must not be visible in list_slots
+    r = client.get("/api/faculty/slots", headers=headers)
+    assert r.status_code == 200
+    assert not any(s["id"] == slot["id"] for s in r.json().get("slots", []))
+
+    # All slot endpoints must return 403 Forbidden
+    assert client.get(f"/api/faculty/slots/{slot['id']}", headers=headers).status_code == 403
+    assert client.post(f"/api/faculty/slots/{slot['id']}/passwords/reveal", headers=headers).status_code == 403
+    assert client.get(f"/api/faculty/slots/{slot['id']}/candidates", headers=headers).status_code == 403
+    assert client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/lock", headers=headers, json={"reason": "test"}).status_code == 403
+    assert client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/pause", headers=headers).status_code == 403
+    assert client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/extend", headers=headers, json={"minutes": 10}).status_code == 403
+    assert client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/evacuate", headers=headers, json={"reason": "test"}).status_code == 403
+    assert client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/message", headers=headers, json={"message": "test"}).status_code == 403
+    assert client.get(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/files", headers=headers).status_code == 403
+    assert client.get(f"/api/faculty/slots/{slot['id']}/audit", headers=headers).status_code == 403
+    assert client.get(f"/api/faculty/slots/{slot['id']}/results.csv", headers=headers).status_code == 403
+
+    # Global audit log and global telemetry must block invigilator
+    assert client.get("/api/faculty/audit", headers=headers).status_code == 403
+    assert client.get("/api/faculty/telemetry", headers=headers).status_code == 403
+
+
+def test_invigilator_assigned_slot_permitted_and_restricted_actions(client, test_slot_and_cand):
+    slot, cand = test_slot_and_cand
+    inv_email = "inv_assigned@test.com"
+    repo.upsert("faculty_users", {
+        "email": inv_email,
+        "password_hash": "dummy",
+        "full_name": "Assigned Invigilator",
+        "role": "INVIGILATOR",
+        "is_active": True,
+        "token_version": 1,
+        "created_at": "2026-01-01T00:00:00Z",
+    }, "email")
+
+    # Assign invigilator to slot
+    repo.update("exam_slots", {"assigned_invigilators": [inv_email]}, {"id": slot["id"]})
+    service._invalidate_slot(slot)
+
+    token = sign_token("faculty", {"email": inv_email, "tv": 1}, 3600)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Invigilator CAN access slot details & candidate list
+    res = client.get(f"/api/faculty/slots/{slot['id']}", headers=headers)
+    assert res.status_code == 200
+    res_cands = client.get(f"/api/faculty/slots/{slot['id']}/candidates", headers=headers)
+    assert res_cands.status_code == 200
+
+    # Start candidate so live actions (pause, evacuate) are valid
+    service.start_exam(slot, cand)
+
+    # Invigilator CAN lock and unlock
+    r_lock = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/lock", headers=headers, json={"reason": "Suspicious tab switch"})
+    assert r_lock.status_code == 200
+    assert r_lock.json()["candidate"]["is_locked"] is True
+
+    r_unlock = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/unlock", headers=headers)
+    assert r_unlock.status_code == 200
+    assert r_unlock.json()["candidate"]["is_locked"] is False
+
+    # Invigilator CAN viva pause and resume
+    r_pause = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/pause", headers=headers)
+    assert r_pause.status_code == 200
+    assert r_pause.json()["candidate"]["is_paused"] is True
+
+    r_resume = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/resume", headers=headers)
+    assert r_resume.status_code == 200
+    assert r_resume.json()["candidate"]["is_paused"] is False
+
+    # Invigilator CAN extend time
+    r_ext = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/extend", headers=headers, json={"minutes": 15})
+    assert r_ext.status_code == 200
+    assert r_ext.json()["updated"] >= 1
+
+    # Invigilator CAN message
+    r_msg = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/message", headers=headers, json={"message": "Please adjust camera angle"})
+    assert r_msg.status_code == 200
+
+    # Invigilator CAN trigger emergency evacuation
+    r_evac = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/evacuate", headers=headers, json={"reason": "Blue screen of death"})
+    assert r_evac.status_code == 200
+    assert r_evac.json()["candidate"]["is_evacuated"] is True
+
+    # Invigilator CANNOT perform structural changes (delete slot, modify config, alter papers, create slot)
+    r_del = client.delete(f"/api/faculty/slots/{slot['id']}", headers=headers)
+    assert r_del.status_code == 403
+
+    r_upd = client.put(f"/api/faculty/slots/{slot['id']}", headers=headers, json={"exam_title": "Tampered Title"})
+    assert r_upd.status_code == 403
+
+    r_paper = client.put(f"/api/faculty/slots/{slot['id']}/papers/SET_A", headers=headers, json={"title": "Hacked Paper"})
+    assert r_paper.status_code == 403
+
+    r_create = client.post("/api/faculty/slots", headers=headers, json={
+        "exam_lab_id": "UAIEXAM-INVIG-CREATE",
+        "exam_title": "Invigilator Exam",
+        "faculty_in_charge": "Invigilator",
+        "entry_password": "pass1",
+        "viva_password": "pass2",
+        "finish_password": "pass3",
+    })
+    assert r_create.status_code == 403
+
+
+def test_super_admin_unrestricted_scope(client, test_slot_and_cand):
+    slot, _ = test_slot_and_cand
+    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tv": 1}, 3600)
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    # Super Admin can view slot even if not in assigned_invigilators
+    res = client.get(f"/api/faculty/slots/{slot['id']}", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["id"] == slot["id"]
+
+    # Super Admin can view audit logs and user management
+    assert client.get("/api/faculty/audit", headers=headers).status_code == 200
+    assert client.get("/api/faculty/telemetry", headers=headers).status_code == 200
+    assert client.get("/api/faculty/users", headers=headers).status_code == 200
+
+
+def test_service_layer_defense_in_depth(test_slot_and_cand):
+    slot, cand = test_slot_and_cand
+    unassigned_actor = {"email": "unassigned_inv@test.com", "role": "INVIGILATOR", "full_name": "Unassigned"}
+
+    with pytest.raises(ServiceError) as exc:
+        service.set_lock(slot["id"], cand["roll_number"], True, unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.extend_time(slot["id"], 10, unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.reset_session(slot["id"], cand["roll_number"], unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.evacuate_candidate(slot["id"], cand["roll_number"], unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.send_message(slot["id"], "msg", unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.create_slot({"exam_lab_id": "UAIEXAM-TEST-X"}, unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.update_slot(slot["id"], {"exam_title": "New"}, unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.delete_slot(slot["id"], unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.update_question_set(slot["id"], "SET_A", {"title": "New"}, unassigned_actor)
+    assert exc.value.status == 403
+

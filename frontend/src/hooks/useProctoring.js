@@ -117,9 +117,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
 
     const onCopy = (e) => {
-      // If outside editor and not in permitted paste target, prevent copying exam questions
-      const isEditor = !!e.target?.closest?.('.monaco-editor');
-      if (!isEditor) {
+      // Legitimate copy targets: code editor, terminal, input fields, textareas, or explicitly permitted areas
+      const isAllowed = !!e.target?.closest?.('.monaco-editor, input, textarea, [data-allow-copy="true"], .term');
+      if (!isAllowed) {
         e.preventDefault();
         e.stopPropagation();
         report('COPY_BLOCKED', 'Copying question paper content is prohibited');
@@ -137,13 +137,19 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
 
     const onPaste = (e) => {
-      // 1. Explicitly permitted areas (e.g. stdin input in terminal)
+      // 1. Explicitly permitted areas (e.g. stdin input in terminal, assistant modals)
       if (e.target?.closest?.('[data-allow-paste="true"]')) return;
+
+      // If Monaco's internal paste command is currently executing, prevent duplicate paste and don't report
+      if (typeof window !== 'undefined' && window.__uai_pasting_internal) {
+        e.preventDefault();
+        return;
+      }
 
       const pastedText = (e.clipboardData && e.clipboardData.getData('text')) || '';
       const internalClip = typeof window !== 'undefined' ? window.__uai_internal_clip : '';
 
-      // 2. Allow if the pasted text exactly matches the student's internal editor clipboard
+      // 2. Allow if the pasted text matches the student's internal editor clipboard
       if (internalClip && pastedText === internalClip) {
         // Internal copy-paste within student's editor: allow Monaco to execute it cleanly
         return;

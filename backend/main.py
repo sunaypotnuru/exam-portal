@@ -389,6 +389,18 @@ def super_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
 super_admin_auth = super_admin
 
 
+def _assert_slot_access(slot: Dict[str, Any], user: Dict[str, Any]) -> None:
+    role = str(user.get("role") or "").strip()
+    if role == "SUPER_ADMIN":
+        return
+    if role == "INVIGILATOR":
+        email = str(user.get("email") or "").strip().lower()
+        invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])]
+        if email not in invigs:
+            raise HTTPException(403, "Invigilators can only access and monitor slots where they are listed in assigned_invigilators.")
+        return
+
+
 def kiosk_auth(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Dependency for authenticating kiosk/agent requests via headers or query parameters."""
     slot_id = request.headers.get("x-slot-id") or request.query_params.get("slot_id") or ""
@@ -904,6 +916,8 @@ def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
             ext = os.path.splitext(fname)[1].lower()
             if ext in VISUAL_ARTIFACT_EXTS:
                 fpath = Path(root) / fname
+                if fpath.is_symlink():
+                    continue
                 try:
                     rel_path = fpath.relative_to(wdir).as_posix()
                     stat = fpath.stat()
@@ -931,7 +945,10 @@ def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth
     if ext not in VISUAL_ARTIFACT_EXTS:
         raise HTTPException(400, "Requested file type is not a viewable artifact.")
     wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
-    target = (wdir / clean_path).resolve()
+    unresolved_target = wdir / clean_path
+    if unresolved_target.is_symlink():
+        raise HTTPException(403, "Symlinks are not permitted.")
+    target = unresolved_target.resolve()
     try:
         if not target.is_relative_to(wdir.resolve()):
             raise HTTPException(403, "Access denied.")
@@ -1486,7 +1503,7 @@ def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
 
 @app.get("/api/faculty/dashboard")
 def faculty_dashboard(user=Depends(faculty_auth)):
-    return service.dashboard()
+    return service.dashboard(user=user)
 
 
 @app.get("/api/faculty/system")
@@ -1540,12 +1557,15 @@ def create_slot(req: SlotIn, user=Depends(faculty_editor)):
 
 @app.get("/api/faculty/slots/{slot_id}")
 def get_slot(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return _slot_detail(slot_id)
 
 
 @app.post("/api/faculty/slots/{slot_id}/passwords/reveal")
 def reveal_passwords(slot_id: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     service.audit(user["email"], user["role"], "PASSWORDS_REVEALED", slot["id"], slot["exam_lab_id"])
     return {
         "entry_password": slot.get("entry_password") or "",
@@ -1556,6 +1576,8 @@ def reveal_passwords(slot_id: str, user=Depends(faculty_auth)):
 
 @app.put("/api/faculty/slots/{slot_id}")
 def update_slot(slot_id: str, req: SlotIn, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     data = {k: v for k, v in req.model_dump().items() if v is not None and k not in ("exam_lab_id", "auto_enroll")}
     service.update_slot(slot_id, data, user)
     return _slot_detail(slot_id)
@@ -1563,30 +1585,40 @@ def update_slot(slot_id: str, req: SlotIn, user=Depends(faculty_editor)):
 
 @app.post("/api/faculty/slots/{slot_id}/launch")
 def launch_slot(slot_id: str, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     service.launch_slot(slot_id, user)
     return _slot_detail(slot_id)
 
 
 @app.post("/api/faculty/slots/{slot_id}/complete")
 async def complete_slot(slot_id: str, user=Depends(faculty_editor)):
+    slot = await run_in_threadpool(service.require_slot, slot_id)
+    _assert_slot_access(slot, user)
     res = await run_in_threadpool(service.complete_slot, slot_id, user)
     return {"slot": _slot_detail(slot_id), "sealed": res.get("sealed", 0), "failures": res.get("failures", [])}
 
 
 @app.post("/api/faculty/slots/{slot_id}/reopen")
 def reopen_slot(slot_id: str, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     service.reopen_slot(slot_id, user)
     return _slot_detail(slot_id)
 
 
 @app.post("/api/faculty/slots/{slot_id}/clone")
 def clone_slot(slot_id: str, req: CloneReq, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     cloned = service.clone_slot(slot_id, req.exam_lab_id, user, entry_password=req.entry_password)
     return {"slot": _strip_passwords(cloned)}
 
 
 @app.delete("/api/faculty/slots/{slot_id}")
 def delete_slot(slot_id: str, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     service.delete_slot(slot_id, user)
     return {"success": True}
 
@@ -1594,22 +1626,29 @@ def delete_slot(slot_id: str, user=Depends(faculty_editor)):
 @app.get("/api/faculty/slots/{slot_id}/candidates")
 def slot_candidates(slot_id: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"candidates": service.candidate_summaries(slot["id"])}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates")
 def add_candidate(slot_id: str, req: CandidateIn, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"candidate": _public_candidate(service.add_candidate(slot_id, req.model_dump(), user))}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/enroll")
 def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     n = service.enroll_from_directory(slot_id, req.year or "", user, department=req.department, rolls=req.roll_numbers)
     return {"enrolled": n}
 
 
 @app.delete("/api/faculty/slots/{slot_id}/candidates/{roll}")
 def remove_candidate(slot_id: str, roll: str, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     service.remove_candidate(slot_id, roll, user)
     return {"success": True}
 
@@ -1624,22 +1663,29 @@ def _public_candidate(c: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/set")
 def cand_set(slot_id: str, roll: str, req: SetReq, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"candidate": _public_candidate(service.assign_set(slot_id, roll, req.assigned_set, user))}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/lock")
 def cand_lock(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"candidate": _public_candidate(service.set_lock(slot_id, roll, True, user, req.reason or ""))}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/unlock")
 def cand_unlock(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"candidate": _public_candidate(service.set_lock(slot_id, roll, False, user))}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/pause")
 def cand_pause(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
@@ -1650,6 +1696,7 @@ def cand_pause(slot_id: str, roll: str, user=Depends(faculty_auth)):
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/resume")
 def cand_resume(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
@@ -1659,22 +1706,29 @@ def cand_resume(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/extend")
 def cand_extend(slot_id: str, roll: str, req: MinutesReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"updated": service.extend_time(slot_id, req.minutes, user, roll=roll)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/reset-session")
 def cand_reset(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"candidate": _public_candidate(service.reset_session(slot_id, roll, user))}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evacuate")
 def cand_evacuate(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"candidate": _public_candidate(service.evacuate_candidate(slot_id, roll, user, req.reason or ""))}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/force-submit")
 def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
@@ -1687,18 +1741,23 @@ def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/unsubmit")
 def cand_unsubmit(slot_id: str, roll: str, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     cand = service.unsubmit_candidate(slot_id, roll, user)
     return {"success": True, "candidate": _public_candidate(cand)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/message")
 def cand_message(slot_id: str, roll: str, req: MessageReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"message": service.send_message(slot_id, req.message, user, roll=roll)}
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/files")
 def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
@@ -1715,16 +1774,22 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/snapshots")
 def cand_snapshots(slot_id: str, roll: str, file_path: Optional[str] = None, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"snapshots": service.snapshots(slot_id, roll, file_path)}
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/telemetry")
 def cand_telemetry(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"telemetry": service.telemetry(slot_id, roll, limit=2000)}
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/evidence")
 def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     rows = repo.select("final_submissions", {"slot_id": slot_id, "roll_number": roll.upper()}, limit=1)
     if not rows:
         raise HTTPException(404, "No sealed submission for this candidate.")
@@ -1735,50 +1800,67 @@ def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evaluate")
 async def cand_evaluate(slot_id: str, roll: str, request: Request):
-    await run_in_threadpool(faculty_auth, request)
+    user = await run_in_threadpool(faculty_auth, request)
+    slot = await run_in_threadpool(service.require_slot, slot_id)
+    _assert_slot_access(slot, user)
     return await service.evaluate_submission(slot_id, roll)
 
 
 @app.put("/api/faculty/slots/{slot_id}/candidates/{roll}/marks")
 def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"submission": {k: v for k, v in service.grade_submission(slot_id, roll, req.faculty_marks, req.faculty_remarks or "", user).items() if k not in ("raw_container", "layer2_zip_b64", "layer1_preview")}}
 
 
 @app.post("/api/faculty/slots/{slot_id}/shuffle")
 def slot_shuffle(slot_id: str, req: ShuffleReq, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"changed": service.shuffle_sets(slot_id, user, mode=req.mode)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/extend")
 def slot_extend(slot_id: str, req: MinutesReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"updated": service.extend_time(slot_id, req.minutes, user)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/message")
 def slot_message(slot_id: str, req: MessageReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"message": service.send_message(slot_id, req.message, user)}
 
 
 @app.get("/api/faculty/slots/{slot_id}/messages")
 def slot_messages(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"messages": repo.select("broadcast_messages", {"slot_id": slot_id}, order=[("created_at", True)], limit=300)}
 
 
 @app.get("/api/faculty/slots/{slot_id}/papers")
 def slot_papers(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"question_sets": service.get_question_sets(slot_id)}
 
 
 @app.put("/api/faculty/slots/{slot_id}/papers/{set_code}")
 def slot_paper_update(slot_id: str, set_code: str, req: PaperIn, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"question_set": service.update_question_set(slot_id, set_code, {k: v for k, v in req.model_dump().items() if v is not None}, user)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/papers/{set_code}/test-run")
 async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     """Run the set's test cases against its starter files (faculty dry-run)."""
-    await run_in_threadpool(faculty_auth, request)
+    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
     slot = await run_in_threadpool(service.require_slot, slot_id)
+    _assert_slot_access(slot, user)
     qs = await run_in_threadpool(repo.select, "question_sets", {"id": f"{slot['id']}:{set_code.upper()}"}, None, 1)
     if not qs:
         raise HTTPException(404, "Set not found.")
@@ -1796,13 +1878,17 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
 
 @app.get("/api/faculty/slots/{slot_id}/telemetry")
 def slot_telemetry(slot_id: str, since: Optional[str] = None, min_severity: Optional[str] = None, limit: int = 1000, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"telemetry": service.telemetry(slot_id, since=since, min_severity=min_severity, limit=limit)}
 
 
 @app.get("/api/faculty/telemetry")
 def all_telemetry(since: Optional[str] = None, min_severity: Optional[str] = None, limit: int = 500, user=Depends(faculty_auth)):
+    if user.get("role") == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators do not have access to global system telemetry.")
     rows = service.telemetry(None, since=since, min_severity=min_severity, limit=limit)
-    slots = {s["id"]: s for s in service.list_slots()}
+    slots = {s["id"]: s for s in service.list_slots(user=user)}
     for r in rows:
         s = slots.get(r["slot_id"], {})
         r["exam_lab_id"] = s.get("exam_lab_id", "")
@@ -1812,6 +1898,8 @@ def all_telemetry(since: Optional[str] = None, min_severity: Optional[str] = Non
 
 @app.get("/api/faculty/slots/{slot_id}/submissions")
 def slot_submissions(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"submissions": service.submissions(slot_id)}
 
 
@@ -1821,8 +1909,9 @@ _eval_jobs_lock = threading.Lock()
 
 @app.post("/api/faculty/slots/{slot_id}/evaluate-all")
 async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional[bool] = Query(False)):
-    await run_in_threadpool(faculty_auth, request)
+    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
     slot = await run_in_threadpool(service.require_slot, slot_id)
+    _assert_slot_access(slot, user)
     subs = await run_in_threadpool(service.submissions, slot["id"])
 
     if async_mode:
@@ -1907,6 +1996,9 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
 
 @app.get("/api/faculty/slots/{slot_id}/evaluate-job/{job_id}")
 def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
+    slot = service.get_slot(slot_id)
+    if slot:
+        _assert_slot_access(slot, user)
     with _eval_jobs_lock:
         job = _eval_jobs.get(job_id)
         if not job or job.get("slot_id") != slot_id:
@@ -1918,16 +2010,22 @@ def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
 
 @app.get("/api/faculty/slots/{slot_id}/similarity")
 def slot_similarity(slot_id: str, threshold: float = 0.45, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"pairs": service.similarity(slot_id, max(0.1, min(1.0, threshold)))}
 
 
 @app.get("/api/faculty/slots/{slot_id}/audit")
 def slot_audit(slot_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return {"audit": repo.select("audit_log", {"slot_id": slot_id}, order=[("created_at", True)], limit=1000)}
 
 
 @app.get("/api/faculty/audit")
 def audit_log(limit: int = 300, user=Depends(faculty_auth)):
+    if user.get("role") == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators do not have access to global system audit logs.")
     return {"audit": repo.select("audit_log", order=[("created_at", True)], limit=min(limit, 3000))}
 
 
@@ -1961,6 +2059,7 @@ def _results_rows(slot_id: str) -> List[List[Any]]:
 @app.get("/api/faculty/slots/{slot_id}/results.csv")
 def results_csv(slot_id: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     return Response(content=_csv(_results_rows(slot["id"])), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.csv"'})
 
 
@@ -1970,6 +2069,7 @@ def results_xlsx(slot_id: str, user=Depends(faculty_auth)):
     from openpyxl.styles import Alignment, Font, PatternFill
 
     slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Results"
@@ -2092,6 +2192,7 @@ _export_jobs_lock = threading.Lock()
 async def create_export_job(slot_id: str, request: Request):
     user = await run_in_threadpool(faculty_auth, request)
     slot = await run_in_threadpool(service.require_slot, slot_id)
+    _assert_slot_access(slot, user)
     job_id = secrets.token_hex(8)
     filename = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     with _export_jobs_lock:
@@ -2154,6 +2255,8 @@ async def create_export_job(slot_id: str, request: Request):
 
 @app.get("/api/faculty/slots/{slot_id}/export-job/{job_id}")
 def get_export_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     with _export_jobs_lock:
         job = _export_jobs.get(job_id)
         if not job or job.get("slot_id") != slot_id:
@@ -2171,7 +2274,9 @@ def get_export_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
 
 @app.get("/api/faculty/slots/{slot_id}/export-job/{job_id}/download")
 def download_export_job(slot_id: str, job_id: str, request: Request):
-    _ = faculty_auth(request)
+    user = faculty_auth(request)
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
     with _export_jobs_lock:
         job = _export_jobs.get(job_id)
         if not job or job.get("slot_id") != slot_id:
@@ -2207,6 +2312,7 @@ def _sweep_jobs(max_age_s: float = 7200.0) -> None:
 async def export_zip(slot_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await run_in_threadpool(faculty_auth, request)
     slot = await run_in_threadpool(service.require_slot, slot_id)
+    _assert_slot_access(slot, user)
     tmp_path = await run_in_threadpool(_build_export_zip_file, slot["id"])
     await run_in_threadpool(service.audit, user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
     name = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
@@ -2514,7 +2620,19 @@ async def ws_faculty(websocket: WebSocket):
         except Exception:
             pass
         return
-    sub = hub.subscribe_faculty(websocket.query_params.get("slot_id") or None)
+    req_slot = websocket.query_params.get("slot_id") or None
+    if user.get("role") == "INVIGILATOR":
+        if not req_slot:
+            await websocket.send_json({"event": "auth_error", "detail": "Invigilators must specify a slot_id."})
+            await websocket.close()
+            return
+        slot = await run_in_threadpool(service.get_slot, req_slot, True)
+        invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])] if slot else []
+        if not slot or user.get("email", "").lower() not in invigs:
+            await websocket.send_json({"event": "auth_error", "detail": "Invigilators can only monitor assigned slots."})
+            await websocket.close()
+            return
+    sub = hub.subscribe_faculty(req_slot)
     await websocket.send_json({"event": "hello", "user": user["email"], "at": utcnow()})
 
     async def pump():
@@ -2526,7 +2644,13 @@ async def ws_faculty(websocket: WebSocket):
         while True:
             msg = await websocket.receive_json()
             if msg.get("type") == "subscribe":
-                sub.slot_id = msg.get("slot_id") or None
+                target_slot = msg.get("slot_id") or None
+                if user.get("role") == "INVIGILATOR":
+                    slot = await run_in_threadpool(service.get_slot, target_slot, True) if target_slot else None
+                    invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])] if slot else []
+                    if not slot or user.get("email", "").lower() not in invigs:
+                        continue
+                sub.slot_id = target_slot
             elif msg.get("type") == "ping":
                 await websocket.send_json({"event": "pong", "at": utcnow()})
 

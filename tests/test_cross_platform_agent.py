@@ -200,6 +200,10 @@ def test_guard_passes_syn_events_through():
     ("Messages", "/System/Applications/Messages.app/Contents/MacOS/Messages"),
     ("Safari", "/Applications/Safari.app/Contents/MacOS/Safari"),
     ("Slack Helper", "/Applications/Slack.app/Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper"),
+    ("ngrok", "/usr/local/bin/ngrok"),
+    ("cloudflared", "/usr/bin/cloudflared"),
+    ("socat", "/usr/bin/socat"),
+    ("localtunnel", ""),
 ])
 def test_blacklisted_processes_are_matched(name, path):
     assert px.is_blacklisted_posix(name, path), (name, path)

@@ -176,9 +176,10 @@ BLACKLIST_POSIX = {
     "zen browser", "zen-browser",
     "dia", "caret",
     # ---------------------------------------------------------------------------
-    # Debuggers / network sniffers / cheat tools
+    # Debuggers / network sniffers / cheat tools / tunneling & tampering
     # ---------------------------------------------------------------------------
-    "wireshark", "tshark", "fiddler", "charles", "mitmproxy", "burpsuite", "ghidra", "x64dbg", "lldb", "autokey",
+    "wireshark", "tshark", "dumpcap", "fiddler", "charles", "mitmproxy", "burpsuite", "ghidra", "x64dbg", "lldb", "autokey",
+    "ngrok", "cloudflared", "localtunnel", "socat", "httptoolkit",
     # additional
     "proxyman", "charles proxy",                        # macOS network proxy debuggers
     "paw",                                              # advanced HTTP client (macOS)

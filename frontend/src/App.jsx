@@ -23,7 +23,7 @@ export default function App() {
   }, []);
 
   return (
-    <Suspense fallback={<div className="stu-center" style={{ background: '#0b1120' }}><div className="spinner" /></div>}>
+    <Suspense fallback={<div className="stu-center"><div className="spinner" /></div>}>
       {isFaculty ? <FacultyView /> : <StudentApp />}
     </Suspense>
   );

@@ -83,6 +83,7 @@ def package_draft_files(
     Build dual-layer evidence container directly from candidate drafts.
     Returns dictionary with raw_container, hmac_signature, b64_zip, metadata, and preview.
     """
+    key_bytes = secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
     file_entries: List[Tuple[str, bytes]] = []
 
     # 1. Filter and prepare entries
@@ -197,7 +198,7 @@ METADATA_JSON = """
 '''
     body = body.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
     marker_uuid = str(uuid.uuid4())
-    signature = hmac.new(secret_key, body.encode("utf-8"), hashlib.sha256).hexdigest()
+    signature = hmac.new(key_bytes, body.encode("utf-8"), hashlib.sha256).hexdigest()
 
     container = body + f"""
 # INTEGRITY_BLOCK_{marker_uuid}_START
@@ -211,7 +212,7 @@ HMAC_SIGNATURE = "{signature}"
 """
 
     # Self-test container validity before returning
-    is_valid, _, count = verify_and_unpack(container, secret_key=secret_key)
+    is_valid, _, count = verify_and_unpack(container, secret_key=key_bytes)
     if not is_valid or count != total_files:
         raise ValueError(
             "[CRITICAL] Internal verification of packaged evidence failed!"
@@ -239,6 +240,7 @@ def verify_and_unpack(
     Verify HMAC signature of evidence container.
     If valid and extract_dir is provided, extracts workspace files safely (Zip Slip protected).
     """
+    key_bytes = secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
     # Prefer the LAST occurrence of signatures, manifests and metadata (immune to layer-1 injection)
     sig_matches = list(re.finditer(
         r'HMAC_SIGNATURE\s*=\s*["\']([a-f0-9]{64})["\']', evidence_text
@@ -279,7 +281,7 @@ def verify_and_unpack(
             .rstrip("\n")
         )
         computed_sig = hmac.new(
-            secret_key, body_to_verify.encode("utf-8"), hashlib.sha256
+            key_bytes, body_to_verify.encode("utf-8"), hashlib.sha256
         ).hexdigest()
     else:
         # Fallback to alternate payload structure
@@ -293,7 +295,7 @@ def verify_and_unpack(
             f"{layer1_text}\n---LAYER2---\n{zip_b64}\n---LAYER3---\n{metadata_json}"
         )
         computed_sig = hmac.new(
-            secret_key, payload_to_verify.encode("utf-8"), hashlib.sha256
+            key_bytes, payload_to_verify.encode("utf-8"), hashlib.sha256
         ).hexdigest()
 
     if not hmac.compare_digest(computed_sig, extracted_sig):

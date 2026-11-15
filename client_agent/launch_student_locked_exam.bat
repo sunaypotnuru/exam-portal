@@ -7,7 +7,11 @@
 :: =============================================================================
 title UAI Lab Examinations - Workstation Launcher
 set "SERVER_ADDR="
-set /p "SERVER_ADDR=Exam server URL [http://localhost:8000]: "
+if not "%~1"=="" (
+    set "SERVER_ADDR=%~1"
+) else (
+    set /p "SERVER_ADDR=Exam server URL [http://localhost:8000]: "
+)
 if "%SERVER_ADDR%"=="" set "SERVER_ADDR=http://localhost:8000"
 if "%SERVER_ADDR:~-1%"=="/" set "SERVER_ADDR=%SERVER_ADDR:~0,-1%"
 if "%SERVER_ADDR:~-1%"=="\" set "SERVER_ADDR=%SERVER_ADDR:~0,-1%"
