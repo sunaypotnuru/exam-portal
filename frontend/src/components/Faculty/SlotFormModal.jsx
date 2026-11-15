@@ -20,7 +20,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const [error, setError] = useState('');
   const [availableUsers, setAvailableUsers] = useState([]);
   const [f, setF] = useState(() => ({
-    exam_lab_id: slot?.exam_lab_id || `UAIEXAM-${new Date().getFullYear()}-`,
+    exam_lab_id: slot?.exam_lab_id || `EXAM-${new Date().getFullYear()}-`,
     exam_title: slot?.exam_title || '',
     subject_id: slot?.subject_id || '',
     subject_code: slot?.subject_code || '',

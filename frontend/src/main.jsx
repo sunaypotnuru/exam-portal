@@ -9,6 +9,7 @@ import HtmlWorker from 'monaco-editor/language/html/html.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import './index.css';
 import App from './App.jsx';
+import { BrandingProvider } from './context/BrandingContext.jsx';
 
 // Bundle Monaco + its web workers locally (the exam network has no CDN access).
 self.MonacoEnvironment = {
@@ -24,6 +25,8 @@ loader.config({ monaco });
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <App />
+    <BrandingProvider>
+      <App />
+    </BrandingProvider>
   </StrictMode>,
 );

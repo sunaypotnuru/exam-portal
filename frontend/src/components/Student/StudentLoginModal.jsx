@@ -62,9 +62,9 @@ export default function StudentLoginModal({ onLoginSuccess }) {
         </div>
         {error && <div className="stu-alert"><AlertCircle size={18} /><span>{error}</span></div>}
         <form onSubmit={handleSubmit} className="stu-form">
-          {field('1. Exam Lab ID', <Hash size={16} />, examLabId, setExamLabId, { placeholder: 'e.g. UAIEXAM-2026-CS101', className: 'mono' })}
+          {field('1. Exam Lab ID', <Hash size={16} />, examLabId, setExamLabId, { placeholder: 'e.g. EXAM-2026-CS101', className: 'mono' })}
           {field('2. Exam Entry Password', <Key size={16} />, entryPassword, setEntryPassword, { type: 'password', placeholder: 'Announced by the invigilator' })}
-          {field('3. Roll Number / UAI ID', <User size={16} />, rollNumber, setRollNumber, { placeholder: 'e.g. UAI05BT12500', className: 'mono' })}
+          {field('3. Roll Number / Student ID', <User size={16} />, rollNumber, setRollNumber, { placeholder: 'e.g. 2026CS101 / Roll Number', className: 'mono' })}
           {field('4. Your Password', <Lock size={16} />, candidatePassword, setCandidatePassword, { type: 'password', placeholder: 'Candidate password' })}
           <button type="submit" disabled={loading} className="stu-btn stu-btn-primary stu-btn-lg">
             {loading ? 'Verifying…' : (<><span>Enter Secure Exam Kiosk</span><ArrowRight size={18} /></>)}

@@ -457,6 +457,13 @@ class SQLiteBackend:
                     cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1")
                 if slot_cols and "assigned_invigilators" not in slot_cols:
                     cur.execute("ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'")
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS system_settings (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                """)
             except Exception:
                 pass
             self.conn.commit()

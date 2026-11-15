@@ -187,6 +187,12 @@ export const studentApi = {
   },
 };
 
+export const publicApi = {
+  branding: () => request(null, 'GET', '/public/branding'),
+  platforms: () => request(null, 'GET', '/public/platforms'),
+  languages: () => request(null, 'GET', '/public/languages'),
+};
+
 export const facultyApi = {
   login: (email, password) => request(null, 'POST', '/faculty/login', { email, password }),
   me: () => f('GET', '/faculty/me'),
@@ -244,4 +250,6 @@ export const facultyApi = {
   addUser: (body) => f('POST', '/faculty/users', body),
   setUserActive: (email, is_active) => f('PATCH', `/faculty/users/${enc(email)}`, { is_active }),
   deleteUser: (email) => f('DELETE', `/faculty/users/${enc(email)}`),
+  getBranding: () => f('GET', '/faculty/settings/branding'),
+  updateBranding: (body) => f('PUT', '/faculty/settings/branding', body),
 };

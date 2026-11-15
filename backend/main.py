@@ -595,6 +595,13 @@ class UserActive(BaseModel):
     is_active: bool
 
 
+class BrandingReq(BaseModel):
+    institution_name: Optional[str] = None
+    portal_title: Optional[str] = None
+    short_name: Optional[str] = None
+    logo_url: Optional[str] = None
+
+
 class AgentRegister(BaseModel):
     exam_lab_id: str
     entry_password: str
@@ -631,6 +638,11 @@ def health():
 @app.get("/api/public/languages")
 def public_languages():
     return {"languages": sandbox.available_languages()}
+
+
+@app.get("/api/public/branding")
+def public_branding():
+    return service.get_branding()
 
 
 # =============================================================================
@@ -2603,6 +2615,20 @@ def delete_faculty_user(email: str, user=Depends(super_admin)):
     _faculty_cache.pop(email, None)
     service.audit(user["email"], user["role"], "FACULTY_USER_DELETED", target=email)
     return faculty_users(user)
+
+
+# =============================================================================
+# Institution Settings & Branding (Super Admin only)
+# =============================================================================
+@app.get("/api/faculty/settings/branding")
+def get_branding_settings(user=Depends(super_admin)):
+    return service.get_branding()
+
+
+@app.put("/api/faculty/settings/branding")
+def update_branding_settings(req: BrandingReq, request: Request, user=Depends(super_admin)):
+    client_ip = request.client.host if request.client else ""
+    return service.update_branding(req.model_dump(exclude_unset=True), user, client_ip)
 
 
 # =============================================================================

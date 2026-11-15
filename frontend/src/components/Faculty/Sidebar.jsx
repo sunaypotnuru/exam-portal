@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { LayoutDashboard, CalendarClock, Radar, Users, BookMarked, ScrollText, Settings, LogOut, Wifi, WifiOff, Sun, Moon, Contrast } from 'lucide-react';
 import uaiLogo from '../../assets/uai_logo.png';
 import { useLive } from '../../hooks/useFacultySocket';
+import { useBranding } from '../../hooks/useBranding';
 
 const NAV = [
   ['dashboard', LayoutDashboard, 'Dashboard'],
@@ -13,6 +14,7 @@ const NAV = [
 ];
 
 export default function Sidebar({ page, go, user, connected, onLogout }) {
+  const { branding } = useBranding() || {};
   const { feed } = useLive();
   const [now, setNow] = useState(() => Date.now());
   const [theme, setTheme] = useState(() => {
@@ -60,8 +62,8 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
   return (
     <aside className="f-sidebar">
       <div className="f-brand" onClick={() => go('slots')}>
-        <img src={uaiLogo} alt="UAI" />
-        <div><b>UAI Lab Exams</b><span>{user?.role === 'INVIGILATOR' ? 'Invigilator Portal' : 'Faculty Command Center'}</span></div>
+        <img src={branding?.logo_url || uaiLogo} alt={branding?.short_name || "EXAM"} />
+        <div><b>{branding?.portal_title || "Lab Exams"}</b><span>{user?.role === 'INVIGILATOR' ? 'Invigilator Portal' : 'Faculty Command Center'}</span></div>
       </div>
       <nav className="f-nav">
         {navItems.map(([key, Icon, label]) => (

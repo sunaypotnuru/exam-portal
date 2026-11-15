@@ -1,13 +1,21 @@
 import React from 'react';
 import uaiLogoImg from '../../assets/uai_logo.png';
 import uaiBannerImg from '../../assets/uai_banner.webp';
+import { useBranding } from '../../hooks/useBranding';
 
-export default function UAILogo({ size = 32, showText = true, isLight = false, banner = false }) {
+export default function UAILogo({ size = 32, showText = true, isLight = false, banner = false, customBranding = null }) {
+  const { branding: contextBranding } = useBranding();
+  const branding = customBranding || contextBranding || {};
+  const logoSrc = branding.logo_url || (banner ? uaiBannerImg : uaiLogoImg);
+  const portalTitle = branding.portal_title || 'UAI Lab Examinations';
+  const shortName = branding.short_name || 'UAi';
+  const institutionName = branding.institution_name || 'Universal AI University';
+
   if (banner) {
     return (
       <img
-        src={uaiBannerImg}
-        alt="Universal AI University"
+        src={logoSrc}
+        alt={institutionName}
         style={{
           height: `${size}px`,
           width: 'auto',
@@ -20,7 +28,6 @@ export default function UAILogo({ size = 32, showText = true, isLight = false, b
 
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', userSelect: 'none' }}>
-      {/* Official Universal AI University UAi Eagle Emblem */}
       <div
         style={{
           width: `${size}px`,
@@ -38,8 +45,8 @@ export default function UAILogo({ size = 32, showText = true, isLight = false, b
         }}
       >
         <img
-          src={uaiLogoImg}
-          alt="Universal AI University Logo"
+          src={logoSrc}
+          alt={`${institutionName} Logo`}
           style={{
             width: '100%',
             height: '100%',
@@ -58,7 +65,7 @@ export default function UAILogo({ size = 32, showText = true, isLight = false, b
               letterSpacing: '-0.02em',
               color: isLight ? '#0f172a' : '#f8fafc'
             }}>
-              UAI Lab Examinations
+              {portalTitle}
             </span>
             <span style={{
               fontSize: '0.68rem',
@@ -69,7 +76,7 @@ export default function UAILogo({ size = 32, showText = true, isLight = false, b
               borderRadius: '4px',
               letterSpacing: '0.04em'
             }}>
-              UAi
+              {shortName}
             </span>
           </div>
           <span style={{
@@ -78,7 +85,7 @@ export default function UAILogo({ size = 32, showText = true, isLight = false, b
             color: isLight ? '#64748b' : '#94a3b8',
             letterSpacing: '0.01em'
           }}>
-            Universal AI University
+            {institutionName}
           </span>
         </div>
       )}

@@ -439,3 +439,115 @@ def test_service_layer_defense_in_depth(test_slot_and_cand):
         service.grade_submission(slot["id"], cand["roll_number"], 15.0, "viva", unassigned_actor)
     assert exc.value.status == 403
 
+
+def test_public_and_super_admin_branding(client):
+    # 1. Public unauthenticated access to branding
+    res = client.get("/api/public/branding")
+    assert res.status_code == 200
+    branding = res.json()
+    assert "institution_name" in branding
+    assert "portal_title" in branding
+    assert "short_name" in branding
+    assert "logo_url" in branding
+
+    # 2. Non-admin cannot update branding (HTTP 403)
+    faculty_email = "prof_brand_test@test.com"
+    repo.upsert("faculty_users", {
+        "email": faculty_email,
+        "password_hash": "dummy",
+        "full_name": "Prof Brand",
+        "role": "FACULTY",
+        "is_active": True,
+        "token_version": 1,
+    }, on_conflict="email")
+
+    faculty_token = sign_token("faculty", {"email": faculty_email, "tv": 1}, 3600)
+
+    forbidden_payload = {"institution_name": "Hacked University"}
+    res = client.put("/api/faculty/settings/branding", json=forbidden_payload, headers={"Authorization": f"Bearer {faculty_token}"})
+    assert res.status_code == 403
+
+    # 3. Super admin can update branding
+    repo.upsert("faculty_users", {
+        "email": SUPER_ADMIN_EMAIL,
+        "password_hash": "dummy",
+        "full_name": "Super Admin",
+        "role": "SUPER_ADMIN",
+        "is_active": True,
+        "token_version": 1,
+    }, on_conflict="email")
+
+    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tv": 1}, 3600)
+    new_branding = {
+        "institution_name": "Metropolitan Technical University",
+        "portal_title": "MTU Online Examinations",
+        "short_name": "MTU",
+        "logo_url": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+    }
+    res = client.put("/api/faculty/settings/branding", json=new_branding, headers={"Authorization": f"Bearer {admin_token}"})
+    assert res.status_code == 200
+    updated = res.json()
+    assert updated["institution_name"] == "Metropolitan Technical University"
+    assert updated["portal_title"] == "MTU Online Examinations"
+    assert updated["short_name"] == "MTU"
+    assert updated["logo_url"] == "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
+
+    # Public branding reflects update
+    res = client.get("/api/public/branding")
+    assert res.status_code == 200
+    assert res.json()["institution_name"] == "Metropolitan Technical University"
+
+    # 4. Super admin GET settings branding
+    res = client.get("/api/faculty/settings/branding", headers={"Authorization": f"Bearer {admin_token}"})
+    assert res.status_code == 200
+    assert res.json()["short_name"] == "MTU"
+
+    # 5. Oversized logo payload rejected
+    oversized = {"logo_url": "data:image/png;base64," + ("A" * 2_600_000)}
+    res = client.put("/api/faculty/settings/branding", json=oversized, headers={"Authorization": f"Bearer {admin_token}"})
+    assert res.status_code == 400
+
+
+def test_custom_roll_and_exam_lab_id_prefixes(client):
+    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Admin"}
+
+    # Create slot with custom non-UAI lab ID (e.g. STANFORD-2026-CS101)
+    slot_id_custom = "STANFORD-2026-CS101"
+    slot = service.create_slot({
+        "exam_lab_id": slot_id_custom,
+        "exam_title": "Advanced Distributed Systems Midterm",
+        "faculty_in_charge": "Prof. Turing",
+        "entry_password": "custom_entry_pw",
+        "viva_password": "custom_viva_pw",
+        "finish_password": "custom_finish_pw",
+        "num_sets": 1,
+    }, admin_actor)
+    assert slot["exam_lab_id"] == slot_id_custom
+
+    # Enroll student with custom non-UAI roll number (e.g. 2026CS901)
+    custom_roll = "2026CS901"
+    cand = service.add_candidate(slot["id"], {
+        "roll_number": custom_roll,
+        "full_name": "Ananya Gupta",
+        "password": "stud_pass_901",
+        "assigned_set": "SET_A",
+    }, admin_actor)
+    assert cand["roll_number"] == custom_roll
+
+    # Launch slot so students can log in
+    service.launch_slot(slot["id"], admin_actor)
+
+    # Verify student can authenticate with custom credentials via public student login API
+    res = client.post("/api/student/login", json={
+        "exam_lab_id": slot_id_custom,
+        "entry_password": "custom_entry_pw",
+        "roll_number": custom_roll,
+        "password": "stud_pass_901",
+    })
+    assert res.status_code == 200
+    body = res.json()
+    assert "token" in body
+    assert body["state"]["roll_number"] == custom_roll
+    assert body["state"]["slot"]["exam_lab_id"] == slot_id_custom
+
+

@@ -1,10 +1,20 @@
 import React, { useRef, useState } from 'react';
-import { User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2, XCircle } from 'lucide-react';
+import { User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2, XCircle, Palette, Upload, RotateCcw } from 'lucide-react';
 import { Empty, Field, Toggle } from '../common';
 import { useAsync, useToast, fmtDateTime } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
+import UAILogo from '../../Common/UAILogo';
+import { useBranding } from '../../../hooks/useBranding';
 
-const SECTIONS = [['profile', User, 'Profile'], ['security', KeyRound, 'Password'], ['notifications', Bell, 'Alerts'], ['access', Users, 'Faculty access'], ['verify', FileCheck2, 'Verify evidence'], ['system', Server, 'System health']];
+const SECTIONS = [
+  ['profile', User, 'Profile'],
+  ['security', KeyRound, 'Password'],
+  ['branding', Palette, 'Branding & Logo'],
+  ['notifications', Bell, 'Alerts'],
+  ['access', Users, 'Faculty access'],
+  ['verify', FileCheck2, 'Verify evidence'],
+  ['system', Server, 'System health'],
+];
 
 function Profile({ user, onLogout }) {
   return (
@@ -35,6 +45,177 @@ function Security({ onLogout }) {
       <Field label="Confirm new password"><input type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
       <button className="f-btn f-btn-primary">Update password</button>
     </form>
+  );
+}
+
+function BrandingSection({ user }) {
+  const toast = useToast();
+  const fileInputRef = useRef(null);
+  const { branding, setBrandingState } = useBranding() || {};
+  const [f, setF] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const current = f || {
+    institution_name: branding?.institution_name || 'Universal AI University',
+    portal_title: branding?.portal_title || 'UAI Lab Examinations',
+    short_name: branding?.short_name || 'UAi',
+    logo_url: branding?.logo_url || '',
+  };
+
+  const handleLogoUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      toast('Logo image file must be under 2MB', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setF({ ...current, logo_url: String(reader.result || '') });
+      toast('Logo loaded. Click "Save Branding Changes" to apply.', 'info');
+    };
+    reader.onerror = () => toast('Failed to read image file', 'error');
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleReset = () => {
+    setF({
+      institution_name: 'Universal AI University',
+      portal_title: 'UAI Lab Examinations',
+      short_name: 'UAi',
+      logo_url: '',
+    });
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await facultyApi.updateBranding(current);
+      if (setBrandingState) setBrandingState(res);
+      setF(null);
+      toast('Institution branding updated successfully!', 'success');
+    } catch (err) {
+      toast(err.message || 'Failed to update branding', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const admin = user?.role === 'SUPER_ADMIN';
+
+  return (
+    <div className="f-two-col wide-left">
+      <form className="f-card" onSubmit={handleSave}>
+        <div className="f-card-head">
+          <h3><Palette size={18} /> Institution Identity & Branding</h3>
+        </div>
+        <p className="f-muted" style={{ marginBottom: 16 }}>
+          Customize the logo, university/college name, portal title, and badge shown on the student login screen, kiosk header, and faculty portals.
+        </p>
+
+        <Field label="Institution Name" hint="Full legal or university name (e.g. Universal AI University, Stanford University, IIT Bombay)">
+          <input
+            required
+            disabled={!admin || saving}
+            value={current.institution_name}
+            onChange={(e) => setF({ ...current, institution_name: e.target.value })}
+            placeholder="e.g. Universal AI University"
+          />
+        </Field>
+
+        <Field label="Portal Title" hint="Primary heading displayed in browser tabs and headers">
+          <input
+            required
+            disabled={!admin || saving}
+            value={current.portal_title}
+            onChange={(e) => setF({ ...current, portal_title: e.target.value })}
+            placeholder="e.g. Lab Examinations"
+          />
+        </Field>
+
+        <Field label="Short Name / Badge" hint="Short 2-6 letter acronym displayed in pill badge">
+          <input
+            required
+            disabled={!admin || saving}
+            maxLength={10}
+            value={current.short_name}
+            onChange={(e) => setF({ ...current, short_name: e.target.value.toUpperCase() })}
+            placeholder="e.g. UAi, MIT, IIT"
+            style={{ maxWidth: 160 }}
+          />
+        </Field>
+
+        <Field label="Institution Logo" hint="Upload a PNG, JPG, SVG, or WebP emblem (under 2MB).">
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="f-btn sm"
+              disabled={!admin || saving}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={14} /> Upload Custom Logo
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              hidden
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              onChange={handleLogoUpload}
+            />
+            {current.logo_url && (
+              <button
+                type="button"
+                className="f-btn sm f-btn-ghost-danger"
+                disabled={!admin || saving}
+                onClick={() => setF({ ...current, logo_url: '' })}
+              >
+                Remove Custom Logo
+              </button>
+            )}
+            <button
+              type="button"
+              className="f-btn sm"
+              disabled={!admin || saving}
+              onClick={handleReset}
+              title="Reset fields to original defaults"
+            >
+              <RotateCcw size={14} /> Reset Defaults
+            </button>
+          </div>
+        </Field>
+
+        {admin ? (
+          <div style={{ marginTop: 20 }}>
+            <button type="submit" disabled={saving} className="f-btn f-btn-primary">
+              {saving ? 'Saving Branding…' : 'Save Branding Changes'}
+            </button>
+          </div>
+        ) : (
+          <p className="f-muted" style={{ marginTop: 14 }}>Only Super Administrators can modify institution branding.</p>
+        )}
+      </form>
+
+      <section className="f-card">
+        <div className="f-card-head">
+          <h3>Live Branding Preview</h3>
+        </div>
+        <p className="f-muted" style={{ marginBottom: 16 }}>
+          This is exactly how your institution's identity appears to students and faculty:
+        </p>
+
+        <div style={{ padding: '20px', borderRadius: '10px', background: '#0b1120', marginBottom: 16 }}>
+          <div style={{ fontSize: '.75rem', color: '#94a3b8', marginBottom: 10 }}>Dark / Kiosk Mode Preview:</div>
+          <UAILogo size={46} showText customBranding={current} isLight={false} />
+        </div>
+
+        <div style={{ padding: '20px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+          <div style={{ fontSize: '.75rem', color: '#64748b', marginBottom: 10 }}>Light / Faculty Portal Preview:</div>
+          <UAILogo size={46} showText customBranding={current} isLight={true} />
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -147,8 +328,8 @@ function System() {
 export default function SettingsPage({ section, go, user, onLogout }) {
   const sections = user?.role === 'SUPER_ADMIN'
     ? SECTIONS
-    : SECTIONS.filter(([k]) => k !== 'access');
-  const activeSection = (section === 'access' && user?.role !== 'SUPER_ADMIN') ? 'profile' : section;
+    : SECTIONS.filter(([k]) => k !== 'access' && k !== 'branding');
+  const activeSection = ((section === 'access' || section === 'branding') && user?.role !== 'SUPER_ADMIN') ? 'profile' : section;
 
   return (
     <div className="f-page">
@@ -157,6 +338,7 @@ export default function SettingsPage({ section, go, user, onLogout }) {
       <div className="f-tab-body">
         {activeSection === 'profile' && <Profile user={user} onLogout={onLogout} />}
         {activeSection === 'security' && <Security onLogout={onLogout} />}
+        {activeSection === 'branding' && <BrandingSection user={user} />}
         {activeSection === 'notifications' && <Notifications />}
         {activeSection === 'access' && <Access user={user} />}
         {activeSection === 'verify' && <Verify />}

@@ -357,8 +357,8 @@ class ExamService:
         lab_id = re.sub(r"[^A-Z0-9\-_]", "", str(data.get("exam_lab_id", "")).strip().upper())
         if not lab_id:
             raise ServiceError(400, "Exam Lab ID is required.")
-        if not lab_id.startswith("UAIEXAM-"):
-            lab_id = f"UAIEXAM-{lab_id}"
+        if len(lab_id) < 2:
+            raise ServiceError(400, "Exam Lab ID must be at least 2 characters.")
         if repo.select("exam_slots", {"exam_lab_id": lab_id}, limit=1):
             raise ServiceError(409, f"Exam Lab ID {lab_id} already exists. Choose a different ID.")
         clean = self._clean_slot_input(data)
@@ -1565,6 +1565,58 @@ class ExamService:
             "critical_last_hour": sum(1 for r in recent if r["severity"] == "CRITICAL"),
             "live_slots": live,
         }
+
+    # ------------------------------------------------------------------ branding
+    def get_branding(self) -> Dict[str, str]:
+        defaults = {
+            "institution_name": "Universal AI University",
+            "portal_title": "UAI Lab Examinations",
+            "short_name": "UAi",
+            "logo_url": "",
+        }
+        try:
+            rows = repo.select("system_settings", None)
+            for r in rows:
+                k = r.get("key")
+                if k in defaults:
+                    defaults[k] = r.get("value", defaults[k])
+        except Exception:
+            pass
+        return defaults
+
+    def update_branding(self, data: Dict[str, Any], actor: Dict[str, Any], ip: str = "") -> Dict[str, str]:
+        if not actor or actor.get("role") != "SUPER_ADMIN":
+            raise ServiceError(403, "Only Super Administrators can update institution branding.")
+
+        current = self.get_branding()
+        now = utcnow()
+
+        inst_name = str(data.get("institution_name") if "institution_name" in data else current["institution_name"]).strip()[:100]
+        portal_title = str(data.get("portal_title") if "portal_title" in data else current["portal_title"]).strip()[:120]
+        short_name = str(data.get("short_name") if "short_name" in data else current["short_name"]).strip()[:20]
+        logo_url = str(data.get("logo_url") if "logo_url" in data else current["logo_url"]).strip()
+
+        if len(logo_url) > 2_500_000:
+            raise ServiceError(400, "Logo image is too large (maximum 2MB allowed).")
+
+        updates = {
+            "institution_name": inst_name or "Universal AI University",
+            "portal_title": portal_title or "Lab Examinations",
+            "short_name": short_name or "EXAM",
+            "logo_url": logo_url,
+        }
+
+        for k, v in updates.items():
+            repo.upsert("system_settings", {"key": k, "value": v, "updated_at": now}, on_conflict="key")
+
+        self.audit(actor.get("email", "admin"), actor.get("role", "SUPER_ADMIN"), "BRANDING_UPDATED", "", "", {
+            "institution_name": updates["institution_name"],
+            "portal_title": updates["portal_title"],
+            "short_name": updates["short_name"],
+            "has_custom_logo": bool(updates["logo_url"]),
+        }, ip)
+
+        return updates
 
 
 service = ExamService()

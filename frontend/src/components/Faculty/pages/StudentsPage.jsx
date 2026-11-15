@@ -77,7 +77,7 @@ export default function StudentsPage({ user }) {
       {dialog === 'bulk' && (
         <Modal title={`Paste students — ${year === 'ALL' ? '1st Year' : year}`} subtitle="One per line: roll number, name, password, section (password & section optional)." onClose={() => setDialog(null)} width={640}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !bulk.trim()} onClick={addBulk}>Save all</button></>}>
-          <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'UAI05BT12501, Aarav Sharma, exam2026, A\nUAI05BT12502, Diya Patel'} />
+          <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'2026CS101, Aarav Sharma, exam2026, A\n2026CS102, Diya Patel'} />
         </Modal>
       )}
       {dialog === 'upload' && (

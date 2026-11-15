@@ -273,6 +273,15 @@ CREATE INDEX IF NOT EXISTS idx_audit_time ON public.audit_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_slot ON public.audit_log(slot_id);
 
 -- -----------------------------------------------------------------------------
+-- System settings & Institution Branding
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.system_settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- -----------------------------------------------------------------------------
 -- Aggregation views (security_invoker so RLS of the caller applies)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE VIEW public.v_slot_overview WITH (security_invoker = true) AS
