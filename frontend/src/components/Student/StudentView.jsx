@@ -950,7 +950,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       </div>
 
       {/* Global Drag Overlay to guarantee smooth dragging over iframes/Monaco */}
-      {(isDraggingH || isDraggingV || isDraggingQ || isDraggingSide) && (
+      {(isDraggingH || isDraggingQ || isDraggingSide) && (
         <div
           style={{
             position: 'fixed',
@@ -961,7 +961,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           }}
           onMouseUp={() => {
             setIsDraggingH(false);
-            setIsDraggingV(false);
             setIsDraggingQ(false);
             setIsDraggingSide(false);
           }}
