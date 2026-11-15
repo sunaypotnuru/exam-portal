@@ -1,15 +1,15 @@
 import React from 'react';
-import uaiLogoImg from '../../assets/uai_logo.png';
-import uaiBannerImg from '../../assets/uai_banner.webp';
+import examLogoImg from '../../assets/exam_logo.png';
+import examBannerImg from '../../assets/exam_banner.webp';
 import { useBranding } from '../../hooks/useBranding';
 
-export default function UAILogo({ size = 32, showText = true, isLight = false, banner = false, customBranding = null }) {
+export default function ExamLogo({ size = 32, showText = true, isLight = false, banner = false, customBranding = null }) {
   const { branding: contextBranding } = useBranding();
   const branding = customBranding || contextBranding || {};
-  const logoSrc = branding.logo_url || (banner ? uaiBannerImg : uaiLogoImg);
-  const portalTitle = branding.portal_title || 'UAI Lab Examinations';
-  const shortName = branding.short_name || 'UAi';
-  const institutionName = branding.institution_name || 'Universal AI University';
+  const logoSrc = branding.logo_url || (banner ? examBannerImg : examLogoImg);
+  const portalTitle = branding.portal_title || 'Online Lab Examinations';
+  const shortName = branding.short_name || 'EXAM';
+  const institutionName = branding.institution_name || 'Examination Portal';
 
   if (banner) {
     return (
@@ -92,3 +92,4 @@ export default function UAILogo({ size = 32, showText = true, isLight = false, b
     </div>
   );
 }
+

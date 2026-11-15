@@ -298,6 +298,7 @@ FOREGROUND_ALLOWED = {
     "applicationframehost.exe", "dwm.exe", "",
 }
 
+FOREGROUND_ALLOWED.add("exam_proctor_agent.exe")
 FOREGROUND_ALLOWED.add("uai_proctor_agent.exe")
 FOREGROUND_ALLOWED.add(os.path.basename(sys.executable).lower())
 

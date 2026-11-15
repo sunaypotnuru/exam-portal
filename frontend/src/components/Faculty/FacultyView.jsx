@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Lock, Mail, ArrowRight } from 'lucide-react';
-import UAILogo from '../Common/UAILogo';
+import ExamLogo from '../Common/ExamLogo';
 import Sidebar from './Sidebar';
 import DashboardPage from './pages/DashboardPage';
 import SlotsPage from './pages/SlotsPage';
@@ -63,7 +63,7 @@ function FacultyLogin({ onLogin }) {
   return (
     <div className="f-login">
       <div className="f-login-art">
-        <UAILogo size={56} showText />
+        <ExamLogo size={56} showText />
         <h1>Faculty Command Center</h1>
         <p>Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.</p>
         <ul>

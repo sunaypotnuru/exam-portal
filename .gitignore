@@ -25,6 +25,7 @@ Claude outputs/
 .agents/
 
 # Windows standalone proctor agent binary distribution
+!client_agent/dist/exam_proctor_agent.exe
 !client_agent/dist/uai_proctor_agent.exe
 
 # documentation and utility scripts

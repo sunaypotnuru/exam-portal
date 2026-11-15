@@ -64,14 +64,14 @@ if "%SERVER_URL%"=="http://localhost:8000/" (
 )
 cls
 echo ===============================================================================
-echo     UNIVERSAL AI UNIVERSITY - UAI LAB EXAMINATIONS - SECURE KIOSK
+echo     ONLINE LAB EXAMINATIONS - SECURE KIOSK
 echo ===============================================================================
 echo   Server : %SERVER_URL%
 if defined ROLL echo   Candidate : %ROLL%   Exam : %LAB_ID%
 echo.
 
 if not defined ProgramData set "ProgramData=%SystemDrive%\ProgramData"
-set "STATE_DIR=%ProgramData%\UAIExam"
+set "STATE_DIR=%ProgramData%\ExamProctor"
 set "PROFILE_DIR=%STATE_DIR%\kiosk_profile"
 if not exist "%STATE_DIR%" mkdir "%STATE_DIR%" >nul 2>&1
 
@@ -87,19 +87,19 @@ if not defined CURL_CA_FLAG if exist "%~dp0server_ca.crt" set "CURL_CA_FLAG=--ca
 if "%SERVER_URL:~0,7%"=="http://" set "CURL_CA_FLAG="
 
 echo [SETUP] Verifying security agent binary...
-if exist "%~dp0uai_proctor_agent.exe" (
-    copy /y "%~dp0uai_proctor_agent.exe" "%STATE_DIR%\uai_proctor_agent.exe" >nul
-) else if exist "%~dp0client_agent\dist\uai_proctor_agent.exe" (
-    copy /y "%~dp0client_agent\dist\uai_proctor_agent.exe" "%STATE_DIR%\uai_proctor_agent.exe" >nul
+if exist "%~dp0exam_proctor_agent.exe" (
+    copy /y "%~dp0exam_proctor_agent.exe" "%STATE_DIR%\exam_proctor_agent.exe" >nul
+) else if exist "%~dp0client_agent\dist\exam_proctor_agent.exe" (
+    copy /y "%~dp0client_agent\dist\exam_proctor_agent.exe" "%STATE_DIR%\exam_proctor_agent.exe" >nul
 ) else (
-    del /q "%STATE_DIR%\uai_proctor_agent.exe" >nul 2>&1
-    curl -s -f %CURL_CA_FLAG% "%SERVER_URL%api/kiosk/uai_proctor_agent.exe" -o "%STATE_DIR%\uai_proctor_agent.exe"
+    del /q "%STATE_DIR%\exam_proctor_agent.exe" >nul 2>&1
+    curl -s -f %CURL_CA_FLAG% "%SERVER_URL%api/kiosk/exam_proctor_agent.exe" -o "%STATE_DIR%\exam_proctor_agent.exe"
 )
-if exist "%STATE_DIR%\uai_proctor_agent.exe" (
-    for %%F in ("%STATE_DIR%\uai_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\uai_proctor_agent.exe""
+if exist "%STATE_DIR%\exam_proctor_agent.exe" (
+    for %%F in ("%STATE_DIR%\exam_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\exam_proctor_agent.exe""
 )
 if not defined AGENT_CMD (
-    echo [ERROR] The UAI Proctor Agent binary (uai_proctor_agent.exe) could not be verified.
+    echo [ERROR] The Exam Proctor Agent binary could not be verified.
     echo Please ensure the entire ZIP file was extracted or contact your invigilator.
     pause
     exit /b 1
@@ -279,13 +279,14 @@ reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHisto
 reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /t REG_DWORD /d 0 /f >nul 2>&1
 
 :start_agent
-taskkill /F /IM uai_proctor_agent.exe >nul 2>&1
+taskkill /F /IM exam_proctor_agent.exe >nul 2>&1
+taskkill /F /IM exam_proctor_agent.exe >nul 2>&1
 echo [AGENT] Initializing proctoring agent and keyboard hooks...
 set "AGENT_EXTRA_ARGS="
 if exist "%STATE_DIR%\server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%STATE_DIR%\server_ca.crt""
 if not defined AGENT_EXTRA_ARGS if exist "%~dp0server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%~dp0server_ca.crt""
 if "%SERVER_URL:~0,7%"=="http://" set "AGENT_EXTRA_ARGS="
-start "UAI Exam Security Agent" /min %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%" %AGENT_EXTRA_ARGS%
+start "Exam Security Agent" /min %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%" %AGENT_EXTRA_ARGS%
 timeout /t 2 >nul
 
 :: ---- 6. Locate Browser ------------------------------------------------------
@@ -323,7 +324,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "function Busy { (Test-Path -LiteralPath $l) -or [bool](Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) }) }; " ^
     "for ($i = 0; $i -lt 15 -and -not (Busy); $i++) { Start-Sleep 1 }; " ^
     "while (Busy) { " ^
-    "    $agentAlive = [bool](Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.Contains('proctor_agent.py')) }); " ^
+    "    $agentAlive = [bool](Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.Contains('proctor_agent.py')) }); " ^
 
     "    if (-not $agentAlive) { " ^
 
@@ -460,7 +461,8 @@ reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHi
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
 
 :: Terminate Security Agent Processes
-taskkill /F /IM uai_proctor_agent.exe >nul 2>&1
+taskkill /F /IM exam_proctor_agent.exe >nul 2>&1
+taskkill /F /IM exam_proctor_agent.exe >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent.py*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 :: Allow OS File Handles to Dissipate Before Wiping Storage
@@ -470,7 +472,7 @@ if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
 
 :: Clean up extracted files and downloaded ZIP (safe guard: never touch development repository)
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
-    del /f /q "%~dp0uai_proctor_agent.exe" >nul 2>&1
+    del /f /q "%~dp0exam_proctor_agent.exe" >nul 2>&1
     del /f /q "%~dp0proctor_agent.py" >nul 2>&1
     del /f /q "%~dp0server_ca.crt" >nul 2>&1
     del /f /q "%~dp0README_INSTRUCTIONS.txt" >nul 2>&1

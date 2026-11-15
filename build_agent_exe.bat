@@ -8,7 +8,7 @@ cd /d "%~dp0"
 :: UAI LAB EXAMINATIONS - STANDALONE AGENT BUILDER (v7.1 Enterprise)
 :: -----------------------------------------------------------------------------
 :: Compiles client_agent\proctor_agent.py into a self-contained, dependency-free
-:: Windows PE executable: client_agent\dist\uai_proctor_agent.exe
+:: Windows PE executable: client_agent\dist\exam_proctor_agent.exe
 :: =============================================================================
 
 echo ===============================================================================
@@ -57,7 +57,7 @@ python -m PyInstaller ^
     --clean ^
     --onefile ^
     --console ^
-    --name "uai_proctor_agent" ^
+    --name "exam_proctor_agent" ^
     --distpath "%DIST_DIR%" ^
     --workpath "%BUILD_DIR%" ^
     --specpath "%SPEC_DIR%" ^
@@ -95,13 +95,13 @@ if %errorlevel% neq 0 (
 
 :: 6. Validate generated PE binary integrity
 echo [4/5] Verifying binary integrity...
-if not exist "%DIST_DIR%\uai_proctor_agent.exe" (
-    echo [ERROR] Target binary was not generated: %DIST_DIR%\uai_proctor_agent.exe
+if not exist "%DIST_DIR%\exam_proctor_agent.exe" (
+    echo [ERROR] Target binary was not generated: %DIST_DIR%\exam_proctor_agent.exe
     if /i not "%~1"=="--no-pause" pause
     exit /b 1
 )
 
-for %%F in ("%DIST_DIR%\uai_proctor_agent.exe") do (
+for %%F in ("%DIST_DIR%\exam_proctor_agent.exe") do (
     if %%~zF lss 1000000 (
         echo [ERROR] Compiled binary size [%%~zF bytes] is below the 1MB sanity threshold.
         if /i not "%~1"=="--no-pause" pause
@@ -117,8 +117,8 @@ if exist "%SPEC_DIR%" rmdir /s /q "%SPEC_DIR%" >nul 2>&1
 
 echo.
 echo ===============================================================================
-echo [SUCCESS] uai_proctor_agent.exe built successfully.
-echo           Output Path: client_agent\dist\uai_proctor_agent.exe
+echo [SUCCESS] exam_proctor_agent.exe built successfully.
+echo           Output Path: client_agent\dist\exam_proctor_agent.exe
 echo           The exam server will serve this binary immediately without Docker rebuild.
 echo ===============================================================================
 echo.

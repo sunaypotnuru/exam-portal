@@ -1131,9 +1131,11 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
             # to prevent candidates from unlocking exam policies during an exam session.
             # Lab assistants carry restore_workstation.bat on a secured administrative USB drive.
 
-            agent_exe = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+            agent_exe = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent.exe"
+            if not agent_exe.is_file():
+                agent_exe = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
             if agent_exe.is_file():
-                zf.write(agent_exe, "uai_proctor_agent.exe")
+                zf.write(agent_exe, "exam_proctor_agent.exe")
             else:
                 agent_py = CLIENT_AGENT_DIR / "proctor_agent.py"
                 if agent_py.exists():
@@ -1244,20 +1246,23 @@ def download_agent_file(filename: str):
 def download_agent(request: Request):
     ua = request.headers.get("user-agent", "").lower()
     if "windows" in ua or "win32" in ua:
-        raise HTTPException(403, "Windows workstations must run the compiled uai_proctor_agent.exe binary.")
+        raise HTTPException(403, "Windows workstations must run the compiled exam_proctor_agent.exe binary.")
     path = CLIENT_AGENT_DIR / "proctor_agent.py"
     if not path.exists():
         raise HTTPException(404, "Agent not found on server.")
     return FileResponse(str(path), media_type="text/x-python", filename="proctor_agent.py")
 
 
+@app.get("/api/kiosk/exam_proctor_agent.exe")
 @app.get("/api/kiosk/uai_proctor_agent.exe")
 def download_agent_exe():
     """Single-file Windows agent (built by build_agent_exe.bat). 404 -> launcher falls back to Python."""
-    path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+    path = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent.exe"
+    if not path.is_file():
+        path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
     if not path.is_file():
         raise HTTPException(404, "Agent executable has not been built on this server.")
-    return FileResponse(str(path), media_type="application/octet-stream", filename="uai_proctor_agent.exe")
+    return FileResponse(str(path), media_type="application/octet-stream", filename="exam_proctor_agent.exe")
 
 
 def _find_server_ca_cert() -> Optional[Path]:

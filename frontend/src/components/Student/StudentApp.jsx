@@ -3,7 +3,7 @@ import { ShieldCheck, LogOut } from 'lucide-react';
 import StudentLoginModal from './StudentLoginModal';
 import PreExamBriefing from './PreExamBriefing';
 import StudentView from './StudentView';
-import UAILogo from '../Common/UAILogo';
+import ExamLogo from '../Common/ExamLogo';
 import { studentApi, tokens } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
@@ -212,7 +212,7 @@ export default function StudentApp() {
     return (
       <div className="stu-center">
         <div className="stu-card" style={{ maxWidth: 520, textAlign: 'center', borderTop: isEvac ? '4px solid #f59e0b' : undefined }}>
-          <UAILogo size={44} />
+          <ExamLogo size={44} />
           <h2 style={{ margin: '18px 0 8px' }}>{isEvac ? 'Workstation Released' : 'Session Closed'}</h2>
           <p className="stu-muted" style={{ lineHeight: 1.6 }}>{revoked}</p>
           <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', marginTop: 20 }}>
@@ -241,7 +241,7 @@ export default function StudentApp() {
     return (
       <div className="stu-center">
         <div className="stu-card" style={{ maxWidth: 560, textAlign: 'center' }}>
-          <UAILogo size={48} showText />
+          <ExamLogo size={48} showText />
           <div className="stu-seal"><ShieldCheck size={46} /></div>
           <h2 style={{ fontSize: '1.55rem', marginBottom: 8 }}>Examination Submitted &amp; Sealed</h2>
           <p className="stu-muted">Your workspace has been cryptographically sealed (HMAC-SHA256) and stored on the exam server.

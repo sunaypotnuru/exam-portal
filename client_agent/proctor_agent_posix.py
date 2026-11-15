@@ -328,7 +328,7 @@ PROTECTED = EXAM_BROWSERS | {
     "python", "python3", "pythonw", "bash", "sh", "zsh", "dash", "sudo", "su", "login", "launchd", "systemd",
     "init", "tini", "sshd", "dbus-daemon", "loginwindow", "windowserver", "dock", "systemuiserver",
     "terminal", "iterm2", "gnome-terminal", "gnome-terminal-server", "konsole", "xterm", "alacritty", "kitty",
-    "uai_proctor_agent", "proctor_agent.py", "xdotool", "xsel", "xclip", "wl-copy", "pbcopy", "osascript",
+    "exam_proctor_agent", "uai_proctor_agent", "proctor_agent.py", "xdotool", "xsel", "xclip", "wl-copy", "pbcopy", "osascript",
 }
 
 # Foreground applications that are fine to see in front (system chrome only).

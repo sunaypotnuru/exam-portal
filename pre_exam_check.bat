@@ -164,8 +164,8 @@ if defined SERVER_IP (
 :: Check 9: Agent executable
 echo [CHECK 9/%TOTAL_CHECKS%] Student agent binary...
 echo [CHECK 9/%TOTAL_CHECKS%] Student agent binary... >> "%LOG_FILE%"
-if exist "client_agent\dist\uai_proctor_agent.exe" (
-    for %%F in ("client_agent\dist\uai_proctor_agent.exe") do (
+if exist "client_agent\dist\exam_proctor_agent.exe" (
+    for %%F in ("client_agent\dist\exam_proctor_agent.exe") do (
         if %%~zF gtr 1000000 (
             echo   [PASS] ✅ Agent binary present (%%~zF bytes)
             echo   [PASS] Agent binary present (%%~zF bytes) >> "%LOG_FILE%"

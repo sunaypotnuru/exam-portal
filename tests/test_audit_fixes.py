@@ -228,16 +228,18 @@ def test_public_base_url_follows_trusted_proxy_proto():
 def test_agent_exe_endpoint(client, tmp_path, monkeypatch):
     import main
     monkeypatch.setattr(main, "CLIENT_AGENT_DIR", tmp_path)
-    assert client.get("/api/kiosk/uai_proctor_agent.exe").status_code == 404
+    assert client.get("/api/kiosk/exam_proctor_agent.exe").status_code == 404
     (tmp_path / "dist").mkdir()
-    (tmp_path / "dist" / "uai_proctor_agent.exe").write_bytes(b"MZ" + b"0" * 100)
-    r = client.get("/api/kiosk/uai_proctor_agent.exe")
+    (tmp_path / "dist" / "exam_proctor_agent.exe").write_bytes(b"MZ" + b"0" * 100)
+    r = client.get("/api/kiosk/exam_proctor_agent.exe")
     assert r.status_code == 200 and r.content.startswith(b"MZ")
+    r2 = client.get("/api/kiosk/uai_proctor_agent.exe")
+    assert r2.status_code == 200 and r2.content.startswith(b"MZ")
 
 
 def test_kiosk_launcher_supports_exe_and_ca(client):
     bat = client.get("/api/kiosk/download").text
-    assert "uai_proctor_agent.exe" in bat and "server_ca.crt" in bat and "%AGENT_CMD%" in bat
+    assert ("exam_proctor_agent.exe" in bat or "uai_proctor_agent.exe" in bat) and "server_ca.crt" in bat and "%AGENT_CMD%" in bat
     assert "%PY% \"%STATE_DIR%\\proctor_agent.py\" --server" not in bat
 
 
@@ -314,9 +316,11 @@ def test_kiosk_zip_download(client):
     assert "UAI_Exam_Kiosk.bat" in namelist
     assert "README_INSTRUCTIONS.txt" in namelist
     assert "restore_workstation.bat" not in namelist, "restore_workstation.bat must not be exposed to students"
-    exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+    exe_path = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent.exe"
+    if not exe_path.is_file():
+        exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
     if exe_path.is_file():
-        assert "uai_proctor_agent.exe" in namelist, "Standalone compiled agent executable should be bundled"
+        assert ("exam_proctor_agent.exe" in namelist or "uai_proctor_agent.exe" in namelist), "Standalone compiled agent executable should be bundled"
         assert "proctor_agent.py" not in namelist, "Python source code must remain hidden when exe is present"
     else:
         assert "proctor_agent.py" in namelist, "Fallback script must be bundled when exe is not built"

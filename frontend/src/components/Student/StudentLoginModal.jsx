@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Key, User, Hash, Lock, AlertCircle, ArrowRight } from 'lucide-react';
-import UAILogo from '../Common/UAILogo';
+import ExamLogo from '../Common/ExamLogo';
 import { voiceAnnouncer } from '../../services/voice';
 import { studentApi, deviceFingerprint } from '../../services/api';
 
@@ -57,7 +57,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
     <div className="stu-center stu-login-bg">
       <div className="stu-card" style={{ width: '100%', maxWidth: 460 }}>
         <div style={{ textAlign: 'center', marginBottom: 22 }}>
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}><UAILogo size={46} showText /></div>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}><ExamLogo size={46} showText /></div>
           <p className="stu-muted" style={{ fontSize: '.85rem' }}>Enter the credentials provided by your in-room invigilator to unlock your laboratory examination workstation.</p>
         </div>
         {error && <div className="stu-alert"><AlertCircle size={18} /><span>{error}</span></div>}

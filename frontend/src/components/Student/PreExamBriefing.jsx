@@ -3,7 +3,7 @@ import {
   CheckCircle, Clock, Lock, Play, Shield, ShieldAlert, Wifi, WifiOff, LogOut,
   ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2,
 } from 'lucide-react';
-import UAILogo from '../Common/UAILogo';
+import ExamLogo from '../Common/ExamLogo';
 import { studentApi, detectPlatform, PLATFORM_META } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
 
@@ -104,7 +104,7 @@ export default function PreExamBriefing({ state, agentOnline, connected, onStart
     <div className="stu-center stu-login-bg" style={{ overflowY: 'auto' }}>
       <div className="stu-card" style={{ width: '100%', maxWidth: 780 }}>
         <div className="stu-brief-head">
-          <UAILogo size={36} showText />
+          <ExamLogo size={36} showText />
           <span className="stu-chip"><Shield size={14} /> LOCKDOWN PORTAL</span>
         </div>
 

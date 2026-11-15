@@ -27,18 +27,18 @@ echo ===========================================================================
 echo.
 
 if not defined ProgramData set "ProgramData=%SystemDrive%\ProgramData"
-set "STATE_DIR=%ProgramData%\UAIExam"
+set "STATE_DIR=%ProgramData%\ExamProctor"
 set "PROFILE_DIR=%STATE_DIR%\kiosk_profile"
 
 echo [1/7] Stopping security agent and orphaned kiosk launchers...
-taskkill /F /IM uai_proctor_agent.exe >nul 2>&1
+taskkill /F /IM exam_proctor_agent.exe >nul 2>&1
 powershell -NoProfile -Command ^
     "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent.py*' -or $_.CommandLine -like '*launch_exam_kiosk*' -or $_.CommandLine -like '*UAI_Exam_Kiosk*' -or $_.MainWindowTitle -like '*UAI Lab Examinations*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 echo [2/7] Closing active kiosk browser sessions...
 powershell -NoProfile -Command ^
     "$p = [regex]::Escape($env:PROFILE_DIR); " ^
-    "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -match $p -or $_.CommandLine -like '*UAIExam\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+    "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -match $p -or $_.CommandLine -like '*ExamProctor\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 echo [3/7] Removing Chrome and Microsoft Edge exam policies...
 for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings HelpMeWriteSettings TabOrganizerSettings CreateThemesSettings AutofillPredictionImprovements LensOverlaySettings SearchSuggestEnabled DefaultSearchProviderEnabled TranslateEnabled PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled HardwareAccelerationModeEnabled DefaultPopupsSetting DefaultClipboardSetting BookmarkBarEnabled EditBookmarksEnabled PromptForDownloadLocation DefaultWebBluetoothGuardSetting DefaultWebUsbGuardSetting ScreenCaptureAllowed TaskManagerEndProcessEnabled) do (
@@ -145,7 +145,7 @@ powershell -NoProfile -Command "Start-Sleep -Milliseconds 1200"
 powershell -NoProfile -Command "Remove-Item -LiteralPath '$env:STATE_DIR' -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
 if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
-    del /f /q "%~dp0uai_proctor_agent.exe" >nul 2>&1
+    del /f /q "%~dp0exam_proctor_agent.exe" >nul 2>&1
     del /f /q "%~dp0proctor_agent.py" >nul 2>&1
     del /f /q "%~dp0server_ca.crt" >nul 2>&1
     del /f /q "%~dp0README_INSTRUCTIONS.txt" >nul 2>&1

@@ -320,6 +320,7 @@ def test_blacklist_regex_patterns():
     assert not is_blacklisted_process("chrome.exe")
     assert not is_blacklisted_process("msedge.exe")
     assert not is_blacklisted_process("python.exe")
+    assert not is_blacklisted_process("exam_proctor_agent.exe")
     assert not is_blacklisted_process("uai_proctor_agent.exe")
 
 
@@ -516,8 +517,10 @@ def test_windows_trackpad_gestures_and_edge_swipes_in_scripts():
 
 
 def test_standalone_agent_executable_built():
-    """Verify client_agent/dist/uai_proctor_agent.exe exists and is over 1MB."""
-    exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
+    """Verify client_agent/dist/exam_proctor_agent.exe exists and is over 1MB."""
+    exe_path = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent.exe"
+    if not exe_path.is_file():
+        exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
     if not exe_path.is_file():
         pytest.skip("Agent executable not built yet — run build_agent_exe.bat")
     assert exe_path.stat().st_size > 1_000_000, f"Binary size too small: {exe_path.stat().st_size}"

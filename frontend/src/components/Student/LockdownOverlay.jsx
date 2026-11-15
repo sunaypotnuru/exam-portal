@@ -1,5 +1,5 @@
 import React from 'react';
-import UAILogo from '../Common/UAILogo';
+import ExamLogo from '../Common/ExamLogo';
 import { AlertOctagon, Clock, Key, Maximize2, PhoneCall, ShieldAlert, WifiOff, Hourglass } from 'lucide-react';
 
 /** Full-screen blocking overlays. Order = priority. */
@@ -8,7 +8,7 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
     return (
       <div className="ovl ovl-red">
         <div className="ovl-card">
-          <UAILogo size={44} showText={false} />
+          <ExamLogo size={44} showText={false} />
           <AlertOctagon size={60} color="#fca5a5" style={{ margin: '14px 0' }} />
           <h1>WORKSTATION LOCKED</h1>
           <p>{state.lock_reason || 'Your exam has been locked by the invigilator.'}</p>
@@ -33,7 +33,7 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
     return (
       <div className="ovl ovl-amber">
         <div className="ovl-card" style={{ borderColor: '#d97706' }}>
-          <UAILogo size={44} showText={false} />
+          <ExamLogo size={44} showText={false} />
           <Clock size={46} color="#f59e0b" style={{ margin: '12px 0' }} />
           <h2 style={{ color: '#fef3c7' }}>VIVA VOCE IN PROGRESS</h2>
           <span className="ovl-pill">Examination timer paused</span>
@@ -70,7 +70,7 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
     return (
       <div className="ovl">
         <div className="ovl-card" style={{ borderColor: '#f59e0b' }}>
-          <UAILogo size={44} showText={false} />
+          <ExamLogo size={44} showText={false} />
           <ShieldAlert size={52} color="#f59e0b" style={{ margin: '12px 0' }} />
           <h2>FULLSCREEN REQUIRED</h2>
           <p>The exam must run in fullscreen. Leaving fullscreen has been reported to the invigilator.</p>

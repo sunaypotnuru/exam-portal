@@ -3,7 +3,7 @@ import { User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, 
 import { Empty, Field, Toggle } from '../common';
 import { useAsync, useToast, fmtDateTime } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
-import UAILogo from '../../Common/UAILogo';
+import ExamLogo from '../../Common/ExamLogo';
 import { useBranding } from '../../../hooks/useBranding';
 
 const SECTIONS = [
@@ -207,12 +207,12 @@ function BrandingSection({ user }) {
 
         <div style={{ padding: '20px', borderRadius: '10px', background: '#0b1120', marginBottom: 16 }}>
           <div style={{ fontSize: '.75rem', color: '#94a3b8', marginBottom: 10 }}>Dark / Kiosk Mode Preview:</div>
-          <UAILogo size={46} showText customBranding={current} isLight={false} />
+          <ExamLogo size={46} showText customBranding={current} isLight={false} />
         </div>
 
         <div style={{ padding: '20px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
           <div style={{ fontSize: '.75rem', color: '#64748b', marginBottom: 10 }}>Light / Faculty Portal Preview:</div>
-          <UAILogo size={46} showText customBranding={current} isLight={true} />
+          <ExamLogo size={46} showText customBranding={current} isLight={true} />
         </div>
       </section>
     </div>

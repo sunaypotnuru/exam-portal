@@ -13,7 +13,7 @@ import VisualizerPanel from './VisualizerPanel';
 import ImageViewer from './ImageViewer';
 import ShortcutsModal from './ShortcutsModal';
 import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel, PreviewPanel } from './SidePanels';
-import UAILogo from '../Common/UAILogo';
+import ExamLogo from '../Common/ExamLogo';
 import useProctoring from '../../hooks/useProctoring';
 import { studentApi, draftStore, isMac } from '../../services/api';
 import { isPreviewable } from '../../services/webviewUtils';
@@ -685,7 +685,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       {/* ---------- top bar ---------- */}
       <header className="ide-top">
         <div className="ide-top-left">
-          <UAILogo size={28} showText={false} />
+          <ExamLogo size={28} showText={false} />
           <div className="ide-exam">
             <b>{state.slot?.exam_lab_id}</b>
             <span>{state.slot?.subject_name || state.slot?.exam_title}</span>
