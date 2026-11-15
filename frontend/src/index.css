@@ -18,6 +18,11 @@ body.theme-light {
   --d-text: #0f172a;
   --d-muted: #64748b;
   --d-accent: #0284c7;
+  --l-bg: #f4f6fb;
+  --l-card: #ffffff;
+  --l-border: #e2e8f0;
+  --l-text: #0f172a;
+  --l-muted: #64748b;
 }
 
 body.theme-dark {
@@ -28,6 +33,88 @@ body.theme-dark {
   --d-text: #e6edf7;
   --d-muted: #8ea0bd;
   --d-accent: #38bdf8;
+  --l-bg: #0b1120;
+  --l-card: #111a2e;
+  --l-border: #23314f;
+  --l-text: #e6edf7;
+  --l-muted: #8ea0bd;
+}
+
+body.theme-contrast {
+  --d-bg: #000000;
+  --d-panel: #050505;
+  --d-panel-2: #121212;
+  --d-border: #3b82f6;
+  --d-text: #ffffff;
+  --d-muted: #e2e8f0;
+  --d-accent: #60a5fa;
+  --l-bg: #000000;
+  --l-card: #080808;
+  --l-border: #3b82f6;
+  --l-text: #ffffff;
+  --l-muted: #e2e8f0;
+}
+
+body.theme-dark .f-card,
+body.theme-dark .f-slot-card,
+body.theme-dark .f-slot-header,
+body.theme-dark .f-table,
+body.theme-dark .f-stat,
+body.theme-dark .f-toggle,
+body.theme-dark .f-modal,
+body.theme-dark .f-drawer,
+body.theme-dark .f-chip,
+body.theme-dark .f-login-card {
+  background: #111a2e;
+  color: #e6edf7;
+  border-color: #23314f;
+}
+
+body.theme-dark .f-table th {
+  background: #16213a;
+  color: #94a3b8;
+  border-bottom-color: #23314f;
+}
+
+body.theme-dark .f-field input,
+body.theme-dark .f-field select,
+body.theme-dark .f-field textarea,
+body.theme-dark .f-input,
+body.theme-dark .f-search {
+  background: #0f172a;
+  color: #e6edf7;
+  border-color: #23314f;
+}
+
+body.theme-contrast .f-card,
+body.theme-contrast .f-slot-card,
+body.theme-contrast .f-slot-header,
+body.theme-contrast .f-table,
+body.theme-contrast .f-stat,
+body.theme-contrast .f-toggle,
+body.theme-contrast .f-modal,
+body.theme-contrast .f-drawer,
+body.theme-contrast .f-chip,
+body.theme-contrast .f-login-card {
+  background: #080808;
+  color: #ffffff;
+  border-color: #3b82f6;
+}
+
+body.theme-contrast .f-table th {
+  background: #111111;
+  color: #ffffff;
+  border-bottom-color: #3b82f6;
+}
+
+body.theme-contrast .f-field input,
+body.theme-contrast .f-field select,
+body.theme-contrast .f-field textarea,
+body.theme-contrast .f-input,
+body.theme-contrast .f-search {
+  background: #000000;
+  color: #ffffff;
+  border-color: #3b82f6;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw, Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw, Undo2, LifeBuoy } from 'lucide-react';
+import {
+  Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
+  Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw,
+  Undo2, LifeBuoy, Award, CheckCircle, Save,
+} from 'lucide-react';
 import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
@@ -21,15 +25,42 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
   const [text, setText] = useState('');
   const [evalRes, setEvalRes] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [marks, setMarks] = useState('');
+  const [remarks, setRemarks] = useState('');
+  const [marksLoaded, setMarksLoaded] = useState(false);
+
+  const syncMarks = React.useCallback((sub) => {
+    if (sub && !marksLoaded) {
+      setMarks(sub.faculty_marks !== null && sub.faculty_marks !== undefined ? String(sub.faculty_marks) : '');
+      setRemarks(sub.faculty_remarks || '');
+      setMarksLoaded(true);
+    }
+  }, [marksLoaded]);
 
   const load = async () => {
     try {
       const r = await facultyApi.candFiles(slot.id, roll);
       setInfo(r);
+      syncMarks(r.submission);
       setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
     } catch (e) { toast(e.message, 'error'); }
   };
   const loadTelemetry = async () => { try { setTelemetry((await facultyApi.candTelemetry(slot.id, roll)).telemetry || []); } catch { /* ignore */ } };
+
+  const saveMarks = async () => {
+    setBusy(true);
+    try {
+      const numMarks = marks.trim() === '' ? null : Number(marks);
+      await facultyApi.marks(slot.id, roll, numMarks, remarks.trim());
+      toast('Marks and evaluation remarks saved', 'success');
+      await load();
+      if (onChanged) onChanged();
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -38,6 +69,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
         const r = await facultyApi.candFiles(slot.id, roll);
         if (!active) return;
         setInfo(r);
+        syncMarks(r.submission);
         setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
       } catch (e) {
         if (active) toast(e.message, 'error');
@@ -56,7 +88,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
       active = false;
       clearInterval(t);
     };
-  }, [slot.id, roll, toast]);
+  }, [slot.id, roll, toast, syncMarks]);
 
   useEffect(() => {
     if (tab !== 'timeline' || !file) return undefined;
@@ -148,7 +180,14 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
         </div>
       )}>
       <div className="f-tabs small">
-        {[['code', Code2, 'Live code'], ['timeline', History, 'Code timeline'], ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter((t) => t.points > 0).length})`], ['session', Info, 'Session & device'], ...(evalRes ? [['eval', FlaskConical, 'Evaluation']] : [])].map(([k, Icon, l]) => (
+        {[
+          ['code', Code2, 'Live code'],
+          ['timeline', History, 'Code timeline'],
+          ['grading', Award, 'Grading & Viva'],
+          ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter((t) => t.points > 0).length})`],
+          ['session', Info, 'Session & device'],
+          ...(evalRes ? [['eval', FlaskConical, 'Evaluation']] : []),
+        ].map(([k, Icon, l]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon size={14} /> {l}</button>
         ))}
       </div>
@@ -178,6 +217,132 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
             <Editor height="100%" theme="vs-dark" path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
               value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
               options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />
+            <div className="f-grading-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', background: '#0a0f1d', borderTop: '1px solid #1e293b', color: '#cbd5e1', fontSize: '.8rem', flexShrink: 0 }}>
+              <Award size={15} color="#38bdf8" />
+              <span>Auto: <b style={{ color: '#38bdf8' }}>{info?.submission?.score ?? (evalRes?.score ?? '—')}</b> / {info?.submission?.max_score ?? (evalRes?.max_score ?? '—')}</span>
+              <span style={{ color: '#475569' }}>|</span>
+              <span style={{ fontWeight: 600 }}>Marks:</span>
+              <input
+                type="number"
+                className="f-input sm"
+                style={{ width: 75, background: '#111827', color: '#fff', borderColor: '#334155' }}
+                placeholder="Marks"
+                value={marks}
+                onChange={(e) => setMarks(e.target.value)}
+                disabled={!info?.submission}
+                title={info?.submission ? 'Faculty marks' : 'Candidate must submit before marks can be saved'}
+              />
+              <input
+                type="text"
+                className="f-input sm"
+                style={{ flex: 1, background: '#111827', color: '#fff', borderColor: '#334155' }}
+                placeholder={info?.submission ? 'Viva / evaluation remarks...' : 'Candidate not submitted yet (use Force Submit or wait for completion)'}
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                disabled={!info?.submission}
+              />
+              <button
+                className="f-btn sm f-btn-primary"
+                disabled={busy || !info?.submission}
+                onClick={saveMarks}
+                title="Save marks & remarks to student submission"
+              >
+                <Save size={13} /> Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'grading' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="f-card" style={{ marginBottom: 0 }}>
+            <div className="f-card-head">
+              <h3><Award size={18} color="#2563eb" /> Answer Script Grading & Viva Evaluation</h3>
+              {info?.submission ? (
+                <span className="badge badge-submitted">
+                  Submitted {fmtDateTime(info.submission.submission_time || info.submission.submitted_at)}
+                </span>
+              ) : (
+                <span className="badge badge-draft">Exam in progress / Unsealed</span>
+              )}
+            </div>
+
+            <div className="f-stats compact" style={{ marginBottom: 16 }}>
+              <div className="f-stat tone-blue">
+                <div className="f-stat-icon"><Award size={20} /></div>
+                <div>
+                  <div className="f-stat-val">
+                    {info?.submission?.score ?? (evalRes?.score ?? '—')}{' '}
+                    <small style={{ fontSize: '.75rem', color: '#64748b' }}>
+                      / {info?.submission?.max_score ?? (evalRes?.max_score ?? '—')}
+                    </small>
+                  </div>
+                  <div className="f-stat-label">Automated Test Score</div>
+                </div>
+              </div>
+              <div className="f-stat tone-green">
+                <div className="f-stat-icon"><CheckCircle size={20} /></div>
+                <div>
+                  <div className="f-stat-val">{marks !== '' ? marks : (info?.submission?.faculty_marks ?? '—')}</div>
+                  <div className="f-stat-label">Assigned Faculty Marks</div>
+                </div>
+              </div>
+              <div className="f-stat tone-slate">
+                <div className="f-stat-icon"><FlaskConical size={20} /></div>
+                <div>
+                  <div className="f-stat-val">
+                    {info?.submission?.test_results
+                      ? (typeof info.submission.test_results === 'string'
+                          ? JSON.parse(info.submission.test_results || '[]')
+                          : (info.submission.test_results || [])
+                        ).filter((x) => x.passed).length
+                      : (evalRes?.results?.filter((x) => x.passed).length ?? '—')}
+                  </div>
+                  <div className="f-stat-label">Passed Test Cases</div>
+                </div>
+              </div>
+            </div>
+
+            {!info?.submission && (
+              <div className="f-alert" style={{ marginBottom: 16 }}>
+                Candidate has not submitted their final workspace yet. Live draft code is viewable in the "Live code" tab. To seal and evaluate now, click "Force submit" above or evaluate test cases.
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 14, alignItems: 'flex-start', marginTop: 10 }}>
+              <label className="f-field">
+                <span>Faculty Marks</span>
+                <input
+                  type="number"
+                  className="f-input"
+                  value={marks}
+                  onChange={(e) => setMarks(e.target.value)}
+                  placeholder="e.g. 18"
+                  style={{ fontSize: '1rem', fontWeight: 700 }}
+                  disabled={!info?.submission}
+                />
+                <small>Numeric marks (out of total)</small>
+              </label>
+              <label className="f-field">
+                <span>Viva Feedback & Remarks</span>
+                <textarea
+                  className="f-textarea"
+                  rows={3}
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  placeholder="Enter comprehensive viva feedback, code structure evaluation, algorithmic reasoning comments..."
+                  disabled={!info?.submission}
+                />
+                <small>Visible in final faculty reports and student transcripts</small>
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+              <button className="f-btn f-btn-primary" disabled={busy || !info?.submission} onClick={saveMarks}>
+                <Save size={15} /> Save Final Marks & Remarks
+              </button>
+            </div>
           </div>
         </div>
       )}

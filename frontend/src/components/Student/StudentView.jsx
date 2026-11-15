@@ -3,7 +3,7 @@ import Editor from '@monaco-editor/react';
 import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
-  HelpCircle, Sparkles, Sun, Moon, ChevronUp, ChevronDown,
+  HelpCircle, Sparkles, Sun, Moon, Contrast, ChevronUp, ChevronDown,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
@@ -87,7 +87,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       localStorage.setItem('uai_theme', theme);
     } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light');
+      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
       document.body.classList.add(`theme-${theme}`);
       document.documentElement.setAttribute('data-theme', theme);
     }
@@ -688,8 +688,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <Globe size={13} /> {activeFile === PREVIEW_TAB ? 'Code' : 'Preview'}
             </button>
           )}
-          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}>
-            {theme === 'dark' ? <Sun size={13} color="#f59e0b" /> : <Moon size={13} color="#3b82f6" />} {theme === 'dark' ? 'Light' : 'Dark'}
+          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : t === 'light' ? 'contrast' : 'dark'))} title={`Current: ${theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}. Click to cycle.`}>
+            {theme === 'dark' ? <Moon size={13} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={13} color="#38bdf8" /> : <Sun size={13} color="#f59e0b" />}
+            {' '}{theme === 'dark' ? 'JellyFish' : theme === 'contrast' ? 'Contrast' : 'Daylight'}
           </button>
           <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isImage(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={reenterFs} title="Fullscreen"><Maximize2 size={14} /></button>
@@ -916,7 +917,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                       path={activeFile}
                       language={monacoLang(activeFile)}
                       value={contents[activeFile] ?? ''}
-                      theme={theme === 'dark' ? 'jellyfish' : 'vs'}
+                      theme={theme === 'dark' ? 'jellyfish' : theme === 'contrast' ? 'hc-black' : 'vs'}
                       beforeMount={beforeMount}
                       onMount={onMount}
                       onChange={handleChange}

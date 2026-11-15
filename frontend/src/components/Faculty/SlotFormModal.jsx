@@ -18,6 +18,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const [subjects, setSubjects] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [availableUsers, setAvailableUsers] = useState([]);
   const [f, setF] = useState(() => ({
     exam_lab_id: slot?.exam_lab_id || `UAIEXAM-${new Date().getFullYear()}-`,
     exam_title: slot?.exam_title || '',
@@ -42,13 +43,17 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     max_violations: slot?.max_violations || 10,
     allow_file_create: slot?.allow_file_create ?? true,
     allow_code_completion: slot?.allow_code_completion ?? true,
+    assigned_invigilators: slot?.assigned_invigilators || [],
     late_entry_mins: slot?.late_entry_mins || 0,
     scheduled_start: slot?.scheduled_start ? slot.scheduled_start.slice(0, 16) : '',
     auto_enroll: false,
   }));
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v && v.target ? (v.target.type === 'number' ? Number(v.target.value) : v.target.value) : v }));
 
-  useEffect(() => { facultyApi.subjects().then((r) => setSubjects(r.subjects || [])).catch(() => {}); }, []);
+  useEffect(() => {
+    facultyApi.subjects().then((r) => setSubjects(r.subjects || [])).catch(() => {});
+    facultyApi.users().then((r) => setAvailableUsers(r.users || [])).catch(() => {});
+  }, []);
 
   const pickSubject = (id) => {
     const s = subjects.find((x) => x.id === id);
@@ -77,7 +82,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
       if (editing) {
         delete body.exam_lab_id; delete body.auto_enroll;
         const payload = live
-          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'late_entry_mins', 'allow_code_completion'].map((k) => [k, body[k]]))
+          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');
@@ -159,6 +164,40 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Toggle checked={f.allow_file_create} onChange={set('allow_file_create')} label="Students may create files" hint="Disable to restrict students to the provided starter files." />
           {!editing && <Toggle checked={f.auto_enroll} onChange={set('auto_enroll')} label="Auto-enroll target year" hint="Enroll every directory student of the target year and distribute them round-robin across sets." />}
         </div>
+        <div className="f-section-title">Assigned Invigilators (Proctors)</div>
+        <div style={{ marginBottom: 12 }}>
+          <div className="f-chips">
+            {availableUsers
+              .filter((u) => u.role === 'INVIGILATOR' || u.role === 'FACULTY')
+              .map((u) => {
+                const selected = (f.assigned_invigilators || []).includes(u.email);
+                return (
+                  <button
+                    type="button"
+                    key={u.email}
+                    className={`f-chip ${selected ? 'on' : ''}`}
+                    onClick={() => {
+                      const current = f.assigned_invigilators || [];
+                      const next = selected ? current.filter((x) => x !== u.email) : [...current, u.email];
+                      setF((x) => ({ ...x, assigned_invigilators: next }));
+                    }}
+                    title={u.email}
+                  >
+                    {u.full_name} ({u.role})
+                  </button>
+                );
+              })}
+            {availableUsers.filter((u) => u.role === 'INVIGILATOR' || u.role === 'FACULTY').length === 0 && (
+              <span className="f-muted" style={{ fontSize: '.8rem' }}>No other faculty or invigilators registered yet.</span>
+            )}
+          </div>
+          <span className="f-muted" style={{ fontSize: '.75rem', marginTop: 4, display: 'block' }}>
+            {f.assigned_invigilators?.length
+              ? `${f.assigned_invigilators.length} invigilator(s) assigned — they will see this exam in their portal.`
+              : 'Select invigilators who have duty in this examination room.'}
+          </span>
+        </div>
+
         <Field label="Instructions shown to students"><textarea rows={3} value={f.instructions} onChange={set('instructions')} placeholder="e.g. Answer all questions. Save often. Raise your hand for viva." /></Field>
       </form>
     </Modal>

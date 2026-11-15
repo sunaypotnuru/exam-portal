@@ -48,6 +48,7 @@ Where = Union[None, Dict[str, Any], Sequence[Filter]]
 # Columns stored as JSON / booleans (needed for SQLite type round-tripping).
 JSON_COLUMNS = {
     "allowed_languages",
+    "assigned_invigilators",
     "files",
     "test_cases",
     "agent_info",
@@ -454,6 +455,8 @@ class SQLiteBackend:
                 slot_cols = {r["name"] for r in cur.fetchall()}
                 if slot_cols and "allow_code_completion" not in slot_cols:
                     cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1")
+                if slot_cols and "assigned_invigilators" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'")
             except Exception:
                 pass
             self.conn.commit()

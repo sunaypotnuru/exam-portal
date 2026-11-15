@@ -327,6 +327,105 @@ body.theme-light .side-input input {
   color: #0f172a;
 }
 
+/* ======================== CONTRAST THEME STYLING ======================== */
+body.theme-contrast .ide {
+  background: #000000;
+  color: #ffffff;
+}
+body.theme-contrast .ide-top {
+  background: #050505;
+  border-bottom: 2px solid #3b82f6;
+  color: #ffffff;
+}
+body.theme-contrast .ide-timer {
+  background: #000000;
+  border: 2px solid #60a5fa;
+  color: #60a5fa;
+  font-weight: 900;
+}
+body.theme-contrast .ide-activity {
+  background: #050505;
+  border-right: 2px solid #3b82f6;
+}
+body.theme-contrast .ide-activity button {
+  color: #cbd5e1;
+}
+body.theme-contrast .ide-activity button:hover {
+  color: #ffffff;
+  background: #1e293b;
+}
+body.theme-contrast .ide-activity button.on {
+  color: #ffffff;
+  background: #1e3a8a;
+  border-left-color: #60a5fa;
+}
+body.theme-contrast .ide-side {
+  background: #050505;
+  border-right: 2px solid #3b82f6;
+  color: #ffffff;
+}
+body.theme-contrast .ide-tabs {
+  background: #050505;
+  border-bottom: 2px solid #3b82f6;
+}
+body.theme-contrast .ide-tab {
+  color: #cbd5e1;
+  border-right: 1px solid #3b82f6;
+}
+body.theme-contrast .ide-tab.on {
+  background: #111827;
+  color: #ffffff;
+  border-top: 3px solid #60a5fa;
+}
+body.theme-contrast .file-row {
+  color: #e2e8f0;
+}
+body.theme-contrast .file-row:hover {
+  background: #1e293b;
+}
+body.theme-contrast .file-row.on {
+  background: #1e3a8a;
+  color: #ffffff;
+  font-weight: 700;
+}
+body.theme-contrast .ide-status {
+  background: #050505;
+  border-top: 2px solid #3b82f6;
+  color: #ffffff;
+}
+body.theme-contrast .term {
+  background: #000000;
+  border-top: 2px solid #3b82f6;
+}
+body.theme-contrast .term-head {
+  background: #050505;
+  border-bottom: 2px solid #3b82f6;
+  color: #ffffff;
+}
+body.theme-contrast .ide-question-strip {
+  background: #050505;
+  border-bottom: 2px solid #3b82f6;
+}
+body.theme-contrast .ide-question-header {
+  background: #0a0a0a;
+  border-bottom: 2px solid #3b82f6;
+}
+body.theme-contrast .question-header-title {
+  color: #ffffff;
+}
+body.theme-contrast .ide-question-body {
+  color: #ffffff;
+}
+body.theme-contrast .sample-card {
+  background: #050505;
+  border: 1px solid #3b82f6;
+}
+body.theme-contrast .sample-card-sec pre {
+  background: #000000;
+  border: 1px solid #3b82f6;
+  color: #ffffff;
+}
+
 /* =============================================================================
    Sidebar & Horizontal Splitters
    ============================================================================= */

@@ -245,19 +245,44 @@ class ExamService:
             print("[SEED] Demo slot UAIEXAM-2026-CS101 created (student UAI05BT12500 / exam2026)")
 
     # ------------------------------------------------------------------ slots
-    def list_slots(self) -> List[Dict[str, Any]]:
+    def list_slots(self, user: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         rows = repo.select("v_slot_overview", order=[("created_at", True)])
+        user_email = str(user.get("email") or "").strip().lower() if user else ""
+        user_role = str(user.get("role") or "").strip() if user else ""
+
+        out = []
         for r in rows:
             self._strip_slot_secrets_none(r)
             r.pop("entry_password", None)
             r.pop("viva_password", None)
             r.pop("finish_password", None)
-        return rows
+
+            if not user or user_role == "SUPER_ADMIN":
+                out.append(r)
+                continue
+
+            created_by = str(r.get("created_by") or "").strip().lower()
+            fac_email = str(r.get("faculty_email") or "").strip().lower()
+            invigs = [str(x).strip().lower() for x in (r.get("assigned_invigilators") or [])]
+
+            if user_role == "FACULTY":
+                # Faculty sees exams they created, manage, or are assigned to
+                if user_email in (created_by, fac_email) or user_email in invigs:
+                    out.append(r)
+            elif user_role == "INVIGILATOR":
+                # Invigilators see exams where they are designated proctors/invigilators
+                if user_email in invigs:
+                    out.append(r)
+            else:
+                out.append(r)
+        return out
 
     @staticmethod
     def _strip_slot_secrets_none(r):
         if r.get("allowed_languages") is None:
             r["allowed_languages"] = []
+        if r.get("assigned_invigilators") is None:
+            r["assigned_invigilators"] = []
 
     def get_slot(self, ident: str, use_cache: bool = False) -> Optional[Dict[str, Any]]:
         ident = (ident or "").strip()
@@ -305,6 +330,8 @@ class ExamService:
         if "allowed_languages" in data and data["allowed_languages"] is not None:
             langs = [str(lang_item).strip().lower() for lang_item in data["allowed_languages"] if str(lang_item).strip().lower() in LANGUAGES]
             out["allowed_languages"] = langs
+        if "assigned_invigilators" in data and data["assigned_invigilators"] is not None:
+            out["assigned_invigilators"] = [str(x).strip().lower() for x in data["assigned_invigilators"] if str(x).strip()]
         if "scheduled_start" in data:
             ts = parse_ts(data.get("scheduled_start")) if data.get("scheduled_start") else None
             out["scheduled_start"] = ts.isoformat() if ts else None
@@ -341,7 +368,7 @@ class ExamService:
             "id": slot_id, "exam_lab_id": lab_id, "status": "DRAFT", "created_by": actor["email"],
             "created_at": now, "updated_at": now, "duration_mins": 180, "num_sets": 4,
             "allowed_languages": [], "sql_dialect": "mysql", "require_agent": REQUIRE_AGENT_DEFAULT, "auto_lock": True,
-            "max_violations": 10, "allow_file_create": True, "allow_code_completion": True, "late_entry_mins": 0,
+            "max_violations": 10, "allow_file_create": True, "allow_code_completion": True, "assigned_invigilators": [], "late_entry_mins": 0,
         }
         row.update(clean)
         repo.insert("exam_slots", row)
@@ -358,7 +385,7 @@ class ExamService:
 
     def clone_slot(self, slot_id: str, new_lab_id: str, actor: Dict[str, Any], entry_password: Optional[str] = None) -> Dict[str, Any]:
         src = self.require_slot(slot_id)
-        data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "allow_code_completion", "late_entry_mins")}
+        data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "allow_code_completion", "assigned_invigilators", "late_entry_mins")}
         data["exam_lab_id"] = new_lab_id
         data["auto_enroll"] = False
         import secrets as _sec
@@ -379,7 +406,7 @@ class ExamService:
         clean = self._clean_slot_input(data)
         if slot["status"] == "LAUNCHED":
             # Only operational fields may change during a live exam.
-            allowed = {"faculty_in_charge", "room", "instructions", "max_violations", "auto_lock", "require_agent", "late_entry_mins", "allow_code_completion"}
+            allowed = {"faculty_in_charge", "room", "instructions", "max_violations", "auto_lock", "require_agent", "late_entry_mins", "allow_code_completion", "assigned_invigilators"}
             blocked = [k for k in clean if k not in allowed and clean[k] != slot.get(k)]
             if blocked:
                 raise ServiceError(409, f"Exam is LIVE — these fields are locked: {', '.join(blocked)}. Use 'Extend time' for duration changes.")

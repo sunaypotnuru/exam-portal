@@ -490,6 +490,7 @@ class SlotIn(BaseModel):
     max_violations: Optional[int] = None
     allow_file_create: Optional[bool] = None
     allow_code_completion: Optional[bool] = None
+    assigned_invigilators: Optional[List[str]] = None
     late_entry_mins: Optional[int] = None
     scheduled_start: Optional[str] = None
     auto_enroll: Optional[bool] = False
@@ -1518,12 +1519,14 @@ def _slot_detail(slot_id: str) -> Dict[str, Any]:
         data.pop(k, None)
     data["question_sets"] = service.get_question_sets(slot["id"])
     data["set_codes"] = set_codes(slot["num_sets"])
+    if data.get("assigned_invigilators") is None:
+        data["assigned_invigilators"] = []
     return data
 
 
 @app.get("/api/faculty/slots")
 def list_slots(user=Depends(faculty_auth)):
-    return {"slots": service.list_slots()}
+    return {"slots": service.list_slots(user=user)}
 
 
 @app.post("/api/faculty/slots")
@@ -1700,7 +1703,14 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
     if not cand:
         raise HTTPException(404, "Candidate not found.")
     p = presence.get(slot["id"], cand["roll_number"])
-    return {"candidate": _public_candidate(cand), "timing": service.timing(slot, cand), "presence": p, "files": service.get_drafts(slot["id"], cand["roll_number"])}
+    sub = repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, limit=1)
+    return {
+        "candidate": _public_candidate(cand),
+        "timing": service.timing(slot, cand),
+        "presence": p,
+        "files": service.get_drafts(slot["id"], cand["roll_number"]),
+        "submission": sub[0] if sub else None,
+    }
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/snapshots")

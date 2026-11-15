@@ -438,3 +438,128 @@ def test_code_completion_slot_toggle_and_student_state(client, fac):
     assert st_res.status_code == 200
     assert st_res.json()["slot"]["allow_code_completion"] is True
 
+
+def test_invigilator_rbac_and_exam_duties_portal(client, fac):
+    """Verify Invigilator vs Faculty vs Super Admin RBAC and 'My Exam Duties' filtering."""
+    uid = uuid.uuid4().hex[:6].lower()
+    invig_email = f"invig_{uid}@exam.test"
+    invig_pw = "ProctorSecret#2026"
+
+    # 1. Create INVIGILATOR user via Super Admin
+    cu = client.post("/api/faculty/users", headers=fac, json={
+        "email": invig_email,
+        "password": invig_pw,
+        "full_name": f"Chief Proctor {uid}",
+        "role": "INVIGILATOR",
+        "department": "Computer Science & AI",
+    })
+    assert cu.status_code == 200
+
+    # 2. Log in as the new INVIGILATOR
+    linvig = client.post("/api/faculty/login", json={"email": invig_email, "password": invig_pw})
+    assert linvig.status_code == 200
+    invig_headers = {"Authorization": f"Bearer {linvig.json()['token']}"}
+    assert linvig.json()["faculty"]["role"] == "INVIGILATOR"
+
+    # 3. Create two slots as Super Admin:
+    # Slot A: assigned to invigilator
+    slot_a_res = client.post("/api/faculty/slots", headers=fac, json={
+        "exam_lab_id": f"UAI-DUTY-A-{uid.upper()}",
+        "exam_title": "Assigned Examination Slot",
+        "faculty_in_charge": "Prof. Chief Auditor",
+        "target_year": "3rd Year",
+        "entry_password": "pw-entry-a",
+        "viva_password": "pw-viva-a",
+        "finish_password": "pw-finish-a",
+        "num_sets": 1,
+        "assigned_invigilators": [invig_email],
+    })
+    assert slot_a_res.status_code == 200
+    slot_a_id = slot_a_res.json()["slot"]["id"]
+
+    # Slot B: NOT assigned to invigilator
+    slot_b_res = client.post("/api/faculty/slots", headers=fac, json={
+        "exam_lab_id": f"UAI-DUTY-B-{uid.upper()}",
+        "exam_title": "Unassigned Other Exam Slot",
+        "faculty_in_charge": "Prof. Other Auditor",
+        "target_year": "3rd Year",
+        "entry_password": "pw-entry-b",
+        "viva_password": "pw-viva-b",
+        "finish_password": "pw-finish-b",
+        "num_sets": 1,
+        "assigned_invigilators": ["other_proctor@exam.test"],
+    })
+    assert slot_b_res.status_code == 200
+    slot_b_id = slot_b_res.json()["slot"]["id"]
+
+    # 4. Super Admin sees both slots
+    admin_slots = client.get("/api/faculty/slots", headers=fac).json()["slots"]
+    admin_slot_ids = {s["id"] for s in admin_slots}
+    assert slot_a_id in admin_slot_ids
+    assert slot_b_id in admin_slot_ids
+
+    # 5. Invigilator sees ONLY Slot A ("My Exam Duties")
+    invig_slots = client.get("/api/faculty/slots", headers=invig_headers).json()["slots"]
+    invig_slot_ids = {s["id"] for s in invig_slots}
+    assert slot_a_id in invig_slot_ids
+    assert slot_b_id not in invig_slot_ids
+
+    # 6. Verify RBAC protections:
+    # Invigilator cannot delete slots
+    del_res = client.delete(f"/api/faculty/slots/{slot_a_id}", headers=invig_headers)
+    assert del_res.status_code in (401, 403)
+
+
+def test_candidate_drawer_direct_grading_and_viva_marks(client, fac, audit_system_env):
+    """Verify CandidateDrawer direct grading workflow: test execution, manual marks, and remarks."""
+    env = audit_system_env
+    slot_id = env["slot_id"]
+    roll = env["roll"]
+
+    # Student logs in and starts exam
+    login_res = student_login(client, env["lab_id"], roll, "pw-audit-student", entry=env["entry_pw"])
+    assert login_res.status_code == 200
+    st_token = login_res.json()["token"]
+    st_head = {"Authorization": f"Bearer {st_token}"}
+
+    # Start exam (REGISTERED -> ACTIVE)
+    start_res = client.post("/api/student/start", headers=st_head)
+    assert start_res.status_code == 200
+
+    # Save student code file
+    save_res = client.put("/api/student/files", headers=st_head, json={
+        "files": [{"file_path": "solution.py", "file_content": "import sys\nline = sys.stdin.read().strip()\nif line:\n    print(int(line) ** 2)\n", "is_directory": False}],
+        "keystrokes": 20,
+    })
+    assert save_res.status_code == 200
+
+    # Student submits final exam
+    sub_res = client.post("/api/student/submit", headers=st_head, json={"password": env["finish_pw"]})
+    assert sub_res.status_code == 200
+
+    # 1. Faculty checks candidate files and submission via cand_files endpoint
+    cand_info = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll}/files", headers=fac)
+    assert cand_info.status_code == 200
+    data = cand_info.json()
+    assert data["candidate"]["status"] == "SUBMITTED"
+    assert data["submission"] is not None
+    assert data["submission"]["roll_number"] == roll
+
+    # 2. Faculty saves marks and viva feedback (simulating CandidateDrawer 'Save Marks')
+    marks_res = client.put(f"/api/faculty/slots/{slot_id}/candidates/{roll}/marks", headers=fac, json={
+        "faculty_marks": 19.5,
+        "faculty_remarks": "Excellent Python code structure; answered viva questions on time complexity correctly."
+    })
+    assert marks_res.status_code == 200
+    updated_sub = marks_res.json()["submission"]
+    assert updated_sub["faculty_marks"] == 19.5
+    assert "time complexity" in updated_sub["faculty_remarks"]
+
+    # 3. Verify cand_files returns the updated marks
+    refreshed = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll}/files", headers=fac)
+    assert refreshed.status_code == 200
+    ref_sub = refreshed.json()["submission"]
+    assert ref_sub["faculty_marks"] == 19.5
+    assert ref_sub["faculty_remarks"] == updated_sub["faculty_remarks"]
+
+
