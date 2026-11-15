@@ -77,9 +77,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('uai_theme') || 'dark';
+      return localStorage.getItem('uai_theme') || 'light';
     }
-    return 'dark';
+    return 'light';
   });
 
   useEffect(() => {

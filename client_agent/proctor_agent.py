@@ -181,6 +181,17 @@ BLACKLIST_PROCESSES = {
     "com.docker.backend.exe", "com.docker.proxy.exe", "podman.exe", "podman desktop.exe", "rancher desktop.exe",
     # additional media
     "vlc.exe", "spotify.exe",
+    # additional offline AI assistants & coding tools
+    "ollama_llama_server.exe", "lm-studio.exe", "localai.exe", "anythingllm.exe", "supermaven.exe",
+    # reverse engineering, sniffers & tampering tools
+    "scylla.exe", "scylla_x64.exe", "scylla_x86.exe", "artmoney.exe", "tshark.exe", "dumpcap.exe",
+    "soapui.exe", "burpsuite.exe", "burpsuitepro.exe", "httptoolkit.exe", "dnspy.console.exe",
+    "dotpeek.exe", "de4dot.exe",
+    # tunneling & proxy bypass tools
+    "ngrok.exe", "cloudflared.exe", "localtunnel.exe", "frpc.exe", "frps.exe",
+    "netcat.exe", "nc.exe", "ncat.exe", "socat.exe",
+    # bluetooth file transfer wizard
+    "fsquirt.exe",
     # additional text expanders (could paste pre-stored answers)
     "espanso.exe", "textexpander.exe",
 }
@@ -728,6 +739,8 @@ if IS_WINDOWS:
     user32.GetWindow.restype = wintypes.HWND
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
     user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
     user32.EnumWindows.restype = wintypes.BOOL
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -1514,7 +1527,31 @@ class Watchdog:
         title_buf = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(hwnd, title_buf, 256)
         title = title_buf.value
+        class_buf = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, class_buf, 256)
+        cls = class_buf.value
         self._last_fg = name
+
+        # 1. Instant dismissal of Touchpad Gestures, Task View, and Windows Shell Switchers
+        if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland"):
+            user32.keybd_event(0x1B, 0, 0, 0)  # VK_ESCAPE Down
+            user32.keybd_event(0x1B, 0, 2, 0)  # VK_ESCAPE Up
+            try:
+                user32.ShowWindow(hwnd, 0)     # SW_HIDE
+            except Exception:
+                pass
+            self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / window switch intercepted ({cls})", throttle_s=4)
+            speak("Trackpad gesture detected. Return to the exam.")
+            self._focus_exam_window()
+            return
+
+        # 2. Suppression of rogue File Explorer windows and Common Open/Save dialogs (#32770)
+        if cls == "#32770" or (name == "explorer.exe" and ("CabinetWClass" in cls or "ExploreWClass" in cls)):
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            self.report("EXPLORER_ACCESS_BLOCKED", f"Blocked unauthorized File Explorer window / dialog ({cls}): {title[:60]}", throttle_s=4)
+            speak("File Explorer is not permitted.")
+            self._focus_exam_window()
+            return
 
         me = os.getpid()
         if name and name not in FOREGROUND_ALLOWED:
@@ -1809,7 +1846,7 @@ class Watchdog:
                     self._scan_processes()
             except Exception as exc:
                 print(f"[WATCHDOG] {exc}")
-            time.sleep(0.5)  # Faster refocus: check every 0.5 seconds instead of 1.5
+            time.sleep(0.4)  # High-frequency watchdog scan: check every 0.4 seconds matching offline enforcer
 
     @staticmethod
     def volume_step(audio, report) -> bool:

@@ -531,3 +531,16 @@ def test_stop_server_stack_teardown():
     stop_bat = stop_bat_path.read_text(encoding="utf-8")
     assert "uai-exam-caddy" in stop_bat
     assert "docker-compose.https.yml" in stop_bat
+
+
+def test_reactive_touchpad_gesture_and_explorer_suppression():
+    """Verify that proctor_agent contains reactive window-class suppression for MultitaskingViewFrame and #32770."""
+    agent_path = Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py"
+    content = agent_path.read_text(encoding="utf-8")
+    assert "MultitaskingViewFrame" in content
+    assert "TaskSwitcherWnd" in content
+    assert "TOUCHPAD_GESTURE_ATTEMPT" in content
+    assert "EXPLORER_ACCESS_BLOCKED" in content
+    assert "#32770" in content
+    assert "fsquirt.exe" in content
+    assert "ngrok.exe" in content
