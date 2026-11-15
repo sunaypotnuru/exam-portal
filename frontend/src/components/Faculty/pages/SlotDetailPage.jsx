@@ -137,11 +137,11 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         </div>
         <div className="f-slot-actions">
           {editor && slot.status === 'DRAFT' && <button className="f-btn f-btn-success" disabled={busy} onClick={() => setConfirm('launch')}><Rocket size={15} /> Launch exam</button>}
+          {slot.status === 'LAUNCHED' && (
+            <button className="f-btn f-btn-primary" onClick={() => setBroadcastOpen(true)} title="Send broadcast announcement to all candidates"><Radio size={14} /> Broadcast</button>
+          )}
           {editor && slot.status === 'LAUNCHED' && (
-            <>
-              <button className="f-btn f-btn-primary" onClick={() => setBroadcastOpen(true)} title="Send broadcast announcement to all candidates"><Radio size={14} /> Broadcast</button>
-              <button className="f-btn f-btn-danger" disabled={busy} onClick={() => setConfirm('complete')}><Flag size={15} /> Conclude exam</button>
-            </>
+            <button className="f-btn f-btn-danger" disabled={busy} onClick={() => setConfirm('complete')}><Flag size={15} /> Conclude exam</button>
           )}
           {editor && slot.status === 'COMPLETED' && <button className="f-btn" disabled={busy} onClick={doReopen}><RotateCcw size={15} /> Re-open</button>}
           <div className="f-btn-row">
@@ -174,11 +174,11 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       </div>
 
       <div className="f-tab-body">
-        {tab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} />}
-        {tab === 'candidates' && <CandidatesTab slot={slot} editor={editor} />}
-        {tab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} />}
+        {tab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} editor={editor} user={user} />}
+        {tab === 'candidates' && <CandidatesTab slot={slot} editor={editor} user={user} />}
+        {tab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} user={user} />}
         {tab === 'anomalies' && <SlotAnomaliesTab slot={slot} go={go} />}
-        {tab === 'results' && <ResultsTab slot={slot} editor={editor} />}
+        {tab === 'results' && <ResultsTab slot={slot} editor={editor} user={user} />}
         {tab === 'similarity' && <SimilarityTab slot={slot} />}
         {tab === 'activity' && <ActivityTab slot={slot} />}
       </div>

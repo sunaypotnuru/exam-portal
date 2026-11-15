@@ -1807,7 +1807,7 @@ async def cand_evaluate(slot_id: str, roll: str, request: Request):
 
 
 @app.put("/api/faculty/slots/{slot_id}/candidates/{roll}/marks")
-def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_editor)):
+def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     return {"submission": {k: v for k, v in service.grade_submission(slot_id, roll, req.faculty_marks, req.faculty_remarks or "", user).items() if k not in ("raw_container", "layer2_zip_b64", "layer1_preview")}}

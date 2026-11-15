@@ -182,7 +182,7 @@ export default function PapersTab({ slot, editor, onSaved }) {
   const [active, setActive] = useState(slot.set_codes?.[0] || 'SET_A');
   const [isDirty, setIsDirty] = useState(false);
   const frozen = slot.status === 'LAUNCHED' || !editor;
-  const testsOnly = slot.status === 'COMPLETED';
+  const testsOnly = slot.status === 'COMPLETED' && editor;
 
   if (!data) return <div className="f-center-pad"><div className="spinner" /></div>;
 
@@ -197,7 +197,8 @@ export default function PapersTab({ slot, editor, onSaved }) {
 
   return (
     <div>
-      {frozen && slot.status === 'LAUNCHED' && <div className="f-info"><Lock size={15} /> The exam is LIVE — question papers are frozen to protect integrity.</div>}
+      {!editor && <div className="f-info"><Lock size={15} /> Question papers and test cases are read-only for invigilators.</div>}
+      {frozen && editor && slot.status === 'LAUNCHED' && <div className="f-info"><Lock size={15} /> The exam is LIVE — question papers are frozen to protect integrity.</div>}
       {testsOnly && <div className="f-info">Exam completed — only test cases can be edited (then use “Evaluate all” in Results).</div>}
       <div className="f-set-tabs">
         {(slot.set_codes || []).map((s) => <button key={s} className={active === s ? 'on' : ''} onClick={() => handleSelectSet(s)}><SetBadge set={s} /> {s.replace('_', ' ')}</button>)}

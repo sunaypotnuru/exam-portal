@@ -13,7 +13,8 @@ import { useLiveEvent } from '../../hooks/useFacultySocket';
 
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 
-export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
+export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor, user }) {
+  const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
   const toast = useToast();
   const [tab, setTab] = useState('code');
   const [info, setInfo] = useState(null);
@@ -174,7 +175,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
             </button>
           )}
           {c.status === 'ACTIVE' && <button className="f-btn sm f-btn-ghost-danger" onClick={() => setDialog('force')}><Send size={14} /> Force submit</button>}
-          {slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing"><Undo2 size={14} /> Unsubmit</button>}
+          {isEditor && slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing"><Undo2 size={14} /> Unsubmit</button>}
           {c.status === 'SUBMITTED' && <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}><Download size={14} /> Evidence</a>}
           {c.status !== 'REGISTERED' && <button className="f-btn sm" disabled={busy} onClick={evaluate}><FlaskConical size={14} /> Evaluate</button>}
         </div>

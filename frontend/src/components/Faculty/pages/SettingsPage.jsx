@@ -145,17 +145,22 @@ function System() {
 }
 
 export default function SettingsPage({ section, go, user, onLogout }) {
+  const sections = user?.role === 'SUPER_ADMIN'
+    ? SECTIONS
+    : SECTIONS.filter(([k]) => k !== 'access');
+  const activeSection = (section === 'access' && user?.role !== 'SUPER_ADMIN') ? 'profile' : section;
+
   return (
     <div className="f-page">
       <div className="f-page-head"><div><h1>Settings</h1><p>Your account, alerts, faculty access and platform health.</p></div></div>
-      <div className="f-tabs">{SECTIONS.map(([k, Icon, l]) => <button key={k} className={section === k ? 'on' : ''} onClick={() => go('settings', k)}><Icon size={15} /> {l}</button>)}</div>
+      <div className="f-tabs">{sections.map(([k, Icon, l]) => <button key={k} className={activeSection === k ? 'on' : ''} onClick={() => go('settings', k)}><Icon size={15} /> {l}</button>)}</div>
       <div className="f-tab-body">
-        {section === 'profile' && <Profile user={user} onLogout={onLogout} />}
-        {section === 'security' && <Security onLogout={onLogout} />}
-        {section === 'notifications' && <Notifications />}
-        {section === 'access' && <Access user={user} />}
-        {section === 'verify' && <Verify />}
-        {section === 'system' && <System />}
+        {activeSection === 'profile' && <Profile user={user} onLogout={onLogout} />}
+        {activeSection === 'security' && <Security onLogout={onLogout} />}
+        {activeSection === 'notifications' && <Notifications />}
+        {activeSection === 'access' && <Access user={user} />}
+        {activeSection === 'verify' && <Verify />}
+        {activeSection === 'system' && <System />}
       </div>
     </div>
   );

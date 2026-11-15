@@ -6,7 +6,7 @@ import CandidateDrawer from '../../CandidateDrawer';
 import { facultyApi, downloadUrl } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
-export default function ResultsTab({ slot, editor }) {
+export default function ResultsTab({ slot, editor, user }) {
   const toast = useToast();
   const { data, reload } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
   const subs = useAsync(() => facultyApi.submissions(slot.id), [slot.id]);
@@ -75,7 +75,7 @@ export default function ResultsTab({ slot, editor }) {
       <div className="f-toolbar">
         <div className="f-toolbar-left"><span className="f-muted">{submitted} of {rows.length} sealed</span></div>
         <div className="f-toolbar-right">
-          <button className="f-btn sm" onClick={evaluateAll} disabled={busy || !submitted}><FlaskConical size={14} /> {busy ? 'Evaluating…' : 'Evaluate all (incl. hidden tests)'}</button>
+          {editor && <button className="f-btn sm" onClick={evaluateAll} disabled={busy || !submitted}><FlaskConical size={14} /> {busy ? 'Evaluating…' : 'Evaluate all (incl. hidden tests)'}</button>}
           <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/results.csv`)}><Download size={14} /> CSV</a>
           <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Excel</a>
           <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Full archive</a>
@@ -101,11 +101,11 @@ export default function ResultsTab({ slot, editor }) {
                     <td>{c.submit_mode ? <span className="f-tag">{c.submit_mode}</span> : '—'}</td>
                     <td className={c.violation_points > 0 ? 'warn' : ''}>{c.violation_points} pts</td>
                     <td>{c.score != null ? <b>{Number(c.score)}/{Number(c.max_score)}</b> : '—'}</td>
-                    <td>{s && editor ? <input className="f-input sm" type="number" step="0.5" value={m.marks ?? (c.faculty_marks ?? '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, marks: e.target.value } })} style={{ width: 80 }} /> : (c.faculty_marks ?? '—')}</td>
-                    <td>{s && editor ? <input className="f-input sm" value={m.remarks ?? (s.faculty_remarks || '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, remarks: e.target.value } })} /> : (s?.faculty_remarks || '—')}</td>
+                    <td>{s ? <input className="f-input sm" type="number" step="0.5" value={m.marks ?? (c.faculty_marks ?? '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, marks: e.target.value } })} style={{ width: 80 }} /> : (c.faculty_marks ?? '—')}</td>
+                    <td>{s ? <input className="f-input sm" value={m.remarks ?? (s.faculty_remarks || '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, remarks: e.target.value } })} /> : (s?.faculty_remarks || '—')}</td>
                     <td className="mono f-sub" title={s?.hmac_signature}>{s?.hmac_signature ? `${s.hmac_signature.slice(0, 10)}…` : '—'}</td>
                     <td className="nowrap">
-                      {s && editor && (m.marks !== undefined || m.remarks !== undefined) && <button className="f-btn sm f-btn-primary" onClick={() => saveMarks(c)}>Save</button>}
+                      {s && (m.marks !== undefined || m.remarks !== undefined) && <button className="f-btn sm f-btn-primary" onClick={() => saveMarks(c)}>Save</button>}
                       {c.status !== 'REGISTERED' && <button className="f-icon-btn" title="Open" onClick={() => setOpen(c.roll_number)}><Eye size={15} /></button>}
                       {s && <a className="f-icon-btn" title="Download sealed evidence" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${c.roll_number}/evidence`)}><Download size={15} /></a>}
                     </td>
@@ -116,7 +116,7 @@ export default function ResultsTab({ slot, editor }) {
           </table>
         </div>
       )}
-      {open && <CandidateDrawer slot={slot} roll={open} onClose={() => setOpen(null)} onChanged={() => { reload(); subs.reload(); }} />}
+      {open && <CandidateDrawer slot={slot} roll={open} onClose={() => setOpen(null)} onChanged={() => { reload(); subs.reload(); }} editor={editor} user={user} />}
       {verify && (
         <Modal title={verify.valid ? 'Evidence container is authentic' : 'Evidence verification FAILED'} onClose={() => setVerify(null)} width={560}>
           {verify.valid ? (

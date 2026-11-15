@@ -8,7 +8,7 @@ import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
 const risk = (c) => (c.is_locked ? 1000 : 0) + (c.critical_violations || 0) * 50 + (c.violation_points || 0) * 5 + (c.status === 'ACTIVE' && !c.online ? 100 : 0);
 
-export default function MonitorTab({ slot, focusRoll, go }) {
+export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const toast = useToast();
   const { data, reload, loading } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 10000 });
   const [fetchedAt, setFetchedAt] = useState(() => Date.now());
@@ -141,7 +141,7 @@ export default function MonitorTab({ slot, focusRoll, go }) {
         </div>
       )}
 
-      {activeRoll && <CandidateDrawer slot={slot} roll={activeRoll} onClose={() => { setOpen(null); if (focusRoll) go('slots', slot.id, 'monitor'); }} onChanged={reload} />}
+      {activeRoll && <CandidateDrawer slot={slot} roll={activeRoll} onClose={() => { setOpen(null); if (focusRoll) go('slots', slot.id, 'monitor'); }} onChanged={reload} editor={editor} user={user} />}
       {broadcast && (
         <Modal title="Message every candidate" subtitle="Appears instantly on all screens in this exam and is read aloud." onClose={() => setBroadcast(false)} width={520}
           footer={<><button className="f-btn" onClick={() => setBroadcast(false)}>Cancel</button><button className="f-btn f-btn-primary" disabled={!msg.trim()} onClick={sendBroadcast}><Megaphone size={14} /> Send</button></>}>

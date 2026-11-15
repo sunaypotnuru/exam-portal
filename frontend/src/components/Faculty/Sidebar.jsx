@@ -77,11 +77,9 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
           {theme === 'dark' ? <Moon size={16} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={16} color="#38bdf8" /> : <Sun size={16} color="#f59e0b" />}
           <span>{theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}</span>
         </button>
-        {user?.role === 'SUPER_ADMIN' && (
-          <button className={`f-nav-settings ${page === 'settings' ? 'on' : ''}`} onClick={() => go('settings')}>
-            <Settings size={18} /><span>Settings</span>
-          </button>
-        )}
+        <button className={`f-nav-settings ${page === 'settings' ? 'on' : ''}`} onClick={() => go('settings')}>
+          <Settings size={18} /><span>Settings</span>
+        </button>
         <div className="f-user">
           <div className="f-avatar">{initials}</div>
           <div className="f-user-meta"><b title={fullName}>{fullName}</b><span>{(user?.role || 'FACULTY').replace('_', ' ')}</span></div>

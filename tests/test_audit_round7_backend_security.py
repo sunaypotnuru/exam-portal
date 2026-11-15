@@ -284,6 +284,7 @@ def test_invigilator_unassigned_slot_access_denied(client, test_slot_and_cand):
     assert client.get(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/files", headers=headers).status_code == 403
     assert client.get(f"/api/faculty/slots/{slot['id']}/audit", headers=headers).status_code == 403
     assert client.get(f"/api/faculty/slots/{slot['id']}/results.csv", headers=headers).status_code == 403
+    assert client.put(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/marks", headers=headers, json={"faculty_marks": 10}).status_code == 403
 
     # Global audit log and global telemetry must block invigilator
     assert client.get("/api/faculty/audit", headers=headers).status_code == 403
@@ -350,6 +351,12 @@ def test_invigilator_assigned_slot_permitted_and_restricted_actions(client, test
     r_evac = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/evacuate", headers=headers, json={"reason": "Blue screen of death"})
     assert r_evac.status_code == 200
     assert r_evac.json()["candidate"]["is_evacuated"] is True
+
+    # Invigilator CAN enter viva and grading marks for submitted candidate
+    service.seal_submission(slot, cand, mode="FORCED", submitted_by="inv_assigned@test.com")
+    r_marks = client.put(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/marks", headers=headers, json={"faculty_marks": 18.5, "faculty_remarks": "Solid viva answers"})
+    assert r_marks.status_code == 200
+    assert r_marks.json()["submission"]["faculty_marks"] == 18.5
 
     # Invigilator CANNOT perform structural changes (delete slot, modify config, alter papers, create slot)
     r_del = client.delete(f"/api/faculty/slots/{slot['id']}", headers=headers)
@@ -426,5 +433,9 @@ def test_service_layer_defense_in_depth(test_slot_and_cand):
 
     with pytest.raises(ServiceError) as exc:
         service.update_question_set(slot["id"], "SET_A", {"title": "New"}, unassigned_actor)
+    assert exc.value.status == 403
+
+    with pytest.raises(ServiceError) as exc:
+        service.grade_submission(slot["id"], cand["roll_number"], 15.0, "viva", unassigned_actor)
     assert exc.value.status == 403
 

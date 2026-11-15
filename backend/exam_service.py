@@ -1424,6 +1424,8 @@ class ExamService:
                            columns="id,slot_id,roll_number,exam_lab_id,student_name,assigned_set,total_files,hmac_signature,submit_mode,submitted_by,status,evaluation,score,max_score,faculty_marks,faculty_remarks,submitted_at")
 
     def grade_submission(self, slot_id: str, roll: str, marks: Optional[float], remarks: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        self._assert_actor_slot_access(slot, actor)
         import math
         if marks is not None:
             if math.isnan(marks) or math.isinf(marks) or marks < 0 or marks > 1000:
