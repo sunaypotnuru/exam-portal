@@ -580,6 +580,8 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "PYTHONPATH": pythonpath,
         "MPLBACKEND": "Agg",
         "MPLCONFIGDIR": str(wdir / ".cache"),
+        "TF_CPP_MIN_LOG_LEVEL": "2",
+        "TF_ENABLE_ONEDNN_OPTS": "0",
         "GOCACHE": str(wdir / ".cache" / "go"),
         "GOPATH": str(wdir / ".cache" / "gopath"),
         "GO111MODULE": "off",
@@ -624,9 +626,10 @@ def _make_preexec(uid: Optional[int], cpu_seconds: int, limit_memory: bool, cont
             (resource.RLIMIT_CORE, (0, 0)),
         ]
         if uid is not None:
-            limits.append((resource.RLIMIT_NPROC, (512, 512)))
+            limits.append((resource.RLIMIT_NPROC, (1024, 1024)))
         if limit_memory:
-            limits.append((resource.RLIMIT_AS, (mem * 2, mem * 2)))
+            as_limit = max(mem * 4, 8 * 1024 * 1024 * 1024)
+            limits.append((resource.RLIMIT_AS, (as_limit, as_limit)))
         for res, val in limits:
             try:
                 resource.setrlimit(res, val)

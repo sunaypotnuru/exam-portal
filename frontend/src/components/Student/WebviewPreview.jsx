@@ -45,8 +45,8 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
   const doc = useMemo(() => {
     // Re-bundle when key changes on reload
     void key;
-    return bundle(htmlContent || '', files, theme);
-  }, [htmlContent, files, key, theme]);
+    return bundle(htmlContent || '', files, theme, activeFile);
+  }, [htmlContent, files, key, theme, activeFile]);
 
   const currentVp = VIEWPORTS[preset] || VIEWPORTS.responsive;
   const isFixed = currentVp.width !== null;

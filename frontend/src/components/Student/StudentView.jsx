@@ -12,10 +12,13 @@ import AssistantModal from './AssistantModal';
 import VisualizerPanel from './VisualizerPanel';
 import ImageViewer from './ImageViewer';
 import ShortcutsModal from './ShortcutsModal';
-import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel } from './SidePanels';
+import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel, PreviewPanel } from './SidePanels';
 import UAILogo from '../Common/UAILogo';
 import useProctoring from '../../hooks/useProctoring';
 import { studentApi, draftStore, isMac } from '../../services/api';
+import { isPreviewable } from '../../services/webviewUtils';
+
+const PREVIEW_TAB = '__preview__';
 
 const MOD = isMac() ? 'Cmd' : 'Ctrl';
 import { voiceAnnouncer } from '../../services/voice';
@@ -54,7 +57,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [assistant, setAssistant] = useState(null);
   const [saveStatus, setSaveStatus] = useState('saved');
   const [lastSaved, setLastSaved] = useState(null);
-  const [showPreview, setShowPreview] = useState(false);
+  const [previewSourceFile, setPreviewSourceFile] = useState('index.html');
   const [toasts, setToasts] = useState([]);
   const [running, setRunning] = useState(false);
   const [newName, setNewName] = useState(null);
@@ -69,8 +72,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [isDraggingQ, setIsDraggingQ] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [isDraggingSide, setIsDraggingSide] = useState(false);
-  const [previewWidthPct, setPreviewWidthPct] = useState(45);
-  const [isDraggingV, setIsDraggingV] = useState(false);
   const [fontSize, setFontSize] = useState(14);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -148,31 +149,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
   }, [terminalHeight]);
-
-  const startDragV = useCallback((e) => {
-    e.preventDefault();
-    setIsDraggingV(true);
-    const startX = e.clientX;
-    const editorRow = e.currentTarget.parentElement;
-    const totalWidth = editorRow ? editorRow.getBoundingClientRect().width : window.innerWidth;
-    const startPct = previewWidthPct;
-
-    const onMouseMove = (moveEvent) => {
-      const deltaX = startX - moveEvent.clientX;
-      const deltaPct = (deltaX / totalWidth) * 100;
-      const newPct = Math.min(80, Math.max(20, startPct + deltaPct));
-      setPreviewWidthPct(Math.round(newPct));
-    };
-
-    const onMouseUp = () => {
-      setIsDraggingV(false);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  }, [previewWidthPct]);
 
   const startDragQ = useCallback((e) => {
     e.preventDefault();
@@ -477,13 +453,27 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const allowed = state.slot?.allowed_languages || [];
   const openFile = (p) => { setActiveFile(p); setTabs((t) => (t.includes(p) ? t : [...t, p])); };
   const closeTab = (p, e) => {
-    e.stopPropagation();
+    if (e && e.stopPropagation) e.stopPropagation();
     setTabs((t) => {
       const n = t.filter((x) => x !== p);
       if (activeFile === p) setActiveFile(n[n.length - 1] || null);
       return n;
     });
   };
+  const openPreview = useCallback((p) => {
+    const target = p || (isPreviewable(activeFile) ? activeFile : (files.find((f) => isPreviewable(f.file_path))?.file_path || 'index.html'));
+    setPreviewSourceFile(target);
+    setTabs((t) => (t.includes(PREVIEW_TAB) ? t : [...t, PREVIEW_TAB]));
+    setActiveFile(PREVIEW_TAB);
+  }, [activeFile, files]);
+  const togglePreview = useCallback(() => {
+    if (activeFile === PREVIEW_TAB) {
+      const lastCodeTab = tabs.find((t) => t !== PREVIEW_TAB) || previewSourceFile;
+      setActiveFile(lastCodeTab);
+    } else {
+      openPreview(isPreviewable(activeFile) ? activeFile : previewSourceFile);
+    }
+  }, [activeFile, openPreview, previewSourceFile, tabs]);
   const validName = (name) => {
     const n = (name || '').trim().replace(/\\/g, '/');
     if (!n || n.startsWith('/') || n.includes('..') || n.split('/').some((s) => s.startsWith('.') || !s)) return 'Invalid file name.';
@@ -617,7 +607,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     }
   }, [messages, toast]);
 
-  const isHtml = ['html', 'htm'].includes(ext(activeFile));
+  const hasPreviewable = useMemo(() => files.some((f) => isPreviewable(f.file_path)) || isPreviewable(activeFile), [files, activeFile]);
   const canRun = !!runLang(activeFile) && workable && !timeOver;
   const hasSql = (allowed.length === 0 || allowed.includes('sql'));
   const dirtyCount = Object.values(dirty).filter(Boolean).length;
@@ -625,7 +615,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const vmax = state.max_violations || 10;
 
   const activities = useMemo(() => [
-    ['files', Files, 'Explorer'], ['question', BookOpen, 'Question paper'], ['tests', FlaskConical, 'Test cases'],
+    ['files', Files, 'Explorer'],
+    ['preview', Globe, 'Live Preview (HTML / React)'],
+    ['tests', FlaskConical, 'Test cases'],
     ...(hasSql ? [['db', Database, 'SQL database']] : []),
     ['visualizer', BarChart2, 'Plots & Visualizer'],
     ['messages', MessageSquare, 'Messages'],
@@ -686,7 +678,15 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           <button className="stu-btn stu-btn-success sm" onClick={() => termRef.current && termRef.current.run()} disabled={!canRun || running} title={runLang(activeFile) ? 'Run (Ctrl+Enter)' : 'Open a runnable source file'}>
             <Play size={13} fill="#fff" /> {running ? 'Running…' : 'Run'}
           </button>
-          {isHtml && <button className={`stu-btn sm ${showPreview ? 'stu-btn-primary' : 'stu-btn-ghost'}`} onClick={() => setShowPreview((v) => !v)}><Globe size={13} /> Preview</button>}
+          {hasPreviewable && (
+            <button
+              className={`stu-btn sm ${activeFile === PREVIEW_TAB ? 'stu-btn-primary' : 'stu-btn-ghost'}`}
+              onClick={togglePreview}
+              title={activeFile === PREVIEW_TAB ? 'Return to Code Editor' : 'Open Live Preview (HTML / React)'}
+            >
+              <Globe size={13} /> {activeFile === PREVIEW_TAB ? 'Code' : 'Preview'}
+            </button>
+          )}
           <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}>
             {theme === 'dark' ? <Sun size={13} color="#f59e0b" /> : <Moon size={13} color="#3b82f6" />} {theme === 'dark' ? 'Light' : 'Dark'}
           </button>
@@ -740,6 +740,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <div className="side-hint">{MOD}+Enter run · {MOD}+S save · {MOD}+C / {MOD}+V work inside the editor only.</div>
             </div>
           )}
+          {side === 'preview' && (
+            <PreviewPanel
+              files={files}
+              activeFile={activeFile === PREVIEW_TAB ? previewSourceFile : activeFile}
+              onOpenPreview={openPreview}
+              isDark={theme === 'dark'}
+            />
+          )}
           {side === 'question' && <QuestionPanel paper={paper} />}
           {side === 'tests' && <TestsPanel paper={paper} onRunTests={runTests} disabled={!workable} />}
           {side === 'db' && <DatabasePanel dialect={state.slot?.sql_dialect} />}
@@ -748,7 +756,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               files={files}
               contents={contents}
               onOpenFile={(p) => openFile(p)}
-              onOpenSplitPreview={() => setShowPreview(true)}
+              onOpenSplitPreview={() => openPreview()}
               refreshTrigger={visualizerRefresh}
               theme={theme}
             />
@@ -866,52 +874,62 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             </div>
           )}
           <div className="ide-tabs">
-            {tabs.map((t) => (
-              <div key={t} className={`ide-tab ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)}>
-                {isImage(t) ? <ImageIcon size={13} color="#38bdf8" /> : <FileCode size={13} />}
-                <span>{t}</span>
-                {dirty[t] && <i className="dirty-dot" />}
-                <button onClick={(e) => closeTab(t, e)}><X size={12} /></button>
-              </div>
-            ))}
+            {tabs.map((t) => {
+              if (t === PREVIEW_TAB) {
+                return (
+                  <div key={t} className={`ide-tab ide-tab-preview ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)}>
+                    <Globe size={13} color="#38bdf8" />
+                    <span>Preview ({previewSourceFile})</span>
+                    <button onClick={(e) => closeTab(t, e)} title="Close preview tab"><X size={12} /></button>
+                  </div>
+                );
+              }
+              return (
+                <div key={t} className={`ide-tab ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)}>
+                  {isImage(t) ? <ImageIcon size={13} color="#38bdf8" /> : <FileCode size={13} />}
+                  <span>{t}</span>
+                  {dirty[t] && <i className="dirty-dot" />}
+                  <button onClick={(e) => closeTab(t, e)}><X size={12} /></button>
+                </div>
+              );
+            })}
           </div>
           <div className="ide-editor-row">
-            <div className="ide-editor" style={{ width: showPreview && isHtml ? `${100 - previewWidthPct}%` : '100%' }}>
-              {activeFile ? (
-                isImage(activeFile) ? (
-                  <ImageViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
-                ) : (
-                  <Editor
-                    path={activeFile}
-                    language={monacoLang(activeFile)}
-                    value={contents[activeFile] ?? ''}
-                    theme={theme === 'dark' ? 'jellyfish' : 'vs'}
-                    beforeMount={beforeMount}
-                    onMount={onMount}
-                    onChange={handleChange}
-                    loading={<div className="side-empty"><div className="spinner" /></div>}
-                    options={{
-                      fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace", fontLigatures: true, minimap: { enabled: true },
-                      bracketPairColorization: { enabled: true }, guides: { indentation: true, bracketPairs: true }, tabSize: 4, automaticLayout: true,
-                      scrollBeyondLastLine: false, wordWrap: 'on', dragAndDrop: false, dropIntoEditor: { enabled: false }, contextmenu: false,
-                      pasteAs: { enabled: false }, readOnly: !workable || readOnly.includes(activeFile), formatOnPaste: false, copyWithSyntaxHighlighting: false,
-                    }}
-                  />
-                )
-              ) : <div className="side-empty">Select a file from the explorer.</div>}
-            </div>
-            {showPreview && isHtml && (
-              <>
-                <div
-                  className={`split-handle-v ${isDraggingV ? 'active' : ''}`}
-                  onMouseDown={startDragV}
-                  onDoubleClick={() => setPreviewWidthPct(45)}
-                  title="Drag to resize preview (Double-click to reset to 45%)"
+            {activeFile === PREVIEW_TAB ? (
+              <div style={{ width: '100%', height: '100%', display: 'flex' }}>
+                <WebviewPreview
+                  htmlContent={contents[previewSourceFile] || ''}
+                  files={contents}
+                  activeFile={previewSourceFile}
+                  onClose={() => closeTab(PREVIEW_TAB)}
+                  theme={theme}
                 />
-                <div style={{ width: `${previewWidthPct}%`, minWidth: '220px', height: '100%', display: 'flex' }}>
-                  <WebviewPreview htmlContent={contents[activeFile] || ''} files={contents} activeFile={activeFile} onClose={() => setShowPreview(false)} theme={theme} />
-                </div>
-              </>
+              </div>
+            ) : (
+              <div className="ide-editor" style={{ width: '100%' }}>
+                {activeFile ? (
+                  isImage(activeFile) ? (
+                    <ImageViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
+                  ) : (
+                    <Editor
+                      path={activeFile}
+                      language={monacoLang(activeFile)}
+                      value={contents[activeFile] ?? ''}
+                      theme={theme === 'dark' ? 'jellyfish' : 'vs'}
+                      beforeMount={beforeMount}
+                      onMount={onMount}
+                      onChange={handleChange}
+                      loading={<div className="side-empty"><div className="spinner" /></div>}
+                      options={{
+                        fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace", fontLigatures: true, minimap: { enabled: true },
+                        bracketPairColorization: { enabled: true }, guides: { indentation: true, bracketPairs: true }, tabSize: 4, automaticLayout: true,
+                        scrollBeyondLastLine: false, wordWrap: 'on', dragAndDrop: false, dropIntoEditor: { enabled: false }, contextmenu: false,
+                        pasteAs: { enabled: false }, readOnly: !workable || readOnly.includes(activeFile), formatOnPaste: false, copyWithSyntaxHighlighting: false,
+                      }}
+                    />
+                  )
+                ) : <div className="side-empty">Select a file from the explorer.</div>}
+              </div>
             )}
           </div>
 

@@ -87,6 +87,8 @@
 .ide-tabs { height: 36px; display: flex; background: #080d19; border-bottom: 1px solid var(--d-border); overflow-x: auto; }
 .ide-tab { display: flex; align-items: center; gap: 7px; padding: 0 12px; border-right: 1px solid var(--d-border); color: #94a3b8; font-family: var(--font-mono); font-size: .78rem; cursor: pointer; border-top: 2px solid transparent; white-space: nowrap; }
 .ide-tab.on { background: #151221; color: #f8fafc; border-top-color: #38bdf8; }
+.ide-tab.ide-tab-preview { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 600; color: #38bdf8; background: #081122; }
+.ide-tab.ide-tab-preview.on { background: #0d1e38; color: #38bdf8; border-top-color: #0ea5e9; }
 .ide-tab button { background: transparent; border: none; color: #64748b; display: inline-flex; padding: 2px; border-radius: 3px; } .ide-tab button:hover { color: #fff; background: #22314f; }
 .ide-editor-row { flex: 1; display: flex; min-height: 0; position: relative; } .ide-editor { flex: 1; min-width: 0; position: relative; }
 .ide-terminal { min-height: 80px; max-height: 80%; display: flex; flex-direction: column; overflow: hidden; }

@@ -148,3 +148,67 @@ export function MessagesPanel({ messages }) {
     </div>
   );
 }
+
+export function PreviewPanel({ files = [], activeFile, onOpenPreview, isDark = true }) {
+  const isHtmlOrReact = (p) => {
+    const ext = (p || '').split('.').pop().toLowerCase();
+    return ['html', 'htm', 'jsx', 'tsx'].includes(ext);
+  };
+  const webFiles = files.filter((f) => isHtmlOrReact(f.file_path));
+
+  return (
+    <div className="side-scroll">
+      <div className="side-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <span style={{ fontSize: '15px' }}>🌐</span> Live Preview
+      </div>
+      <div className="side-sub">HTML5 & React Component Live Preview</div>
+
+      <button
+        className="stu-btn stu-btn-primary"
+        style={{ width: '100%', margin: '10px 0 14px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+        onClick={() => onOpenPreview(activeFile && isHtmlOrReact(activeFile) ? activeFile : (webFiles[0]?.file_path || 'index.html'))}
+      >
+        <span>🌐</span> Open Live Preview Tab
+      </button>
+
+      <div className="side-h" style={{ marginTop: '8px' }}>Previewable Files ({webFiles.length})</div>
+      {webFiles.length === 0 ? (
+        <div className="side-note">
+          No HTML or React (<code>.jsx</code>) files found. Create an <code>index.html</code> or <code>App.jsx</code> to preview your web application.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', margin: '6px 0 14px' }}>
+          {webFiles.map((f) => {
+            const p = f.file_path;
+            const isReact = p.endsWith('.jsx') || p.endsWith('.tsx');
+            return (
+              <div
+                key={p}
+                className={`file-row ${activeFile === p ? 'on' : ''}`}
+                style={{ cursor: 'pointer', padding: '6px 8px', borderRadius: '4px' }}
+                onClick={() => onOpenPreview(p)}
+                title={`Open preview for ${p}`}
+              >
+                <span style={{ fontSize: '13px' }}>{isReact ? '⚛️' : '🌐'}</span>
+                <span className="mono" style={{ flex: 1 }}>{p}</span>
+                <span style={{ fontSize: '10px', color: isDark ? '#38bdf8' : '#0284c7', background: isDark ? '#0f172a' : '#e0f2fe', padding: '1px 5px', borderRadius: '3px' }}>
+                  {isReact ? 'React' : 'HTML'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="side-note" style={{ marginTop: '12px', lineHeight: 1.5 }}>
+        <b>Features:</b>
+        <ul style={{ margin: '6px 0 0', paddingLeft: '18px' }}>
+          <li><b>Dedicated Tab</b>: Previews in full width & height without squeezing the code editor.</li>
+          <li><b>Offline React 18/19</b>: In-browser Babel JSX transpilation with <code>useState</code>, <code>useEffect</code> & hooks.</li>
+          <li><b>Multi-file Bundling</b>: Automatically links workspace <code>.css</code> stylesheets and assets.</li>
+          <li><b>Responsive Views</b>: Test desktop, laptop, tablet, and mobile layouts.</li>
+        </ul>
+      </div>
+    </div>
+  );
+}

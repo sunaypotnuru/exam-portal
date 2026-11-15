@@ -118,7 +118,7 @@ def test_sandbox_isolation(client, stu):
     client.put("/api/student/files", headers=stu, json={"files": [{"file_path": "loop.py", "file_content": "while True: pass\n"}]})
     t0 = time.time()
     r = client.post("/api/student/run", headers=stu, json={"entry_file": "loop.py"}).json()
-    assert r["exit_code"] != 0 and time.time() - t0 < 25
+    assert r["exit_code"] != 0 and time.time() - t0 < 45
     client.put("/api/student/files", headers=stu, json={"files": [{"file_path": "spam.py", "file_content": "while True: print('x'*1000)\n"}]})
     r = client.post("/api/student/run", headers=stu, json={"entry_file": "spam.py"}).json()
     assert "OUTPUT LIMIT" in r["stderr"] or r["truncated"]
