@@ -101,6 +101,8 @@ def test_student_artifacts_api_workflow(client, fac):
     wdir.mkdir(parents=True, exist_ok=True)
     sample_png = wdir / "plot_1.png"
     sample_png.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82")
+    sample_bmp = wdir / "output.bmp"
+    sample_bmp.write_bytes(b"BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x01\x00\x18\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\x00")
     sample_html = wdir / "dashboard.html"
     sample_html.write_text("<!DOCTYPE html><html><body><h1>ML Report</h1></body></html>", encoding="utf-8")
 
@@ -111,15 +113,20 @@ def test_student_artifacts_api_workflow(client, fac):
     res = client.get("/api/student/artifacts", headers=h)
     assert res.status_code == 200
     artifacts = res.json()["artifacts"]
-    assert len(artifacts) == 2
+    assert len(artifacts) == 3
     names = [a["name"] for a in artifacts]
     assert "plot_1.png" in names
+    assert "output.bmp" in names
     assert "dashboard.html" in names
     assert "model.py" not in names
 
     png_art = next(a for a in artifacts if a["name"] == "plot_1.png")
     assert png_art["type"] == "image"
     assert png_art["mime"] == "image/png"
+
+    bmp_art = next(a for a in artifacts if a["name"] == "output.bmp")
+    assert bmp_art["type"] == "image"
+    assert bmp_art["mime"] == "image/bmp"
 
     html_art = next(a for a in artifacts if a["name"] == "dashboard.html")
     assert html_art["type"] == "html"

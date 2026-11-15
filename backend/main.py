@@ -882,6 +882,7 @@ VISUAL_ARTIFACT_EXTS = {
     ".gif": "image/gif",
     ".svg": "image/svg+xml",
     ".webp": "image/webp",
+    ".bmp": "image/bmp",
     ".html": "text/html",
     ".htm": "text/html",
 }

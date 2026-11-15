@@ -31,7 +31,7 @@ const LANG_BY_EXT = {
 };
 const RUNNABLE = { py: 'python', c: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', r: 'r', sh: 'bash', bash: 'bash', sql: 'sql' };
 const ext = (p) => (p || '').split('.').pop().toLowerCase();
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp']);
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp', 'bmp']);
 const isImage = (p) => IMAGE_EXTS.has(ext(p));
 const monacoLang = (p) => LANG_BY_EXT[ext(p)] || 'plaintext';
 const runLang = (p) => RUNNABLE[ext(p)] || null;

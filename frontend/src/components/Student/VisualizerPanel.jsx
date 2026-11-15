@@ -45,7 +45,7 @@ export default function VisualizerPanel({
     return () => { active = false; };
   }, [refreshTrigger]);
 
-  const isImageFile = (p) => /\.(png|jpg|jpeg|svg|gif|webp)$/i.test(p || '');
+  const isImageFile = (p) => /\.(png|jpg|jpeg|svg|gif|webp|bmp)$/i.test(p || '');
   const plots = useMemo(() => artifacts.filter((a) => a.type === 'image' || isImageFile(a.path)), [artifacts]);
   const htmlFiles = useMemo(() => files.filter((f) => {
     const ext = (f.file_path || '').split('.').pop().toLowerCase();
