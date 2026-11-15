@@ -43,6 +43,7 @@ const BULK_INSERT_CHARS = 160;
 
 export default function StudentView({ state, setState, connected, agentOnline, messages, setMessages, onSubmitted }) {
   const roll = state.roll_number;
+  const allowCodeCompletion = state.slot?.allow_code_completion ?? true;
   const backupKey = `uai_unsaved_${state.slot?.id}_${roll}`;
   const [files, setFiles] = useState([]); // [{file_path}]
   const [contents, setContents] = useState({});
@@ -925,6 +926,21 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                         bracketPairColorization: { enabled: true }, guides: { indentation: true, bracketPairs: true }, tabSize: 4, automaticLayout: true,
                         scrollBeyondLastLine: false, wordWrap: 'on', dragAndDrop: false, dropIntoEditor: { enabled: false }, contextmenu: false,
                         pasteAs: { enabled: false }, readOnly: !workable || readOnly.includes(activeFile), formatOnPaste: false, copyWithSyntaxHighlighting: false,
+                        quickSuggestions: allowCodeCompletion ? { other: true, comments: false, strings: false } : false,
+                        suggestOnTriggerCharacters: allowCodeCompletion,
+                        parameterHints: { enabled: allowCodeCompletion },
+                        wordBasedSuggestions: allowCodeCompletion ? 'currentDocument' : 'off',
+                        snippetSuggestions: allowCodeCompletion ? 'inline' : 'none',
+                        tabCompletion: allowCodeCompletion ? 'on' : 'off',
+                        suggest: {
+                          showWords: allowCodeCompletion,
+                          showSnippets: allowCodeCompletion,
+                          showFunctions: allowCodeCompletion,
+                          showMethods: allowCodeCompletion,
+                          showKeywords: allowCodeCompletion,
+                          showVariables: allowCodeCompletion,
+                          showClasses: allowCodeCompletion,
+                        }
                       }}
                     />
                   )

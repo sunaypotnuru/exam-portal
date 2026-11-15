@@ -148,12 +148,15 @@ export function setupAutoCloseTag(editor, monaco) {
   return () => disposable.dispose();
 }
 
-// 4. Pylance & Polyglot IntelliSense Snippets
+// 4. Pylance & Polyglot IntelliSense Snippets, Standard Library & Signature Hints
 let intelliSenseRegistered = false;
 export function registerPylanceIntelliSense(monaco) {
   if (intelliSenseRegistered) return;
   intelliSenseRegistered = true;
-  // Python & Deep Learning IntelliSense
+
+  // ---------------------------------------------------------------------------
+  // Python IntelliSense & Signature Help
+  // ---------------------------------------------------------------------------
   monaco.languages.registerCompletionItemProvider('python', {
     provideCompletionItems: (model, position) => {
       const word = model.getWordUntilPosition(position);
@@ -165,7 +168,36 @@ export function registerPylanceIntelliSense(monaco) {
       };
 
       const suggestions = [
-        // Deep Learning & Machine Learning
+        // Builtin Functions
+        { label: 'print', kind: monaco.languages.CompletionItemKind.Function, insertText: 'print(${1:value})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'print(*values, sep=" ", end="\\n", file=sys.stdout, flush=False)\nPrints values to a stream or stdout.', range },
+        { label: 'len', kind: monaco.languages.CompletionItemKind.Function, insertText: 'len(${1:object})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'len(obj) -> int\nReturn the number of items in a sequence or collection.', range },
+        { label: 'range', kind: monaco.languages.CompletionItemKind.Function, insertText: 'range(${1:stop})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'range(stop) or range(start, stop[, step])\nProduces a sequence of integers.', range },
+        { label: 'input', kind: monaco.languages.CompletionItemKind.Function, insertText: 'input(${1:"Prompt: "})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'input(prompt="") -> str\nRead a string from standard input.', range },
+        { label: 'enumerate', kind: monaco.languages.CompletionItemKind.Function, insertText: 'enumerate(${1:iterable})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'enumerate(iterable, start=0)\nYields (index, item) pairs from iterable.', range },
+        { label: 'zip', kind: monaco.languages.CompletionItemKind.Function, insertText: 'zip(${1:iter1}, ${2:iter2})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'zip(*iterables) -> iterator of tuples\nAggregates elements from each iterable.', range },
+        { label: 'sum', kind: monaco.languages.CompletionItemKind.Function, insertText: 'sum(${1:iterable})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'sum(iterable, start=0) -> number\nSums the items of an iterable from left to right.', range },
+        { label: 'sorted', kind: monaco.languages.CompletionItemKind.Function, insertText: 'sorted(${1:iterable})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'sorted(iterable, /, *, key=None, reverse=False)\nReturns a new list containing all sorted items.', range },
+        { label: 'map', kind: monaco.languages.CompletionItemKind.Function, insertText: 'map(${1:func}, ${2:iterable})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'map(func, *iterables) -> map object\nApplies function to every item of iterable.', range },
+        { label: 'filter', kind: monaco.languages.CompletionItemKind.Function, insertText: 'filter(${1:func}, ${2:iterable})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'filter(func, iterable) -> filter object\nYields items for which func(item) is true.', range },
+        { label: 'abs', kind: monaco.languages.CompletionItemKind.Function, insertText: 'abs(${1:x})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'abs(x) -> number\nReturns the absolute value of the argument.', range },
+        { label: 'round', kind: monaco.languages.CompletionItemKind.Function, insertText: 'round(${1:number}, ${2:ndigits})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'round(number, ndigits=None)\nRounds number to given decimal precision.', range },
+        { label: 'open', kind: monaco.languages.CompletionItemKind.Function, insertText: 'open(${1:filename}, "${2:r}", encoding="utf-8")', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'open(file, mode="r", encoding=None)\nOpens file and returns a stream.', range },
+        // Container Methods
+        { label: 'append', kind: monaco.languages.CompletionItemKind.Method, insertText: 'append(${1:item})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'list.append(object)\nAppends object to end of list.', range },
+        { label: 'extend', kind: monaco.languages.CompletionItemKind.Method, insertText: 'extend(${1:iterable})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'list.extend(iterable)\nExtends list by appending all items from iterable.', range },
+        { label: 'pop', kind: monaco.languages.CompletionItemKind.Method, insertText: 'pop(${1:index})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'list.pop([index=-1]) -> item\nRemoves and returns item at index.', range },
+        { label: 'get', kind: monaco.languages.CompletionItemKind.Method, insertText: 'get(${1:key}, ${2:default})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'dict.get(key, default=None) -> value\nReturns value for key if key exists.', range },
+        { label: 'items', kind: monaco.languages.CompletionItemKind.Method, insertText: 'items()', documentation: 'dict.items() -> view of (key, value) pairs', range },
+        { label: 'keys', kind: monaco.languages.CompletionItemKind.Method, insertText: 'keys()', documentation: 'dict.keys() -> view of dict keys', range },
+        { label: 'values', kind: monaco.languages.CompletionItemKind.Method, insertText: 'values()', documentation: 'dict.values() -> view of dict values', range },
+        { label: 'split', kind: monaco.languages.CompletionItemKind.Method, insertText: 'split(${1:" "})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'str.split(sep=None) -> list of strings', range },
+        { label: 'join', kind: monaco.languages.CompletionItemKind.Method, insertText: 'join(${1:iterable})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'str.join(iterable) -> str\nConcatenates string iterable.', range },
+        { label: 'strip', kind: monaco.languages.CompletionItemKind.Method, insertText: 'strip()', documentation: 'str.strip([chars]) -> str\nRemoves leading and trailing whitespace.', range },
+        // Snippets
+        { label: 'for_loop', kind: monaco.languages.CompletionItemKind.Snippet, insertText: 'for ${1:item} in ${2:iterable}:\n    ${0:pass}', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Python for loop snippet', range },
+        { label: 'def_func', kind: monaco.languages.CompletionItemKind.Snippet, insertText: 'def ${1:func_name}(${2:args}):\n    ${0:pass}', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Function definition snippet', range },
+        { label: 'if_main', kind: monaco.languages.CompletionItemKind.Snippet, insertText: 'if __name__ == "__main__":\n    ${0:main()}', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Script execution entry point', range },
+        // Deep Learning & Algorithms
         {
           label: 'torch_model',
           kind: monaco.languages.CompletionItemKind.Snippet,
@@ -259,50 +291,127 @@ export function registerPylanceIntelliSense(monaco) {
     }
   });
 
-  // C++ Competitive Programming Snippets
-  monaco.languages.registerCompletionItemProvider('cpp', {
-    provideCompletionItems: (model, position) => {
-      const word = model.getWordUntilPosition(position);
-      const range = {
-        startLineNumber: position.lineNumber,
-        endLineNumber: position.lineNumber,
-        startColumn: word.startColumn,
-        endColumn: word.endColumn
+  // Python Signature Help Provider
+  monaco.languages.registerSignatureHelpProvider('python', {
+    signatureHelpTriggerCharacters: ['(', ','],
+    provideSignatureHelp: (model, position) => {
+      const line = model.getLineContent(position.lineNumber).substring(0, position.column - 1);
+      const match = line.match(/([a-zA-Z_]\w*)\s*\([^()]*$/);
+      if (!match) return null;
+      const fnName = match[1];
+      const sigMap = {
+        print: { label: 'print(*values, sep=" ", end="\\n", file=sys.stdout, flush=False)', doc: 'Prints values to a stream or stdout.' },
+        range: { label: 'range([start, ]stop[, step])', doc: 'Produces a sequence of integers from start to stop by step.' },
+        len: { label: 'len(s: Sized) -> int', doc: 'Return the number of items of a sequence or collection.' },
+        input: { label: 'input(prompt: str = "") -> str', doc: 'Read a string from standard input.' },
+        enumerate: { label: 'enumerate(iterable, start=0)', doc: 'Return an enumerate object yielding (index, item) pairs.' },
+        sorted: { label: 'sorted(iterable, /, *, key=None, reverse=False)', doc: 'Return a new list containing all items in sorted order.' },
+        sum: { label: 'sum(iterable, /, start=0)', doc: 'Return the sum of an iterable and start value.' },
+        open: { label: 'open(file, mode="r", buffering=-1, encoding=None)', doc: 'Open file and return a stream.' }
       };
-
-      const suggestions = [
-        {
-          label: 'cpp_boilerplate',
-          kind: monaco.languages.CompletionItemKind.Snippet,
-          insertText: [
-            '#include <iostream>',
-            '#include <vector>',
-            '#include <string>',
-            '#include <algorithm>',
-            '#include <map>',
-            '',
-            'using namespace std;',
-            '',
-            'int main() {',
-            '    ios_base::sync_with_stdio(false);',
-            '    cin.tie(NULL);',
-            '    ',
-            '    ${1:// Solution code here}',
-            '    ',
-            '    return 0;',
-            '}'
-          ].join('\n'),
-          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-          documentation: 'C++ Fast I/O Boilerplate',
-          range
-        }
-      ];
-
-      return { suggestions };
+      const info = sigMap[fnName];
+      if (!info) return null;
+      return {
+        value: {
+          signatures: [{ label: info.label, documentation: info.doc, parameters: [] }],
+          activeSignature: 0,
+          activeParameter: 0
+        },
+        dispose: () => {}
+      };
     }
   });
 
-  // Java Boilerplate
+  // ---------------------------------------------------------------------------
+  // C / C++ IntelliSense & Signature Help
+  // ---------------------------------------------------------------------------
+  const cppSuggestionsProvider = (model, position) => {
+    const word = model.getWordUntilPosition(position);
+    const range = {
+      startLineNumber: position.lineNumber,
+      endLineNumber: position.lineNumber,
+      startColumn: word.startColumn,
+      endColumn: word.endColumn
+    };
+
+    const suggestions = [
+      { label: 'printf', kind: monaco.languages.CompletionItemKind.Function, insertText: 'printf("${1:%s}\\n", ${2:args});', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'int printf(const char *format, ...)\nPrints formatted output to stdout.', range },
+      { label: 'scanf', kind: monaco.languages.CompletionItemKind.Function, insertText: 'scanf("${1:%d}", &${2:variable});', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'int scanf(const char *format, ...)\nReads formatted input from stdin.', range },
+      { label: 'malloc', kind: monaco.languages.CompletionItemKind.Function, insertText: '(${1:int*})malloc(${2:size} * sizeof(${1:int}));', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'void *malloc(size_t size)\nAllocates uninitialized memory block.', range },
+      { label: 'free', kind: monaco.languages.CompletionItemKind.Function, insertText: 'free(${1:ptr});', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'void free(void *ptr)\nDeallocates memory block previously allocated.', range },
+      { label: 'strlen', kind: monaco.languages.CompletionItemKind.Function, insertText: 'strlen(${1:str})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'size_t strlen(const char *str)\nComputes length of null-terminated string.', range },
+      { label: 'strcmp', kind: monaco.languages.CompletionItemKind.Function, insertText: 'strcmp(${1:str1}, ${2:str2})', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'int strcmp(const char *str1, const char *str2)\nCompares two strings lexicographically.', range },
+      { label: 'cout', kind: monaco.languages.CompletionItemKind.Variable, insertText: 'std::cout << ${1:value} << "\\n";', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'std::cout standard character output stream.', range },
+      { label: 'cin', kind: monaco.languages.CompletionItemKind.Variable, insertText: 'std::cin >> ${1:variable};', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'std::cin standard character input stream.', range },
+      { label: 'vector', kind: monaco.languages.CompletionItemKind.Class, insertText: 'std::vector<${1:int}> ${2:vec};', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'std::vector dynamic contiguous array container.', range },
+      { label: 'sort', kind: monaco.languages.CompletionItemKind.Function, insertText: 'std::sort(${1:vec}.begin(), ${1:vec}.end());', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'std::sort(first, last)\nSorts elements into ascending order.', range },
+      { label: 'for_loop', kind: monaco.languages.CompletionItemKind.Snippet, insertText: 'for (int ${1:i} = 0; ${1:i} < ${2:n}; ++${1:i}) {\n    ${0}\n}', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Standard counting for-loop.', range },
+      {
+        label: 'cpp_boilerplate',
+        kind: monaco.languages.CompletionItemKind.Snippet,
+        insertText: [
+          '#include <iostream>',
+          '#include <vector>',
+          '#include <string>',
+          '#include <algorithm>',
+          '#include <map>',
+          '',
+          'using namespace std;',
+          '',
+          'int main() {',
+          '    ios_base::sync_with_stdio(false);',
+          '    cin.tie(NULL);',
+          '    ',
+          '    ${1:// Solution code here}',
+          '    ',
+          '    return 0;',
+          '}'
+        ].join('\n'),
+        insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+        documentation: 'C++ Fast I/O Boilerplate',
+        range
+      }
+    ];
+
+    return { suggestions };
+  };
+
+  monaco.languages.registerCompletionItemProvider('cpp', { provideCompletionItems: cppSuggestionsProvider });
+  monaco.languages.registerCompletionItemProvider('c', { provideCompletionItems: cppSuggestionsProvider });
+
+  const cppSignatureHelpProvider = {
+    signatureHelpTriggerCharacters: ['(', ','],
+    provideSignatureHelp: (model, position) => {
+      const line = model.getLineContent(position.lineNumber).substring(0, position.column - 1);
+      const match = line.match(/([a-zA-Z_]\w*)\s*\([^()]*$/);
+      if (!match) return null;
+      const fnName = match[1];
+      const sigMap = {
+        printf: { label: 'int printf(const char *format, ...)', doc: 'Prints formatted output to stdout.' },
+        scanf: { label: 'int scanf(const char *format, ...)', doc: 'Reads formatted input from stdin.' },
+        malloc: { label: 'void *malloc(size_t size)', doc: 'Allocates size bytes of uninitialized memory.' },
+        free: { label: 'void free(void *ptr)', doc: 'Deallocates memory pointed to by ptr.' },
+        strlen: { label: 'size_t strlen(const char *str)', doc: 'Computes length of null-terminated string.' },
+        strcmp: { label: 'int strcmp(const char *str1, const char *str2)', doc: 'Compares two strings lexicographically.' }
+      };
+      const info = sigMap[fnName];
+      if (!info) return null;
+      return {
+        value: {
+          signatures: [{ label: info.label, documentation: info.doc, parameters: [] }],
+          activeSignature: 0,
+          activeParameter: 0
+        },
+        dispose: () => {}
+      };
+    }
+  };
+  monaco.languages.registerSignatureHelpProvider('cpp', cppSignatureHelpProvider);
+  monaco.languages.registerSignatureHelpProvider('c', cppSignatureHelpProvider);
+
+  // ---------------------------------------------------------------------------
+  // Java IntelliSense & Signature Help
+  // ---------------------------------------------------------------------------
   monaco.languages.registerCompletionItemProvider('java', {
     provideCompletionItems: (model, position) => {
       const word = model.getWordUntilPosition(position);
@@ -314,6 +423,14 @@ export function registerPylanceIntelliSense(monaco) {
       };
 
       const suggestions = [
+        { label: 'System.out.println', kind: monaco.languages.CompletionItemKind.Method, insertText: 'System.out.println(${1:value});', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Prints a value to stdout and terminates the line.', range },
+        { label: 'System.out.print', kind: monaco.languages.CompletionItemKind.Method, insertText: 'System.out.print(${1:value});', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Prints a value to stdout without terminating the line.', range },
+        { label: 'Scanner', kind: monaco.languages.CompletionItemKind.Class, insertText: 'Scanner ${1:sc} = new Scanner(System.in);', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Scanner for parsing primitive types from stdin.', range },
+        { label: 'ArrayList', kind: monaco.languages.CompletionItemKind.Class, insertText: 'ArrayList<${1:Integer}> ${2:list} = new ArrayList<>();', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Resizable-array implementation of the List interface.', range },
+        { label: 'HashMap', kind: monaco.languages.CompletionItemKind.Class, insertText: 'HashMap<${1:String}, ${2:Integer}> ${3:map} = new HashMap<>();', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Hash table based implementation of Map.', range },
+        { label: 'Arrays.sort', kind: monaco.languages.CompletionItemKind.Method, insertText: 'Arrays.sort(${1:arr});', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Sorts specified array into ascending numerical/natural order.', range },
+        { label: 'Collections.sort', kind: monaco.languages.CompletionItemKind.Method, insertText: 'Collections.sort(${1:list});', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Sorts specified list into ascending order.', range },
+        { label: 'for_loop', kind: monaco.languages.CompletionItemKind.Snippet, insertText: 'for (int ${1:i} = 0; ${1:i} < ${2:n}; ${1:i}++) {\n    ${0}\n}', insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: 'Standard counting for-loop.', range },
         {
           label: 'java_main',
           kind: monaco.languages.CompletionItemKind.Snippet,
@@ -332,6 +449,78 @@ export function registerPylanceIntelliSense(monaco) {
           range
         }
       ];
+
+      return { suggestions };
+    }
+  });
+
+  monaco.languages.registerSignatureHelpProvider('java', {
+    signatureHelpTriggerCharacters: ['(', ','],
+    provideSignatureHelp: (model, position) => {
+      const line = model.getLineContent(position.lineNumber).substring(0, position.column - 1);
+      const match = line.match(/([a-zA-Z_]\w*)\s*\([^()]*$/);
+      if (!match) return null;
+      const fnName = match[1];
+      const sigMap = {
+        println: { label: 'void println(Object x)', doc: 'Prints an Object and then terminates the line.' },
+        print: { label: 'void print(Object x)', doc: 'Prints an Object to stdout.' },
+        max: { label: 'int max(int a, int b) / double max(double a, double b)', doc: 'Returns the greater of two values.' },
+        min: { label: 'int min(int a, int b) / double min(double a, double b)', doc: 'Returns the smaller of two values.' },
+        pow: { label: 'double pow(double a, double b)', doc: 'Returns the value of the first argument raised to the power of the second.' },
+        sqrt: { label: 'double sqrt(double a)', doc: 'Returns the correctly rounded positive square root of a double value.' }
+      };
+      const info = sigMap[fnName];
+      if (!info) return null;
+      return {
+        value: {
+          signatures: [{ label: info.label, documentation: info.doc, parameters: [] }],
+          activeSignature: 0,
+          activeParameter: 0
+        },
+        dispose: () => {}
+      };
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // SQL IntelliSense
+  // ---------------------------------------------------------------------------
+  monaco.languages.registerCompletionItemProvider('sql', {
+    provideCompletionItems: (model, position) => {
+      const word = model.getWordUntilPosition(position);
+      const range = {
+        startLineNumber: position.lineNumber,
+        endLineNumber: position.lineNumber,
+        startColumn: word.startColumn,
+        endColumn: word.endColumn
+      };
+
+      const keywords = [
+        'SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE FROM',
+        'CREATE TABLE', 'PRIMARY KEY', 'FOREIGN KEY', 'REFERENCES', 'JOIN', 'INNER JOIN',
+        'LEFT JOIN', 'RIGHT JOIN', 'ON', 'GROUP BY', 'HAVING', 'ORDER BY', 'ASC', 'DESC',
+        'LIMIT', 'DISTINCT', 'UNION', 'LIKE', 'IN', 'BETWEEN', 'AND', 'OR', 'NOT', 'NULL',
+        'IS NULL', 'IS NOT NULL', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'COALESCE'
+      ];
+
+      const suggestions = keywords.map((kw) => ({
+        label: kw,
+        kind: kw.includes('(') || ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'COALESCE'].includes(kw)
+          ? monaco.languages.CompletionItemKind.Function
+          : monaco.languages.CompletionItemKind.Keyword,
+        insertText: kw,
+        documentation: `SQL Keyword / Function: ${kw}`,
+        range
+      }));
+
+      suggestions.push({
+        label: 'select_all',
+        kind: monaco.languages.CompletionItemKind.Snippet,
+        insertText: 'SELECT * FROM ${1:table_name} WHERE ${2:condition};',
+        insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+        documentation: 'Basic SELECT query snippet',
+        range
+      });
 
       return { suggestions };
     }

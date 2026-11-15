@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS public.exam_slots (
     auto_lock          BOOLEAN NOT NULL DEFAULT TRUE,
     max_violations     INTEGER NOT NULL DEFAULT 10 CHECK (max_violations BETWEEN 1 AND 1000),
     allow_file_create  BOOLEAN NOT NULL DEFAULT TRUE,
+    allow_code_completion BOOLEAN NOT NULL DEFAULT TRUE,
     late_entry_mins    INTEGER NOT NULL DEFAULT 0 CHECK (late_entry_mins >= 0),
     scheduled_start    TIMESTAMPTZ,
     status             TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'LAUNCHED', 'COMPLETED')),

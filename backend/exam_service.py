@@ -299,7 +299,7 @@ class ExamService:
                     out[f] = max(lo, min(hi, int(data[f])))
                 except (TypeError, ValueError):
                     raise ServiceError(400, f"Invalid value for {f}")
-        for f in ("require_agent", "auto_lock", "allow_file_create"):
+        for f in ("require_agent", "auto_lock", "allow_file_create", "allow_code_completion"):
             if f in data and data[f] is not None:
                 out[f] = bool(data[f])
         if "allowed_languages" in data and data["allowed_languages"] is not None:
@@ -341,7 +341,7 @@ class ExamService:
             "id": slot_id, "exam_lab_id": lab_id, "status": "DRAFT", "created_by": actor["email"],
             "created_at": now, "updated_at": now, "duration_mins": 180, "num_sets": 4,
             "allowed_languages": [], "sql_dialect": "mysql", "require_agent": REQUIRE_AGENT_DEFAULT, "auto_lock": True,
-            "max_violations": 10, "allow_file_create": True, "late_entry_mins": 0,
+            "max_violations": 10, "allow_file_create": True, "allow_code_completion": True, "late_entry_mins": 0,
         }
         row.update(clean)
         repo.insert("exam_slots", row)
@@ -358,7 +358,7 @@ class ExamService:
 
     def clone_slot(self, slot_id: str, new_lab_id: str, actor: Dict[str, Any], entry_password: Optional[str] = None) -> Dict[str, Any]:
         src = self.require_slot(slot_id)
-        data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "late_entry_mins")}
+        data = {k: src.get(k) for k in ("exam_title", "subject_id", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "instructions", "entry_password", "viva_password", "finish_password", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "auto_lock", "max_violations", "allow_file_create", "allow_code_completion", "late_entry_mins")}
         data["exam_lab_id"] = new_lab_id
         data["auto_enroll"] = False
         import secrets as _sec
@@ -379,7 +379,7 @@ class ExamService:
         clean = self._clean_slot_input(data)
         if slot["status"] == "LAUNCHED":
             # Only operational fields may change during a live exam.
-            allowed = {"faculty_in_charge", "room", "instructions", "max_violations", "auto_lock", "require_agent", "late_entry_mins"}
+            allowed = {"faculty_in_charge", "room", "instructions", "max_violations", "auto_lock", "require_agent", "late_entry_mins", "allow_code_completion"}
             blocked = [k for k in clean if k not in allowed and clean[k] != slot.get(k)]
             if blocked:
                 raise ServiceError(409, f"Exam is LIVE — these fields are locked: {', '.join(blocked)}. Use 'Extend time' for duration changes.")
@@ -873,6 +873,7 @@ class ExamService:
                 "instructions": slot.get("instructions", ""), "status": slot["status"], "room": slot.get("room", ""),
                 "allowed_languages": langs, "sql_dialect": slot.get("sql_dialect", "mysql"),
                 "require_agent": slot.get("require_agent", False), "allow_file_create": slot.get("allow_file_create", True),
+                "allow_code_completion": bool(slot.get("allow_code_completion", True)),
             },
         }
 

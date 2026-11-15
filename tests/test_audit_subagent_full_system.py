@@ -376,3 +376,65 @@ def test_faculty_candidate_drawer_bidirectional_controls(client, fac, audit_syst
     assert resume_login.status_code == 200
     fresh_state = resume_login.json()["state"]
     assert fresh_state["status"] == "ACTIVE"
+
+
+def test_code_completion_slot_toggle_and_student_state(client, fac):
+    """Verify code completion on/off toggle during slot creation, updates, and student state."""
+    uid = uuid.uuid4().hex[:6].upper()
+    roll = f"CC_STU_{uid}"
+    client.post("/api/faculty/students", headers=fac, json={
+        "roll_number": roll,
+        "full_name": f"Code Completion Tester {uid}",
+        "year": "3rd Year",
+        "password": "pw-test",
+    })
+
+    # 1. Create slot with code completion DISABLED
+    res = client.post("/api/faculty/slots", headers=fac, json={
+        "exam_lab_id": f"UAI-CC-OFF-{uid}",
+        "exam_title": "Strict Exam Without Autocomplete",
+        "faculty_in_charge": "Prof. Strict",
+        "target_year": "3rd Year",
+        "entry_password": "pw-entry-1",
+        "viva_password": "pw-viva-1",
+        "finish_password": "pw-finish-1",
+        "num_sets": 1,
+        "allow_code_completion": False,
+        "rolls": [roll],
+    })
+    assert res.status_code == 200
+    slot_id = res.json()["slot"]["id"]
+    lab_id = res.json()["slot"]["exam_lab_id"]
+
+    # Configure question paper so slot can launch
+    paper = client.put(f"/api/faculty/slots/{slot_id}/papers/SET_A", headers=fac, json={
+        "title": "Strict Paper",
+        "description": "Solve without code completion assistance.",
+    })
+    assert paper.status_code == 200
+
+    # Launch slot
+    launch = client.post(f"/api/faculty/slots/{slot_id}/launch", headers=fac)
+    assert launch.status_code == 200
+
+    # Student logs in and checks slot policy
+    login_res = student_login(client, lab_id, roll, "pw-test", entry="pw-entry-1")
+    assert login_res.status_code == 200
+    state = login_res.json()["state"]
+    assert state["slot"]["allow_code_completion"] is False
+
+    # 2. Faculty enables code completion via slot update
+    up = client.put(f"/api/faculty/slots/{slot_id}", headers=fac, json={
+        "faculty_in_charge": "Prof. Helpful",
+        "allow_code_completion": True,
+    })
+    assert up.status_code == 200
+    slot_detail = up.json().get("slot", up.json())
+    assert slot_detail["allow_code_completion"] is True
+
+    # Check student state reflects the update
+    token = login_res.json()["token"]
+    st_res = client.get("/api/student/state", headers={"Authorization": f"Bearer {token}"})
+    assert st_res.status_code == 200
+    assert st_res.json()["slot"]["allow_code_completion"] is True
+

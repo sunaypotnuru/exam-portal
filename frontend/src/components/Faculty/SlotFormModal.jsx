@@ -41,6 +41,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     auto_lock: slot?.auto_lock ?? true,
     max_violations: slot?.max_violations || 10,
     allow_file_create: slot?.allow_file_create ?? true,
+    allow_code_completion: slot?.allow_code_completion ?? true,
     late_entry_mins: slot?.late_entry_mins || 0,
     scheduled_start: slot?.scheduled_start ? slot.scheduled_start.slice(0, 16) : '',
     auto_enroll: false,
@@ -76,7 +77,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
       if (editing) {
         delete body.exam_lab_id; delete body.auto_enroll;
         const payload = live
-          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'late_entry_mins'].map((k) => [k, body[k]]))
+          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'late_entry_mins', 'allow_code_completion'].map((k) => [k, body[k]]))
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');
@@ -150,10 +151,11 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Field label="Auto-lock threshold (violation points)"><input type="number" min={1} max={1000} value={f.max_violations} onChange={set('max_violations')} /></Field>
         </div>
 
-        <div className="f-section-title">Security policy</div>
+        <div className="f-section-title">Security & Editor Policy</div>
         <div className="f-grid2">
           <Toggle checked={f.require_agent} onChange={set('require_agent')} label="Require security agent (Windows / macOS / Linux)" hint="Students cannot start (and are blocked mid-exam) unless the kiosk agent is running." />
           <Toggle checked={f.auto_lock} onChange={set('auto_lock')} label="Auto-lock on threshold" hint="Lock a workstation automatically when its violation points reach the threshold." />
+          <Toggle checked={f.allow_code_completion} onChange={set('allow_code_completion')} label="Enable IDE Autocomplete & IntelliSense" hint="Enables VS Code-style suggestions, standard library autocomplete, and parameter hints. Turn OFF for a plain unassisted exam." />
           <Toggle checked={f.allow_file_create} onChange={set('allow_file_create')} label="Students may create files" hint="Disable to restrict students to the provided starter files." />
           {!editing && <Toggle checked={f.auto_enroll} onChange={set('auto_enroll')} label="Auto-enroll target year" hint="Enroll every directory student of the target year and distribute them round-robin across sets." />}
         </div>

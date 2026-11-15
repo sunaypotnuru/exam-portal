@@ -60,6 +60,7 @@ BOOL_COLUMNS = {
     "require_agent",
     "auto_lock",
     "allow_file_create",
+    "allow_code_completion",
     "is_locked",
     "is_paused",
     "is_directory",
@@ -449,6 +450,10 @@ class SQLiteBackend:
                 cols = {r["name"] for r in cur.fetchall()}
                 if cols and "strike_reset_at" not in cols:
                     cur.execute("ALTER TABLE candidates ADD COLUMN strike_reset_at TEXT")
+                cur.execute("PRAGMA table_info(exam_slots)")
+                slot_cols = {r["name"] for r in cur.fetchall()}
+                if slot_cols and "allow_code_completion" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1")
             except Exception:
                 pass
             self.conn.commit()

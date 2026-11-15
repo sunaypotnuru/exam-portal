@@ -489,6 +489,7 @@ class SlotIn(BaseModel):
     auto_lock: Optional[bool] = None
     max_violations: Optional[int] = None
     allow_file_create: Optional[bool] = None
+    allow_code_completion: Optional[bool] = None
     late_entry_mins: Optional[int] = None
     scheduled_start: Optional[str] = None
     auto_enroll: Optional[bool] = False
