@@ -805,7 +805,12 @@ class ExamService:
                 raise ConflictError("Another login is in progress. Please try again.")
             
             # Update other candidate fields after successful session update
+            presence.set_evacuated(slot["id"], clean_roll, False)
+            agent_info = dict(cand.get("agent_info") or {})
             upd: Dict[str, Any] = {"login_count": int(cand.get("login_count") or 0) + 1, "last_ip": ip, "last_user_agent": (user_agent or "")[:300], "last_seen_at": utcnow()}
+            if agent_info.get("evacuated"):
+                agent_info["evacuated"] = False
+                upd["agent_info"] = agent_info
             if fingerprint:
                 upd["client_fingerprint"] = fingerprint[:120]
             
@@ -1166,11 +1171,58 @@ class ExamService:
         if not cand:
             raise ServiceError(404, "Candidate not found.")
         old = cand.get("active_session_id")
-        cand = self._update_candidate(slot["id"], roll, {"active_session_id": "", "client_fingerprint": ""})
+        agent_info = dict(cand.get("agent_info") or {})
+        agent_info["evacuated"] = False
+        cand = self._update_candidate(slot["id"], roll, {
+            "active_session_id": "",
+            "client_fingerprint": "",
+            "agent_info": agent_info,
+        })
+        from main_state import presence
+        presence.set_evacuated(slot["id"], cand["roll_number"], False)
         if old:
             hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="Your session was reset by the invigilator. Please log in again.", session_id=old)
         self.log_event(slot, cand, "SESSION_RESET", {"detail": f"by {actor['full_name']}"}, source="SERVER")
         self.audit(actor["email"], actor["role"], "SESSION_RESET", slot["id"], cand["roll_number"])
+        return cand
+
+    def evacuate_candidate(self, slot_id: str, roll: str, actor: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
+        slot = self.require_slot(slot_id)
+        cand = self.get_candidate(slot["id"], roll, fresh=True)
+        if not cand:
+            raise ServiceError(404, "Candidate not found.")
+        if cand["status"] == "REGISTERED":
+            raise ServiceError(409, "Candidate has not started their exam.")
+
+        reason_clean = (reason or "Hardware/laptop trouble - emergency relief").strip()[:300]
+        agent_info = dict(cand.get("agent_info") or {})
+        agent_info["evacuated"] = True
+        agent_info["evacuated_at"] = utcnow()
+        agent_info["evacuate_reason"] = reason_clean
+
+        old = cand.get("active_session_id")
+        cand = self._update_candidate(slot["id"], roll, {
+            "active_session_id": "",
+            "client_fingerprint": "",
+            "agent_info": agent_info,
+        })
+        from main_state import presence
+        presence.set_evacuated(slot["id"], cand["roll_number"], True)
+
+        # Notify student via live WebSocket channel
+        hub.send_student(
+            slot["id"],
+            cand["roll_number"],
+            "evacuate_workstation",
+            message=f"Emergency workstation evacuation ordered by invigilator: {reason_clean}. All restrictions released; your code is safely saved on the server.",
+            reason=reason_clean,
+            session_id=old,
+        )
+        # Notify faculty
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+
+        self.log_event(slot, cand, "EMERGENCY_EVACUATE", {"detail": f"Workstation released by {actor['full_name']}: {reason_clean}"}, source="SERVER")
+        self.audit(actor["email"], actor["role"], "EMERGENCY_EVACUATE", slot["id"], cand["roll_number"], {"reason": reason_clean})
         return cand
 
     def send_message(self, slot_id: str, message: str, actor: Dict[str, Any], roll: Optional[str] = None) -> Dict[str, Any]:

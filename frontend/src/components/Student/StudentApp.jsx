@@ -131,6 +131,13 @@ export default function StudentApp() {
         break;
       }
       case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); break;
+      case 'evacuate_workstation': {
+        try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch {}
+        setRevoked(msg.message || 'Emergency evacuation ordered by invigilator. Workstation restrictions have been released; your code is safely saved on the server.');
+        tokens.setStudent(null);
+        voiceAnnouncer.speak('Emergency workstation evacuation ordered. Your code is safely saved on the server.', true);
+        break;
+      }
       case 'session_revoked': setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;
       default: break;
     }
@@ -201,13 +208,28 @@ export default function StudentApp() {
   }
 
   if (revoked) {
+    const isEvac = revoked.toLowerCase().includes('evacuat');
     return (
       <div className="stu-center">
-        <div className="stu-card" style={{ maxWidth: 480, textAlign: 'center' }}>
+        <div className="stu-card" style={{ maxWidth: 520, textAlign: 'center', borderTop: isEvac ? '4px solid #f59e0b' : undefined }}>
           <UAILogo size={44} />
-          <h2 style={{ margin: '18px 0 8px' }}>Session Closed</h2>
-          <p className="stu-muted">{revoked}</p>
-          <button className="stu-btn stu-btn-primary" style={{ marginTop: 20 }} onClick={logout}><LogOut size={16} /> Sign in again</button>
+          <h2 style={{ margin: '18px 0 8px' }}>{isEvac ? 'Workstation Released' : 'Session Closed'}</h2>
+          <p className="stu-muted" style={{ lineHeight: 1.6 }}>{revoked}</p>
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', marginTop: 20 }}>
+            {isEvac && (
+              <button
+                className="stu-btn stu-btn-ghost"
+                onClick={() => {
+                  try { window.close(); } catch { /* ignore */ }
+                }}
+              >
+                Close Window
+              </button>
+            )}
+            <button className="stu-btn stu-btn-primary" onClick={logout}>
+              <LogOut size={16} /> Sign in again
+            </button>
+          </div>
         </div>
       </div>
     );

@@ -3,7 +3,7 @@ import Editor from '@monaco-editor/react';
 import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
-  HelpCircle, Sparkles, Sun, Moon,
+  HelpCircle, Sparkles, Sun, Moon, ChevronUp, ChevronDown,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
@@ -61,8 +61,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [renaming, setRenaming] = useState(null);
   const [disconnectedSecs, setDisconnectedSecs] = useState(0);
   const [now, setNow] = useState(() => Date.now());
-  const [terminalHeight, setTerminalHeight] = useState(240);
+  const [terminalHeight, setTerminalHeight] = useState(200);
   const [isDraggingH, setIsDraggingH] = useState(false);
+  const [questionHeight, setQuestionHeight] = useState(150);
+  const [questionCollapsed, setQuestionCollapsed] = useState(false);
+  const [questionZoom, setQuestionZoom] = useState(100);
+  const [isDraggingQ, setIsDraggingQ] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [isDraggingSide, setIsDraggingSide] = useState(false);
   const [previewWidthPct, setPreviewWidthPct] = useState(45);
   const [isDraggingV, setIsDraggingV] = useState(false);
   const [fontSize, setFontSize] = useState(14);
@@ -167,6 +173,52 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
   }, [previewWidthPct]);
+
+  const startDragQ = useCallback((e) => {
+    e.preventDefault();
+    setIsDraggingQ(true);
+    const startY = e.clientY;
+    const startH = questionHeight;
+
+    const onMouseMove = (moveEvent) => {
+      const deltaY = moveEvent.clientY - startY;
+      const maxHeight = Math.max(160, window.innerHeight * 0.55);
+      const newH = Math.min(maxHeight, Math.max(70, startH + deltaY));
+      setQuestionHeight(Math.round(newH));
+      if (questionCollapsed && newH > 70) setQuestionCollapsed(false);
+    };
+
+    const onMouseUp = () => {
+      setIsDraggingQ(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [questionHeight, questionCollapsed]);
+
+  const startDragSide = useCallback((e) => {
+    e.preventDefault();
+    setIsDraggingSide(true);
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+
+    const onMouseMove = (moveEvent) => {
+      const deltaX = moveEvent.clientX - startX;
+      const newW = Math.min(500, Math.max(180, startW + deltaX));
+      setSidebarWidth(Math.round(newW));
+    };
+
+    const onMouseUp = () => {
+      setIsDraggingSide(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [sidebarWidth]);
 
   const workable = state.status === 'ACTIVE' && !state.is_locked && !state.is_paused && state.slot?.status === 'LAUNCHED';
 
@@ -656,7 +708,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         </nav>
 
         {/* ---------- side panel ---------- */}
-        <aside className="ide-side">
+        <aside className="ide-side" style={{ width: `${sidebarWidth}px` }}>
           {side === 'files' && (
             <div className="side-scroll">
               <div className="side-title-row">
@@ -704,8 +756,115 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           {side === 'messages' && <MessagesPanel messages={messages} />}
         </aside>
 
+        {/* Vertical Splitter between Sidebar and Center */}
+        <div
+          className={`split-handle-v sidebar-split-handle ${isDraggingSide ? 'active' : ''}`}
+          onMouseDown={startDragSide}
+          onDoubleClick={() => setSidebarWidth(260)}
+          title="Drag to resize sidebar (Double-click to reset to 260px)"
+        />
+
         {/* ---------- editor + terminal ---------- */}
         <section className="ide-center">
+          {/* ---------- Top Question Strip ---------- */}
+          {paper && (
+            <div
+              className={`ide-question-strip ${questionCollapsed ? 'collapsed' : ''}`}
+              style={{ height: questionCollapsed ? '36px' : `${questionHeight}px` }}
+            >
+              <div className="ide-question-header">
+                <div className="ide-question-header-left">
+                  <BookOpen size={14} className="question-header-icon" />
+                  <span className="question-header-title" title={paper.title || 'Question Paper'}>
+                    {paper.title || 'Question Paper'}
+                  </span>
+                  <span className={`set-badge set-badge-${(paper.set_code || state.assigned_set || 'SET_A').split('_')[1]?.toLowerCase() || 'a'}`}>
+                    {(paper.set_code || state.assigned_set || 'SET_A').replace('_', ' ')}
+                  </span>
+                  {paper.total_marks ? (
+                    <span className="question-marks-badge">
+                      {paper.total_marks} Marks
+                    </span>
+                  ) : null}
+                </div>
+                <div className="ide-question-header-right">
+                  {!questionCollapsed && (
+                    <div className="question-zoom-controls">
+                      <button
+                        className="question-zoom-btn"
+                        title="Decrease text size"
+                        onClick={() => setQuestionZoom((z) => Math.max(80, z - 10))}
+                      >
+                        A-
+                      </button>
+                      <span className="question-zoom-label">{questionZoom}%</span>
+                      <button
+                        className="question-zoom-btn"
+                        title="Increase text size"
+                        onClick={() => setQuestionZoom((z) => Math.min(160, z + 10))}
+                      >
+                        A+
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    className="question-collapse-btn"
+                    onClick={() => setQuestionCollapsed((c) => !c)}
+                    title={questionCollapsed ? 'Expand Question Panel' : 'Collapse Question Panel'}
+                  >
+                    {questionCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                    <span>{questionCollapsed ? 'Show Question' : 'Collapse'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {!questionCollapsed && (
+                <div className="ide-question-body" style={{ fontSize: `${questionZoom * 0.01 * 0.88}rem` }}>
+                  <div className="ide-question-content">
+                    {paper.description || 'Complete the tasks in the provided files.'}
+                  </div>
+                  {paper.test_cases?.length > 0 && (
+                    <div className="ide-question-samples">
+                      <div className="sample-title">Sample Test Cases</div>
+                      <div className="sample-cards">
+                        {paper.test_cases.filter((tc) => !tc.hidden).slice(0, 3).map((tc, idx) => (
+                          <div key={idx} className="sample-card">
+                            <div className="sample-card-head">
+                              <b>Case #{idx + 1}</b> {tc.marks ? <span>({tc.marks} pts)</span> : null}
+                            </div>
+                            {tc.input && (
+                              <div className="sample-card-sec">
+                                <small>Input:</small>
+                                <pre>{tc.input}</pre>
+                              </div>
+                            )}
+                            {tc.expected_output && (
+                              <div className="sample-card-sec">
+                                <small>Output:</small>
+                                <pre>{tc.expected_output}</pre>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Horizontal Splitter between Question Strip and Editor */}
+          {paper && !questionCollapsed && (
+            <div
+              className={`split-handle-h question-split-handle ${isDraggingQ ? 'active' : ''}`}
+              onMouseDown={startDragQ}
+              onDoubleClick={() => setQuestionHeight(150)}
+              title="Drag to resize question (Double-click to reset to 150px)"
+            >
+              <div className="split-handle-bar" />
+            </div>
+          )}
           <div className="ide-tabs">
             {tabs.map((t) => (
               <div key={t} className={`ide-tab ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)}>
@@ -760,8 +919,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           <div
             className={`split-handle-h ${isDraggingH ? 'active' : ''}`}
             onMouseDown={startDragH}
-            onDoubleClick={() => setTerminalHeight(240)}
-            title="Drag to resize terminal (Double-click to reset to 240px)"
+            onDoubleClick={() => setTerminalHeight(200)}
+            title="Drag to resize terminal (Double-click to reset to 200px)"
           >
             <div className="split-handle-bar" />
           </div>
@@ -773,18 +932,20 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       </div>
 
       {/* Global Drag Overlay to guarantee smooth dragging over iframes/Monaco */}
-      {(isDraggingH || isDraggingV) && (
+      {(isDraggingH || isDraggingV || isDraggingQ || isDraggingSide) && (
         <div
           style={{
             position: 'fixed',
             inset: 0,
             zIndex: 99999,
-            cursor: isDraggingH ? 'row-resize' : 'col-resize',
+            cursor: (isDraggingH || isDraggingQ) ? 'row-resize' : 'col-resize',
             userSelect: 'none',
           }}
           onMouseUp={() => {
             setIsDraggingH(false);
             setIsDraggingV(false);
+            setIsDraggingQ(false);
+            setIsDraggingSide(false);
           }}
         />
       )}

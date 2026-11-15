@@ -1318,11 +1318,16 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         service.log_event(slot, cand, str(ev.get("event_type", "")), ev.get("details") or {}, source="AGENT", ip=client_ip(request))
     cand = service.get_candidate(slot["id"], cand["roll_number"])
     command = "continue"
+    is_evac = presence.is_evacuated(slot["id"], cand["roll_number"]) if cand else False
+    if not is_evac and cand and isinstance(cand.get("agent_info"), dict):
+        is_evac = bool(cand["agent_info"].get("evacuated", False))
     if not cand or cand["status"] == "SUBMITTED" or slot["status"] == "COMPLETED":
         command = "exit"
+    elif is_evac:
+        command = "evacuate"
     elif cand["is_locked"]:
         command = "locked"
-    return {"command": command, "status": cand["status"] if cand else "REMOVED", "server_time": utcnow()}
+    return {"command": command, "status": "EVACUATED" if is_evac else (cand["status"] if cand else "REMOVED"), "server_time": utcnow(), "evacuated": is_evac}
 
 
 # =============================================================================
@@ -1605,7 +1610,11 @@ def remove_candidate(slot_id: str, roll: str, user=Depends(faculty_editor)):
 
 
 def _public_candidate(c: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in c.items() if k not in ("password_hash", "active_session_id")}
+    pub = {k: v for k, v in c.items() if k not in ("password_hash", "active_session_id")}
+    ai = pub.get("agent_info")
+    if isinstance(ai, dict):
+        pub["is_evacuated"] = bool(ai.get("evacuated"))
+    return pub
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/set")
@@ -1651,6 +1660,11 @@ def cand_extend(slot_id: str, roll: str, req: MinutesReq, user=Depends(faculty_a
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/reset-session")
 def cand_reset(slot_id: str, roll: str, user=Depends(faculty_auth)):
     return {"candidate": _public_candidate(service.reset_session(slot_id, roll, user))}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evacuate")
+def cand_evacuate(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
+    return {"candidate": _public_candidate(service.evacuate_candidate(slot_id, roll, user, req.reason or ""))}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/force-submit")

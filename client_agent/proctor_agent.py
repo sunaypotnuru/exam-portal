@@ -1267,15 +1267,27 @@ class Watchdog:
                 failures = 0
                 cmd = resp.get("command")
                 status = str(resp.get("status", "")).upper()
+                is_evac = cmd == "evacuate" or resp.get("evacuated") is True or status == "EVACUATED"
                 is_finished = (
+                    is_evac or
                     cmd in ("exit", "finish", "finished", "submitted") or
                     resp.get("exam_finished") is True or
                     resp.get("finished") is True or
                     status in ("SUBMITTED", "COMPLETED", "FINISHED", "REMOVED")
                 )
                 if is_finished:
-                    print("[AGENT] Exam submitted / concluded — releasing workstation.")
-                    self.report("AGENT_STOPPED_CLEANLY", "Exam finished; agent exiting.")
+                    if is_evac:
+                        print("[AGENT] Workstation evacuation ordered by invigilator — releasing all locks and restrictions.")
+                        self.report("AGENT_EVACUATED_CLEANLY", "Emergency evacuation ordered by invigilator; workstation released.")
+                        if IS_WINDOWS:
+                            try:
+                                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM chrome.exe >nul 2>&1')
+                                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM msedge.exe >nul 2>&1')
+                            except Exception:
+                                pass
+                    else:
+                        print("[AGENT] Exam submitted / concluded — releasing workstation.")
+                        self.report("AGENT_STOPPED_CLEANLY", "Exam finished; agent exiting.")
                     self._flush_final()
                     self._write_flag()
                     self.stop()

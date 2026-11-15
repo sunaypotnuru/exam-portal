@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw, Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw, Undo2 } from 'lucide-react';
+import { Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw, Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw, Undo2, LifeBuoy } from 'lucide-react';
 import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
@@ -130,6 +130,17 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
           {c.status !== 'SUBMITTED' && <button className="f-btn sm" onClick={() => { setText('10'); setDialog('extend'); }}><TimerReset size={14} /> Time</button>}
           {slot.status === 'LAUNCHED' && <button className="f-btn sm" onClick={() => { setText(''); setDialog('message'); }}><MessageSquare size={14} /> Message</button>}
           {live && <button className="f-btn sm" onClick={() => setDialog('reset')}><RotateCcw size={14} /> Reset session</button>}
+          {live && (
+            <button
+              className="f-btn sm f-btn-warning"
+              style={{ background: '#b45309', color: '#fff', borderColor: '#d97706' }}
+              disabled={busy}
+              onClick={() => { setText('Hardware/laptop trouble - emergency relief'); setDialog('evacuate'); }}
+              title="Emergency relief: Release kiosk lockdown and proctor hooks so student can restart or use laptop"
+            >
+              <LifeBuoy size={14} /> Evacuate Laptop
+            </button>
+          )}
           {c.status === 'ACTIVE' && <button className="f-btn sm f-btn-ghost-danger" onClick={() => setDialog('force')}><Send size={14} /> Force submit</button>}
           {slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing"><Undo2 size={14} /> Unsubmit</button>}
           {c.status === 'SUBMITTED' && <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}><Download size={14} /> Evidence</a>}
@@ -236,6 +247,27 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged }) {
       {dialog === 'reset' && (
         <Modal title={`Reset session for ${roll}?`} subtitle="Use when a student must move to another workstation. Their current browser is signed out; work and timer are kept." onClose={() => setDialog(null)} width={500}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy} onClick={() => run('reset-session', {}, 'Session reset')}>Reset session</button></>} />
+      )}
+      {dialog === 'evacuate' && (
+        <Modal
+          title={`Emergency Evacuate / Release Laptop for ${roll}?`}
+          subtitle="Instantly releases all client proctor hooks, unblanks monitors, restores system policies, and closes the kiosk on the student's laptop. All candidate code is safely preserved on the server so the student can restart their laptop or switch to a backup computer."
+          onClose={() => setDialog(null)}
+          width={520}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button className="f-btn f-btn-danger" disabled={busy} onClick={() => run('evacuate', { reason: text }, 'Workstation evacuated and released')}>
+                Release Laptop Now
+              </button>
+            </>
+          }
+        >
+          <label className="f-field">
+            <span>Reason for emergency relief</span>
+            <input className="f-input" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Laptop froze, battery dying, network failure" />
+          </label>
+        </Modal>
       )}
       {dialog === 'force' && (
         <Modal title={`Force-submit ${roll}?`} subtitle="Seals the latest saved workspace immediately and ends the candidate's exam." onClose={() => setDialog(null)} width={500}

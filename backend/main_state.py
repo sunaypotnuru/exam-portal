@@ -20,6 +20,7 @@ class Presence:
         self._browser_conns: Dict[Tuple[str, str], int] = {}
         self._agent: Dict[Tuple[str, str], float] = {}
         self._agent_info: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self._evacuated: Dict[Tuple[str, str], bool] = {}
         self._lock = threading.Lock()
         # last reported state, used by the monitor to emit transitions once
         self.reported_browser: Dict[Tuple[str, str], bool] = {}
@@ -80,6 +81,18 @@ class Presence:
             self._agent_info.pop(key, None)
             self.reported_agent.pop(key, None)
 
+    def set_evacuated(self, slot_id: str, roll: str, val: bool) -> None:
+        with self._lock:
+            key = self._k(slot_id, roll)
+            if val:
+                self._evacuated[key] = True
+            else:
+                self._evacuated.pop(key, None)
+
+    def is_evacuated(self, slot_id: str, roll: str) -> bool:
+        with self._lock:
+            return self._evacuated.get(self._k(slot_id, roll), False)
+
     def clear_candidate(self, slot_id: str, roll: str) -> None:
         with self._lock:
             key = self._k(slot_id, roll)
@@ -87,18 +100,20 @@ class Presence:
             self._browser_conns.pop(key, None)
             self._agent.pop(key, None)
             self._agent_info.pop(key, None)
+            self._evacuated.pop(key, None)
             self.reported_browser.pop(key, None)
             self.reported_agent.pop(key, None)
 
     def clear_slot(self, slot_id: str) -> None:
         clean_sid = str(slot_id).strip()
         with self._lock:
-            keys_to_del = [k for k in set(self._browser.keys()) | set(self._agent.keys()) | set(self._browser_conns.keys()) if k[0] == clean_sid]
+            keys_to_del = [k for k in set(self._browser.keys()) | set(self._agent.keys()) | set(self._browser_conns.keys()) | set(self._evacuated.keys()) if k[0] == clean_sid]
             for k in keys_to_del:
                 self._browser.pop(k, None)
                 self._browser_conns.pop(k, None)
                 self._agent.pop(k, None)
                 self._agent_info.pop(k, None)
+                self._evacuated.pop(k, None)
                 self.reported_browser.pop(k, None)
                 self.reported_agent.pop(k, None)
 
@@ -110,12 +125,14 @@ class Presence:
             conns = self._browser_conns.get(key, 0)
             a = self._agent.get(key, 0)
             info = self._agent_info.get(key, {})
+            evac = self._evacuated.get(key, False)
         return {
             "browser_online": conns > 0 and now - b < HEARTBEAT_TIMEOUT_SECONDS,
             "browser_last_seen": b or None,
             "agent_online": now - a < AGENT_TIMEOUT_SECONDS,
             "agent_last_seen": a or None,
             "agent_info": info,
+            "is_evacuated": evac,
         }
 
     def online_count(self) -> int:
