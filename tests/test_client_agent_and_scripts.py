@@ -497,6 +497,9 @@ def test_restore_workstation_batch_coverage():
     assert "ThreeFingerSlideEnabled" in restore_bat
     assert "AllowEdgeSwipe" in restore_bat
     assert "explorer.exe" in restore_bat
+    assert "UAI Exam - HTTP (Port 8000)" in restore_bat
+    assert "advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound" in restore_bat
+    assert "Enable-NetAdapter" in restore_bat
 
 
 def test_windows_trackpad_gestures_and_edge_swipes_in_scripts():

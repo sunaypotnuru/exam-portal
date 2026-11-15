@@ -63,8 +63,19 @@ reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist" /f 
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge\URLAllowlist" /f >nul 2>&1
 
-:: Remove any stray outbound firewall block rules and flush DNS
-powershell -NoProfile -Command "Get-NetFirewallRule -DisplayName '*sandbox*block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue" >nul 2>&1
+:: Remove any stray outbound firewall block rules, UAI Exam rules, ensure normal outbound access, and flush DNS
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP Outbound" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Outbound" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - Dev Port Outbound" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - Dev Port" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - WebSocket" >nul 2>&1
+powershell -NoProfile -Command ^
+    "Get-NetFirewallRule -DisplayName '*UAI Exam*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; " ^
+    "Get-NetFirewallRule -DisplayName '*sandbox*block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; " ^
+    "try { Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
+netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound >nul 2>&1
 ipconfig /flushdns >nul 2>&1
 
 echo [4/7] Re-enabling Task Manager, Workstation Lock, Password Changes, and Registry Tools...

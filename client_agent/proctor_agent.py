@@ -2018,6 +2018,18 @@ class Watchdog:
         except Exception:
             pass
 
+        try:
+            subprocess.run(
+                ["netsh", "advfirewall", "firewall", "delete", "rule", "name=UAI Exam - HTTP (Port 8000)"],
+                capture_output=True, timeout=3, check=False
+            )
+            subprocess.run(
+                ["netsh", "advfirewall", "set", "allprofiles", "firewallpolicy", "blockinbound,allowoutbound"],
+                capture_output=True, timeout=3, check=False
+            )
+        except Exception:
+            pass
+
     _restore_task_mgr_policy = _restore_system_policies
 
     def start(self) -> None:
