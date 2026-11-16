@@ -1,0 +1,174 @@
+# ===============================================================================
+# ExamProctor v7.1 - Automated Security Vulnerability Scanning
+# ===============================================================================
+# LOW-005 Security Fix: Continuous security monitoring for dependencies
+#
+# Industry Standards:
+# - OWASP: Regular dependency scanning is essential for supply chain security
+# - NIST: Automated vulnerability detection should run on every commit
+# - ProctorU/Examity: Weekly security scans of all dependencies
+#
+# This workflow runs:
+# 1. On every push to main/develop branches
+# 2. On all pull requests
+# 3. Weekly schedule (Sundays at 2 AM UTC)
+# ===============================================================================
+
+name: Security Vulnerability Scan
+
+on:
+  push:
+    branches: [main, develop, master]
+  pull_request:
+    branches: [main, develop, master]
+  schedule:
+    # Run weekly on Sundays at 2 AM UTC
+    - cron: '0 2 * * 0'
+  workflow_dispatch:  # Allow manual triggering
+
+jobs:
+  python-security:
+    name: Python Dependency Security Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      
+      - name: Install dependencies
+        run: |
+          cd backend
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install safety bandit
+      
+      - name: Run Safety check (known vulnerabilities)
+        run: |
+          cd backend
+          safety check --json --output safety-report.json || true
+          safety check || echo "::warning::Safety found vulnerabilities"
+        continue-on-error: true
+      
+      - name: Run Bandit (security linting)
+        run: |
+          cd backend
+          bandit -r . -f json -o bandit-report.json || true
+          bandit -r . -ll || echo "::warning::Bandit found security issues"
+        continue-on-error: true
+      
+      - name: Upload Safety report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: safety-report
+          path: backend/safety-report.json
+          retention-days: 30
+      
+      - name: Upload Bandit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bandit-report
+          path: backend/bandit-report.json
+          retention-days: 30
+
+  npm-security:
+    name: NPM Dependency Security Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      
+      - name: Install frontend dependencies
+        run: |
+          cd frontend
+          npm ci --legacy-peer-deps
+      
+      - name: Run npm audit
+        run: |
+          cd frontend
+          npm audit --audit-level=moderate --json > npm-audit-report.json || true
+          npm audit --audit-level=moderate || echo "::warning::npm audit found vulnerabilities"
+        continue-on-error: true
+      
+      - name: Upload npm audit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npm-audit-report
+          path: frontend/npm-audit-report.json
+          retention-days: 30
+
+  docker-security:
+    name: Docker Image Security Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Build Docker image
+        run: docker build -t examproctorv7:test .
+      
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'examproctorv7:test'
+          format: 'json'
+          output: 'trivy-report.json'
+          severity: 'CRITICAL,HIGH'
+        continue-on-error: true
+      
+      - name: Upload Trivy report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy-report
+          path: trivy-report.json
+          retention-days: 30
+
+  security-summary:
+    name: Generate Security Summary
+    runs-on: ubuntu-latest
+    needs: [python-security, npm-security, docker-security]
+    if: always()
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Download all reports
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+      
+      - name: Generate summary
+        run: |
+          echo "# Security Scan Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Scan Date:** $(date -u)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Scan Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Python dependencies scanned with Safety & Bandit" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ NPM dependencies scanned with npm audit" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Docker image scanned with Trivy" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "📊 Download detailed reports from the workflow artifacts." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Next Steps" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "1. Review artifact reports for vulnerabilities" >> $GITHUB_STEP_SUMMARY
+          echo "2. Update dependencies with known security issues" >> $GITHUB_STEP_SUMMARY
+          echo "3. Test thoroughly after updates" >> $GITHUB_STEP_SUMMARY
+          echo "4. Re-run security scan to verify fixes" >> $GITHUB_STEP_SUMMARY

@@ -1,3 +1,18 @@
+# ===============================================================================
+# ExamProctor v7.1 - Python Dependencies
+# ===============================================================================
+# SECURITY NOTE (LOW-001): For production deployments, pin exact versions
+# using `pip freeze > requirements.txt` to ensure reproducible builds
+# and prevent supply chain attacks from unexpected dependency updates.
+#
+# To generate pinned versions:
+#   1. Create clean virtual environment: python -m venv .venv_freeze
+#   2. Activate: source .venv_freeze/bin/activate (Linux/Mac) or .venv_freeze\Scripts\activate (Windows)
+#   3. Install: pip install -r backend/requirements.txt
+#   4. Freeze: pip freeze > backend/requirements.frozen.txt
+#   5. Review and deploy requirements.frozen.txt in production
+# ===============================================================================
+
 # --- server ---
 fastapi>=0.110.0,<1.0.0
 starlette>=0.36.0,<1.0.0

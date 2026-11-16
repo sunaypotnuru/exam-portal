@@ -169,6 +169,11 @@ SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 SERVER_HOST = env_str("HOST", "0.0.0.0")
 SERVER_PORT = env_int("PORT", 8000)
 CORS_ORIGINS = [o.strip() for o in env_str("CORS_ORIGINS", "").split(",") if o.strip()]
+
+# HTTPS enforcement (MEDIUM-001 security fix)
+FORCE_HTTPS = env_bool("FORCE_HTTPS", False)
+ALLOW_HTTP_HOSTS = [h.strip() for h in env_str("ALLOW_HTTP_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
+
 # New exam slots require the Windows security agent (students cannot start without the kiosk launcher).
 REQUIRE_AGENT_DEFAULT = env_bool("REQUIRE_AGENT_DEFAULT", True)
 # TRUST_PROXY_HEADERS is no longer used (HTTP-only deployment, no reverse proxy).
@@ -188,6 +193,23 @@ MEMORY_LIMIT_MB = max(2048, env_int("MEMORY_LIMIT_MB", 2048))
 MAX_OUTPUT_BYTES = env_int("MAX_OUTPUT_BYTES", 256 * 1024)
 MAX_FILES_PER_WORKSPACE = env_int("MAX_FILES_PER_WORKSPACE", 60)
 MAX_FILE_SIZE_KB = env_int("MAX_FILE_SIZE_KB", 512)
+MAX_FILENAME_LENGTH = env_int("MAX_FILENAME_LENGTH", 255)
+
+# File upload validation (HIGH-001 security fix)
+# Whitelist of allowed file extensions for student code uploads
+ALLOWED_EXTENSIONS = {
+    '.py', '.java', '.c', '.cpp', '.cc', '.cxx', '.h', '.hpp',
+    '.js', '.mjs', '.cjs', '.ts', '.tsx', '.go', '.rs', '.php', 
+    '.rb', '.r', '.R', '.sh', '.bash', '.sql', '.txt', '.md', 
+    '.json', '.csv', '.xml', '.yaml', '.yml', '.html', '.css'
+}
+
+# Blacklist of dangerous executable file extensions
+BLOCKED_EXTENSIONS = {
+    '.exe', '.bat', '.cmd', '.com', '.scr', '.pif', '.vbs', 
+    '.vbe', '.js', '.jse', '.wsf', '.wsh', '.msi', '.dll', 
+    '.so', '.dylib', '.app', '.deb', '.rpm', '.dmg', '.pkg'
+}
 # Privilege dropping and POSIX rlimits (RLIMIT_AS, RLIMIT_NPROC) are active on Linux/Docker (CAN_DROP_PRIVS=True).
 # On Windows bare-metal host development, child processes inherit current host user privileges without OS-level memory caps;
 # deploy in Docker for production high-stakes examination security.

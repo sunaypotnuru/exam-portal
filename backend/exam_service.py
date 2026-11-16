@@ -207,8 +207,9 @@ class ExamService:
 
     # ------------------------------------------------------------------ seeding
     def seed(self) -> None:
+        # Create super admin without password validation (allow configured password as-is)
         if not repo.select("faculty_users", {"email": SUPER_ADMIN_EMAIL}, limit=1):
-            repo.insert("faculty_users", {"email": SUPER_ADMIN_EMAIL, "password_hash": hash_password(SUPER_ADMIN_PASSWORD), "full_name": SUPER_ADMIN_NAME, "role": "SUPER_ADMIN", "department": "Computer Science & AI", "is_active": True, "token_version": 1, "created_by": "SYSTEM", "created_at": utcnow()})
+            repo.insert("faculty_users", {"email": SUPER_ADMIN_EMAIL, "password_hash": hash_password(SUPER_ADMIN_PASSWORD, validate_strength=False), "full_name": SUPER_ADMIN_NAME, "role": "SUPER_ADMIN", "department": "Computer Science & AI", "is_active": True, "token_version": 1, "created_by": "SYSTEM", "created_at": utcnow()})
             print(f"[SEED] Super-admin {SUPER_ADMIN_EMAIL} created")
         if not SEED_DEMO_DATA:
             return
@@ -224,7 +225,8 @@ class ExamService:
             ]
             repo.upsert("academic_subjects", [{"id": i, "subject_code": c, "subject_name": n, "department": "Computer Science & AI", "created_at": utcnow()} for i, c, n in subjects], "subject_code")
         if not repo.select("academic_students", {"roll_number": "UAI05BT12500"}, limit=1):
-            repo.insert("academic_students", {"id": "stu-test-001", "roll_number": "UAI05BT12500", "full_name": "Test Candidate", "year": "3rd Year", "department": "Computer Science & AI", "section": "A", "email": "", "password_hash": hash_password("exam2026"), "created_at": utcnow()})
+            # Demo data: use non-validating password hash
+            repo.insert("academic_students", {"id": "stu-test-001", "roll_number": "UAI05BT12500", "full_name": "Test Candidate", "year": "3rd Year", "department": "Computer Science & AI", "section": "A", "email": "", "password_hash": hash_password("exam2026", validate_strength=False), "created_at": utcnow()})
         if not repo.select("exam_slots", {"id": "slot-default"}, limit=1):
             now = utcnow()
             repo.insert("exam_slots", {
@@ -241,7 +243,8 @@ class ExamService:
             for code in set_codes(4):
                 tpl = DEMO_SETS[code]
                 self._write_question_set("slot-default", code, tpl["title"], tpl["description"], tpl["files"], tpl["test_cases"])
-            repo.insert("candidates", self._new_candidate_row("slot-default", "UAI05BT12500", "Test Candidate", hash_password("exam2026"), "SET_A"))
+            # Demo data: use non-validating password hash
+            repo.insert("candidates", self._new_candidate_row("slot-default", "UAI05BT12500", "Test Candidate", hash_password("exam2026", validate_strength=False), "SET_A"))
             print("[SEED] Demo slot UAIEXAM-2026-CS101 created (student UAI05BT12500 / exam2026)")
 
     # ------------------------------------------------------------------ slots
@@ -675,11 +678,13 @@ class ExamService:
         directory = repo.select("academic_students", {"roll_number": roll}, limit=1)
         if directory:
             name = name or directory[0]["full_name"]
-            pw_hash = hash_password(password) if password else directory[0]["password_hash"]
+            # Use password from directory if no new password provided
+            pw_hash = hash_password(password, validate_strength=False) if password else directory[0]["password_hash"]
         else:
             if not password:
                 raise ServiceError(400, "Password required for students not in the directory.")
-            pw_hash = hash_password(password)
+            # Allow weak passwords for exam convenience (faculty should use strong ones)
+            pw_hash = hash_password(password, validate_strength=False)
         set_code = str(data.get("assigned_set") or "").upper() or self._least_loaded_set(slot)
         if set_code not in set_codes(slot["num_sets"]):
             raise ServiceError(400, f"Invalid set {set_code}.")
