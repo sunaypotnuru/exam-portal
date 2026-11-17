@@ -71,6 +71,7 @@ from evidence_packager import verify_and_unpack
 from exam_service import EVENT_RULES, YEARS, ServiceError, service, set_codes
 from main_state import BOOT_TIME, presence
 from security import AccountLockout, RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
+from snapshot_manager import snapshot_manager
 from sql_engines import DIALECT_LABELS, sql_engines
 
 # Configure comprehensive logging for diagnostic purposes
@@ -1436,6 +1437,103 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     return {"command": command, "status": "EVACUATED" if is_evac else (cand["status"] if cand else "REMOVED"), "server_time": utcnow(), "evacuated": is_evac}
 
 
+@app.post("/api/agent/snapshot")
+def agent_snapshot_upload(
+    file: UploadFile = File(...),
+    slot_id: str = Form(...),
+    roll_number: str = Form(...),
+    agent_key: str = Form(...)
+):
+    """
+    Agent uploads webcam snapshot.
+    Automatically keeps only the latest snapshot and preserves first snapshot permanently.
+    """
+    # Validate agent authentication
+    if not _agent_key_ok(slot_id, roll_number, agent_key):
+        raise HTTPException(401, "Invalid agent key.")
+    
+    roll = roll_number.strip().upper()
+    
+    try:
+        # Read image data
+        image_data = file.file.read()
+        
+        # Validate it's an image (basic check)
+        if len(image_data) < 100:
+            raise HTTPException(400, "Invalid image data")
+        
+        # Check size limit (max 2MB)
+        if len(image_data) > 2 * 1024 * 1024:
+            raise HTTPException(413, "Snapshot too large (max 2MB)")
+        
+        # Save snapshot with automatic cleanup
+        result = snapshot_manager.save_snapshot(slot_id, roll, image_data)
+        
+        if not result.get("saved"):
+            raise HTTPException(500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}")
+        
+        return {
+            "success": True,
+            "first_snapshot_exists": result["first_snapshot_exists"],
+            "size_kb": result.get("size_kb", 0),
+            "cleaned": result.get("cleaned", 0)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Snapshot upload failed for {roll}: {e}")
+        raise HTTPException(500, f"Failed to process snapshot: {str(e)}")
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/snapshot")
+def faculty_get_snapshot(
+    slot_id: str,
+    roll: str,
+    snapshot_type: str = "latest",  # "latest" or "first"
+    user=Depends(faculty_auth)
+):
+    """
+    Faculty view candidate's webcam snapshot.
+    - first: Permanent first snapshot (for identification)
+    - latest: Most recent snapshot (for current monitoring)
+    """
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    
+    roll_upper = roll.upper()
+    
+    try:
+        if snapshot_type == "first":
+            image_data = snapshot_manager.get_first_snapshot(slot_id, roll_upper)
+        else:
+            image_data = snapshot_manager.get_latest_snapshot(slot_id, roll_upper)
+        
+        if not image_data:
+            raise HTTPException(404, "Snapshot not found")
+        
+        return Response(content=image_data, media_type="image/jpeg")
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get snapshot for {roll_upper}: {e}")
+        raise HTTPException(500, "Failed to retrieve snapshot")
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/snapshot-info")
+def faculty_snapshot_info(
+    slot_id: str,
+    roll: str,
+    user=Depends(faculty_auth)
+):
+    """Get snapshot information for a candidate"""
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    
+    return snapshot_manager.get_snapshot_info(slot_id, roll.upper())
+
+
 # =============================================================================
 # Student WebSockets
 # =============================================================================
@@ -1498,6 +1596,8 @@ async def ws_student(websocket: WebSocket):
         await asyncio.gather(*tasks, return_exceptions=True)
         hub.unsubscribe_student(slot_id, roll, sub)
         presence.browser_connected(slot_id, roll, -1)
+        if not presence.get(slot_id, roll)["browser_online"]:
+            hub.publish_faculty("presence", slot_id, roll_number=roll, online=False)
 
 
 @app.websocket("/ws/run")

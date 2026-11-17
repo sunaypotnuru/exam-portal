@@ -166,6 +166,7 @@ class ExamService:
     def __init__(self):
         self._cand_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
         self._slot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._summary_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
         self._locks: Dict[Tuple[str, str], threading.RLock] = {}
         self._locks_guard = threading.Lock()
         self._eval_locks: Dict[Tuple[str, str], Any] = {}
@@ -648,17 +649,26 @@ class ExamService:
         if not rows:
             raise ServiceError(404, "Candidate not found.")
         self._cand_cache[(slot_id, clean_roll)] = (time.time(), rows[0])
+        self._summary_cache.pop(str(slot_id).strip(), None)
         return rows[0]
 
     def candidate_summaries(self, slot_id: str) -> List[Dict[str, Any]]:
-        rows = repo.select("v_candidate_summary", {"slot_id": slot_id}, order=[("roll_number", False)])
-        slot = self.get_slot(slot_id, use_cache=True)
+        clean_sid = str(slot_id).strip()
+        now_ts = time.time()
+        cached = self._summary_cache.get(clean_sid)
+        if cached and (now_ts - cached[0]) < 1.5:
+            rows = [dict(r) for r in cached[1]]
+        else:
+            rows = repo.select("v_candidate_summary", {"slot_id": clean_sid}, order=[("roll_number", False)])
+            self._summary_cache[clean_sid] = (now_ts, [dict(r) for r in rows])
+
+        slot = self.get_slot(clean_sid, use_cache=True)
         now = _now()
         from main_state import presence  # late import (runtime state)
 
         for r in rows:
             r["timing"] = self.timing(slot, r) if slot else {}
-            p = presence.get(slot_id, r["roll_number"])
+            p = presence.get(clean_sid, r["roll_number"])
             r["online"] = p["browser_online"]
             r["agent_online"] = p["agent_online"]
             ts = parse_ts(r.get("last_seen_at"))
@@ -1023,6 +1033,8 @@ class ExamService:
             if keystrokes:
                 upd["keystrokes"] = int(cand.get("keystrokes") or 0) + max(0, min(int(keystrokes), 20000))
             self._update_candidate(slot["id"], cand["roll_number"], upd)
+            self._summary_cache.pop(str(slot["id"]).strip(), None)
+            hub.publish_faculty("draft_saved", slot["id"], roll_number=cand["roll_number"], files=[r["file_path"] for r in rows])
             return {"saved": len(rows), "saved_at": now}
 
     def _read_only_paths(self, slot, cand) -> set:

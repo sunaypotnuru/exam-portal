@@ -84,7 +84,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     };
     fetchInfo();
     fetchTelem();
-    const t = setInterval(fetchInfo, 5000);
+    const t = setInterval(fetchInfo, 3000);
     return () => {
       active = false;
       clearInterval(t);
@@ -102,7 +102,12 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     return () => { alive = false; };
   }, [tab, file, slot.id, roll]);
 
-  useLiveEvent((m) => { if (m.slot_id === slot.id && m.roll_number === roll) { load(); if (m.event === 'telemetry') loadTelemetry(); } }, [slot.id, roll]);
+  useLiveEvent((m) => {
+    if (m.slot_id === slot.id && m.roll_number === roll) {
+      if (['draft_saved', 'candidate_changed', 'submission', 'submission_removed'].includes(m.event)) load();
+      if (m.event === 'telemetry') loadTelemetry();
+    }
+  }, [slot.id, roll]);
 
   const c = info?.candidate;
   const files = (info?.files || []).filter((f) => !f.is_directory);
@@ -202,7 +207,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <span className="mono">{f.file_path}</span><small>{(f.file_content || '').length} ch · {fmtTime(f.updated_at)}</small>
               </button>
             ))}
-            <button className="f-link" style={{ padding: 10 }} onClick={load}><RefreshCw size={13} /> refresh (auto every 5 s)</button>
+            <button className="f-link" style={{ padding: 10 }} onClick={load}><RefreshCw size={13} /> refresh (live WebSocket active)</button>
           </div>
           <div className="f-code-editor">
             {tab === 'timeline' && (

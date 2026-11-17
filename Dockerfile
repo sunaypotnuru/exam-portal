@@ -9,7 +9,7 @@
 # =============================================================================
 
 # ---------- stage 1: frontend -------------------------------------------------
-FROM node:22.15.0-bookworm-slim AS web
+FROM node:22.18.0-bookworm-slim AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund

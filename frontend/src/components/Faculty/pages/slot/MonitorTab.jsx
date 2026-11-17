@@ -24,10 +24,13 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const [extendAll, setExtendAll] = useState(false);
   const [mins, setMins] = useState(10);
   const [flash, setFlash] = useState({});
+  const [deltas, setDeltas] = useState({});
+
   const refresh = useDebounced(async () => {
     await reload();
+    setDeltas({});
     setFetchedAt(Date.now());
-  }, 700);
+  }, 1200);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -36,14 +39,93 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
   useLiveEvent((m) => {
     if (m.slot_id !== slot.id) return;
-    if (m.event === 'telemetry' && m.telemetry && m.telemetry.points > 0) {
+
+    if (m.event === 'presence' && m.roll_number) {
+      setDeltas((prev) => ({
+        ...prev,
+        [m.roll_number]: {
+          ...(prev[m.roll_number] || {}),
+          online: m.online !== undefined ? m.online : prev[m.roll_number]?.online,
+          agent_online: m.agent_online !== undefined ? m.agent_online : prev[m.roll_number]?.agent_online,
+          last_activity_secs: m.online ? 0 : prev[m.roll_number]?.last_activity_secs,
+        },
+      }));
+    } else if (m.event === 'telemetry' && m.telemetry) {
       const r = m.telemetry.roll_number;
-      setFlash((f) => ({ ...f, [r]: Date.now() }));
+      if (m.telemetry.points > 0) {
+        setFlash((f) => ({ ...f, [r]: Date.now() }));
+      }
+      const pts = Number(m.telemetry.points || 0);
+      const isCrit = m.telemetry.severity === 'CRITICAL';
+      setDeltas((prev) => {
+        const cur = prev[r] || {};
+        return {
+          ...prev,
+          [r]: {
+            ...cur,
+            violation_points: (cur.violation_points !== undefined ? cur.violation_points : 0) + pts,
+            critical_violations: (cur.critical_violations !== undefined ? cur.critical_violations : 0) + (isCrit ? 1 : 0),
+            total_violations: (cur.total_violations !== undefined ? cur.total_violations : 0) + 1,
+            is_locked: m.telemetry.locked !== undefined ? m.telemetry.locked : cur.is_locked,
+            last_event_at: m.telemetry.timestamp || new Date().toISOString(),
+          },
+        };
+      });
+    } else if (m.event === 'draft_saved' && m.roll_number) {
+      setDeltas((prev) => ({
+        ...prev,
+        [m.roll_number]: {
+          ...(prev[m.roll_number] || {}),
+          last_activity_secs: 0,
+          total_draft_files: m.files?.length || prev[m.roll_number]?.total_draft_files,
+        },
+      }));
+    } else if (m.event === 'submission' && m.roll_number) {
+      setDeltas((prev) => ({
+        ...prev,
+        [m.roll_number]: {
+          ...(prev[m.roll_number] || {}),
+          status: 'SUBMITTED',
+          has_submitted: true,
+          submit_mode: m.mode || 'MANUAL',
+          submission_time: new Date().toISOString(),
+        },
+      }));
+    } else if (m.event === 'submission_removed' && m.roll_number) {
+      setDeltas((prev) => ({
+        ...prev,
+        [m.roll_number]: {
+          ...(prev[m.roll_number] || {}),
+          status: 'ACTIVE',
+          has_submitted: false,
+          submission_time: null,
+        },
+      }));
+    } else if (m.event === 'candidate_changed' && m.roll_number) {
+      setDeltas((prev) => ({
+        ...prev,
+        [m.roll_number]: {
+          ...(prev[m.roll_number] || {}),
+          ...(m.status ? { status: m.status } : {}),
+          ...(m.is_locked !== undefined ? { is_locked: m.is_locked } : {}),
+          ...(m.is_paused !== undefined ? { is_paused: m.is_paused } : {}),
+        },
+      }));
     }
-    if (['telemetry', 'presence', 'candidate_changed', 'submission', 'evaluation'].includes(m.event)) refresh();
+
+    if (['telemetry', 'presence', 'candidate_changed', 'submission', 'submission_removed', 'evaluation', 'draft_saved'].includes(m.event)) {
+      refresh();
+    }
   }, [slot.id]);
 
-  const cands = useMemo(() => data?.candidates || [], [data?.candidates]);
+  const cands = useMemo(() => {
+    const serverList = data?.candidates || [];
+    if (!Object.keys(deltas).length) return serverList;
+    return serverList.map((c) => {
+      const d = deltas[c.roll_number];
+      return d ? { ...c, ...d } : c;
+    });
+  }, [data?.candidates, deltas]);
   const elapsed = (now - fetchedAt) / 1000;
   const list = useMemo(() => {
     const f = cands.filter((c) => {

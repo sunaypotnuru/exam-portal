@@ -1,17 +1,78 @@
 /* ============================ STUDENT KIOSK ============================ */
 .mono { font-family: var(--font-mono); }
-.stu-center { height: 100vh; width: 100vw; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--d-bg); color: var(--d-text); }
-.stu-login-bg { background: radial-gradient(1200px 600px at 10% 0%, #13254a 0%, transparent 60%), radial-gradient(900px 500px at 100% 100%, #0f2b3d 0%, transparent 55%), var(--d-bg); }
-.stu-card { background: var(--d-panel); border: 1px solid var(--d-border); border-radius: 16px; padding: 30px; box-shadow: 0 30px 60px -20px rgba(0,0,0,.6); }
-.stu-muted { color: var(--d-muted); line-height: 1.55; }
+.stu-center { height: 100vh; width: 100vw; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0f172a; color: #e2e8f0; }
+.stu-login-bg,
+body.theme-light .stu-login-bg,
+body.theme-dark .stu-login-bg,
+body.theme-contrast .stu-login-bg {
+  background: radial-gradient(1200px 600px at 10% 0%, #1e3a8a 0%, transparent 60%),
+              radial-gradient(900px 500px at 100% 100%, #155e75 0%, transparent 55%),
+              #0f172a !important;
+  color: #e2e8f0 !important;
+}
+.stu-login-bg .stu-card,
+body.theme-light .stu-login-bg .stu-card,
+body.theme-dark .stu-login-bg .stu-card,
+body.theme-contrast .stu-login-bg .stu-card {
+  background: rgba(15, 23, 42, 0.95) !important;
+  border: 1px solid rgba(56, 189, 248, 0.25) !important;
+  border-radius: 16px;
+  padding: 30px;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.8) !important;
+  backdrop-filter: blur(10px) !important;
+  color: #f8fafc !important;
+}
+.stu-login-bg .stu-muted,
+body.theme-light .stu-login-bg .stu-muted {
+  color: #94a3b8 !important;
+  line-height: 1.55;
+}
+.stu-login-bg .stu-field > span,
+body.theme-light .stu-login-bg .stu-field > span {
+  color: #94a3b8 !important;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: block;
+  margin-bottom: 6px;
+}
+.stu-login-bg .stu-input-wrap input,
+body.theme-light .stu-login-bg .stu-input-wrap input {
+  width: 100%;
+  background: #1e293b !important;
+  border: 1px solid #475569 !important;
+  border-radius: 8px;
+  padding: 11px 12px 11px 38px;
+  color: #f1f5f9 !important;
+  font-size: 0.92rem;
+  outline: none;
+}
+.stu-login-bg .stu-input-wrap input::placeholder,
+body.theme-light .stu-login-bg .stu-input-wrap input::placeholder {
+  color: #64748b !important;
+}
+.stu-login-bg .stu-input-wrap input:focus,
+body.theme-light .stu-login-bg .stu-input-wrap input:focus {
+  background: #0f172a !important;
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3) !important;
+}
+.stu-login-bg .stu-input-wrap svg,
+body.theme-light .stu-login-bg .stu-input-wrap svg {
+  color: #38bdf8 !important;
+}
+.stu-card { background: rgba(15,23,42,0.95); border: 1px solid rgba(148,163,184,0.2); border-radius: 16px; padding: 30px; box-shadow: 0 30px 60px -20px rgba(0,0,0,.8); backdrop-filter: blur(10px); }
+.stu-muted { color: #94a3b8; line-height: 1.55; }
 .stu-alert { display: flex; gap: 8px; align-items: center; background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.6); color: #fecaca; border-radius: 8px; padding: 10px 12px; font-size: .84rem; margin: 10px 0; }
 .stu-form { display: flex; flex-direction: column; gap: 14px; }
 .stu-field { display: block; }
 .stu-field > span { display: block; font-size: .7rem; font-weight: 700; color: var(--d-muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
 .stu-input-wrap { position: relative; display: flex; align-items: center; }
 .stu-input-wrap svg { position: absolute; left: 12px; color: #64748b; }
-.stu-input-wrap input { width: 100%; background: #0a1222; border: 1px solid var(--d-border); border-radius: 8px; padding: 11px 12px 11px 38px; color: var(--d-text); font-size: .92rem; outline: none; }
-.stu-input-wrap input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.25); }
+.stu-input-wrap input { width: 100%; background: #1e293b; border: 1px solid #475569; border-radius: 8px; padding: 11px 12px 11px 38px; color: #f1f5f9; font-size: .92rem; outline: none; }
+.stu-input-wrap input::placeholder { color: #64748b; }
+.stu-input-wrap input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.25); background: #0f172a; }
 .stu-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 8px; padding: 9px 16px; font-size: .86rem; font-weight: 700; color: #fff; text-decoration: none; white-space: nowrap; }
 .stu-btn.sm { padding: 5px 11px; font-size: .78rem; border-radius: 6px; }
 .stu-btn-lg { padding: 13px 18px; font-size: .95rem; margin-top: 6px; }
@@ -325,9 +386,6 @@ body.theme-light .side-input input {
   background: #ffffff;
   border-color: #3b82f6;
   color: #0f172a;
-}
-body.theme-light .stu-login-bg {
-  background: radial-gradient(1200px 600px at 10% 0%, #e0f2fe 0%, transparent 60%), radial-gradient(900px 500px at 100% 100%, #e2e8f0 0%, transparent 55%), var(--d-bg);
 }
 body.theme-light .stu-grid4 {
   background: #f8fafc;

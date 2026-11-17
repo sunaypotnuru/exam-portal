@@ -76,7 +76,7 @@ def test_super_admin_self_demotion_prevention(client, test_slot_and_cand):
     headers = {"Authorization": f"Bearer {admin_token}"}
     res = client.post("/api/faculty/users", headers=headers, json={
         "email": SUPER_ADMIN_EMAIL,
-        "password": "new_super_secret_pw",
+        "password": "NewSuper123!",  # Fixed: strong password
         "full_name": "Prof. Sunay Potnuru",
         "role": "INVIGILATOR",
     })

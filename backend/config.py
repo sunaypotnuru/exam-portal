@@ -199,15 +199,16 @@ MAX_FILENAME_LENGTH = env_int("MAX_FILENAME_LENGTH", 255)
 # Whitelist of allowed file extensions for student code uploads
 ALLOWED_EXTENSIONS = {
     '.py', '.java', '.c', '.cpp', '.cc', '.cxx', '.h', '.hpp',
-    '.js', '.mjs', '.cjs', '.ts', '.tsx', '.go', '.rs', '.php', 
+    '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.go', '.rs', '.php', 
     '.rb', '.r', '.R', '.sh', '.bash', '.sql', '.txt', '.md', 
     '.json', '.csv', '.xml', '.yaml', '.yml', '.html', '.css'
 }
 
 # Blacklist of dangerous executable file extensions
+# Note: .js/.mjs/.cjs removed - Node.js JavaScript is sandboxed safely (not WSH)
 BLOCKED_EXTENSIONS = {
     '.exe', '.bat', '.cmd', '.com', '.scr', '.pif', '.vbs', 
-    '.vbe', '.js', '.jse', '.wsf', '.wsh', '.msi', '.dll', 
+    '.vbe', '.jse', '.wsf', '.wsh', '.msi', '.dll', 
     '.so', '.dylib', '.app', '.deb', '.rpm', '.dmg', '.pkg'
 }
 # Privilege dropping and POSIX rlimits (RLIMIT_AS, RLIMIT_NPROC) are active on Linux/Docker (CAN_DROP_PRIVS=True).
@@ -234,7 +235,8 @@ POSTGRES_DB = env_str("POSTGRES_DB", "examlab")
 HEARTBEAT_TIMEOUT_SECONDS = env_int("HEARTBEAT_TIMEOUT_SECONDS", 20)
 AGENT_TIMEOUT_SECONDS = env_int("AGENT_TIMEOUT_SECONDS", 25)
 SUBMIT_GRACE_SECONDS = env_int("SUBMIT_GRACE_SECONDS", 20)
-SNAPSHOT_INTERVAL_SECONDS = env_int("SNAPSHOT_INTERVAL_SECONDS", 90)
+SNAPSHOT_INTERVAL_SECONDS = env_int("SNAPSHOT_INTERVAL_SECONDS", 30)  # Changed from 90 to 30 seconds
+SNAPSHOT_KEEP_LATEST = env_int("SNAPSHOT_KEEP_LATEST", 1)  # Keep only the latest N snapshots (1 = delete old ones immediately)
 LOGIN_RATE_LIMIT = env_int("LOGIN_RATE_LIMIT", 12)  # attempts per 5 minutes per key
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
