@@ -325,7 +325,7 @@ def speak(text: str) -> None:
     if not IS_WINDOWS:
         return
     with _speech_lock:
-        if time.time() - _last_speech < 4.0:
+        if time.time() - _last_speech < 10.0:
             return
         _last_speech = time.time()
 
@@ -1569,9 +1569,14 @@ class Watchdog:
         if name and name not in FOREGROUND_ALLOWED:
             if is_blacklisted_process(name) and pid.value != me:
                 procs = self._process_snapshot()
-                self._kill_tree(pid.value, procs)
-                self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=3, process=name)
-                speak(f"Prohibited application {name.replace('.exe', '')} has been closed.")
+                success = self._kill_tree(pid.value, procs, image_name=name)
+                clean_name = name.replace('.exe', '')
+                if success:
+                    self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=15, process=name)
+                    speak(f"Prohibited application {clean_name} has been closed.")
+                else:
+                    self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' in foreground (PID {pid.value})", throttle_s=30, process=name)
+                    speak(f"Please close {clean_name} to continue.")
                 self._focus_exam_window()
                 return
 
@@ -1581,13 +1586,13 @@ class Watchdog:
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                 if pid.value != me and name not in FOREGROUND_ALLOWED:
                     procs = self._process_snapshot()
-                    self._kill_tree(pid.value, procs)
-                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed window with prohibited title ('{hit_title}'): {title[:60]}", throttle_s=3, process=name)
+                    self._kill_tree(pid.value, procs, image_name=name)
+                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed window with prohibited title ('{hit_title}'): {title[:60]}", throttle_s=15, process=name)
                 speak("Prohibited application closed.")
                 self._focus_exam_window()
                 return
 
-            self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=8, process=name)
+            self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=15, process=name)
             speak("Return to the examination window.")
             self._focus_exam_window()
 
@@ -1628,7 +1633,7 @@ class Watchdog:
 
     def _is_exam_title(self, title: str) -> bool:
         low = title.lower()
-        return "uai lab" in low or bool(self._server_host and self._server_host in low)
+        return "uai lab" in low or "exam" in low or "lockdown" in low or "examination" in low or bool(self._server_host and self._server_host in low)
 
     def _focus_exam_window(self, only_if_minimised: bool = False) -> bool:
         """Un-minimise and elevate the exam window with guaranteed foreground activation."""
@@ -1772,8 +1777,8 @@ class Watchdog:
         return procs
 
     @staticmethod
-    def _kill_tree(root_pid: int, procs: list) -> None:
-        """Terminate a process and its descendants."""
+    def _kill_tree(root_pid: int, procs: list, image_name: str = "") -> bool:
+        """Terminate a process and its descendants. Returns True if terminated."""
         if _HAVE_PSUTIL and psutil is not None:
             try:
                 parent = psutil.Process(root_pid)
@@ -1787,14 +1792,29 @@ class Watchdog:
                     parent.kill()
                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                     pass
-                return
-            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                return
-            except Exception:
+                if not parent.is_running():
+                    return True
+            except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                return True
+            except (psutil.AccessDenied, Exception):
                 pass
 
         if not IS_WINDOWS:
-            return
+            return False
+
+        # On Windows: try taskkill as authoritative terminator
+        if image_name:
+            try:
+                subprocess.run(["taskkill", "/F", "/IM", image_name],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, **_hidden_spawn_kwargs())
+            except Exception:
+                pass
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(root_pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, **_hidden_spawn_kwargs())
+        except Exception:
+            pass
+
         children_map: Dict[int, list] = {}
         for pid, ppid, _ in procs:
             children_map.setdefault(ppid, []).append(pid)
@@ -1813,17 +1833,35 @@ class Watchdog:
                 finally:
                     kernel32.CloseHandle(handle)
 
+        if _HAVE_PSUTIL and psutil is not None:
+            try:
+                return not psutil.pid_exists(root_pid)
+            except Exception:
+                pass
+        return True
+
     def _scan_processes(self) -> None:
         try:
             procs = self._process_snapshot()
         except Exception:
             return
         me = os.getpid()
+        killed_names = set()
         for pid, _ppid, name in procs:
             if is_blacklisted_process(name) and pid != me:
-                self._kill_tree(pid, procs)
-                self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{name}' (PID {pid})", throttle_s=5, process=name)
-                speak(f"Prohibited application {name.replace('.exe', '')} has been closed.")
+                if name in killed_names:
+                    # Already targeted this executable in this scan cycle
+                    self._kill_tree(pid, procs, image_name=name)
+                    continue
+                killed_names.add(name)
+                success = self._kill_tree(pid, procs, image_name=name)
+                clean_name = name.replace('.exe', '')
+                if success:
+                    self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{name}' (PID {pid})", throttle_s=15, process=name)
+                    speak(f"Prohibited application {clean_name} has been closed.")
+                else:
+                    self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=name)
+                    speak(f"Please close {clean_name} to continue.")
 
     def watchdog_loop(self) -> None:
         if self.vm_hint:

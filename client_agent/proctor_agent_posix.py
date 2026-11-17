@@ -1284,13 +1284,17 @@ def _make_watchdog_class():
         # ---- main watchdog ----------------------------------------------------------------------
         def _scan_processes(self, procs) -> None:
             keep = protected_pids(procs)
+            killed_labels = set()
             for pid, _ppid, name, path in procs:
                 if pid in keep:
                     continue
                 if is_blacklisted_posix(name, path):
                     kill_tree(pid, procs)
                     label = (app_bundle_name(path) or os.path.basename(path or name) or name)
-                    self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{label}' (PID {pid})", throttle_s=5, process=label)
+                    if label in killed_labels:
+                        continue
+                    killed_labels.add(label)
+                    self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{label}' (PID {pid})", throttle_s=15, process=label)
                     self._speak(f"Prohibited application {label} has been closed.")
 
         def watchdog_loop(self) -> None:
