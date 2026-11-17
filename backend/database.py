@@ -151,6 +151,17 @@ def _uniform(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 class SupabaseBackend:
     name = "supabase"
 
+    SUPABASE_KNOWN_TABLE_COLUMNS: Dict[str, Set[str]] = {
+        "exam_slots": {
+            "id", "exam_lab_id", "exam_title", "subject_id", "subject_code", "subject_name",
+            "faculty_in_charge", "faculty_email", "created_by", "target_year", "department",
+            "room", "instructions", "entry_password", "viva_password", "finish_password",
+            "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent",
+            "auto_lock", "max_violations", "allow_file_create", "late_entry_mins",
+            "scheduled_start", "status", "created_at", "launched_at", "completed_at", "updated_at",
+        }
+    }
+
     def __init__(self, rest_url: str, key: str):
         if not rest_url or not key:
             raise DatabaseError("Supabase URL / service key not configured")
@@ -265,6 +276,9 @@ class SupabaseBackend:
         data = rows if isinstance(rows, list) else [rows]
         if not data:
             return []
+        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(table)
+        if allowed:
+            data = [{k: v for k, v in r.items() if k in allowed} for r in data]
         for r in data:
             for k in r.keys():
                 _check_ident(k)
@@ -282,6 +296,9 @@ class SupabaseBackend:
         data = rows if isinstance(rows, list) else [rows]
         if not data:
             return []
+        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(table)
+        if allowed:
+            data = [{k: v for k, v in r.items() if k in allowed} for r in data]
         for r in data:
             for k in r.keys():
                 _check_ident(k)
@@ -306,6 +323,9 @@ class SupabaseBackend:
             raise ValueError("update() requires a filter")
         if not values:
             return self.select(table, where=where)
+        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(table)
+        if allowed:
+            values = {k: v for k, v in values.items() if k in allowed}
         for k in values.keys():
             _check_ident(k)
         resp = self._request(
