@@ -147,6 +147,14 @@ for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe opera_gx.exe v
 :: ---- 4. Workstation and Browser Lockdown Policies ---------------------------
 echo [SECURITY] Enforcing strict exam security policies...
 
+:: Strip trailing slash for URL policy whitelist (Chromium strictly forbids wildcards or trailing slashes in path filters)
+set "CLEAN_SERVER_URL=%SERVER_URL%"
+if "%CLEAN_SERVER_URL:~-1%"=="/" set "CLEAN_SERVER_URL=%CLEAN_SERVER_URL:~0,-1%"
+
+set "SERVER_HOST_PORT=%CLEAN_SERVER_URL%"
+if "%SERVER_HOST_PORT:~0,7%"=="http://" set "SERVER_HOST_PORT=%SERVER_HOST_PORT:~7%"
+if "%SERVER_HOST_PORT:~0,8%"=="https://" set "SERVER_HOST_PORT=%SERVER_HOST_PORT:~8%"
+
 :: Chrome Policies (HKLM and HKCU)
 for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Google\Chrome") do (
     reg add %%R /v DeveloperToolsAvailability /t REG_DWORD /d 2 /f >nul 2>&1
@@ -179,12 +187,15 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "http://localhost:8000/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://127.0.0.1:8000/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "edge-error://*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "chrome-search://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!SERVER_HOST_PORT!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://localhost:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "http://127.0.0.1:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "localhost:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "127.0.0.1:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "chrome-error://" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "chrome-search://" /f >nul 2>&1
 )
 
 :: Edge Policies (HKLM and HKCU)
@@ -222,12 +233,16 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg add %%R /v PreventSmartScreenPrompt /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "http://localhost:8000/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://127.0.0.1:8000/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "edge-error://*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "chrome-search://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!SERVER_HOST_PORT!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://localhost:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "http://127.0.0.1:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "localhost:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "127.0.0.1:8000" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "edge://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "edge-error://" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "chrome-error://" /f >nul 2>&1
 )
 
 :: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit, Explorer Keys (HKLM, HKCU, HKU)

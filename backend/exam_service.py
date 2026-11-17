@@ -510,6 +510,7 @@ class ExamService:
                         failures.append(f"{rn}: {exc}")
         now = utcnow()
         repo.update("exam_slots", {"status": "COMPLETED", "completed_at": now, "updated_at": now}, {"id": slot["id"]})
+        repo.update("candidates", {"status": "COMPLETED", "updated_at": now}, {"slot_id": slot["id"], "status": "REGISTERED"})
         self._invalidate_slot(slot)
         hub.broadcast_slot(slot["id"], "exam_completed", message="The examination has been concluded by the faculty.")
         self.audit(actor["email"], actor["role"], "SLOT_COMPLETED", slot["id"], slot["exam_lab_id"], {"sealed": sealed, "failures": failures})

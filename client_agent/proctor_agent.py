@@ -1292,12 +1292,14 @@ class Watchdog:
                 failures = 0
                 cmd = resp.get("command")
                 status = str(resp.get("status", "")).upper()
+                slot_status = str(resp.get("slot_status", "")).upper()
                 is_evac = cmd == "evacuate" or resp.get("evacuated") is True or status == "EVACUATED"
                 is_finished = (
                     is_evac or
                     cmd in ("exit", "finish", "finished", "submitted") or
                     resp.get("exam_finished") is True or
                     resp.get("finished") is True or
+                    slot_status in ("COMPLETED", "ARCHIVED", "DELETED") or
                     status in ("SUBMITTED", "COMPLETED", "FINISHED", "REMOVED")
                 )
                 if is_finished:
@@ -1324,6 +1326,13 @@ class Watchdog:
                     for ev in reversed(batch):
                         self.events.appendleft(ev)
                 failures += 1
+                if exc.code in (404, 410):
+                    print(f"[AGENT] Exam concluded or candidate removed on server (HTTP {exc.code}) — releasing workstation.")
+                    self.report("AGENT_STOPPED_CLEANLY", "Exam concluded or candidate removed; agent exiting.")
+                    self._flush_final()
+                    self._write_flag()
+                    self.stop()
+                    return
                 if exc.code == 401:
                     print("[AGENT] Server rejected agent key. Verify credentials.")
                     time.sleep(10)

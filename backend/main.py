@@ -1448,13 +1448,32 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     is_evac = presence.is_evacuated(slot["id"], cand["roll_number"]) if cand else False
     if not is_evac and cand and isinstance(cand.get("agent_info"), dict):
         is_evac = bool(cand["agent_info"].get("evacuated", False))
-    if not cand or cand["status"] == "SUBMITTED" or slot["status"] == "COMPLETED":
+    
+    fresh_slot = service.get_slot(slot["id"], use_cache=False) or slot
+    is_slot_ended = bool(fresh_slot and fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"))
+    is_cand_ended = bool(cand and cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED"))
+
+    if not cand or is_slot_ended or is_cand_ended:
         command = "exit"
     elif is_evac:
         command = "evacuate"
-    elif cand["is_locked"]:
+    elif cand and cand.get("is_locked"):
         command = "locked"
-    return {"command": command, "status": "EVACUATED" if is_evac else (cand["status"] if cand else "REMOVED"), "server_time": utcnow(), "evacuated": is_evac}
+
+    slot_stat = fresh_slot.get("status", "COMPLETED") if fresh_slot else "COMPLETED"
+    cand_stat = "COMPLETED" if (is_slot_ended or is_cand_ended) else (cand["status"] if cand else "REMOVED")
+    if is_evac:
+        cand_stat = "EVACUATED"
+
+    return {
+        "command": command,
+        "status": cand_stat,
+        "slot_status": slot_stat,
+        "exam_finished": is_slot_ended or is_cand_ended,
+        "finished": is_slot_ended or is_cand_ended,
+        "server_time": utcnow(),
+        "evacuated": is_evac,
+    }
 
 
 @app.post("/api/agent/snapshot")
