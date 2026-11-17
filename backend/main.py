@@ -699,7 +699,10 @@ def public_branding():
 # =============================================================================
 def _student_payload(slot, cand) -> Dict[str, Any]:
     state = service.student_state(slot, cand)
-    state["agent_online"] = presence.get(slot["id"], cand["roll_number"])["agent_online"]
+    pres = presence.get(slot["id"], cand["roll_number"])
+    state["agent_online"] = pres["agent_online"]
+    agent_info = pres.get("agent_info") or {}
+    state["agent_sanitized"] = agent_info.get("sanitized", True)
     state["server_time"] = utcnow()
     return state
 
@@ -1286,6 +1289,18 @@ def generic_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, ali
     return _attachment(_kiosk_zip(request, target=target), f"UAI_Exam_Kiosk{suffix}.zip", "application/zip")
 
 
+@app.get("/api/kiosk/restore_workstation.bat")
+@app.get("/api/kiosk/restore")
+def kiosk_restore_download():
+    target = PROJECT_ROOT / "restore_workstation.bat"
+    if not target.exists():
+        target = BASE_DIR / "restore_workstation.bat"
+    if not target.exists():
+        raise HTTPException(404, "restore_workstation.bat not found on server.")
+    content = target.read_text(encoding="utf-8", errors="replace")
+    return _attachment(content, "restore_workstation.bat", "application/octet-stream")
+
+
 @app.get("/api/public/platforms")
 def public_platforms():
     """Operating systems a candidate can sit the exam on, and what the security agent enforces on each."""
@@ -1414,13 +1429,18 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     slot, cand = _agent_ctx(req.slot_id, req.roll_number, req.agent_key)
     info = {k: (v if isinstance(v, (int, float, bool)) else str(v)[:200]) for k, v in list((req.info or {}).items())[:25]}
     info["ip"] = client_ip(request)
-    was_online = presence.get(slot["id"], cand["roll_number"])["agent_online"]
+    pres_before = presence.get(slot["id"], cand["roll_number"])
+    was_online = pres_before["agent_online"]
+    was_sanitized = (pres_before.get("agent_info") or {}).get("sanitized", True)
     presence.agent_seen(slot["id"], cand["roll_number"], info)
     presence.set_reported_agent(slot["id"], cand["roll_number"], True)
+    now_sanitized = info.get("sanitized", True)
     if not was_online:
         service.log_event(slot, cand, "AGENT_ONLINE", {"detail": f"Agent on {info.get('hostname', '?')} ({info.get('ip')})"}, source="SERVER")
         hub.publish_faculty("presence", slot["id"], roll_number=cand["roll_number"], agent_online=True)
-        hub.send_student(slot["id"], cand["roll_number"], "agent_status", online=True)
+        hub.send_student(slot["id"], cand["roll_number"], "agent_status", online=True, sanitized=now_sanitized)
+    elif was_sanitized != now_sanitized:
+        hub.send_student(slot["id"], cand["roll_number"], "agent_status", online=True, sanitized=now_sanitized)
     for ev in (req.events or [])[:20]:
         service.log_event(slot, cand, str(ev.get("event_type", "")), ev.get("details") or {}, source="AGENT", ip=client_ip(request))
     cand = service.get_candidate(slot["id"], cand["roll_number"])
@@ -1583,7 +1603,17 @@ async def ws_student(websocket: WebSocket):
                     await websocket.close()
                     return
                 if slot and cand:
-                    await websocket.send_json({"type": "tick", "timing": service.timing(slot, cand), "is_locked": cand["is_locked"], "is_paused": cand["is_paused"], "status": cand["status"], "agent_online": presence.get(slot_id, roll)["agent_online"], "violation_points": cand.get("violation_points", 0)})
+                    pres = presence.get(slot_id, roll)
+                    await websocket.send_json({
+                        "type": "tick",
+                        "timing": service.timing(slot, cand),
+                        "is_locked": cand["is_locked"],
+                        "is_paused": cand["is_paused"],
+                        "status": cand["status"],
+                        "agent_online": pres["agent_online"],
+                        "agent_sanitized": (pres.get("agent_info") or {}).get("sanitized", True),
+                        "violation_points": cand.get("violation_points", 0),
+                    })
 
     tasks = [asyncio.create_task(pump()), asyncio.create_task(receive())]
     try:

@@ -1186,7 +1186,8 @@ def _make_watchdog_class():
         def _live_info(self) -> Dict[str, Any]:
             out: Dict[str, Any] = {"foreground": self._fg_name, "vm": self._vm,
                                    "monitors": count_displays(), "keyboard_lock": self._kbd_ok,
-                                   "foreground_enforcement": bool(self._fg_supported)}
+                                   "foreground_enforcement": bool(self._fg_supported),
+                                   "sanitized": getattr(self, "_is_sanitized", True)}
             remote = detect_remote_session()
             if remote:
                 out["remote_session"] = True
@@ -1285,17 +1286,24 @@ def _make_watchdog_class():
         def _scan_processes(self, procs) -> None:
             keep = protected_pids(procs)
             killed_labels = set()
+            prohibited_running = []
             for pid, _ppid, name, path in procs:
                 if pid in keep:
                     continue
                 if is_blacklisted_posix(name, path):
-                    kill_tree(pid, procs)
                     label = (app_bundle_name(path) or os.path.basename(path or name) or name)
+                    success = kill_tree(pid, procs)
                     if label in killed_labels:
                         continue
                     killed_labels.add(label)
-                    self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{label}' (PID {pid})", throttle_s=15, process=label)
-                    self._speak(f"Prohibited application {label} has been closed.")
+                    if success:
+                        self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{label}' (PID {pid})", throttle_s=15, process=label)
+                        self._speak(f"Prohibited application {label} has been closed.")
+                    else:
+                        prohibited_running.append(label)
+                        self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{label}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=label)
+                        self._speak(f"Please close {label} to continue.")
+            self._is_sanitized = (len(prohibited_running) == 0)
 
         def watchdog_loop(self) -> None:
             if self._vm:

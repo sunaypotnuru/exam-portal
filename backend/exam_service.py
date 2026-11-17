@@ -95,7 +95,9 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     # --- OS watchdog agent ---
     "WATCHDOG_AGENT_ONLINE": ("INFO", 0, "Security agent started"),
     "AGENT_HEARTBEAT": ("INFO", 0, "Agent heartbeat"),
+    "PRE_EXAM_CLEANUP": ("INFO", 0, "Pre-exam application closed"),
     "BLACKLISTED_PROCESS_KILLED": ("CRITICAL", 3, "Prohibited application terminated"),
+    "BLACKLISTED_PROCESS_DETECTED": ("CRITICAL", 3, "Prohibited application detected running"),
     "MULTIPLE_MONITORS_DETECTED": ("CRITICAL", 4, "Multiple displays detected (agent)"),
     "KEYBOARD_TRAP_BLOCKED": ("LOW", 1, "Blocked system shortcut"),
     "SCREENSHOT_ATTEMPT_BLOCKED": ("HIGH", 2, "Screenshot attempt blocked"),
@@ -918,8 +920,12 @@ class ExamService:
             if slot.get("require_agent"):
                 from main_state import presence
 
-                if not presence.get(slot["id"], fresh_cand["roll_number"])["agent_online"]:
+                pres = presence.get(slot["id"], fresh_cand["roll_number"])
+                if not pres["agent_online"]:
                     raise ServiceError(412, "The UAI security agent is not running on this workstation. Run the kiosk launcher first.")
+                agent_info = pres.get("agent_info") or {}
+                if agent_info.get("sanitized") is False:
+                    raise ServiceError(412, "Prohibited applications are still closing on your workstation. Please wait a moment until cleanup completes.")
             cand = self._update_candidate(slot["id"], fresh_cand["roll_number"], {"status": "ACTIVE", "start_time": utcnow()})
             self.ensure_starter_files(slot, cand)
             self.log_event(slot, cand, "EXAM_STARTED", {"detail": "Candidate started the exam."}, source="SERVER")
@@ -1124,8 +1130,32 @@ class ExamService:
                 return {"throttled": True, "is_locked": cand["is_locked"], "violation_points": cand.get("violation_points", 0)}
             self._event_throttle[tkey] = now
         # Strikes only count while the exam is actually running.
-        effective_points = points if (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused")) else 0
-        row = {"id": _id("t"), "slot_id": slot["id"], "roll_number": roll, "event_type": event_type, "severity": severity, "points": effective_points, "source": source[:20], "details": details, "client_ip": ip or "", "timestamp": utcnow()}
+        is_active_exam = (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused"))
+        effective_points = points if is_active_exam else 0
+
+        # Pre-exam environment sanitation: when candidate has not started the exam yet (e.g. REGISTERED, briefing),
+        # initial process terminations, focus adjustments, and OS traps are routine workstation setup.
+        # They MUST NOT count as cheating violations, MUST NOT trigger critical alerts to faculty,
+        # and MUST NOT inflate the anomaly count.
+        effective_severity = severity
+        if not is_active_exam and event_type not in ("CONCURRENT_LOGIN", "INVALID_ASSISTANT_PASSWORD", "FORCE_SUBMITTED"):
+            effective_severity = "INFO"
+            details["pre_exam"] = True
+            if "TERMINATED" in label.upper() or "KILLED" in event_type or "CLEANUP" in event_type:
+                details["label"] = f"Pre-exam cleanup: {details.get('label') or label}"
+
+        row = {
+            "id": _id("t"),
+            "slot_id": slot["id"],
+            "roll_number": roll,
+            "event_type": event_type,
+            "severity": effective_severity,
+            "points": effective_points,
+            "source": source[:20],
+            "details": details,
+            "client_ip": ip or "",
+            "timestamp": utcnow(),
+        }
         repo.insert("security_telemetry", row)
         locked_now = False
         with self.lock_for(slot["id"], roll):
@@ -1142,13 +1172,13 @@ class ExamService:
                 fresh = self._update_candidate(slot["id"], roll, upd)
         row["student_name"] = cand.get("full_name", "")
         row["assigned_set"] = cand.get("assigned_set", "")
-        if severity != "INFO" or event_type in ("EXAM_STARTED", "EXAM_SUBMITTED", "AGENT_ONLINE"):
+        if effective_severity != "INFO" or event_type in ("EXAM_STARTED", "EXAM_SUBMITTED", "AGENT_ONLINE"):
             hub.publish_faculty("telemetry", slot["id"], telemetry=row)
         if locked_now:
             self.log_event(slot, fresh, "AUTO_LOCKED", {"detail": fresh["lock_reason"]}, source="SERVER")
             hub.send_student(slot["id"], roll, "locked", reason=fresh["lock_reason"])
             hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll)
-        return {"is_locked": fresh["is_locked"], "violation_points": fresh.get("violation_points", 0), "max_violations": int(slot.get("max_violations") or 10) if slot else 10, "severity": severity}
+        return {"is_locked": fresh["is_locked"], "violation_points": fresh.get("violation_points", 0), "max_violations": int(slot.get("max_violations") or 10) if slot else 10, "severity": effective_severity}
 
     def telemetry(self, slot_id: Optional[str] = None, roll: Optional[str] = None, limit: int = 500, since: Optional[str] = None, min_severity: Optional[str] = None) -> List[Dict[str, Any]]:
         where: List = []

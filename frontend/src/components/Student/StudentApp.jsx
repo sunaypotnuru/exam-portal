@@ -21,6 +21,7 @@ export default function StudentApp() {
   const [messages, setMessages] = useState([]);
   const [submission, setSubmission] = useState(null);
   const [agentOnline, setAgentOnline] = useState(false);
+  const [agentSanitized, setAgentSanitized] = useState(true);
   const stateRef = useRef(null);
   useEffect(() => {
     stateRef.current = state;
@@ -43,6 +44,7 @@ export default function StudentApp() {
         if (!alive) return;
         setState(withAnchor(st));
         setAgentOnline(!!st.agent_online);
+        setAgentSanitized(st.agent_sanitized !== false);
       })
       .catch((err) => {
         if (!alive) return;
@@ -67,8 +69,8 @@ export default function StudentApp() {
 
   const handleWsMessage = useCallback((msg) => {
     switch (msg.type) {
-      case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); break;
-      case 'tick': applyPatch({ timing: msg.timing, is_locked: msg.is_locked, is_paused: msg.is_paused, status: msg.status, violation_points: msg.violation_points }); setAgentOnline(!!msg.agent_online); break;
+      case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); if (msg.state.agent_sanitized !== undefined) setAgentSanitized(!!msg.state.agent_sanitized); break;
+      case 'tick': applyPatch({ timing: msg.timing, is_locked: msg.is_locked, is_paused: msg.is_paused, status: msg.status, violation_points: msg.violation_points }); setAgentOnline(!!msg.agent_online); if (msg.agent_sanitized !== undefined) setAgentSanitized(!!msg.agent_sanitized); break;
       case 'lock':
       case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
       case 'unlock':
@@ -115,7 +117,10 @@ export default function StudentApp() {
         });
         break;
       }
-      case 'agent_status': setAgentOnline(!!msg.online); break;
+      case 'agent_status':
+        setAgentOnline(!!msg.online);
+        if (msg.sanitized !== undefined) setAgentSanitized(!!msg.sanitized);
+        break;
       case 'submitted': setSubmission({ hmac_signature: msg.hmac_signature, total_files: msg.total_files, mode: msg.mode }); applyPatch({ status: 'SUBMITTED' }); break;
       case 'unsubmitted': {
         setSubmission(null);
@@ -264,7 +269,7 @@ export default function StudentApp() {
   }
 
   if (state.status === 'REGISTERED') {
-    return <PreExamBriefing state={state} agentOnline={agentOnline} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />;
+    return <PreExamBriefing state={state} agentOnline={agentOnline} agentSanitized={agentSanitized} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />;
   }
 
   return (

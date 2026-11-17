@@ -180,6 +180,11 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "http://localhost:8000/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://127.0.0.1:8000/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "edge-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "chrome-search://*" /f >nul 2>&1
 )
 
 :: Edge Policies (HKLM and HKCU)
@@ -218,6 +223,11 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "%SERVER_URL%*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "http://localhost:8000/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://127.0.0.1:8000/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "edge-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "chrome-search://*" /f >nul 2>&1
 )
 
 :: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit, Explorer Keys (HKLM, HKCU, HKU)

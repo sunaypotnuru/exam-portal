@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import AnomalyTable from '../AnomalyTable';
 import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
@@ -10,6 +10,14 @@ export default function AnomaliesPage({ go }) {
   const { data, error, loading } = useAsync(() => facultyApi.telemetry({ limit: 1500 }), []);
   const { data: slotsData } = useAsync(() => facultyApi.slots(), []);
   const [liveEvents, setLiveEvents] = useState([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('uai_last_seen_anomalies', String(Date.now()));
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const slotMap = useMemo(() => Object.fromEntries((slotsData?.slots || []).map((s) => [s.id, s])), [slotsData]);
 

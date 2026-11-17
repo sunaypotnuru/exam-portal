@@ -1,0 +1,98 @@
+import uuid
+import pytest
+from exam_service import service, ServiceError
+from main_state import presence
+
+
+@pytest.fixture
+def test_setup():
+    uid = uuid.uuid4().hex[:6].upper()
+    faculty_user = {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"}
+    slot = service.create_slot({
+        "exam_lab_id": f"TEST-SUPP-{uid}",
+        "exam_title": "Sanitation Test Lab",
+        "faculty_in_charge": "Dr. Invigilator",
+        "entry_password": "enter-pw",
+        "viva_password": "viva-pw",
+        "finish_password": "finish-pw",
+        "duration_mins": 90,
+        "num_sets": 1,
+        "require_agent": True,
+        "max_violations": 10,
+        "auto_lock": True,
+    }, faculty_user)
+
+    roll = f"CAND-{uid}"
+    cand = service.add_candidate(slot["id"], {
+        "roll_number": roll,
+        "full_name": "Sanitation Test Student",
+        "password": "cand-pw",
+        "assigned_set": "SET_A",
+    }, faculty_user)
+
+    service.launch_slot(slot["id"], faculty_user)
+    slot = service.get_slot(slot["id"])
+    cand = service.get_candidate(slot["id"], roll)
+    return slot, cand
+
+
+def test_pre_exam_process_kills_are_suppressed_as_info(test_setup):
+    slot, cand = test_setup
+    assert cand["status"] == "REGISTERED"
+
+    # Pre-exam process killed event while candidate is REGISTERED
+    res = service.log_event(
+        slot,
+        cand,
+        "BLACKLISTED_PROCESS_KILLED",
+        {"process": "chatgpt.exe", "detail": "Terminated prohibited application 'chatgpt.exe'"},
+        source="AGENT",
+    )
+
+    # Must be downgraded to INFO with 0 violation points during pre-exam setup
+    assert res["severity"] == "INFO"
+    assert res["violation_points"] == 0
+    assert res["is_locked"] is False
+
+
+def test_active_exam_process_kills_are_critical_anomalies(test_setup):
+    slot, cand = test_setup
+
+    # Candidate starts exam -> status ACTIVE
+    presence.agent_seen(slot["id"], cand["roll_number"], {"sanitized": True})
+    cand = service.start_exam(slot, cand)
+    assert cand["status"] == "ACTIVE"
+
+    # Process killed event during active exam
+    res = service.log_event(
+        slot,
+        cand,
+        "BLACKLISTED_PROCESS_KILLED",
+        {"process": "chatgpt.exe", "detail": "Terminated prohibited application 'chatgpt.exe'"},
+        source="AGENT",
+    )
+
+    # Must be CRITICAL with 3 violation points
+    assert res["severity"] == "CRITICAL"
+    assert res["violation_points"] == 3
+    assert res["is_locked"] is False
+
+
+def test_start_exam_blocks_until_workstation_is_sanitized(test_setup):
+    slot, cand = test_setup
+    assert cand["status"] == "REGISTERED"
+
+    # Agent is online, but sanitized is False (prohibited applications still closing)
+    presence.agent_seen(slot["id"], cand["roll_number"], {"sanitized": False})
+
+    # Should raise ServiceError 412
+    with pytest.raises(ServiceError) as exc_info:
+        service.start_exam(slot, cand)
+    assert exc_info.value.status == 412
+    assert "Prohibited applications are still closing" in str(exc_info.value.detail)
+
+    # Agent reports sanitized is True (all prohibited applications terminated)
+    presence.agent_seen(slot["id"], cand["roll_number"], {"sanitized": True})
+
+    started = service.start_exam(slot, cand)
+    assert started["status"] == "ACTIVE"

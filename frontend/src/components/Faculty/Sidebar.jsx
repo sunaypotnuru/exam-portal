@@ -17,6 +17,13 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
   const { branding } = useBranding() || {};
   const { feed } = useLive();
   const [now, setNow] = useState(() => Date.now());
+  const [lastSeenAnomalyTime, setLastSeenAnomalyTime] = useState(() => {
+    try {
+      return Number(localStorage.getItem('uai_last_seen_anomalies')) || 0;
+    } catch {
+      return 0;
+    }
+  });
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('uai_theme') || 'light';
@@ -28,6 +35,28 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
     const t = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    if (page === 'anomalies') {
+      const t = Date.now();
+      setLastSeenAnomalyTime(t);
+      try {
+        localStorage.setItem('uai_last_seen_anomalies', String(t));
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [page]);
+
+  const markAnomaliesSeen = () => {
+    const t = Date.now();
+    setLastSeenAnomalyTime(t);
+    try {
+      localStorage.setItem('uai_last_seen_anomalies', String(t));
+    } catch {
+      /* ignore */
+    }
+  };
 
   const cycleTheme = () => {
     const next = theme === 'dark' ? 'light' : theme === 'light' ? 'contrast' : 'dark';
@@ -55,7 +84,7 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
       ]
     : NAV;
 
-  const critical = feed.filter((t) => t.severity === 'CRITICAL' && t.timestamp && new Date(t.timestamp).getTime() > (now - 15 * 60 * 1000)).length;
+  const critical = feed.filter((t) => t.severity === 'CRITICAL' && t.timestamp && new Date(t.timestamp).getTime() > Math.max(lastSeenAnomalyTime, now - 15 * 60 * 1000)).length;
   const fullName = user?.full_name || user?.email || 'Faculty';
   const initials = fullName.replace(/^(prof|dr|mr|ms|mrs)\.?\s+/i, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
@@ -67,7 +96,14 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
       </div>
       <nav className="f-nav">
         {navItems.map(([key, Icon, label]) => (
-          <button key={key} className={page === key || (!page && key === 'slots') ? 'on' : ''} onClick={() => go(key)}>
+          <button
+            key={key}
+            className={page === key || (!page && key === 'slots') ? 'on' : ''}
+            onClick={() => {
+              if (key === 'anomalies') markAnomaliesSeen();
+              go(key);
+            }}
+          >
             <Icon size={18} /><span>{label}</span>
             {key === 'anomalies' && critical > 0 && <i className="f-nav-badge">{critical}</i>}
           </button>

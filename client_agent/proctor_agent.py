@@ -1381,6 +1381,7 @@ class Watchdog:
                 pass
         out["foreground"] = self._last_fg
         out["vm"] = self.vm_hint
+        out["sanitized"] = getattr(self, "_is_sanitized", True)
         return out
 
     @staticmethod
@@ -1840,6 +1841,29 @@ class Watchdog:
                 pass
         return True
 
+    def _initial_cleanup(self) -> None:
+        """Immediate pre-exam cleanup sweep to terminate all prohibited applications cleanly."""
+        try:
+            procs = self._process_snapshot()
+        except Exception:
+            return
+        me = os.getpid()
+        killed = set()
+        failed = []
+        for pid, _ppid, name in procs:
+            if is_blacklisted_process(name) and pid != me:
+                if name not in killed:
+                    killed.add(name)
+                    if self._kill_tree(pid, procs, image_name=name):
+                        pass
+                    else:
+                        failed.append(name)
+        self._is_sanitized = (len(failed) == 0)
+        if killed:
+            clean_list = ", ".join(sorted(n.replace('.exe', '') for n in killed))
+            print(f"[AGENT] Initial pre-exam cleanup terminated: {clean_list}")
+            speak("Initial workstation cleanup complete. Prohibited applications have been closed.")
+
     def _scan_processes(self) -> None:
         try:
             procs = self._process_snapshot()
@@ -1847,6 +1871,7 @@ class Watchdog:
             return
         me = os.getpid()
         killed_names = set()
+        prohibited_running = []
         for pid, _ppid, name in procs:
             if is_blacklisted_process(name) and pid != me:
                 if name in killed_names:
@@ -1860,10 +1885,13 @@ class Watchdog:
                     self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{name}' (PID {pid})", throttle_s=15, process=name)
                     speak(f"Prohibited application {clean_name} has been closed.")
                 else:
+                    prohibited_running.append(name)
                     self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=name)
                     speak(f"Please close {clean_name} to continue.")
+        self._is_sanitized = (len(prohibited_running) == 0)
 
     def watchdog_loop(self) -> None:
+        self._initial_cleanup()
         if self.vm_hint:
             self.report("VIRTUAL_MACHINE_DETECTED", f"Workstation appears to be a virtual machine: {self.vm_hint}", throttle_s=600)
         while self.running:
