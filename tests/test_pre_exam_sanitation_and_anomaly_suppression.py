@@ -55,7 +55,7 @@ def test_pre_exam_process_kills_are_suppressed_as_info(test_setup):
     assert res["is_locked"] is False
 
 
-def test_active_exam_process_kills_are_critical_anomalies(test_setup):
+def test_active_exam_process_kills_are_info_events_and_detected_are_critical(test_setup):
     slot, cand = test_setup
 
     # Candidate starts exam -> status ACTIVE
@@ -63,7 +63,7 @@ def test_active_exam_process_kills_are_critical_anomalies(test_setup):
     cand = service.start_exam(slot, cand)
     assert cand["status"] == "ACTIVE"
 
-    # Process killed event during active exam
+    # Terminated background application is an INFO event with 0 violation points (does not inflate anomaly count)
     res = service.log_event(
         slot,
         cand,
@@ -72,10 +72,21 @@ def test_active_exam_process_kills_are_critical_anomalies(test_setup):
         source="AGENT",
     )
 
-    # Must be CRITICAL with 3 violation points
-    assert res["severity"] == "CRITICAL"
-    assert res["violation_points"] == 3
+    assert res["severity"] == "INFO"
+    assert res["violation_points"] == 0
     assert res["is_locked"] is False
+
+    # Unkillable prohibited application running is a CRITICAL anomaly with 3 violation points
+    res_detected = service.log_event(
+        slot,
+        cand,
+        "BLACKLISTED_PROCESS_DETECTED",
+        {"process": "chatgpt.exe", "detail": "Prohibited application 'chatgpt.exe' running and cannot be terminated"},
+        source="AGENT",
+    )
+    assert res_detected["severity"] == "CRITICAL"
+    assert res_detected["violation_points"] == 3
+    assert res_detected["is_locked"] is False
 
 
 def test_start_exam_blocks_until_workstation_is_sanitized(test_setup):

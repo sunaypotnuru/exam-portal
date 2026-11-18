@@ -38,7 +38,11 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
 
   useEffect(() => {
     if (page === 'anomalies') {
-      const t = Date.now();
+      const maxFeedTime = feed.reduce((acc, t) => {
+        const time = t.timestamp ? new Date(t.timestamp).getTime() : 0;
+        return time > acc ? time : acc;
+      }, 0);
+      const t = Math.max(Date.now(), maxFeedTime);
       setLastSeenAnomalyTime(t);
       try {
         localStorage.setItem('uai_last_seen_anomalies', String(t));
@@ -46,10 +50,14 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
         /* ignore */
       }
     }
-  }, [page]);
+  }, [page, feed]);
 
   const markAnomaliesSeen = () => {
-    const t = Date.now();
+    const maxFeedTime = feed.reduce((acc, t) => {
+      const time = t.timestamp ? new Date(t.timestamp).getTime() : 0;
+      return time > acc ? time : acc;
+    }, 0);
+    const t = Math.max(Date.now(), maxFeedTime);
     setLastSeenAnomalyTime(t);
     try {
       localStorage.setItem('uai_last_seen_anomalies', String(t));
@@ -84,7 +92,9 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
       ]
     : NAV;
 
-  const critical = feed.filter((t) => t.severity === 'CRITICAL' && t.timestamp && new Date(t.timestamp).getTime() > Math.max(lastSeenAnomalyTime, now - 15 * 60 * 1000)).length;
+  const critical = page === 'anomalies'
+    ? 0
+    : feed.filter((t) => t.severity === 'CRITICAL' && t.timestamp && new Date(t.timestamp).getTime() > Math.max(lastSeenAnomalyTime, now - 15 * 60 * 1000)).length;
   const fullName = user?.full_name || user?.email || 'Faculty';
   const initials = fullName.replace(/^(prof|dr|mr|ms|mrs)\.?\s+/i, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 

@@ -273,15 +273,23 @@ BLACKLIST_NAME_PATTERNS = [
 _COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
 
 
+SYSTEM_PROTECTED_PROCESSES = {
+    "lockapp.exe", "logonui.exe", "consent.exe", "dwm.exe",
+    "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+    "textinputhost.exe", "applicationframehost.exe",
+    "exam_proctor_agent.exe", "uai_proctor_agent.exe", "",
+}
+
+
 def is_blacklisted_process(name: str) -> bool:
     """Returns True if the process name matches blacklisted executables or patterns.
 
-    Guarantees allowed system and browser binaries are never flagged.
+    Guarantees allowed core system and agent binaries are never flagged.
     """
     if not name:
         return False
     low = name.lower().strip()
-    if low in FOREGROUND_ALLOWED:
+    if low in SYSTEM_PROTECTED_PROCESSES or low == os.path.basename(sys.executable).lower():
         return False
     if low in BLACKLIST_PROCESSES:
         return True
@@ -291,16 +299,24 @@ def is_blacklisted_process(name: str) -> bool:
             return True
     return False
 
-FOREGROUND_ALLOWED = {
-    "chrome.exe", "msedge.exe", "python.exe", "pythonw.exe", "py.exe", "conhost.exe", "cmd.exe",
-    "windowsterminal.exe", "openconsole.exe", "lockapp.exe", "logonui.exe", "consent.exe",
-    "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe", "textinputhost.exe",
-    "applicationframehost.exe", "dwm.exe", "",
-}
 
-FOREGROUND_ALLOWED.add("exam_proctor_agent.exe")
-FOREGROUND_ALLOWED.add("uai_proctor_agent.exe")
+FOREGROUND_ALLOWED = set(SYSTEM_PROTECTED_PROCESSES)
 FOREGROUND_ALLOWED.add(os.path.basename(sys.executable).lower())
+
+
+def kill_task_manager() -> bool:
+    """Instant termination of Task Manager and process exploration tools."""
+    if not IS_WINDOWS:
+        return False
+    killed = False
+    for mgr in ("taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "resmon.exe", "perfmon.exe"):
+        try:
+            res = subprocess.run(["taskkill", "/F", "/IM", mgr], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1, **_hidden_spawn_kwargs())
+            if res.returncode == 0:
+                killed = True
+        except Exception:
+            pass
+    return killed
 
 _speech_lock = threading.Lock()
 _last_speech = 0.0
@@ -652,6 +668,8 @@ UAI_KEY_MAGIC = 0x554149  # 'UAI' in hex to distinguish agent-injected control k
 _agent: Optional["Watchdog"] = None
 _hook_handle = None
 _hook_thread_id = 0
+_winevent_hook = None
+_winevent_proc_ref = None
 WM_QUIT = 0x0012
 
 if IS_WINDOWS:
@@ -714,6 +732,24 @@ if IS_WINDOWS:
     user32.SetWindowsHookExW.restype = ctypes.c_void_p
     user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
     user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+
+    WINEVENTPROC = ctypes.WINFUNCTYPE(
+        None,
+        wintypes.HANDLE,    # hWinEventHook
+        wintypes.DWORD,     # event
+        wintypes.HWND,      # hwnd
+        ctypes.c_long,      # idObject
+        ctypes.c_long,      # idChild
+        wintypes.DWORD,     # idEventThread
+        wintypes.DWORD      # dwmsEventTime
+    )
+    user32.SetWinEventHook.argtypes = [
+        wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE,
+        WINEVENTPROC, wintypes.DWORD, wintypes.DWORD, wintypes.UINT
+    ]
+    user32.SetWinEventHook.restype = wintypes.HANDLE
+    user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+    user32.UnhookWinEvent.restype = wintypes.BOOL
 
     user32.GetForegroundWindow.argtypes = []
     user32.GetForegroundWindow.restype = wintypes.HWND
@@ -866,15 +902,15 @@ else:
 
 def force_window_foreground(hwnd: int) -> bool:
     """Forces the target HWND to the foreground on Windows 10/11 by bypassing
-
     the Foreground Activation Lock via Thread Input Queue attachment, Alt-key state
-    injection, and DWM Z-order elevation.
+    injection, and DWM Z-order elevation, locking it as HWND_TOPMOST.
     """
     if not IS_WINDOWS or not hwnd or not user32.IsWindow(hwnd):
         return False
 
     current_fg = user32.GetForegroundWindow()
     if current_fg == hwnd:
+        user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
         return True
 
     curr_thread_id = kernel32.GetCurrentThreadId()
@@ -903,9 +939,8 @@ def force_window_foreground(hwnd: int) -> bool:
             user32.ShowWindow(hwnd, 5)  # SW_SHOW
 
         user32.BringWindowToTop(hwnd)
-        # Topmost toggle forces Desktop Window Manager compositor Z-order update
-        user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE
-        user32.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_NOTOPMOST
+        # CRITICAL: Keep HWND_TOPMOST permanently locked so no application or switcher can overlay it
+        user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)  # HWND_TOPMOST | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
         user32.SetForegroundWindow(hwnd)
         user32.SetFocus(hwnd)
     finally:
@@ -1231,6 +1266,9 @@ class Watchdog:
         }
         self._proc_ref = None
         self._last_fg = ""
+        self._exam_hwnd: Optional[int] = None
+        self._exam_pid: int = 0
+        self._is_sanitized: bool = True
         self._drives = self._removable_drives()
         self.vm_hint = self._detect_vm()
         self._audio = _AudioVolume() if IS_WINDOWS else None
@@ -1539,10 +1577,38 @@ class Watchdog:
             kernel32.CloseHandle(handle)
         return ""
 
-    def _check_foreground(self) -> None:
-        hwnd = user32.GetForegroundWindow()
-        if not hwnd:
+    def _find_exam_window(self) -> Optional[int]:
+        """Finds and caches the HWND and PID of the active exam kiosk window."""
+        windows = self._browser_windows()
+        if not windows:
+            return None
+        for hwnd, _iconic, title, pid in windows:
+            if self._is_exam_title(title):
+                self._exam_hwnd = hwnd
+                self._exam_pid = pid
+                try:
+                    user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                except Exception:
+                    pass
+                return hwnd
+        # If no explicit title matched yet, cache the first browser window found
+        self._exam_hwnd = windows[0][0]
+        self._exam_pid = windows[0][3]
+        try:
+            user32.SetWindowPos(self._exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+        except Exception:
+            pass
+        return self._exam_hwnd
+
+    def _enforce_foreground_immediate(self, hwnd: int) -> None:
+        """Sub-millisecond foreground enforcement and unauthorized window dismissal."""
+        if not IS_WINDOWS or not hwnd:
             return
+
+        exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
+        if exam_hwnd and hwnd == exam_hwnd:
+            return
+
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         name = self._process_name(pid.value)
@@ -1552,9 +1618,29 @@ class Watchdog:
         class_buf = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, class_buf, 256)
         cls = class_buf.value
-        self._last_fg = name
+        me = os.getpid()
 
-        # 1. Instant dismissal of Touchpad Gestures, Task View, and Windows Shell Switchers
+        # 1. Instant suppression of Task Manager and process exploration tools
+        low_title = title.lower()
+        if name in ("taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "resmon.exe", "perfmon.exe") or "task manager" in low_title:
+            try:
+                handle = kernel32.OpenProcess(0x0001, False, pid.value)
+                if handle:
+                    kernel32.TerminateProcess(handle, 1)
+                    kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+            try:
+                subprocess.run(["taskkill", "/F", "/IM", name if name else "taskmgr.exe"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1, **_hidden_spawn_kwargs())
+            except Exception:
+                pass
+            self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated Task Manager '{name}'", throttle_s=15, process=name)
+            speak("Task Manager is prohibited.")
+            self._focus_exam_window()
+            return
+
+        # 2. Instant dismissal of Touchpad Gestures, Task View, and Windows Shell Switchers
         if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland"):
             user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)  # VK_ESCAPE Down
             user32.keybd_event(0x1B, 0, 2, UAI_KEY_MAGIC)  # VK_ESCAPE Up
@@ -1567,7 +1653,7 @@ class Watchdog:
             self._focus_exam_window()
             return
 
-        # 2. Suppression of rogue File Explorer windows and Common Open/Save dialogs (#32770)
+        # 3. Suppression of rogue File Explorer windows and Common Open/Save dialogs (#32770)
         if cls == "#32770" or cls in ("CabinetWClass", "ExploreWClass") or (name == "explorer.exe" and ("CabinetWClass" in cls or "ExploreWClass" in cls)):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             self.report("EXPLORER_ACCESS_BLOCKED", f"Blocked unauthorized File Explorer window / dialog ({cls}): {title[:60]}", throttle_s=4)
@@ -1575,36 +1661,71 @@ class Watchdog:
             self._focus_exam_window()
             return
 
-        me = os.getpid()
-        if name and name not in FOREGROUND_ALLOWED:
-            if is_blacklisted_process(name) and pid.value != me:
-                procs = self._process_snapshot()
-                success = self._kill_tree(pid.value, procs, image_name=name)
-                clean_name = name.replace('.exe', '')
-                if success:
-                    self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=15, process=name)
-                    speak(f"Prohibited application {clean_name} has been closed.")
-                else:
-                    self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' in foreground (PID {pid.value})", throttle_s=30, process=name)
-                    speak(f"Please close {clean_name} to continue.")
-                self._focus_exam_window()
-                return
-
-            low_title = title.lower()
-            hit_title = next((w for w in BLACKLIST_WINDOW_TITLES if w in low_title), None)
-            if hit_title and not self._is_exam_title(title):
+        # 4. Suppression of rogue/secondary browser windows or tabs outside exam kiosk
+        if name in self.BROWSER_NAMES:
+            if exam_hwnd and hwnd != exam_hwnd:
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
-                if pid.value != me and name not in FOREGROUND_ALLOWED:
+                if pid.value != me and pid.value != getattr(self, "_exam_pid", 0):
                     procs = self._process_snapshot()
                     self._kill_tree(pid.value, procs, image_name=name)
-                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed window with prohibited title ('{hit_title}'): {title[:60]}", throttle_s=15, process=name)
-                speak("Prohibited application closed.")
+                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {title[:60]}", throttle_s=5, process=name)
+                speak("Unauthorized browser window closed.")
                 self._focus_exam_window()
                 return
 
-            self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=15, process=name)
-            speak("Return to the examination window.")
+        # 5. Check blacklisted / prohibited background applications
+        if is_blacklisted_process(name) and pid.value != me:
+            procs = self._process_snapshot()
+            success = self._kill_tree(pid.value, procs, image_name=name)
+            clean_name = name.replace('.exe', '')
+            if success:
+                self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=15, process=name)
+                speak(f"Prohibited application {clean_name} has been closed.")
+            else:
+                self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' running in foreground (PID {pid.value})", throttle_s=30, process=name)
+                speak(f"Please close {clean_name} to continue.")
             self._focus_exam_window()
+            return
+
+        # 6. Windows system logon/UAC/lock screens are allowed to retain focus
+        if name in ("lockapp.exe", "logonui.exe", "consent.exe"):
+            return
+
+        # 7. Any other application (CMD, PowerShell, Notepad, IDE, Word, Discord, etc.)
+        self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=15, process=name)
+        speak("Return to the examination window.")
+        self._focus_exam_window()
+
+    def _check_foreground(self) -> None:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return
+        self._enforce_foreground_immediate(hwnd)
+
+    def on_foreground_event(self, hwnd: int) -> None:
+        """Called directly by Windows SetWinEventHook within < 1ms on any foreground change."""
+        try:
+            if self.enforcing and hwnd:
+                self._enforce_foreground_immediate(hwnd)
+        except Exception:
+            pass
+
+    def focus_enforcement_loop(self) -> None:
+        """High-frequency (30ms) focus watchdog ensuring zero-latency exam kiosk lock."""
+        while self.running and IS_WINDOWS:
+            try:
+                if self.enforcing:
+                    exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
+                    if exam_hwnd:
+                        fg = user32.GetForegroundWindow()
+                        if fg != exam_hwnd:
+                            self._enforce_foreground_immediate(fg)
+                        else:
+                            # Continuously maintain HWND_TOPMOST so kiosk window stays on top of all windows
+                            user32.SetWindowPos(exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+            except Exception:
+                pass
+            time.sleep(0.03)
 
     BROWSER_NAMES = {"chrome.exe", "msedge.exe"}
 
@@ -1622,7 +1743,7 @@ class Watchdog:
         return True
 
     def _browser_windows(self, allow_cloaked: bool = True) -> list:
-        """[(hwnd, minimised, title)] for visible top-level Chrome/Edge windows in Z-order."""
+        """[(hwnd, minimised, title, pid)] for visible top-level Chrome/Edge windows in Z-order."""
         found: list = []
 
         def cb(hwnd, _lparam):
@@ -1633,7 +1754,7 @@ class Watchdog:
                     if self._process_name(pid.value) in self.BROWSER_NAMES and self._is_app_window(hwnd, allow_cloaked=allow_cloaked):
                         buf = ctypes.create_unicode_buffer(300)
                         user32.GetWindowTextW(hwnd, buf, 300)
-                        found.append((hwnd, bool(user32.IsIconic(hwnd)), buf.value))
+                        found.append((hwnd, bool(user32.IsIconic(hwnd)), buf.value, pid.value))
             except Exception:
                 pass
             return True
@@ -1647,11 +1768,11 @@ class Watchdog:
 
     def _focus_exam_window(self, only_if_minimised: bool = False) -> bool:
         """Un-minimise and elevate the exam window with guaranteed foreground activation."""
-        windows = self._browser_windows()
-        if not windows:
+        hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
+        if not hwnd:
             return False
-        hwnd, iconic, _title = next((w for w in windows if self._is_exam_title(w[2])), windows[0])
-        if only_if_minimised and not iconic:
+        iconic = bool(user32.IsIconic(hwnd))
+        if only_if_minimised and not iconic and user32.GetForegroundWindow() == hwnd:
             return False
         force_window_foreground(hwnd)
         return iconic
@@ -1661,7 +1782,7 @@ class Watchdog:
         if not IS_WINDOWS or dwmapi is None:
             return
         windows = self._browser_windows()
-        for hwnd, _iconic, title in windows:
+        for hwnd, _iconic, title, _pid in windows:
             if self._is_exam_title(title):
                 cloaked = wintypes.DWORD()
                 if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
@@ -1729,17 +1850,30 @@ class Watchdog:
                 self._secondary_blankers.append(hwnd)
 
     def _close_blacklisted_browser_windows(self) -> None:
-        """Close extra Chrome/Edge windows whose title names a prohibited website."""
-        for hwnd, _iconic, title in self._browser_windows():
-            low = title.lower()
-            if self._is_exam_title(title):
+        """Close extra Chrome/Edge windows outside the designated exam kiosk window."""
+        windows = self._browser_windows()
+        if not windows:
+            return
+        exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
+        for hwnd, _iconic, title, pid in windows:
+            if exam_hwnd and hwnd == exam_hwnd:
                 continue
-            hit = next((w for w in BLACKLIST_WINDOW_TITLES if w in low), None)
-            if hit:
-                user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
-                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed prohibited browser window ('{hit}'): {title[:60]}", throttle_s=5, process="browser-window")
-                speak("Prohibited website closed.")
-                self._focus_exam_window()
+            if not exam_hwnd and self._is_exam_title(title):
+                continue
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            time.sleep(0.04)
+            if user32.IsWindow(hwnd) and pid != getattr(self, "_exam_pid", 0) and pid != os.getpid():
+                try:
+                    handle = kernel32.OpenProcess(0x0001, False, pid)
+                    if handle:
+                        kernel32.TerminateProcess(handle, 1)
+                        kernel32.CloseHandle(handle)
+                except Exception:
+                    pass
+            self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {title[:60]}", throttle_s=5, process="browser-window")
+            speak("Unauthorized browser window closed.")
+            if exam_hwnd:
+                force_window_foreground(exam_hwnd)
 
     @staticmethod
     def _removable_drives() -> set:
@@ -1852,21 +1986,28 @@ class Watchdog:
 
     def _initial_cleanup(self) -> None:
         """Immediate pre-exam cleanup sweep to terminate all prohibited applications cleanly."""
-        try:
-            procs = self._process_snapshot()
-        except Exception:
-            return
+        kill_task_manager()
         me = os.getpid()
         killed = set()
         failed = []
-        for pid, _ppid, name in procs:
-            if is_blacklisted_process(name) and pid != me:
-                if name not in killed:
-                    killed.add(name)
-                    if self._kill_tree(pid, procs, image_name=name):
-                        pass
-                    else:
-                        failed.append(name)
+        for sweep in range(3):
+            try:
+                procs = self._process_snapshot()
+            except Exception:
+                break
+            sweep_prohibited = 0
+            for pid, _ppid, name in procs:
+                if is_blacklisted_process(name) and pid != me:
+                    sweep_prohibited += 1
+                    if name not in killed:
+                        killed.add(name)
+                        if not self._kill_tree(pid, procs, image_name=name):
+                            if sweep == 2:
+                                failed.append(name)
+            if sweep_prohibited == 0:
+                break
+            time.sleep(0.15)
+
         self._is_sanitized = (len(failed) == 0)
         if killed:
             clean_list = ", ".join(sorted(n.replace('.exe', '') for n in killed))
@@ -1874,6 +2015,7 @@ class Watchdog:
             speak("Initial workstation cleanup complete. Prohibited applications have been closed.")
 
     def _scan_processes(self) -> None:
+        kill_task_manager()
         try:
             procs = self._process_snapshot()
         except Exception:
@@ -1970,7 +2112,7 @@ class Watchdog:
             time.sleep(1.0)
 
     def keyboard_loop(self) -> None:
-        global _hook_handle, _hook_thread_id
+        global _hook_handle, _hook_thread_id, _winevent_hook, _winevent_proc_ref
         if not IS_WINDOWS:
             return
         _hook_thread_id = int(kernel32.GetCurrentThreadId())
@@ -1983,6 +2125,22 @@ class Watchdog:
             print(f"[HOOK] Could not install keyboard hook (error {ctypes.get_last_error()}). Run as Administrator.")
             return
         print("[HOOK] Keyboard hook installed.")
+
+        # Register system-wide WinEvent hook for sub-millisecond foreground transition detection
+        try:
+            def _we_cb(h_hook, event, hwnd, id_obj, id_child, dw_thread, dw_ms):
+                if event == 0x0003 and hwnd and _agent and _agent.enforcing:
+                    _agent.on_foreground_event(hwnd)
+
+            _winevent_proc_ref = WINEVENTPROC(_we_cb)
+            _winevent_hook = user32.SetWinEventHook(
+                0x0003, 0x0003, None, _winevent_proc_ref, 0, 0, 0x0000 | 0x0002
+            )
+            if _winevent_hook:
+                print("[HOOK] Sub-millisecond window focus hook active.")
+        except Exception as e:
+            print(f"[HOOK] SetWinEventHook warning: {e}")
+
         try:
             while self.running:
                 res = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
@@ -1991,6 +2149,12 @@ class Watchdog:
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
         finally:
+            if _winevent_hook:
+                try:
+                    user32.UnhookWinEvent(_winevent_hook)
+                except Exception:
+                    pass
+                _winevent_hook = None
             if _hook_handle:
                 try:
                     user32.UnhookWindowsHookEx(_hook_handle)
@@ -2130,7 +2294,7 @@ class Watchdog:
 
         sys.excepthook = on_exception
 
-        targets = [self.heartbeat_loop, self.watchdog_loop, self.clipboard_loop, self.keyboard_loop, self.volume_loop]
+        targets = [self.heartbeat_loop, self.watchdog_loop, self.focus_enforcement_loop, self.clipboard_loop, self.keyboard_loop, self.volume_loop]
         for target in targets:
             th = threading.Thread(target=target, daemon=True)
             self._worker_threads.append(th)
@@ -2169,8 +2333,14 @@ class Watchdog:
             self._flush_final()
 
     def stop(self) -> None:
-        global _hook_handle, _hook_thread_id
+        global _hook_handle, _hook_thread_id, _winevent_hook
         if not self.running and not self.enforcing:
+            if IS_WINDOWS and _winevent_hook:
+                try:
+                    user32.UnhookWinEvent(_winevent_hook)
+                except Exception:
+                    pass
+                _winevent_hook = None
             if IS_WINDOWS and _hook_handle:
                 try:
                     user32.UnhookWindowsHookEx(_hook_handle)
@@ -2190,12 +2360,18 @@ class Watchdog:
         self.running = False
         self.enforcing = False
 
-        # 1. Unhook Low-Level Keyboard Hook
+        # 1. Unhook Low-Level Hooks
         if IS_WINDOWS and _hook_thread_id:
             try:
                 user32.PostThreadMessageW(_hook_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
+        if IS_WINDOWS and _winevent_hook:
+            try:
+                user32.UnhookWinEvent(_winevent_hook)
+            except Exception:
+                pass
+            _winevent_hook = None
         if IS_WINDOWS and _hook_handle:
             try:
                 user32.UnhookWindowsHookEx(_hook_handle)

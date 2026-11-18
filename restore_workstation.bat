@@ -35,10 +35,12 @@ taskkill /F /IM exam_proctor_agent.exe >nul 2>&1
 powershell -NoProfile -Command ^
     "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent.py*' -or $_.CommandLine -like '*launch_exam_kiosk*' -or $_.CommandLine -like '*UAI_Exam_Kiosk*' -or $_.MainWindowTitle -like '*UAI Lab Examinations*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
-echo [2/7] Closing active kiosk browser sessions...
+echo [2/7] Closing all browser sessions and kiosk displays...
 powershell -NoProfile -Command ^
     "$p = [regex]::Escape($env:PROFILE_DIR); " ^
     "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -match $p -or $_.CommandLine -like '*ExamProctor\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+taskkill /F /IM msedge.exe >nul 2>&1
+taskkill /F /IM chrome.exe >nul 2>&1
 
 echo [3/7] Removing Chrome and Microsoft Edge exam policies...
 for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings HelpMeWriteSettings TabOrganizerSettings CreateThemesSettings AutofillPredictionImprovements LensOverlaySettings SearchSuggestEnabled DefaultSearchProviderEnabled TranslateEnabled PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled HardwareAccelerationModeEnabled DefaultPopupsSetting DefaultClipboardSetting BookmarkBarEnabled EditBookmarksEnabled PromptForDownloadLocation DefaultWebBluetoothGuardSetting DefaultWebUsbGuardSetting ScreenCaptureAllowed TaskManagerEndProcessEnabled) do (
@@ -157,22 +159,15 @@ echo [7/7] Refreshing Windows Explorer shell and policy settings...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$code = '[DllImport(\"user32.dll\")] public static extern int SendMessageTimeout(int hWnd, int msg, int wParam, string lParam, int fuFlags, int uTimeout, out int lpdwResult);'; try { $t = Add-Type -MemberDefinition $code -Name Win32SendMessage -PassThru; $res = 0; $t::SendMessageTimeout(0xffff, 0x001A, 0, 'Policy', 2, 1000, [ref]$res) } catch {}" >nul 2>&1
 
-set "RESTART_EXP=0"
+set "RESTART_EXP=1"
 for %%A in (%*) do (
     if /i "%%~A"=="--restart-explorer" set "RESTART_EXP=1"
     if /i "%%~A"=="-f" set "RESTART_EXP=1"
 )
 if "!RESTART_EXP!"=="1" (
-    echo Restarting Windows Explorer...
+    echo Restarting Windows Explorer to immediately restore Windows keys and shell shortcuts...
     taskkill /F /IM explorer.exe >nul 2>&1
     start explorer.exe
-) else (
-    choice /C YN /N /T 5 /D N /M "[PROMPT] Restart Windows Explorer to immediately refresh shell shortcuts? (Y/N, default N in 5s): "
-    if errorlevel 1 if not errorlevel 2 (
-        echo Restarting Windows Explorer...
-        taskkill /F /IM explorer.exe >nul 2>&1
-        start explorer.exe
-    )
 )
 
 echo.

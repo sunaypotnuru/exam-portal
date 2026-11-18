@@ -1291,14 +1291,27 @@ def generic_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, ali
 
 @app.get("/api/kiosk/restore_workstation.bat")
 @app.get("/api/kiosk/restore")
+@app.get("/unlock.bat")
+@app.get("/api/kiosk/emergency-unlock.bat")
 def kiosk_restore_download():
-    target = PROJECT_ROOT / "restore_workstation.bat"
-    if not target.exists():
-        target = BASE_DIR / "restore_workstation.bat"
-    if not target.exists():
-        raise HTTPException(404, "restore_workstation.bat not found on server.")
-    content = target.read_text(encoding="utf-8", errors="replace")
-    return _attachment(content, "restore_workstation.bat", "application/octet-stream")
+    for name in ("EMERGENCY_UNLOCK.bat", "restore_workstation.bat"):
+        for root in (PROJECT_ROOT, BASE_DIR):
+            target = root / name
+            if target.exists():
+                content = target.read_text(encoding="utf-8", errors="replace")
+                return _attachment(content, name, "application/octet-stream")
+    raise HTTPException(404, "Emergency unlock script not found on server.")
+
+
+@app.get("/unlock.ps1")
+@app.get("/api/kiosk/unlock.ps1")
+def kiosk_unlock_ps1():
+    for root in (PROJECT_ROOT, BASE_DIR):
+        target = root / "unlock.ps1"
+        if target.exists():
+            content = target.read_text(encoding="utf-8", errors="replace")
+            return Response(content, media_type="text/plain; charset=utf-8")
+    raise HTTPException(404, "unlock.ps1 not found on server.")
 
 
 @app.get("/api/public/platforms")
