@@ -3,7 +3,7 @@ import Editor from '@monaco-editor/react';
 import {
   Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
   Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw,
-  Undo2, LifeBuoy, Award, CheckCircle, Save,
+  Undo2, LifeBuoy, Award, CheckCircle, Save, Camera,
 } from 'lucide-react';
 import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
@@ -22,6 +22,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [telemetry, setTelemetry] = useState([]);
   const [snaps, setSnaps] = useState([]);
   const [snapIdx, setSnapIdx] = useState(0);
+  const [snapTime, setSnapTime] = useState(() => Date.now());
   const [dialog, setDialog] = useState(null);
   const [text, setText] = useState('');
   const [evalRes, setEvalRes] = useState(null);
@@ -106,6 +107,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     if (m.slot_id === slot.id && m.roll_number === roll) {
       if (['draft_saved', 'candidate_changed', 'submission', 'submission_removed'].includes(m.event)) load();
       if (m.event === 'telemetry') loadTelemetry();
+      if (m.event === 'candidate_snapshot_updated') setSnapTime(Date.now());
     }
   }, [slot.id, roll]);
 
@@ -189,6 +191,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
         {[
           ['code', Code2, 'Live code'],
           ['timeline', History, 'Code timeline'],
+          ['identity', Camera, 'Webcam / Identity'],
           ['grading', Award, 'Grading & Viva'],
           ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter((t) => t.points > 0).length})`],
           ['session', Info, 'Session & device'],
@@ -348,6 +351,84 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               <button className="f-btn f-btn-primary" disabled={busy || !info?.submission} onClick={saveMarks}>
                 <Save size={15} /> Save Final Marks & Remarks
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'identity' && (
+        <div style={{ padding: '16px 8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div>
+              <h3 style={{ margin: '0 0 4px', fontSize: '1.05rem', fontWeight: 600 }}>Webcam Identity Verification</h3>
+              <p className="f-muted" style={{ margin: 0, fontSize: '.85rem' }}>
+                Real-time photo monitoring. Permanent baseline registration photo is kept on the left; right photo refreshes automatically every 60 seconds.
+              </p>
+            </div>
+            <button className="f-btn sm" onClick={() => setSnapTime(Date.now())} title="Fetch latest live webcam frame">
+              <RefreshCw size={13} /> Refresh live photo
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 20 }}>
+            {/* Permanent Baseline Snapshot */}
+            <div style={{ border: '1px solid #334155', borderRadius: 8, padding: 14, background: '#1e293b' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontWeight: 600, fontSize: '.9rem', color: '#93c5fd' }}>Baseline Snapshot (Exam Start)</span>
+                <span className="f-tag" style={{ background: '#1e3a8a', color: '#bfdbfe' }}>Permanent Reference</span>
+              </div>
+              <div style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <img
+                  key={`first-${snapTime}`}
+                  src={facultyApi.candSnapshotUrl(slot.id, roll, 'first', snapTime)}
+                  alt={`Baseline snapshot for ${roll}`}
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                    const fallback = e.currentTarget.parentElement.querySelector('.snap-fallback-first');
+                    if (fallback) fallback.style.display = 'flex';
+                  }}
+                />
+                <div className="snap-fallback-first f-muted" style={{ display: 'none', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
+                  <Camera size={34} style={{ opacity: 0.6 }} />
+                  <span style={{ fontSize: '.85rem' }}>Baseline snapshot not recorded yet.<br />Appears once candidate opens exam IDE.</span>
+                </div>
+              </div>
+              <div style={{ marginTop: 10, fontSize: '.8rem', color: '#94a3b8' }}>
+                Candidate: <b style={{ color: '#f8fafc' }}>{c?.full_name || roll}</b> ({roll})
+              </div>
+            </div>
+
+            {/* Live Real-time Snapshot */}
+            <div style={{ border: '1px solid #334155', borderRadius: 8, padding: 14, background: '#1e293b' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: '.9rem', color: '#86efac' }}>
+                  <span className="dot dot-on" style={{ background: '#22c55e' }} />
+                  Live Snapshot (Real-Time)
+                </span>
+                <span className="f-tag" style={{ background: '#064e3b', color: '#a7f3d0' }}>Updated Every 60s</span>
+              </div>
+              <div style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <img
+                  key={`latest-${snapTime}`}
+                  src={facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime)}
+                  alt={`Live snapshot for ${roll}`}
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                    const fallback = e.currentTarget.parentElement.querySelector('.snap-fallback-latest');
+                    if (fallback) fallback.style.display = 'flex';
+                  }}
+                />
+                <div className="snap-fallback-latest f-muted" style={{ display: 'none', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
+                  <Camera size={34} style={{ opacity: 0.6 }} />
+                  <span style={{ fontSize: '.85rem' }}>Waiting for student webcam stream...<br />Frame uploads automatically.</span>
+                </div>
+              </div>
+              <div style={{ marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '.8rem', color: '#94a3b8' }}>
+                <span>Stream: <b style={{ color: presence.browser_online ? '#4ade80' : '#f87171' }}>{presence.browser_online ? 'Active' : 'Browser Offline'}</b></span>
+                <span>Refreshed: {fmtTime(new Date(snapTime).toISOString())}</span>
+              </div>
             </div>
           </div>
         </div>

@@ -316,9 +316,11 @@ def test_blacklist_regex_patterns():
     assert is_blacklisted_process("DuetDisplay.exe")
     assert is_blacklisted_process("ProcessHacker3.exe")
 
+    # Edge is blacklisted to force Chrome as the sole exam browser
+    assert is_blacklisted_process("msedge.exe")
+
     # Allowed processes must never match
     assert not is_blacklisted_process("chrome.exe")
-    assert not is_blacklisted_process("msedge.exe")
     assert not is_blacklisted_process("python.exe")
     assert not is_blacklisted_process("exam_proctor_agent.exe")
     assert not is_blacklisted_process("uai_proctor_agent.exe")
@@ -704,4 +706,61 @@ def test_restore_workstation_clipboard_history_policy():
     restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
     assert 'reg delete "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat
     assert 'reg delete "HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat
-    assert 'reg delete "%%S\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat
+
+
+def test_taskbar_hiding_and_restoration():
+    """Verify taskbar hiding and restoration Win32 APIs."""
+    with patch.object(proctor_agent.user32, "FindWindowW", return_value=99999):
+        with patch.object(proctor_agent.user32, "ShowWindow") as mock_show:
+            with patch.object(proctor_agent.user32, "EnableWindow") as mock_enable:
+                proctor_agent.hide_taskbar_global()
+                assert mock_show.call_count >= 1
+                mock_show.assert_any_call(99999, 0)
+                mock_enable.assert_any_call(99999, False)
+
+                mock_show.reset_mock()
+                mock_enable.reset_mock()
+
+                proctor_agent.restore_taskbar_global()
+                assert mock_show.call_count >= 1
+                mock_show.assert_any_call(99999, 5)
+                mock_enable.assert_any_call(99999, True)
+
+
+def test_secondary_chrome_profile_killed(tmp_path):
+    """Verify secondary Chrome windows/profiles outside exam kiosk are immediately closed and killed."""
+    agent = Watchdog(
+        server="http://localhost:8000",
+        slot_id="slot-1",
+        roll="CS101",
+        key="key123",
+        state_dir=str(tmp_path)
+    )
+    agent.enforcing = True
+    agent._exam_hwnd = 10001
+    agent._exam_pid = 5001
+
+    rogue_hwnd = 20002
+    rogue_pid = 8002
+
+    def _set_buf(val):
+        def _inner(hwnd, buf, maxlen):
+            buf.value = val
+            return len(val)
+        return _inner
+
+    with patch.object(proctor_agent.user32, "IsWindow", return_value=True):
+        with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=rogue_hwnd):
+            with patch.object(agent, "_process_name", return_value="chrome.exe"):
+                with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Personal Profile - Chrome")):
+                    with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf("Chrome_WidgetWin_1")):
+                        with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", side_effect=lambda h, p: setattr(p._obj, "value", rogue_pid)):
+                            with patch.object(proctor_agent.user32, "PostMessageW") as mock_post:
+                                with patch.object(agent, "_kill_tree") as mock_kill:
+                                    with patch.object(agent, "_focus_exam_window") as mock_focus:
+                                        with patch.object(proctor_agent, "speak"):
+                                            agent._check_foreground()
+                                            mock_post.assert_called_once_with(rogue_hwnd, 0x0010, 0, 0)
+                                            mock_kill.assert_called_once()
+                                            assert mock_focus.called
+                                            assert any("unauthorized browser window" in e["details"]["detail"].lower() for e in agent.events)

@@ -3,6 +3,7 @@ import { ShieldCheck, LogOut } from 'lucide-react';
 import StudentLoginModal from './StudentLoginModal';
 import PreExamBriefing from './PreExamBriefing';
 import StudentView from './StudentView';
+import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import { studentApi, tokens } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
@@ -273,14 +274,17 @@ export default function StudentApp() {
   }
 
   return (
-    <StudentView
-      state={state}
-      setState={setState}
-      connected={connected}
-      agentOnline={agentOnline}
-      messages={messages}
-      setMessages={setMessages}
-      onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
-    />
+    <>
+      {state.status === 'ACTIVE' && <WebcamCapture />}
+      <StudentView
+        state={state}
+        setState={setState}
+        connected={connected}
+        agentOnline={agentOnline}
+        messages={messages}
+        setMessages={setMessages}
+        onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
+      />
+    </>
   );
 }

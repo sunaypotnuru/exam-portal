@@ -235,7 +235,7 @@ POSTGRES_DB = env_str("POSTGRES_DB", "examlab")
 HEARTBEAT_TIMEOUT_SECONDS = env_int("HEARTBEAT_TIMEOUT_SECONDS", 20)
 AGENT_TIMEOUT_SECONDS = env_int("AGENT_TIMEOUT_SECONDS", 25)
 SUBMIT_GRACE_SECONDS = env_int("SUBMIT_GRACE_SECONDS", 20)
-SNAPSHOT_INTERVAL_SECONDS = env_int("SNAPSHOT_INTERVAL_SECONDS", 30)  # Changed from 90 to 30 seconds
+SNAPSHOT_INTERVAL_SECONDS = env_int("SNAPSHOT_INTERVAL_SECONDS", 60)  # 60 seconds interval for real-time verification
 SNAPSHOT_KEEP_LATEST = env_int("SNAPSHOT_KEEP_LATEST", 1)  # Keep only the latest N snapshots (1 = delete old ones immediately)
 LOGIN_RATE_LIMIT = env_int("LOGIN_RATE_LIMIT", 12)  # attempts per 5 minutes per key
 

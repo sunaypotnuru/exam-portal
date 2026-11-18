@@ -314,19 +314,23 @@ if "%SERVER_URL:~0,7%"=="http://" set "AGENT_EXTRA_ARGS="
 start "Exam Security Agent" /min %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%" %AGENT_EXTRA_ARGS%
 timeout /t 2 >nul
 
-:: ---- 6. Locate Browser ------------------------------------------------------
+:: ---- 6. Locate Google Chrome Browser ----------------------------------------
 set "BROWSER="
-for %%B in ("%ProgramFiles%\Google\Chrome\Application\chrome.exe" "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" "%LocalAppData%\Google\Chrome\Application\chrome.exe" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" "%LocalAppData%\Microsoft\Edge\Application\msedge.exe") do (
+for %%B in ("%ProgramFiles%\Google\Chrome\Application\chrome.exe" "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" "%LocalAppData%\Google\Chrome\Application\chrome.exe") do (
     if not defined BROWSER if exist %%B set "BROWSER=%%~B"
 )
 if not defined BROWSER (
     for /f "tokens=*" %%E in ('where chrome 2^>nul') do if not defined BROWSER if exist "%%~E" set "BROWSER=%%~E"
 )
 if not defined BROWSER (
-    for /f "tokens=*" %%E in ('where msedge 2^>nul') do if not defined BROWSER if exist "%%~E" set "BROWSER=%%~E"
-)
-if not defined BROWSER (
-    echo [ERROR] Google Chrome or Microsoft Edge was not found on this system.
+    echo.
+    echo ===============================================================================
+    echo [ERROR] Google Chrome is required to run the secure examination kiosk.
+    echo         Microsoft Edge, Opera, and other browsers are not permitted for security.
+    echo         Please install Google Chrome and re-run this launcher.
+    echo ===============================================================================
+    echo.
+    pause
     goto :cleanup
 )
 
@@ -421,6 +425,11 @@ powershell -NoProfile -Command ^
     "try { Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
 netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound >nul 2>&1
 ipconfig /flushdns >nul 2>&1
+
+:: Restore Taskbar if hidden
+powershell -NoProfile -Command ^
+    "$code = '[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool EnableWindow(IntPtr hWnd, bool bEnable); [DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);'; " ^
+    "try { $w = Add-Type -MemberDefinition $code -Name Win32Tray -PassThru; foreach ($c in @('Shell_TrayWnd', 'Shell_SecondaryTrayWnd')) { $h = $w::FindWindow($c, $null); if ($h -ne [IntPtr]::Zero) { [void]$w::ShowWindow($h, 5); [void]$w::EnableWindow($h, $true) } } } catch {}" >nul 2>&1
 
 :: Restore System Policies: Task Manager, Lock Workstation, Change Password, Regedit, Explorer Keys
 reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1

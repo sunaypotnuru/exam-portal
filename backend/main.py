@@ -332,7 +332,7 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -419,7 +419,7 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
 
 
 def faculty_auth(request: Request) -> Dict[str, Any]:
-    allow_query = request.method == "GET" and any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence", "/download", "/template"))
+    allow_query = request.method == "GET" and (any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence", "/download", "/template", "/snapshot")) or "/snapshot" in request.url.path)
     return _resolve_faculty(_token_from(request, allow_query=allow_query))
 
 
@@ -1524,6 +1524,14 @@ def agent_snapshot_upload(
         if not result.get("saved"):
             raise HTTPException(500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}")
         
+        hub.publish_faculty(
+            "candidate_snapshot_updated",
+            slot_id,
+            roll_number=roll,
+            first_created=result.get("first_snapshot_created", False),
+            at=utcnow()
+        )
+        
         return {
             "success": True,
             "first_snapshot_exists": result["first_snapshot_exists"],
@@ -1535,6 +1543,48 @@ def agent_snapshot_upload(
         raise
     except Exception as e:
         logger.error(f"Snapshot upload failed for {roll}: {e}")
+        raise HTTPException(500, f"Failed to process snapshot: {str(e)}")
+
+
+@app.post("/api/student/snapshot")
+def student_snapshot_upload(
+    file: UploadFile = File(...),
+    user: StudentCtx = Depends(student_auth)
+):
+    """
+    Student browser uploads webcam snapshot every 60 seconds (or baseline at start).
+    Keeps only the latest snapshot and permanently preserves the first snapshot.
+    """
+    slot_id = user.slot["id"]
+    roll = user.cand["roll_number"].strip().upper()
+    try:
+        image_data = file.file.read()
+        if len(image_data) < 100:
+            raise HTTPException(400, "Invalid image data")
+        if len(image_data) > 2 * 1024 * 1024:
+            raise HTTPException(413, "Snapshot too large (max 2MB)")
+        
+        result = snapshot_manager.save_snapshot(slot_id, roll, image_data)
+        if not result.get("saved"):
+            raise HTTPException(500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}")
+        
+        hub.publish_faculty(
+            "candidate_snapshot_updated",
+            slot_id,
+            roll_number=roll,
+            first_created=result.get("first_snapshot_created", False),
+            at=utcnow()
+        )
+        return {
+            "success": True,
+            "first_snapshot_exists": result["first_snapshot_exists"],
+            "size_kb": result.get("size_kb", 0),
+            "cleaned": result.get("cleaned", 0)
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Student snapshot upload failed for {roll}: {e}")
         raise HTTPException(500, f"Failed to process snapshot: {str(e)}")
 
 

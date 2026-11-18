@@ -241,6 +241,29 @@ class TestSnapshotManager:
             assert first is not None
             assert bytes([i]) in first
 
+    def test_strict_retention_first_and_latest_only(self, temp_snapshot_manager, sample_image_data, monkeypatch):
+        """Verify that only the permanent first image and the latest live image are kept, older intermediate snapshots are deleted."""
+        manager = temp_snapshot_manager
+        monkeypatch.setattr("snapshot_manager.SNAPSHOT_KEEP_LATEST", 1)
+        slot_id = "slot-strict-001"
+        roll = "STUDENT99"
+
+        # Save baseline + 4 periodic updates
+        for t in ["1001", "1002", "1003", "1004", "1005"]:
+            manager.save_snapshot(slot_id, roll, sample_image_data + t.encode(), timestamp=t)
+
+        cand_dir = manager.get_snapshot_dir(slot_id, roll)
+        all_files = sorted([f.name for f in cand_dir.glob("*.jpg")])
+
+        # Exactly 2 files: STUDENT99.jpg (first) and snapshot_1005.jpg (latest)
+        assert "STUDENT99.jpg" in all_files
+        assert "snapshot_1005.jpg" in all_files
+        assert len(all_files) == 2
+        assert "snapshot_1001.jpg" not in all_files
+        assert "snapshot_1002.jpg" not in all_files
+        assert "snapshot_1003.jpg" not in all_files
+        assert "snapshot_1004.jpg" not in all_files
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

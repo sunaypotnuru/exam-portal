@@ -93,7 +93,8 @@ BLACKLIST_PROCESSES = {
     "taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "perfmon.exe", "resmon.exe",
     # AI assistants & AI IDEs
     "chatgpt.exe", "claude.exe", "copilot.exe", "gemini.exe", "perplexity.exe", "cursor.exe", "windsurf.exe",
-    "tabnine.exe", "codeium.exe", "github-copilot.exe", "ollama.exe", "ollama app.exe", "lmstudio.exe", "lm studio.exe",
+    "tabnine.exe", "codeium.exe", "github-copilot.exe", "cody.exe", "supermaven.exe", "continue.exe",
+    "ollama.exe", "ollama app.exe", "lmstudio.exe", "lm studio.exe",
     "jan.exe", "gpt4all.exe", "msty.exe", "antigravity.exe", "kiro.exe", "trae.exe", "zed.exe",
     # editors / IDEs (the exam IDE is in the browser)
     "code.exe", "code - insiders.exe", "vscodium.exe", "devenv.exe", "idea64.exe", "idea.exe", "pycharm64.exe",
@@ -115,14 +116,14 @@ BLACKLIST_PROCESSES = {
     "discord.exe", "discordptb.exe", "discordcanary.exe", "discorddevelopment.exe", "telegram.exe", "whatsapp.exe",
     "whatsapp.root.exe", "whatsapp.host.exe", "slack.exe", "teams.exe", "ms-teams.exe", "msteams.exe",
     "zoom.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe", "skype.exe",
-    # other browsers (the kiosk uses Chrome or Edge)
-    "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "torbrowser.exe", "iexplore.exe", "arc.exe",
+    # other browsers (only dedicated Google Chrome kiosk session is permitted)
+    "msedge.exe", "msedgeview2.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "torbrowser.exe", "iexplore.exe", "arc.exe",
     "comet.exe", "dia.exe", "waterfox.exe", "librewolf.exe", "chromium.exe", "sidekick.exe", "yandex.exe", "safari.exe",
     "zen.exe", "thorium.exe", "duckduckgo.exe", "maxthon.exe", "epicprivacybrowser.exe",
     # debuggers / sniffers / cheat tools
     "cheatengine-x86_64.exe", "cheatengine.exe", "cheatengine-i386.exe", "cheat engine.exe", "cheat engine.x86_64.exe", "cheatengine.x86_64.exe",
     "x64dbg.exe", "x32dbg.exe", "ida64.exe", "ida.exe", "ollydbg.exe", "ghidra.exe",
-    "wireshark.exe", "fiddler.exe", "fiddler everywhere.exe", "httpdebuggerui.exe", "charles.exe", "autohotkey.exe",
+    "wireshark.exe", "fiddler.exe", "fiddler everywhere.exe", "httpdebuggerui.exe", "charles.exe", "mitmproxy.exe", "autohotkey.exe",
     "autohotkey64.exe", "autohotkeyu64.exe", "ahk.exe",
     # virtual machines
     "vmware.exe", "vmplayer.exe", "virtualbox.exe", "virtualboxvm.exe", "qemu-system-x86_64.exe",
@@ -572,6 +573,34 @@ def restore_touchpad_gestures() -> None:
         
     except Exception as exc:
         print(f"[TOUCHPAD] Could not restore gestures: {exc}")
+
+
+def hide_taskbar_global() -> None:
+    """Completely hide and disable the Windows Taskbar and Start button during the exam."""
+    if not IS_WINDOWS:
+        return
+    for cls_name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        try:
+            w = user32.FindWindowW(cls_name, None)
+            if w:
+                user32.ShowWindow(w, 0)  # SW_HIDE
+                user32.EnableWindow(w, False)
+        except Exception:
+            pass
+
+
+def restore_taskbar_global() -> None:
+    """Safely restore and re-enable the Windows Taskbar and Start button upon exam conclusion."""
+    if not IS_WINDOWS:
+        return
+    for cls_name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        try:
+            w = user32.FindWindowW(cls_name, None)
+            if w:
+                user32.ShowWindow(w, 5)  # SW_SHOW
+                user32.EnableWindow(w, True)
+        except Exception:
+            pass
 
 
 # -----------------------------------------------------------------------------
@@ -1640,15 +1669,16 @@ class Watchdog:
             self._focus_exam_window()
             return
 
-        # 2. Instant dismissal of Touchpad Gestures, Task View, and Windows Shell Switchers
-        if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland"):
+        # 2. Instant dismissal of Touchpad Gestures, Task View, Taskbar, and Windows Shell Switchers
+        if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "StartMenuExperienceHost") or name in ("searchapp.exe", "searchhost.exe", "startmenuexperiencehost.exe"):
             user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)  # VK_ESCAPE Down
             user32.keybd_event(0x1B, 0, 2, UAI_KEY_MAGIC)  # VK_ESCAPE Up
+            hide_taskbar_global()
             try:
                 user32.ShowWindow(hwnd, 0)     # SW_HIDE
             except Exception:
                 pass
-            self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / window switch intercepted ({cls})", throttle_s=4)
+            self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / shell access intercepted ({cls})", throttle_s=4)
             speak("Trackpad gesture detected. Return to the exam.")
             self._focus_exam_window()
             return
@@ -1662,14 +1692,15 @@ class Watchdog:
             return
 
         # 4. Suppression of rogue/secondary browser windows or tabs outside exam kiosk
-        if name in self.BROWSER_NAMES:
-            if exam_hwnd and hwnd != exam_hwnd:
+        if name in self.BROWSER_NAMES or name in ("chrome.exe", "msedge.exe"):
+            is_exam = (exam_hwnd and hwnd == exam_hwnd) or (not exam_hwnd and self._is_exam_title(title))
+            if not is_exam:
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                 if pid.value != me and pid.value != getattr(self, "_exam_pid", 0):
                     procs = self._process_snapshot()
                     self._kill_tree(pid.value, procs, image_name=name)
-                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {title[:60]}", throttle_s=5, process=name)
-                speak("Unauthorized browser window closed.")
+                self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile: {title[:60]}", throttle_s=5, process=name)
+                speak("Secondary browser window closed.")
                 self._focus_exam_window()
                 return
 
@@ -1711,10 +1742,11 @@ class Watchdog:
             pass
 
     def focus_enforcement_loop(self) -> None:
-        """High-frequency (30ms) focus watchdog ensuring zero-latency exam kiosk lock."""
+        """High-frequency (30ms) focus watchdog ensuring zero-latency exam kiosk lock and taskbar suppression."""
         while self.running and IS_WINDOWS:
             try:
                 if self.enforcing:
+                    hide_taskbar_global()
                     exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
                     if exam_hwnd:
                         fg = user32.GetForegroundWindow()
@@ -1727,7 +1759,7 @@ class Watchdog:
                 pass
             time.sleep(0.03)
 
-    BROWSER_NAMES = {"chrome.exe", "msedge.exe"}
+    BROWSER_NAMES = {"chrome.exe"}
 
     @staticmethod
     def _is_app_window(hwnd, allow_cloaked: bool = False) -> bool:
@@ -1985,8 +2017,9 @@ class Watchdog:
         return True
 
     def _initial_cleanup(self) -> None:
-        """Immediate pre-exam cleanup sweep to terminate all prohibited applications cleanly."""
+        """Immediate pre-exam cleanup sweep to terminate all prohibited applications cleanly and suppress taskbar."""
         kill_task_manager()
+        hide_taskbar_global()
         me = os.getpid()
         killed = set()
         failed = []
@@ -2259,6 +2292,11 @@ class Watchdog:
             pass
 
         try:
+            restore_taskbar_global()
+        except Exception:
+            pass
+
+        try:
             subprocess.run(
                 ["netsh", "advfirewall", "firewall", "delete", "rule", "name=UAI Exam - HTTP (Port 8000)"],
                 capture_output=True, timeout=3, check=False
@@ -2348,12 +2386,16 @@ class Watchdog:
                     pass
                 _hook_handle = None
             self._restore_system_policies()
+            if IS_WINDOWS:
+                restore_taskbar_global()
             # Restore touchpad gestures even on early exit
             if IS_WINDOWS and getattr(self, '_touchpad_disabled', False):
                 restore_touchpad_gestures()
             return
         
-        # Restore touchpad gestures before stopping
+        # Restore taskbar and touchpad gestures before stopping
+        if IS_WINDOWS:
+            restore_taskbar_global()
         if IS_WINDOWS and getattr(self, '_touchpad_disabled', False):
             restore_touchpad_gestures()
         

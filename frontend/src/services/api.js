@@ -185,6 +185,22 @@ export const studentApi = {
     setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
     return filename;
   },
+  uploadSnapshot: async (blob) => {
+    const fd = new FormData();
+    fd.append('file', blob, 'snapshot.jpg');
+    const token = tokens.student();
+    const res = await fetch(`${API}/student/snapshot`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: fd,
+    });
+    if (!res.ok) {
+      throw new ApiError(res.status, 'Snapshot upload failed');
+    }
+    return res.json();
+  },
 };
 
 export const publicApi = {
@@ -216,6 +232,9 @@ export const facultyApi = {
   cand: (id, roll, action, body = {}) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/${action}`, body),
   candFiles: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/files`),
   candSnapshots: (id, roll, file) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshots${file ? `?file_path=${enc(file)}` : ''}`),
+  candSnapshotUrl: (id, roll, type = 'latest', timestamp) =>
+    downloadUrl(`/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot?snapshot_type=${enc(type)}&t=${timestamp || Date.now()}`),
+  candSnapshotInfo: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot-info`),
   candTelemetry: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/telemetry`),
   evaluate: (id, roll) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/evaluate`),
   marks: (id, roll, faculty_marks, faculty_remarks) => f('PUT', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/marks`, { faculty_marks, faculty_remarks }),
