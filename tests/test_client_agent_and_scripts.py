@@ -621,9 +621,10 @@ def test_reactive_touchpad_gesture_behavior(tmp_path):
                             with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf(cls_name)):
                                 with patch.object(proctor_agent.user32, "keybd_event") as mock_keybd:
                                     with patch.object(proctor_agent.user32, "ShowWindow") as mock_show:
-                                        with patch.object(agent, "_focus_exam_window") as mock_focus:
-                                            with patch.object(proctor_agent, "speak"):
-                                                agent._check_foreground()
+                                        with patch.object(proctor_agent, "hide_taskbar_global"):
+                                            with patch.object(agent, "_focus_exam_window") as mock_focus:
+                                                with patch.object(proctor_agent, "speak"):
+                                                    agent._check_foreground()
 
                                                 # Must inject VK_ESCAPE (0x1B) with UAI_KEY_MAGIC down & up
                                                 assert mock_keybd.call_count == 2

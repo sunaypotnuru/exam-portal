@@ -641,8 +641,8 @@ def hide_taskbar_global() -> None:
     """Completely hide and disable the Windows Taskbar and Start button during the exam."""
     if not IS_WINDOWS:
         return
-    is_mock = hasattr(getattr(user32, "ShowWindow", None), "call_count")
-    if (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) and not is_mock:
+    # Under test execution, strictly prohibit finding or modifying live host desktop windows
+    if (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) and not hasattr(getattr(user32, "FindWindowW", None), "call_count"):
         return
     _attach_interactive_desktop()
     SWP_HIDE_FLAGS = 0x0080 | 0x0001 | 0x0002 | 0x0004  # SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER
