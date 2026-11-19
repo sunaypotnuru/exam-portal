@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS public.exam_slots (
     assigned_invigilators JSONB NOT NULL DEFAULT '[]'::jsonb,
     late_entry_mins    INTEGER NOT NULL DEFAULT 0 CHECK (late_entry_mins >= 0),
     scheduled_start    TIMESTAMPTZ,
+    exam_type          TEXT NOT NULL DEFAULT 'LAB' CHECK (exam_type IN ('LAB', 'MCQ')),
+    allow_viva_pause   BOOLEAN NOT NULL DEFAULT TRUE,
+    shuffle_questions  BOOLEAN NOT NULL DEFAULT TRUE,
+    shuffle_options    BOOLEAN NOT NULL DEFAULT TRUE,
+    negative_marking   BOOLEAN NOT NULL DEFAULT FALSE,
+    negative_factor    NUMERIC NOT NULL DEFAULT 0.25,
     status             TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'LAUNCHED', 'COMPLETED')),
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     launched_at        TIMESTAMPTZ,
@@ -108,6 +114,7 @@ CREATE TABLE IF NOT EXISTS public.question_sets (
     description  TEXT NOT NULL DEFAULT '',
     files        JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{file_path, file_content, read_only}]
     test_cases   JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{id, name, entry_file, stdin, expected_output, hidden, marks}]
+    questions    JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{id, question, code_snippet, choices, answer, marks, negative_points}]
     total_marks  NUMERIC NOT NULL DEFAULT 0,
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_question_set UNIQUE (slot_id, set_code)
@@ -143,6 +150,7 @@ CREATE TABLE IF NOT EXISTS public.candidates (
     agent_info          JSONB NOT NULL DEFAULT '{}'::jsonb,
     violation_points    INTEGER NOT NULL DEFAULT 0,
     strike_reset_at     TIMESTAMPTZ,
+    mcq_responses       JSONB NOT NULL DEFAULT '{}'::jsonb,
     keystrokes          INTEGER NOT NULL DEFAULT 0,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -352,8 +360,11 @@ ALTER TABLE public.security_telemetry  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.final_submissions   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.broadcast_messages  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_log           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.system_settings     ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
 -- Seed data (subjects) — faculty admin and demo data are seeded by the backend
 -- at startup so that passwords are stored as PBKDF2 hashes, never plaintext.
@@ -366,3 +377,20 @@ INSERT INTO public.academic_subjects (id, subject_code, subject_name, department
     ('sub-006', 'CS401', 'Machine Learning & Artificial Intelligence Laboratory', 'Computer Science & AI'),
     ('sub-007', 'CS204', 'Advanced Python Programming Laboratory', 'Computer Science & AI')
 ON CONFLICT (subject_code) DO NOTHING;
+
+-- -----------------------------------------------------------------------------
+-- Idempotent column migrations for existing databases
+-- -----------------------------------------------------------------------------
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_viva_pause BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC NOT NULL DEFAULT 0.25;
+
+ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS mcq_responses JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- Signal PostgREST to reload its schema cache
+NOTIFY pgrst, 'reload schema';

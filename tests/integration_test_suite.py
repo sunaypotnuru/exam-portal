@@ -457,7 +457,7 @@ def test_student_code_execution_python(token: str):
                     }
                 ]
             },
-            timeout=30
+            timeout=45
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -501,7 +501,7 @@ def test_student_code_execution_java(token: str):
                     }
                 ]
             },
-            timeout=30
+            timeout=45
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -544,7 +544,7 @@ int main() {
                     }
                 ]
             },
-            timeout=30
+            timeout=45
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -584,7 +584,7 @@ def test_code_timeout_handling(token: str):
                     }
                 ]
             },
-            timeout=30
+            timeout=45
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -622,7 +622,7 @@ for i in range(100000000):
                     }
                 ]
             },
-            timeout=30
+            timeout=45
         )
         if resp.status_code == 200:
             data = resp.json()

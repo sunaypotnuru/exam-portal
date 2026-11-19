@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, BookMarked } from 'lucide-react';
+import { Plus, Trash2, BookMarked, Edit2, Search, RotateCcw } from 'lucide-react';
 import { Empty, Field } from '../common';
 import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
@@ -8,33 +8,123 @@ export default function SubjectsPage({ user }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.subjects(), []);
   const [f, setF] = useState({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
+  const [editingId, setEditingId] = useState(null);
+  const [q, setQ] = useState('');
   const editor = user?.role !== 'INVIGILATOR';
-  const add = async (e) => {
+
+  const rows = (data?.subjects || []).filter((s) => !q || `${s.subject_code} ${s.subject_name} ${s.department}`.toLowerCase().includes(q.toLowerCase()));
+
+  const save = async (e) => {
     e.preventDefault();
-    try { setData(await facultyApi.addSubject(f)); toast('Subject saved', 'success'); setF({ ...f, subject_code: '', subject_name: '' }); } catch (ex) { toast(ex.message, 'error'); }
+    try {
+      const payload = editingId ? { ...f, id: editingId } : f;
+      setData(await facultyApi.addSubject(payload));
+      toast(editingId ? 'Subject updated' : 'Subject saved', 'success');
+      setF({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
+      setEditingId(null);
+    } catch (ex) {
+      toast(ex.message, 'error');
+    }
   };
-  const del = async (s) => { if (!window.confirm(`Delete ${s.subject_code}? Existing slots keep their subject name.`)) return; try { setData(await facultyApi.deleteSubject(s.id)); } catch (e) { toast(e.message, 'error'); } };
+
+  const handleEdit = (s) => {
+    setEditingId(s.id);
+    setF({
+      subject_code: s.subject_code,
+      subject_name: s.subject_name,
+      department: s.department || 'Computer Science & AI',
+    });
+  };
+
+  const handleCancelEdit = () => {
+    setEditingId(null);
+    setF({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
+  };
+
+  const del = async (s) => {
+    if (!window.confirm(`Delete ${s.subject_code}? Existing slots keep their subject name.`)) return;
+    try {
+      setData(await facultyApi.deleteSubject(s.id));
+      toast('Subject deleted', 'info');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
+
   return (
     <div className="f-page">
-      <div className="f-page-head"><div><h1>Laboratory Subjects</h1><p>Subjects offered for lab examinations. Picked when creating an exam slot.</p></div></div>
+      <div className="f-page-head">
+        <div>
+          <h1>Laboratory Subjects</h1>
+          <p>Subjects offered for lab examinations. Picked when creating an exam slot.</p>
+        </div>
+      </div>
+      <div className="f-toolbar" style={{ marginBottom: 16 }}>
+        <div className="f-search">
+          <Search size={15} />
+          <input placeholder="Search subjects by code, name, department…" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+      </div>
       <div className="f-two-col wide-left">
         <section className="f-card">
-          {(data?.subjects || []).length === 0 ? <Empty icon={BookMarked} text="No subjects yet." /> : (
+          {rows.length === 0 ? (
+            <Empty icon={BookMarked} text={q ? 'No matching subjects.' : 'No subjects yet.'} />
+          ) : (
             <table className="f-table">
-              <thead><tr><th>Code</th><th>Subject</th><th>Department</th><th /></tr></thead>
-              <tbody>{(data?.subjects || []).map((s) => (
-                <tr key={s.id}><td className="mono"><b>{s.subject_code}</b></td><td>{s.subject_name}</td><td>{s.department}</td><td>{editor && <button className="f-icon-btn danger" onClick={() => del(s)}><Trash2 size={14} /></button>}</td></tr>
-              ))}</tbody>
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Subject</th>
+                  <th>Department</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((s) => (
+                  <tr key={s.id}>
+                    <td className="mono"><b>{s.subject_code}</b></td>
+                    <td>{s.subject_name}</td>
+                    <td>{s.department}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {editor && (
+                        <div style={{ display: 'inline-flex', gap: 4 }}>
+                          <button className="f-icon-btn" title="Edit subject" onClick={() => handleEdit(s)}>
+                            <Edit2 size={14} />
+                          </button>
+                          <button className="f-icon-btn danger" title="Delete subject" onClick={() => del(s)}>
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
             </table>
           )}
         </section>
         {editor && (
-          <form className="f-card" onSubmit={add}>
-            <div className="f-card-head"><h3><Plus size={16} /> Add / update subject</h3></div>
-            <Field label="Subject code"><input required className="mono" value={f.subject_code} onChange={(e) => setF({ ...f, subject_code: e.target.value.toUpperCase() })} placeholder="CS305" /></Field>
-            <Field label="Subject name"><input required value={f.subject_name} onChange={(e) => setF({ ...f, subject_name: e.target.value })} placeholder="Computer Networks Laboratory" /></Field>
-            <Field label="Department"><input value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} /></Field>
-            <button className="f-btn f-btn-primary f-btn-block">Save subject</button>
+          <form className="f-card" onSubmit={save}>
+            <div className="f-card-head">
+              <h3>{editingId ? <Edit2 size={16} /> : <Plus size={16} />} {editingId ? 'Edit Subject' : 'Add Subject'}</h3>
+              {editingId && (
+                <button type="button" className="f-btn sm f-btn-ghost" onClick={handleCancelEdit}>
+                  <RotateCcw size={12} /> Cancel
+                </button>
+              )}
+            </div>
+            <Field label="Subject code">
+              <input required className="mono" value={f.subject_code} onChange={(e) => setF({ ...f, subject_code: e.target.value.toUpperCase() })} placeholder="CS305" />
+            </Field>
+            <Field label="Subject name">
+              <input required value={f.subject_name} onChange={(e) => setF({ ...f, subject_name: e.target.value })} placeholder="Computer Networks Laboratory" />
+            </Field>
+            <Field label="Department">
+              <input value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} />
+            </Field>
+            <button className="f-btn f-btn-primary f-btn-block">
+              {editingId ? 'Update subject' : 'Save subject'}
+            </button>
           </form>
         )}
       </div>

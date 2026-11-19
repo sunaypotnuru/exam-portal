@@ -68,7 +68,7 @@ from config import (
 from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
 from evidence_packager import verify_and_unpack
-from exam_service import EVENT_RULES, YEARS, ServiceError, service, set_codes
+from exam_service import DEFAULT_YEARS, EVENT_RULES, YEARS, ServiceError, get_academic_years, service, set_academic_years, set_codes
 from main_state import BOOT_TIME, presence
 from security import AccountLockout, RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
 from snapshot_manager import snapshot_manager
@@ -116,8 +116,8 @@ async def lifespan(_app):
 
 app = FastAPI(
     lifespan=lifespan,
-    title="UAI Lab Examinations API",
-    description="Secure multi-slot laboratory examination platform — Universal AI University.",
+    title="Online Examination System API",
+    description="Secure multi-slot examination platform with real-time proctoring and polyglot execution.",
     version=APP_VERSION,
 )
 
@@ -517,6 +517,20 @@ class SubmitReq(BaseModel):
     files: Optional[List[FileItem]] = None
 
 
+class MCQResponseReq(BaseModel):
+    question_id: str
+    selected_option: Optional[str] = None
+    marked_review: Optional[bool] = None
+
+
+class MCQSubmitReq(BaseModel):
+    password: Optional[str] = ""
+
+
+class AcademicYearsReq(BaseModel):
+    years: List[str]
+
+
 class FacultyLogin(BaseModel):
     email: str
     password: str
@@ -556,6 +570,12 @@ class SlotIn(BaseModel):
     scheduled_start: Optional[str] = None
     auto_enroll: Optional[bool] = False
     rolls: Optional[List[str]] = None
+    exam_type: Optional[str] = "LAB"
+    allow_viva_pause: Optional[bool] = True
+    shuffle_questions: Optional[bool] = True
+    shuffle_options: Optional[bool] = True
+    negative_marking: Optional[bool] = False
+    negative_factor: Optional[float] = 0.25
 
 
 class CloneReq(BaseModel):
@@ -601,6 +621,7 @@ class PaperIn(BaseModel):
     description: Optional[str] = None
     files: Optional[List[Dict[str, Any]]] = None
     test_cases: Optional[List[Dict[str, Any]]] = None
+    questions: Optional[List[Dict[str, Any]]] = None
 
 
 class MarksReq(BaseModel):
@@ -642,6 +663,16 @@ class FacultyUserIn(BaseModel):
 
 class UserActive(BaseModel):
     is_active: bool
+
+
+class WarningIn(BaseModel):
+    message: str
+
+
+class IncidentIn(BaseModel):
+    remarks: str
+    severity: Optional[str] = "HIGH"
+    category: Optional[str] = "UNAUTHORIZED_MATERIALS"
 
 
 class BrandingReq(BaseModel):
@@ -907,6 +938,10 @@ def student_telemetry(req: TelemetryReq, request: Request, ctx: StudentCtx = Dep
 
 @app.post("/api/student/viva")
 def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
+    if ctx.slot.get("exam_type") == "MCQ":
+        raise HTTPException(400, "Viva voce pause is not permitted for MCQ examinations.")
+    if not ctx.slot.get("allow_viva_pause", True):
+        raise HTTPException(400, "Viva voce pause is disabled for this examination.")
     action = req.action.strip().upper()
     valid_actions = {"PAUSE", "PAUSE_VIVA", "RESUME", "RESUME_VIVA"}
     if action not in valid_actions:
@@ -951,6 +986,44 @@ def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
                 raise
     sub = service.seal_submission(ctx.slot, ctx.cand, mode="MANUAL", submitted_by="finish-password")
     return {"success": True, "roll_number": sub["roll_number"], "total_files": sub["total_files"], "hmac_signature": sub["hmac_signature"], "submitted_at": sub["submitted_at"]}
+
+
+@app.get("/api/student/mcq/questions")
+def student_mcq_questions(ctx: StudentCtx = Depends(student_auth)):
+    fresh = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True) or ctx.cand
+    if fresh["status"] not in ("ACTIVE", "SUBMITTED"):
+        raise HTTPException(403, "Start the exam first.")
+    return service.get_student_mcq_paper(ctx.slot, fresh)
+
+
+@app.post("/api/student/mcq/response")
+def student_mcq_response(req: MCQResponseReq, ctx: StudentCtx = Depends(student_auth)):
+    fresh = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True) or ctx.cand
+    try:
+        return service.save_student_mcq_response(ctx.slot, fresh, req.question_id, req.selected_option, req.marked_review)
+    except ServiceError as exc:
+        raise HTTPException(exc.status, exc.detail)
+
+
+@app.post("/api/student/mcq/submit")
+def student_mcq_submit(req: MCQSubmitReq, ctx: StudentCtx = Depends(student_auth)):
+    fresh_cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+    if not fresh_cand or fresh_cand["status"] == "SUBMITTED":
+        raise HTTPException(409, "Already submitted.")
+    if fresh_cand["status"] != "ACTIVE":
+        raise HTTPException(409, "Exam not started.")
+
+    configured = (ctx.slot.get("finish_password") or "").strip()
+    pw = (req.password or "").strip()
+    if configured:
+        if SUPER_ADMIN_PASSWORD and pw == SUPER_ADMIN_PASSWORD:
+            raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's finish password.")
+        if not pw or pw != configured:
+            service.log_event(ctx.slot, fresh_cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at MCQ submission"}, source="SERVER")
+            raise HTTPException(401, "Invalid finish password. The invigilator must authorize submission.")
+
+    sub = service.submit_student_mcq_exam(ctx.slot["id"], fresh_cand["roll_number"], mode="MANUAL", submitted_by="student-mcq")
+    return {"success": True, "roll_number": sub["roll_number"], "score": sub.get("score"), "max_score": sub.get("max_score"), "evaluation": sub.get("evaluation"), "submitted_at": sub.get("submitted_at")}
 
 
 @app.get("/api/student/messages")
@@ -1612,7 +1685,15 @@ def faculty_get_snapshot(
             image_data = snapshot_manager.get_latest_snapshot(slot_id, roll_upper)
         
         if not image_data:
-            raise HTTPException(404, "Snapshot not found")
+            svg_placeholder = (
+                b'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">'
+                b'<rect width="320" height="240" fill="#18181b"/>'
+                b'<circle cx="160" cy="95" r="40" fill="#3f3f46"/>'
+                b'<path d="M100 190 C100 145, 220 145, 220 190 Z" fill="#3f3f46"/>'
+                b'<text x="160" y="215" fill="#71717a" font-family="sans-serif" font-size="12" text-anchor="middle">No Snapshot Available</text>'
+                b'</svg>'
+            )
+            return Response(content=svg_placeholder, media_type="image/svg+xml")
         
         return Response(content=image_data, media_type="image/jpeg")
         
@@ -1673,7 +1754,16 @@ async def ws_student(websocket: WebSocket):
         last_state = time.time()
         while True:
             msg = await websocket.receive_json()
-            presence.browser_seen(slot_id, roll)
+            if msg.get("type") == "hb":
+                presence.browser_heartbeat(
+                    slot_id,
+                    roll,
+                    focus=bool(msg.get("focus", True)),
+                    visible=bool(msg.get("visible", True)),
+                    fs=bool(msg.get("fs", True)),
+                )
+            else:
+                presence.browser_seen(slot_id, roll)
             if msg.get("type") == "ping":
                 await websocket.send_json({"type": "pong", "at": utcnow()})
             elif msg.get("type") == "hb" and time.time() - last_state > 15:
@@ -1826,13 +1916,70 @@ def faculty_system(user=Depends(faculty_auth)):
     for d in ("mysql", "postgresql", "sqlite"):
         ok, msg = sql_engines.status(d, force=True)
         engines[d] = {"label": DIALECT_LABELS[d], "available": ok, "detail": msg}
+
+    sys_metrics = {}
+    try:
+        import psutil
+        mem = psutil.virtual_memory()
+        try:
+            disk = psutil.disk_usage("/")
+        except Exception:
+            disk = psutil.disk_usage("C:\\") if os.name == "nt" else None
+
+        sys_metrics = {
+            "cpu_percent": psutil.cpu_percent(interval=None),
+            "cpu_count": psutil.cpu_count(logical=True),
+            "memory": {
+                "total_mb": round(mem.total / (1024 * 1024)),
+                "used_mb": round(mem.used / (1024 * 1024)),
+                "free_mb": round(mem.available / (1024 * 1024)),
+                "percent": mem.percent,
+            },
+            "disk": {
+                "total_gb": round(disk.total / (1024 * 1024 * 1024), 1) if disk else 0,
+                "used_gb": round(disk.used / (1024 * 1024 * 1024), 1) if disk else 0,
+                "free_gb": round(disk.free / (1024 * 1024 * 1024), 1) if disk else 0,
+                "percent": disk.percent if disk else 0,
+            },
+        }
+    except Exception as exc:
+        sys_metrics = {"error": str(exc)}
+
+    t0 = time.perf_counter()
+    try:
+        repo.count("exam_slots", {})
+        db_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+        db_status = "HEALTHY"
+    except Exception as exc:
+        db_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+        db_status = f"ERROR: {str(exc)[:100]}"
+
     return {
-        "version": APP_VERSION, "database": repo.name, "languages": sandbox.available_languages(), "sql_engines": engines,
+        "version": APP_VERSION, "database": repo.name, "database_status": db_status, "db_latency_ms": db_latency_ms,
+        "languages": sandbox.available_languages(), "sql_engines": engines,
         "sandbox": {"privilege_drop": sandbox.CAN_DROP_PRIVS, "posix": sandbox.IS_POSIX},
         "uptime_seconds": int(time.time() - BOOT_TIME), "candidates_online": presence.online_count(),
         "event_catalogue": {k: {"severity": v[0], "points": v[1], "label": v[2]} for k, v in EVENT_RULES.items()},
-        "years": YEARS,
+        "years": get_academic_years(),
+        "metrics": sys_metrics,
     }
+
+
+@app.get("/api/faculty/academic-years")
+def faculty_get_academic_years(user=Depends(faculty_auth)):
+    return {"years": get_academic_years()}
+
+
+@app.put("/api/faculty/academic-years")
+def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(faculty_auth)):
+    if user.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+        raise HTTPException(403, "Invigilators cannot modify academic years.")
+    try:
+        updated = set_academic_years(req.years)
+        service.audit(user["email"], user["role"], "ACADEMIC_YEARS_UPDATED", None, "SYSTEM", {"years": updated})
+        return {"years": updated}
+    except ServiceError as exc:
+        raise HTTPException(exc.status, exc.detail)
 
 
 # =============================================================================
@@ -1881,9 +2028,10 @@ def reveal_passwords(slot_id: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     service.audit(user["email"], user["role"], "PASSWORDS_REVEALED", slot["id"], slot["exam_lab_id"])
+    v_pw = (slot.get("viva_password") or "") if (slot.get("exam_type") != "MCQ" and slot.get("allow_viva_pause", True)) else ""
     return {
         "entry_password": slot.get("entry_password") or "",
-        "viva_password": slot.get("viva_password") or "",
+        "viva_password": v_pw,
         "finish_password": slot.get("finish_password") or "",
     }
 
@@ -2000,6 +2148,10 @@ def cand_unlock(slot_id: str, roll: str, user=Depends(faculty_auth)):
 def cand_pause(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    if slot.get("exam_type") == "MCQ":
+        raise HTTPException(400, "Viva voce pause is not permitted for MCQ examinations.")
+    if not slot.get("allow_viva_pause", True):
+        raise HTTPException(400, "Viva voce pause is disabled for this examination.")
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
@@ -2068,6 +2220,237 @@ def cand_message(slot_id: str, roll: str, req: MessageReq, user=Depends(faculty_
     return {"message": service.send_message(slot_id, req.message, user, roll=roll)}
 
 
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/warn")
+def cand_warn(slot_id: str, roll: str, req: WarningIn, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+
+    warn_text = (req.message or "").strip()
+    if not warn_text:
+        raise HTTPException(400, "Warning message cannot be empty.")
+
+    msg_id = f"w-{secrets.token_hex(6)}"
+    msg_row = {
+        "id": msg_id,
+        "slot_id": slot["id"],
+        "roll_number": roll.upper(),
+        "message": f"⚠️ OFFICIAL WARNING: {warn_text}",
+        "sender": user.get("full_name") or user.get("email") or "Invigilator",
+        "created_at": utcnow(),
+    }
+    repo.insert("broadcast_messages", msg_row)
+
+    hub.send_student(
+        slot["id"],
+        roll.upper(),
+        "warning",
+        message=warn_text,
+        sender=user.get("full_name") or "Invigilator",
+        id=msg_id,
+        at=utcnow(),
+    )
+    hub.send_student(
+        slot["id"],
+        roll.upper(),
+        "message",
+        message=f"⚠️ WARNING: {warn_text}",
+        sender=user.get("full_name") or "Invigilator",
+        id=msg_id,
+        at=utcnow(),
+    )
+
+    evt = service.log_event(
+        slot,
+        cand,
+        "INVIGILATOR_WARNING",
+        {
+            "label": "Official Warning from Invigilator",
+            "detail": warn_text,
+            "warning": warn_text,
+            "by": user.get("full_name") or user.get("email"),
+            "reporter_email": user.get("email"),
+        },
+        source="INVIGILATOR",
+    )
+
+    service.audit(
+        user["email"],
+        user["role"],
+        "INVIGILATOR_WARNING",
+        slot["id"],
+        roll.upper(),
+        {"warning": warn_text, "by": user.get("full_name")},
+    )
+
+    hub.publish_faculty(
+        "candidate_warned",
+        slot["id"],
+        roll_number=roll.upper(),
+        message=warn_text,
+        by=user.get("full_name"),
+    )
+
+    return {"success": True, "roll_number": roll.upper(), "warning": warn_text, "sender": user.get("full_name"), "event": evt}
+
+
+@app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/risk")
+def cand_risk(slot_id: str, roll: str, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    return service.calculate_risk_score(slot["id"], roll)
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/incident")
+def cand_incident(slot_id: str, roll: str, req: IncidentIn, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+
+    remarks = (req.remarks or "").strip()
+    if not remarks:
+        raise HTTPException(400, "Incident remarks cannot be empty.")
+
+    severity = str(req.severity or "HIGH").upper()
+    if severity not in ("LOW", "MEDIUM", "HIGH", "CRITICAL"):
+        severity = "HIGH"
+    category = (req.category or "UNAUTHORIZED_MATERIALS").strip()
+
+    evt = service.log_event(
+        slot,
+        cand,
+        "INCIDENT_REPORT",
+        {
+            "label": f"Incident Report ({category})",
+            "detail": remarks,
+            "category": category,
+            "severity": severity,
+            "reporter": user.get("full_name") or user.get("email"),
+            "reporter_email": user.get("email"),
+            "reporter_role": user.get("role"),
+        },
+        source="INVIGILATOR",
+    )
+
+    service.audit(
+        user["email"],
+        user["role"],
+        "INCIDENT_REPORT",
+        slot["id"],
+        roll.upper(),
+        {"remarks": remarks, "severity": severity, "category": category, "by": user.get("full_name")},
+    )
+
+    hub.publish_faculty(
+        "incident_reported",
+        slot["id"],
+        roll_number=roll.upper(),
+        remarks=remarks,
+        severity=severity,
+        category=category,
+        by=user.get("full_name"),
+    )
+
+    return {
+        "success": True,
+        "roll_number": roll.upper(),
+        "remarks": remarks,
+        "severity": severity,
+        "category": category,
+        "event": evt,
+    }
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/incident-note")
+def cand_incident_note(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    note_text = (req.reason or "").strip()
+    if not note_text:
+        raise HTTPException(400, "Incident note cannot be empty.")
+    
+    evt = service.log_event(
+        slot,
+        cand,
+        "INCIDENT_NOTE",
+        {
+            "label": "Incident Note Added",
+            "detail": note_text,
+            "by": user.get("full_name") or user.get("email"),
+            "reporter_email": user.get("email"),
+        },
+        source="FACULTY",
+    )
+    service.audit(
+        user["email"],
+        user["role"],
+        "ADD_INCIDENT_NOTE",
+        slot["id"],
+        roll.upper(),
+        {"note": note_text, "by": user.get("full_name")},
+    )
+    hub.publish_faculty("telemetry", slot["id"], telemetry=evt)
+    return {"success": True, "roll_number": roll.upper(), "note": note_text}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/reset-password")
+def cand_reset_password(slot_id: str, roll: str, req: ResetPw, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    pw = (req.password or "").strip()
+    if not pw:
+        raise HTTPException(400, "Password cannot be empty.")
+    pw_hash = hash_password(pw, validate_strength=False)
+    service._update_candidate(slot["id"], roll, {"password_hash": pw_hash})
+    repo.update("academic_students", {"password_hash": pw_hash}, {"roll_number": roll.upper()})
+    service.audit(user["email"], user["role"], "CANDIDATE_PASSWORD_RESET", slot["id"], roll.upper())
+    hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
+    return {"success": True, "roll_number": roll.upper()}
+
+
+@app.post("/api/faculty/slots/{slot_id}/lock-all")
+def slot_lock_all(slot_id: str, req: ReasonReq, user=Depends(faculty_auth)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    reason = (req.reason or "Locked by invigilator (All workstations)").strip()
+    cands = repo.select("candidates", {"slot_id": slot["id"]})
+    locked = 0
+    for c in cands:
+        if c.get("status") == "ACTIVE" and not c.get("is_locked"):
+            service.set_lock(slot_id, c["roll_number"], True, user, reason)
+            locked += 1
+    service.audit(user["email"], user["role"], "LOCK_ALL_WORKSTATIONS", slot["id"], details={"locked_count": locked, "reason": reason})
+    return {"success": True, "locked_count": locked}
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/bulk-import")
+def candidates_bulk_import(slot_id: str, req: BulkStudents, user=Depends(faculty_editor)):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    imported = 0
+    errors = []
+    for item in req.students:
+        try:
+            service.add_candidate(slot["id"], item, user)
+            imported += 1
+        except Exception as exc:
+            errors.append(f"{item.get('roll_number', 'unknown')}: {str(exc)}")
+    return {"success": True, "imported_count": imported, "errors": errors}
+
+
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/files")
 def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
@@ -2114,14 +2497,14 @@ def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evaluate")
 async def cand_evaluate(slot_id: str, roll: str, request: Request):
-    user = await run_in_threadpool(faculty_auth, request)
+    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     return await service.evaluate_submission(slot_id, roll)
 
 
 @app.put("/api/faculty/slots/{slot_id}/candidates/{roll}/marks")
-def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_auth)):
+def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     return {"submission": {k: v for k, v in service.grade_submission(slot_id, roll, req.faculty_marks, req.faculty_remarks or "", user).items() if k not in ("raw_container", "layer2_zip_b64", "layer1_preview")}}
@@ -2142,6 +2525,7 @@ def slot_extend(slot_id: str, req: MinutesReq, user=Depends(faculty_auth)):
 
 
 @app.post("/api/faculty/slots/{slot_id}/message")
+@app.post("/api/faculty/slots/{slot_id}/broadcast")
 def slot_message(slot_id: str, req: MessageReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
@@ -2156,7 +2540,7 @@ def slot_messages(slot_id: str, user=Depends(faculty_auth)):
 
 
 @app.get("/api/faculty/slots/{slot_id}/papers")
-def slot_papers(slot_id: str, user=Depends(faculty_auth)):
+def slot_papers(slot_id: str, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     return {"question_sets": service.get_question_sets(slot_id)}
@@ -2331,6 +2715,8 @@ def slot_similarity(slot_id: str, threshold: float = 0.45, user=Depends(faculty_
 
 @app.get("/api/faculty/slots/{slot_id}/audit")
 def slot_audit(slot_id: str, user=Depends(faculty_auth)):
+    if user.get("role") == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators do not have access to audit logs.")
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     return {"audit": repo.select("audit_log", {"slot_id": slot_id}, order=[("created_at", True)], limit=1000)}
@@ -2371,14 +2757,14 @@ def _results_rows(slot_id: str) -> List[List[Any]]:
 
 
 @app.get("/api/faculty/slots/{slot_id}/results.csv")
-def results_csv(slot_id: str, user=Depends(faculty_auth)):
+def results_csv(slot_id: str, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     return Response(content=_csv(_results_rows(slot["id"])), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.csv"'})
 
 
 @app.get("/api/faculty/slots/{slot_id}/results.xlsx")
-def results_xlsx(slot_id: str, user=Depends(faculty_auth)):
+def results_xlsx(slot_id: str, user=Depends(faculty_editor)):
     import openpyxl
     from openpyxl.styles import Alignment, Font, PatternFill
 
@@ -2504,7 +2890,7 @@ _export_jobs_lock = threading.Lock()
 
 @app.post("/api/faculty/slots/{slot_id}/export-job", status_code=202)
 async def create_export_job(slot_id: str, request: Request):
-    user = await run_in_threadpool(faculty_auth, request)
+    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     job_id = secrets.token_hex(8)
@@ -2624,7 +3010,7 @@ def _sweep_jobs(max_age_s: float = 7200.0) -> None:
 
 @app.get("/api/faculty/slots/{slot_id}/export.zip")
 async def export_zip(slot_id: str, request: Request, background_tasks: BackgroundTasks):
-    user = await run_in_threadpool(faculty_auth, request)
+    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     tmp_path = await run_in_threadpool(_build_export_zip_file, slot["id"])
@@ -2654,6 +3040,8 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
 # =============================================================================
 @app.get("/api/faculty/subjects")
 def subjects(user=Depends(faculty_auth)):
+    if user.get("role") == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators do not have access to subjects.")
     return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
 
 
@@ -2682,6 +3070,8 @@ def _public_student(s):
 
 @app.get("/api/faculty/students")
 def students(year: Optional[str] = None, user=Depends(faculty_auth)):
+    if user.get("role") == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators do not have access to the global student directory.")
     where = {"year": year} if year and year != "ALL" else None
     return {"students": [_public_student(s) for s in repo.select("academic_students", where, order=[("roll_number", False)])]}
 
@@ -2890,6 +3280,8 @@ def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
 
 @app.get("/api/faculty/users")
 def faculty_users(user=Depends(faculty_auth)):
+    if user.get("role") == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators do not have access to user management.")
     rows = repo.select("faculty_users", order=[("created_at", False)])
     return {"users": [{k: v for k, v in r.items() if k != "password_hash"} for r in rows]}
 
@@ -2950,6 +3342,37 @@ def delete_faculty_user(email: str, user=Depends(super_admin)):
     return faculty_users(user)
 
 
+@app.post("/api/faculty/users/{email}/reset-password")
+def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(super_admin)):
+    email = email.lower().strip()
+    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    if not rows:
+        raise HTTPException(404, "Faculty user not found.")
+    pw = req.password.strip()
+    if len(pw) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters.")
+    pw_hash = hash_password(pw, validate_strength=False)
+    repo.update("faculty_users", {"password_hash": pw_hash, "token_version": int(rows[0]["token_version"]) + 1}, {"email": email})
+    _faculty_cache.pop(email, None)
+    service.audit(user["email"], user["role"], "FACULTY_PASSWORD_RESET_BY_ADMIN", target=email)
+    return {"success": True, "email": email}
+
+
+@app.patch("/api/faculty/profile")
+def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
+    upd = {}
+    if "full_name" in req and str(req["full_name"]).strip():
+        upd["full_name"] = str(req["full_name"]).strip()
+    if "department" in req:
+        upd["department"] = str(req["department"]).strip()
+    if upd:
+        repo.update("faculty_users", upd, {"email": user["email"]})
+        _faculty_cache.pop(user["email"], None)
+        service.audit(user["email"], user["role"], "PROFILE_UPDATED", target=user["email"])
+    updated = repo.select("faculty_users", {"email": user["email"]}, limit=1)[0]
+    return {"user": {k: v for k, v in updated.items() if k != "password_hash"}}
+
+
 # =============================================================================
 # Institution Settings & Branding (Super Admin only)
 # =============================================================================
@@ -2980,11 +3403,7 @@ async def ws_faculty(websocket: WebSocket):
             pass
         return
     req_slot = websocket.query_params.get("slot_id") or None
-    if user.get("role") == "INVIGILATOR":
-        if not req_slot:
-            await websocket.send_json({"event": "auth_error", "detail": "Invigilators must specify a slot_id."})
-            await websocket.close()
-            return
+    if user.get("role") == "INVIGILATOR" and req_slot:
         slot = await run_in_threadpool(service.get_slot, req_slot, True)
         invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])] if slot else []
         if not slot or user.get("email", "").lower() not in invigs:
@@ -2997,6 +3416,15 @@ async def ws_faculty(websocket: WebSocket):
     async def pump():
         while True:
             msg = await sub.queue.get()
+            if user.get("role") == "INVIGILATOR":
+                msg_sid = msg.get("slot_id")
+                if msg_sid:
+                    if sub.slot_id and str(sub.slot_id).strip() != str(msg_sid).strip():
+                        continue
+                    slot = await run_in_threadpool(service.get_slot, msg_sid, True)
+                    invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])] if slot else []
+                    if user.get("email", "").lower() not in invigs:
+                        continue
             await websocket.send_json(msg)
 
     async def receive():

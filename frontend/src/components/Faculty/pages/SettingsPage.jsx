@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2, XCircle, Palette, Upload, RotateCcw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2, XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive } from 'lucide-react';
 import { Empty, Field, Toggle } from '../common';
 import { useAsync, useToast, fmtDateTime } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
@@ -11,19 +11,67 @@ const SECTIONS = [
   ['security', KeyRound, 'Password'],
   ['branding', Palette, 'Branding & Logo'],
   ['notifications', Bell, 'Alerts'],
+  ['academic_years', GraduationCap, 'Academic Cohorts'],
   ['access', Users, 'Faculty access'],
   ['verify', FileCheck2, 'Verify evidence'],
   ['system', Server, 'System health'],
 ];
 
 function Profile({ user, onLogout }) {
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({
+    full_name: user?.full_name || '',
+    department: user?.department || '',
+  });
+  const [busy, setBusy] = useState(false);
+
+  const handleUpdate = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await facultyApi.updateProfile(form);
+      toast('Profile updated successfully', 'success');
+      setEditing(false);
+      if (user) {
+        user.full_name = form.full_name;
+        user.department = form.department;
+      }
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <section className="f-card">
-      <div className="f-card-head"><h3>Your profile</h3></div>
-      <div className="f-kv-grid">
-        <div><span>Name</span><b>{user?.full_name || '—'}</b></div><div><span>Email</span><b>{user?.email || '—'}</b></div>
-        <div><span>Role</span><b>{(user?.role || 'FACULTY').replace('_', ' ')}</b></div><div><span>Department</span><b>{user?.department || '—'}</b></div>
+    <section className="f-card" style={{ maxWidth: 640 }}>
+      <div className="f-card-head">
+        <h3>Your profile</h3>
+        <button className="f-btn sm f-btn-ghost" onClick={() => setEditing(!editing)}>
+          {editing ? 'Cancel' : 'Edit Profile'}
+        </button>
       </div>
+      {editing ? (
+        <form onSubmit={handleUpdate}>
+          <Field label="Full Name">
+            <input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
+          </Field>
+          <Field label="Department">
+            <input value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
+          </Field>
+          <div style={{ marginTop: 12 }}>
+            <button className="f-btn f-btn-primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="f-kv-grid">
+          <div><span>Name</span><b>{user?.full_name || '—'}</b></div><div><span>Email</span><b>{user?.email || '—'}</b></div>
+          <div><span>Role</span><b>{(user?.role || 'FACULTY').replace('_', ' ')}</b></div><div><span>Department</span><b>{user?.department || '—'}</b></div>
+        </div>
+      )}
       <button className="f-btn f-btn-ghost-danger" style={{ marginTop: 16 }} onClick={onLogout}><LogOut size={15} /> Sign out of this device</button>
     </section>
   );
@@ -56,9 +104,9 @@ function BrandingSection({ user }) {
   const [saving, setSaving] = useState(false);
 
   const current = f || {
-    institution_name: branding?.institution_name || 'Universal AI University',
-    portal_title: branding?.portal_title || 'UAI Lab Examinations',
-    short_name: branding?.short_name || 'UAi',
+    institution_name: branding?.institution_name || '',
+    portal_title: branding?.portal_title || 'Online Examination System',
+    short_name: branding?.short_name || 'EXAM',
     logo_url: branding?.logo_url || '',
   };
 
@@ -81,9 +129,9 @@ function BrandingSection({ user }) {
 
   const handleReset = () => {
     setF({
-      institution_name: 'Universal AI University',
-      portal_title: 'UAI Lab Examinations',
-      short_name: 'UAi',
+      institution_name: '',
+      portal_title: 'Online Examination System',
+      short_name: 'EXAM',
       logo_url: '',
     });
   };
@@ -115,13 +163,13 @@ function BrandingSection({ user }) {
           Customize the logo, university/college name, portal title, and badge shown on the student login screen, kiosk header, and faculty portals.
         </p>
 
-        <Field label="Institution Name" hint="Full legal or university name (e.g. Universal AI University, Stanford University, IIT Bombay)">
+        <Field label="Institution Name" hint="Full legal college or university name (e.g. Stanford University, MIT, IIT Bombay)">
           <input
             required
             disabled={!admin || saving}
             value={current.institution_name}
             onChange={(e) => setF({ ...current, institution_name: e.target.value })}
-            placeholder="e.g. Universal AI University"
+            placeholder="e.g. College / University Name"
           />
         </Field>
 
@@ -239,6 +287,21 @@ function Access({ user }) {
   const add = async (e) => { e.preventDefault(); try { setData(await facultyApi.addUser(f)); toast('Access granted', 'success'); setF({ ...f, email: '', full_name: '', password: '' }); } catch (ex) { toast(ex.message, 'error'); } };
   const toggle = async (u) => { try { setData(await facultyApi.setUserActive(u.email, !u.is_active)); } catch (e) { toast(e.message, 'error'); } };
   const del = async (u) => { if (!window.confirm(`Revoke access for ${u.email}?`)) return; try { setData(await facultyApi.deleteUser(u.email)); } catch (e) { toast(e.message, 'error'); } };
+  const resetUserPw = async (u) => {
+    const pw = window.prompt(`Enter new temporary password for ${u.email} (min 8 chars):`, 'Faculty2026!');
+    if (!pw) return;
+    if (pw.length < 8) {
+      toast('Password must be at least 8 characters', 'warn');
+      return;
+    }
+    try {
+      await facultyApi.resetUserPassword(u.email, pw);
+      toast(`Password reset for ${u.email}`, 'success');
+      setData(await facultyApi.users());
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
   return (
     <div className="f-two-col wide-left">
       <section className="f-card">
@@ -250,7 +313,13 @@ function Access({ user }) {
               <tr key={u.email}>
                 <td><b>{u.full_name}</b></td><td>{u.email}</td><td><span className="f-tag">{u.role}</span></td><td className="nowrap">{fmtDateTime(u.last_login_at)}</td>
                 <td>{u.is_active ? <span className="badge badge-launched">active</span> : <span className="badge badge-locked">disabled</span>}</td>
-                <td className="nowrap">{admin && u.email !== user?.email && <><button className="f-btn sm" onClick={() => toggle(u)}>{u.is_active ? 'Disable' : 'Enable'}</button><button className="f-icon-btn danger" onClick={() => del(u)}><Trash2 size={14} /></button></>}</td>
+                <td className="nowrap">{admin && u.email !== user?.email && (
+                  <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                    <button className="f-btn sm" onClick={() => resetUserPw(u)}>Reset PW</button>
+                    <button className="f-btn sm" onClick={() => toggle(u)}>{u.is_active ? 'Disable' : 'Enable'}</button>
+                    <button className="f-icon-btn danger" onClick={() => del(u)}><Trash2 size={14} /></button>
+                  </div>
+                )}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -295,51 +364,323 @@ function Verify() {
   );
 }
 
+function AcademicYearsSection({ user }) {
+  const toast = useToast();
+  const [years, setYears] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [newYearName, setNewYearName] = useState('');
+  const [editingIdx, setEditingIdx] = useState(null);
+  const [editVal, setEditVal] = useState('');
+
+  const load = () => {
+    setLoading(true);
+    facultyApi.academicYears()
+      .then((r) => setYears(r.years || ['1st Year', '2nd Year', '3rd Year', '4th Year']))
+      .catch((e) => toast(e.message, 'error'))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const saveYears = async (updated) => {
+    if (!updated.length) {
+      toast('At least one academic year cohort is required.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await facultyApi.setAcademicYears(updated);
+      setYears(res.years);
+      toast('Academic cohorts updated successfully.', 'success');
+      setEditingIdx(null);
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdd = (e) => {
+    e.preventDefault();
+    const clean = newYearName.trim();
+    if (!clean) return;
+    if (years.some((y) => y.toLowerCase() === clean.toLowerCase())) {
+      toast(`Cohort "${clean}" already exists.`, 'warn');
+      return;
+    }
+    const updated = [...years, clean];
+    saveYears(updated);
+    setNewYearName('');
+  };
+
+  const handleDelete = (idx) => {
+    if (years.length <= 1) {
+      toast('You must keep at least one cohort.', 'error');
+      return;
+    }
+    const target = years[idx];
+    if (!window.confirm(`Remove academic cohort "${target}"?`)) return;
+    const updated = years.filter((_, i) => i !== idx);
+    saveYears(updated);
+  };
+
+  const startEdit = (idx) => {
+    setEditingIdx(idx);
+    setEditVal(years[idx]);
+  };
+
+  const submitEdit = (idx) => {
+    const clean = editVal.trim();
+    if (!clean) return;
+    const updated = [...years];
+    updated[idx] = clean;
+    saveYears(updated);
+  };
+
+  const handleResetDefaults = () => {
+    if (!window.confirm('Reset cohorts to university default (1st Year, 2nd Year, 3rd Year, 4th Year)?')) return;
+    saveYears(['1st Year', '2nd Year', '3rd Year', '4th Year']);
+  };
+
+  if (loading) return <div className="f-center-pad"><div className="spinner" /></div>;
+
+  return (
+    <div className="f-two-col wide-left">
+      <section className="f-card">
+        <div className="f-card-head">
+          <div>
+            <h3>Academic Cohorts / Years</h3>
+            <p className="f-muted" style={{ margin: 0, fontSize: '.8rem' }}>
+              Configure degree duration or school classes (e.g. 4-year B.Tech, 3-year BBA, 11th/12th Grade).
+            </p>
+          </div>
+          <button className="f-btn sm f-btn-ghost" onClick={handleResetDefaults} disabled={busy}>
+            <RotateCcw size={13} /> Reset 4-Years
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+          {years.map((y, idx) => (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
+                border: '1px solid var(--border, #374151)',
+                borderRadius: 8,
+              }}
+            >
+              {editingIdx === idx ? (
+                <div style={{ display: 'flex', gap: 8, flex: 1, marginRight: 10 }}>
+                  <input
+                    value={editVal}
+                    onChange={(e) => setEditVal(e.target.value)}
+                    style={{ flex: 1 }}
+                    autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') submitEdit(idx);
+                      if (e.key === 'Escape') setEditingIdx(null);
+                    }}
+                  />
+                  <button className="f-btn sm f-btn-primary" onClick={() => submitEdit(idx)} disabled={busy}>Save</button>
+                  <button className="f-btn sm" onClick={() => setEditingIdx(null)}>Cancel</button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span className="mono" style={{ color: 'var(--muted, #9ca3af)', fontSize: '.8rem' }}>#{idx + 1}</span>
+                  <span style={{ fontWeight: 600, fontSize: '.92rem' }}>{y}</span>
+                </div>
+              )}
+
+              {editingIdx !== idx && (
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button className="f-btn sm" onClick={() => startEdit(idx)} disabled={busy}>Rename</button>
+                  <button className="f-icon-btn danger" onClick={() => handleDelete(idx)} disabled={busy || years.length <= 1} title="Remove cohort">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <form className="f-card" onSubmit={handleAdd}>
+        <div className="f-card-head">
+          <h3><Plus size={16} /> Add Cohort Year</h3>
+        </div>
+        <p className="f-muted" style={{ fontSize: '.8rem' }}>
+          Add custom cohort names for specific degrees or schools (e.g. "MCA 1st Year", "11th Grade", "12th Grade").
+        </p>
+        <Field label="Cohort Name">
+          <input
+            required
+            placeholder="e.g. 11th Grade or 3-Year BBA"
+            value={newYearName}
+            onChange={(e) => setNewYearName(e.target.value)}
+          />
+        </Field>
+        <button className="f-btn f-btn-primary f-btn-block" disabled={busy || !newYearName.trim()}>
+          {busy ? 'Saving…' : 'Add Cohort'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function System() {
   const { data, reload, loading } = useAsync(() => facultyApi.system(), []);
   if (loading && !data) return <div className="f-center-pad"><div className="spinner" /></div>;
   if (!data) return null;
+
+  const m = data.metrics || {};
+  const mem = m.memory || {};
+  const disk = m.disk || {};
+
   return (
-    <div className="f-two-col">
-      <section className="f-card">
-        <div className="f-card-head"><h3>Platform</h3><button className="f-btn sm" onClick={reload}>Refresh</button></div>
-        <div className="f-kv-grid">
-          <div><span>Version</span><b>{data.version || '6.0'}</b></div>
-          <div><span>Database</span><b>{data.database === 'supabase' ? 'Supabase (cloud PostgreSQL)' : 'Local SQLite (offline mode)'}</b></div>
-          <div><span>Sandbox isolation</span><b>{data.sandbox?.privilege_drop ? 'per-student UID + rlimits' : 'rlimits only (not root / Windows)'}</b></div>
-          <div><span>Uptime</span><b>{Math.floor((data.uptime_seconds || 0) / 3600)}h {Math.floor(((data.uptime_seconds || 0) % 3600) / 60)}m</b></div>
-          <div><span>Browsers online</span><b>{data.candidates_online ?? 0}</b></div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Real-time Hardware & Performance Gauges */}
+      <div className="f-grid3">
+        <div className="f-card" style={{ padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Cpu size={15} /> CPU Utilization
+            </span>
+            <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>{m.cpu_percent != null ? `${m.cpu_percent}%` : 'N/A'}</span>
+          </div>
+          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${Math.min(100, Math.max(0, m.cpu_percent || 0))}%`,
+                height: '100%',
+                background: (m.cpu_percent || 0) > 85 ? '#ef4444' : (m.cpu_percent || 0) > 60 ? '#f59e0b' : '#10b981',
+                transition: 'width 0.3s ease',
+              }}
+            />
+          </div>
+          <div style={{ fontSize: '.75rem', color: 'var(--muted, #9ca3af)', marginTop: 6 }}>
+            {m.cpu_count ? `${m.cpu_count} logical processor cores` : 'Multi-core host'}
+          </div>
         </div>
-        <div className="f-section-title">SQL laboratory engines</div>
-        {Object.entries(data.sql_engines || {}).map(([k, e]) => (
-          <div key={k} className="f-health">{e.available ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}<b>{e.label}</b><span className="f-sub">{e.detail}</span></div>
-        ))}
-      </section>
-      <section className="f-card">
-        <div className="f-card-head"><h3>Language toolchains</h3></div>
-        {(data.languages || []).map((l) => (
-          <div key={l.id} className="f-health">{l.available ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}<b>{l.label}</b><span className="f-sub mono">{(l.extensions || []).join(' ')}</span></div>
-        ))}
-      </section>
+
+        <div className="f-card" style={{ padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Activity size={15} /> Host Memory (RAM)
+            </span>
+            <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>{mem.percent != null ? `${mem.percent}%` : 'N/A'}</span>
+          </div>
+          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${Math.min(100, Math.max(0, mem.percent || 0))}%`,
+                height: '100%',
+                background: (mem.percent || 0) > 85 ? '#ef4444' : (mem.percent || 0) > 70 ? '#f59e0b' : '#3b82f6',
+                transition: 'width 0.3s ease',
+              }}
+            />
+          </div>
+          <div style={{ fontSize: '.75rem', color: 'var(--muted, #9ca3af)', marginTop: 6 }}>
+            {mem.used_mb != null && mem.total_mb != null ? `${mem.used_mb} MB used of ${mem.total_mb} MB (${mem.free_mb} MB free)` : 'Active memory'}
+          </div>
+        </div>
+
+        <div className="f-card" style={{ padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <HardDrive size={15} /> Disk Storage
+            </span>
+            <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>{disk.percent != null ? `${disk.percent}%` : 'N/A'}</span>
+          </div>
+          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${Math.min(100, Math.max(0, disk.percent || 0))}%`,
+                height: '100%',
+                background: (disk.percent || 0) > 90 ? '#ef4444' : (disk.percent || 0) > 75 ? '#f59e0b' : '#8b5cf6',
+                transition: 'width 0.3s ease',
+              }}
+            />
+          </div>
+          <div style={{ fontSize: '.75rem', color: 'var(--muted, #9ca3af)', marginTop: 6 }}>
+            {disk.used_gb != null && disk.total_gb != null ? `${disk.used_gb} GB used of ${disk.total_gb} GB` : 'Workspace storage'}
+          </div>
+        </div>
+      </div>
+
+      <div className="f-two-col">
+        <section className="f-card">
+          <div className="f-card-head">
+            <h3>Platform & Database Health</h3>
+            <button className="f-btn sm" onClick={reload}>Refresh Metrics</button>
+          </div>
+          <div className="f-kv-grid">
+            <div><span>Server Version</span><b>{data.version || '7.0.0'}</b></div>
+            <div><span>Active Backend</span><b>{data.database === 'supabase' ? 'Supabase (cloud PostgreSQL)' : 'Local SQLite (offline mode)'}</b></div>
+            <div><span>DB Health</span><b><span style={{ color: data.database_status === 'HEALTHY' ? '#10b981' : '#f59e0b' }}>{data.database_status || 'HEALTHY'}</span> ({data.db_latency_ms != null ? `${data.db_latency_ms} ms` : '< 1 ms'})</b></div>
+            <div><span>Sandbox Isolation</span><b>{data.sandbox?.privilege_drop ? 'per-student UID + rlimits (POSIX)' : 'Isolated workspace directories + rlimits'}</b></div>
+            <div><span>System Uptime</span><b>{Math.floor((data.uptime_seconds || 0) / 3600)}h {Math.floor(((data.uptime_seconds || 0) % 3600) / 60)}m</b></div>
+            <div><span>Candidate Workstations Online</span><b>{data.candidates_online ?? 0} active</b></div>
+          </div>
+          <div className="f-section-title">SQL Laboratory Engines</div>
+          {Object.entries(data.sql_engines || {}).map(([k, e]) => (
+            <div key={k} className="f-health">
+              {e.available ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}
+              <b>{e.label}</b>
+              <span className="f-sub">{e.detail}</span>
+            </div>
+          ))}
+        </section>
+
+        <section className="f-card">
+          <div className="f-card-head"><h3>Language Toolchains</h3></div>
+          {(data.languages || []).map((l) => (
+            <div key={l.id} className="f-health">
+              {l.available ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}
+              <b>{l.label}</b>
+              <span className="f-sub mono">{(l.extensions || []).join(' ')}</span>
+            </div>
+          ))}
+        </section>
+      </div>
     </div>
   );
 }
 
 export default function SettingsPage({ section, go, user, onLogout }) {
-  const sections = user?.role === 'SUPER_ADMIN'
+  const isInvigilator = user?.role === 'INVIGILATOR';
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+
+  const sections = isSuperAdmin
     ? SECTIONS
+    : isInvigilator
+    ? SECTIONS.filter(([k]) => k === 'profile' || k === 'security')
     : SECTIONS.filter(([k]) => k !== 'access' && k !== 'branding');
-  const activeSection = ((section === 'access' || section === 'branding') && user?.role !== 'SUPER_ADMIN') ? 'profile' : section;
+
+  const validKeys = new Set(sections.map(([k]) => k));
+  const activeSection = validKeys.has(section) ? section : 'profile';
 
   return (
     <div className="f-page">
-      <div className="f-page-head"><div><h1>Settings</h1><p>Your account, alerts, faculty access and platform health.</p></div></div>
+      <div className="f-page-head">
+        <div>
+          <h1>{isInvigilator ? 'Profile & Password' : 'Settings'}</h1>
+          <p>{isInvigilator ? 'Manage your invigilator account details and password.' : 'Your account, academic cohorts, alerts, faculty access and platform health.'}</p>
+        </div>
+      </div>
       <div className="f-tabs">{sections.map(([k, Icon, l]) => <button key={k} className={activeSection === k ? 'on' : ''} onClick={() => go('settings', k)}><Icon size={15} /> {l}</button>)}</div>
       <div className="f-tab-body">
         {activeSection === 'profile' && <Profile user={user} onLogout={onLogout} />}
         {activeSection === 'security' && <Security onLogout={onLogout} />}
         {activeSection === 'branding' && <BrandingSection user={user} />}
         {activeSection === 'notifications' && <Notifications />}
+        {activeSection === 'academic_years' && <AcademicYearsSection user={user} />}
         {activeSection === 'access' && <Access user={user} />}
         {activeSection === 'verify' && <Verify />}
         {activeSection === 'system' && <System />}

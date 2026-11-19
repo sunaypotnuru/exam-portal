@@ -11,6 +11,14 @@ import './index.css';
 import App from './App.jsx';
 import { BrandingProvider } from './context/BrandingContext.jsx';
 
+// Initialize default theme: Daylight White ('light')
+const initialTheme = (typeof window !== 'undefined' && localStorage.getItem('uai_theme')) || 'light';
+if (typeof document !== 'undefined') {
+  document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
+  document.body.classList.add(`theme-${initialTheme}`);
+  document.documentElement.setAttribute('data-theme', initialTheme);
+}
+
 // Bundle Monaco + its web workers locally (the exam network has no CDN access).
 self.MonacoEnvironment = {
   getWorker(_, label) {

@@ -2,84 +2,463 @@ import React, { useEffect, useRef } from 'react';
 import { studentApi } from '../../services/api';
 
 /**
- * Background proctor webcam capture.
- * Captures initial baseline snapshot immediately upon exam entry,
- * then updates the live snapshot every 60 seconds.
- * Automatically cleans up media tracks on unmount / submit.
+ * Advanced Anti-Malpractice Proctor Webcam & Audio Analysis Engine.
+ *
+ * Capabilities:
+ *  1. Client-side Real-time Face Tracking:
+ *     - Absence detection (head under desk, camera covered): NO_FACE
+ *     - Multiple faces detection (unauthorized collaborator in room): MULTIPLE_FACES
+ *     - Head pose / gaze deviation detection (looking away from screen): LOOKING_AWAY
+ *     - Camera blackout / blocked lens detection (tape or cover): CAMERA_BLOCKED
+ *  2. Real-time Audio Proctoring:
+ *     - Web Audio API (AudioContext + AnalyserNode) voice activity monitoring
+ *     - Human speech / whispering / background discussion detection: AUDIO_ANOMALY
+ *  3. Live Photographic Evidence:
+ *     - Captures and uploads snapshot evidence to backend immediately upon anomaly detection
+ *     - Routine 60-second baseline audit snapshots
  */
 export default function WebcamCapture() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
+  const audioCtxRef = useRef(null);
 
   useEffect(() => {
     let alive = true;
-    let timerId = null;
+    let baselineTimerId = null;
+    let analysisTimerId = null;
 
-    const captureAndUpload = () => {
-      if (!alive || !videoRef.current || !canvasRef.current) return;
+    // Tracking state counters for temporal debouncing
+    let absenceTicks = 0;
+    let multiFaceTicks = 0;
+    let lookingAwayTicks = 0;
+    let blackoutTicks = 0;
+    let voiceActivityTicks = 0;
+
+    // Throttle timestamps (minimum 14 seconds between duplicate telemetry events)
+    const lastReported = {
+      NO_FACE: 0,
+      MULTIPLE_FACES: 0,
+      LOOKING_AWAY: 0,
+      CAMERA_BLOCKED: 0,
+      AUDIO_ANOMALY: 0,
+    };
+
+    /**
+     * Captures the current frame and uploads it as evidence, followed by anomaly telemetry.
+     */
+    const reportAnomalyWithSnapshot = (eventType, details) => {
+      const now = Date.now();
+      if (now - (lastReported[eventType] || 0) < 14000) return;
+      lastReported[eventType] = now;
+
+      if (!videoRef.current || !canvasRef.current) return;
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      if (video.readyState < 2) return; // HAVE_CURRENT_DATA
+      if (video.readyState < 2) return;
 
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
       canvas.toBlob(
         (blob) => {
-          if (!alive || !blob) return;
-          studentApi.uploadSnapshot(blob).catch(() => {
-            // Non-fatal if upload drops during transient network jitter
-          });
+          if (!alive) return;
+          if (blob) {
+            studentApi.uploadSnapshot(blob).catch(() => {});
+          }
+          studentApi.sendTelemetry(eventType, {
+            ...details,
+            timestamp: new Date().toISOString(),
+            has_snapshot_evidence: !!blob,
+          }).catch(() => {});
         },
         'image/jpeg',
         0.75
       );
     };
 
-    const initWebcam = async () => {
-      try {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          return;
-        }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            width: { ideal: 320 },
-            height: { ideal: 240 },
-            facingMode: 'user',
-          },
-          audio: false,
-        });
+    /**
+     * Periodic baseline snapshot upload (every 60 seconds).
+     */
+    const captureBaselineSnapshot = () => {
+      if (!alive || !videoRef.current || !canvasRef.current) return;
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (video.readyState < 2) return;
 
-        if (!alive) {
-          stream.getTracks().forEach((t) => t.stop());
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      canvas.toBlob(
+        (blob) => {
+          if (!alive || !blob) return;
+          studentApi.uploadSnapshot(blob).catch(() => {});
+        },
+        'image/jpeg',
+        0.75
+      );
+    };
+
+    /**
+     * Performs face and video frame analysis.
+     * Uses native window.FaceDetector if available, with intelligent HTML5 canvas pixel fallback.
+     */
+    let nativeFaceDetector = null;
+    if (typeof window !== 'undefined' && 'FaceDetector' in window) {
+      try {
+        nativeFaceDetector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
+      } catch {
+        nativeFaceDetector = null;
+      }
+    }
+
+    const analyzeVideoFrame = async () => {
+      if (!alive || !videoRef.current || !canvasRef.current) return;
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (video.readyState < 2) return;
+
+      const width = canvas.width;
+      const height = canvas.height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+
+      ctx.drawImage(video, 0, 0, width, height);
+
+      // 1. Blackout / Blocked Camera Detection (Luminance & Variance Analysis)
+      let imgData = null;
+      try {
+        imgData = ctx.getImageData(0, 0, width, height);
+      } catch {
+        return;
+      }
+
+      const data = imgData.data;
+      const totalPixels = width * height;
+      let totalLuma = 0;
+      let totalLumaSq = 0;
+      let skinPixels = 0;
+      let sumSkinX = 0;
+      let sumSkinY = 0;
+      let leftThirdSkin = 0;
+      let rightThirdSkin = 0;
+
+      // Sample every 3rd pixel for sub-millisecond execution
+      const step = 3;
+      let sampledCount = 0;
+
+      for (let y = 0; y < height; y += step) {
+        for (let x = 0; x < width; x += step) {
+          const idx = (y * width + x) * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          totalLuma += luma;
+          totalLumaSq += luma * luma;
+          sampledCount += 1;
+
+          // YCbCr skin chromaticity detection
+          const cb = -0.168736 * r - 0.331264 * g + 0.5 * b + 128;
+          const cr = 0.5 * r - 0.418688 * g - 0.081312 * b + 128;
+
+          if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && r > g && g > b && (r - g) >= 12) {
+            skinPixels += 1;
+            sumSkinX += x;
+            sumSkinY += y;
+
+            if (x < width * 0.32) leftThirdSkin += 1;
+            else if (x > width * 0.68) rightThirdSkin += 1;
+          }
+        }
+      }
+
+      const avgLuma = totalLuma / sampledCount;
+      const variance = (totalLumaSq / sampledCount) - (avgLuma * avgLuma);
+      const stdDev = Math.sqrt(Math.max(0, variance));
+
+      // Camera blocked / blacked out
+      if (avgLuma < 10 || stdDev < 3.5) {
+        blackoutTicks += 1;
+        if (blackoutTicks >= 3) {
+          reportAnomalyWithSnapshot('CAMERA_BLOCKED', {
+            detail: `Camera lens appears covered or blacked out (avg luma: ${avgLuma.toFixed(1)}, stdDev: ${stdDev.toFixed(1)})`,
+            luma: avgLuma,
+            std_dev: stdDev,
+          });
+        }
+        return;
+      } else {
+        blackoutTicks = Math.max(0, blackoutTicks - 1);
+      }
+
+      // 2. Face Detection (Native API if available, with Canvas Fallback)
+      if (nativeFaceDetector) {
+        try {
+          const faces = await nativeFaceDetector.detect(canvas);
+          if (faces.length === 0) {
+            absenceTicks += 1;
+            multiFaceTicks = 0;
+            lookingAwayTicks = 0;
+            if (absenceTicks >= 4) {
+              reportAnomalyWithSnapshot('NO_FACE', {
+                detail: 'No face detected in camera frame (candidate away or obscured)',
+                consecutive_ticks: absenceTicks,
+              });
+            }
+          } else if (faces.length > 1) {
+            multiFaceTicks += 1;
+            absenceTicks = 0;
+            lookingAwayTicks = 0;
+            if (multiFaceTicks >= 2) {
+              reportAnomalyWithSnapshot('MULTIPLE_FACES', {
+                detail: `Multiple faces detected in camera frame (${faces.length} people visible)`,
+                faces_count: faces.length,
+              });
+            }
+          } else {
+            // Exactly 1 face: check head pose & centroid deviation
+            absenceTicks = Math.max(0, absenceTicks - 1);
+            multiFaceTicks = Math.max(0, multiFaceTicks - 1);
+
+            const box = faces[0].boundingBox;
+            const faceCenterX = box.x + box.width / 2;
+            const faceCenterY = box.y + box.height / 2;
+            const devX = Math.abs(faceCenterX - width / 2) / (width / 2);
+            const devY = Math.abs(faceCenterY - height / 2) / (height / 2);
+
+            // Aspect ratio or severe centroid deviation indicates head turned away
+            const aspectRatio = box.width / (box.height || 1);
+            if (devX > 0.48 || devY > 0.55 || aspectRatio < 0.65) {
+              lookingAwayTicks += 1;
+              if (lookingAwayTicks >= 3) {
+                reportAnomalyWithSnapshot('LOOKING_AWAY', {
+                  detail: `Candidate head pose tilted away from exam screen (devX: ${devX.toFixed(2)}, devY: ${devY.toFixed(2)})`,
+                  devX,
+                  devY,
+                });
+              }
+            } else {
+              lookingAwayTicks = Math.max(0, lookingAwayTicks - 1);
+            }
+          }
+          return;
+        } catch {
+          // Fall back to pixel analysis if native FaceDetector throws
+        }
+      }
+
+      // Fallback: Color & Spatial Skin-Clustering Analysis
+      const skinRatio = skinPixels / sampledCount;
+      if (skinRatio < 0.032) {
+        absenceTicks += 1;
+        multiFaceTicks = 0;
+        lookingAwayTicks = 0;
+        if (absenceTicks >= 4) {
+          reportAnomalyWithSnapshot('NO_FACE', {
+            detail: `Face absence detected (skin area ${ (skinRatio * 100).toFixed(1) }% below threshold)`,
+            skin_ratio: skinRatio,
+          });
+        }
+      } else {
+        absenceTicks = Math.max(0, absenceTicks - 1);
+
+        // Multiple faces check: significant skin presence on both opposite margins
+        const leftRatio = leftThirdSkin / sampledCount;
+        const rightRatio = rightThirdSkin / sampledCount;
+        if (leftRatio > 0.07 && rightRatio > 0.07) {
+          multiFaceTicks += 1;
+          if (multiFaceTicks >= 2) {
+            reportAnomalyWithSnapshot('MULTIPLE_FACES', {
+              detail: 'Multiple candidate skin clusters detected across camera margins',
+              left_ratio: leftRatio,
+              right_ratio: rightRatio,
+            });
+          }
+        } else {
+          multiFaceTicks = Math.max(0, multiFaceTicks - 1);
+
+          // Centroid deviation check
+          const avgX = sumSkinX / skinPixels;
+          const avgY = sumSkinY / skinPixels;
+          const devX = Math.abs(avgX - width / 2) / (width / 2);
+
+          if (devX > 0.46 || avgY > height * 0.82) {
+            lookingAwayTicks += 1;
+            if (lookingAwayTicks >= 3) {
+              reportAnomalyWithSnapshot('LOOKING_AWAY', {
+                detail: `Head centroid deviated from exam center (deviation: ${devX.toFixed(2)})`,
+                devX,
+              });
+            }
+          } else {
+            lookingAwayTicks = Math.max(0, lookingAwayTicks - 1);
+          }
+        }
+      }
+    };
+
+    /**
+     * Initializes webcam and Web Audio proctoring.
+     */
+    const initProctorMedia = async () => {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+
+        let stream = null;
+        let audioAllowed = true;
+
+        // Attempt requesting both video and audio
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              width: { ideal: 320 },
+              height: { ideal: 240 },
+              facingMode: 'user',
+            },
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: false,
+              autoGainControl: true,
+            },
+          });
+        } catch {
+          // If combined video+audio request failed, fallback to video only
+          audioAllowed = false;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: {
+                width: { ideal: 320 },
+                height: { ideal: 240 },
+                facingMode: 'user',
+              },
+              audio: false,
+            });
+          } catch {
+            return;
+          }
+        }
+
+        if (!alive || !stream) {
+          if (stream) stream.getTracks().forEach((t) => t.stop());
           return;
         }
 
         streamRef.current = stream;
+
+        // Anti-Malpractice: Virtual Camera & Virtual Audio Device Inspection
+        const vTrack = stream.getVideoTracks()[0];
+        if (vTrack && vTrack.label) {
+          const vLabel = vTrack.label.toLowerCase();
+          const VIRT_CAM_PAT = /(obs\s*virtual|manycam|vmix|vcam|fake|droidcam|iriun|epoccam|camo|snap\s*camera|virtual\s*webcam|splitcam|e2esoft)/i;
+          if (VIRT_CAM_PAT.test(vLabel)) {
+            studentApi.sendTelemetry('VIRTUAL_CAMERA_DETECTED', { label: vTrack.label, severity: 'CRITICAL', points: 5 }).catch(() => {});
+          }
+        }
+        const aTrack = stream.getAudioTracks()[0];
+        if (aTrack && aTrack.label) {
+          const aLabel = aTrack.label.toLowerCase();
+          const VIRT_AUD_PAT = /(voicemeeter|vb-audio|virtual\s*audio|cable\s*input|cable\s*output|soundflower|blackhole)/i;
+          if (VIRT_AUD_PAT.test(aLabel)) {
+            studentApi.sendTelemetry('VIRTUAL_AUDIO_DETECTED', { label: aTrack.label, severity: 'HIGH', points: 3 }).catch(() => {});
+          }
+        }
+
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.onloadedmetadata = () => {
             if (!alive) return;
             videoRef.current.play().catch(() => {});
-            // Baseline snapshot captured right when camera stream is ready
-            setTimeout(captureAndUpload, 1000);
+            setTimeout(captureBaselineSnapshot, 1200);
           };
         }
 
-        // Periodic snapshot every 60 seconds
-        timerId = setInterval(captureAndUpload, 60000);
+        // Web Audio API Voice Activity Detector
+        if (audioAllowed && stream.getAudioTracks().length > 0) {
+          try {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (AudioContextClass) {
+              const audioCtx = new AudioContextClass();
+              audioCtxRef.current = audioCtx;
+              const source = audioCtx.createMediaStreamSource(stream);
+              const analyser = audioCtx.createAnalyser();
+              analyser.fftSize = 512;
+              analyser.smoothingTimeConstant = 0.82;
+              source.connect(analyser);
+
+              const timeBuf = new Uint8Array(analyser.fftSize);
+              const freqBuf = new Uint8Array(analyser.frequencyBinCount);
+
+              // Periodic audio analysis loop every 750ms
+              const checkAudio = () => {
+                if (!alive || !audioCtxRef.current) return;
+                analyser.getByteTimeDomainData(timeBuf);
+                analyser.getByteFrequencyData(freqBuf);
+
+                // RMS Calculation
+                let sumSq = 0;
+                for (let i = 0; i < timeBuf.length; i += 1) {
+                  const norm = (timeBuf[i] - 128) / 128;
+                  sumSq += norm * norm;
+                }
+                const rms = Math.sqrt(sumSq / timeBuf.length);
+
+                // Human vocal frequency band (~300 Hz to ~3400 Hz, bins 3 to 38)
+                let vocalSum = 0;
+                let vocalCount = 0;
+                for (let i = 3; i <= 38 && i < freqBuf.length; i += 1) {
+                  vocalSum += freqBuf[i];
+                  vocalCount += 1;
+                }
+                const vocalAvg = vocalCount ? vocalSum / vocalCount : 0;
+
+                // Threshold: significant energy within human voice frequencies
+                if (rms > 0.055 && vocalAvg > 36) {
+                  voiceActivityTicks += 1;
+                  if (voiceActivityTicks >= 3) {
+                    reportAnomalyWithSnapshot('AUDIO_ANOMALY', {
+                      detail: `Background conversation or voice activity detected (rms: ${rms.toFixed(3)}, vocal: ${vocalAvg.toFixed(1)})`,
+                      rms,
+                      vocal_energy: vocalAvg,
+                    });
+                  }
+                } else {
+                  voiceActivityTicks = Math.max(0, voiceActivityTicks - 1);
+                }
+              };
+
+              setInterval(checkAudio, 800);
+            }
+          } catch (audioErr) {
+            console.warn('[WebcamProctor] Web Audio setup warning:', audioErr);
+          }
+        }
+
+        // Periodic video tracking loop every 900ms
+        analysisTimerId = setInterval(analyzeVideoFrame, 900);
+
+        // Periodic baseline snapshot every 60 seconds
+        baselineTimerId = setInterval(captureBaselineSnapshot, 60000);
       } catch (err) {
-        // If camera is missing, disabled, or blocked by local OS policy, do not break exam IDE
-        console.warn('[WebcamProctor] Webcam initialization notice:', err?.message || err);
+        console.warn('[WebcamProctor] Initialization notice:', err?.message || err);
       }
     };
 
-    initWebcam();
+    initProctorMedia();
 
     return () => {
       alive = false;
-      if (timerId) clearInterval(timerId);
+      if (baselineTimerId) clearInterval(baselineTimerId);
+      if (analysisTimerId) clearInterval(analysisTimerId);
+      if (audioCtxRef.current) {
+        try {
+          audioCtxRef.current.close().catch(() => {});
+        } catch { /* ignore */ }
+        audioCtxRef.current = null;
+      }
       if (streamRef.current) {
         try {
           streamRef.current.getTracks().forEach((t) => t.stop());

@@ -67,7 +67,7 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
   };
 
   const cycleTheme = () => {
-    const next = theme === 'dark' ? 'light' : theme === 'light' ? 'contrast' : 'dark';
+    const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'contrast' : 'light';
     setTheme(next);
     try { localStorage.setItem('uai_theme', next); } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
@@ -102,7 +102,10 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
     <aside className="f-sidebar">
       <div className="f-brand" onClick={() => go('slots')}>
         <img src={branding?.logo_url || examLogo} alt={branding?.short_name || "EXAM"} />
-        <div><b>{branding?.portal_title || "Lab Exams"}</b><span>{user?.role === 'INVIGILATOR' ? 'Invigilator Portal' : 'Faculty Command Center'}</span></div>
+        <div>
+          <b>{branding?.portal_title || "Lab Exams"}</b>
+          <span>{branding?.institution_name ? `${branding.institution_name} • ` : ''}{user?.role === 'INVIGILATOR' ? 'Invigilator Portal' : 'Faculty Command Center'}</span>
+        </div>
       </div>
       <nav className="f-nav">
         {navItems.map(([key, Icon, label]) => (
@@ -126,7 +129,7 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
           <span>{theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}</span>
         </button>
         <button className={`f-nav-settings ${page === 'settings' ? 'on' : ''}`} onClick={() => go('settings')}>
-          <Settings size={18} /><span>Settings</span>
+          <Settings size={18} /><span>{user?.role === 'INVIGILATOR' ? 'Profile & Password' : 'Settings'}</span>
         </button>
         <div className="f-user">
           <div className="f-avatar">{initials}</div>

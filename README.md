@@ -220,4 +220,4 @@ For issues:
 
 ---
 
-**Built at Universal AI University** | Version 7.1 | 2026
+**Online Examination System** | Enterprise Platform | Version 7.1 | 2026

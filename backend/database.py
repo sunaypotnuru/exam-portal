@@ -28,6 +28,7 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import httpx
@@ -36,6 +37,7 @@ from config import (
     DB_BACKEND,
     PROJECT_ROOT,
     BASE_DIR,
+    DATA_DIR,
     SQLITE_PATH,
     SUPABASE_KEY,
     SUPABASE_REST_URL,
@@ -51,6 +53,8 @@ JSON_COLUMNS = {
     "assigned_invigilators",
     "files",
     "test_cases",
+    "questions",
+    "mcq_responses",
     "agent_info",
     "details",
     "metadata_json",
@@ -62,6 +66,10 @@ BOOL_COLUMNS = {
     "auto_lock",
     "allow_file_create",
     "allow_code_completion",
+    "allow_viva_pause",
+    "shuffle_questions",
+    "shuffle_options",
+    "negative_marking",
     "is_locked",
     "is_paused",
     "is_directory",
@@ -157,8 +165,11 @@ class SupabaseBackend:
             "faculty_in_charge", "faculty_email", "created_by", "target_year", "department",
             "room", "instructions", "entry_password", "viva_password", "finish_password",
             "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent",
-            "auto_lock", "max_violations", "allow_file_create", "late_entry_mins",
-            "scheduled_start", "status", "created_at", "launched_at", "completed_at", "updated_at",
+            "auto_lock", "max_violations", "allow_file_create", "allow_code_completion",
+            "assigned_invigilators", "late_entry_mins", "scheduled_start", "status",
+            "exam_type", "allow_viva_pause", "shuffle_questions", "shuffle_options",
+            "negative_marking", "negative_factor",
+            "created_at", "launched_at", "completed_at", "updated_at",
         }
     }
 
@@ -174,6 +185,91 @@ class SupabaseBackend:
             timeout=httpx.Timeout(15.0, connect=6.0),
             limits=httpx.Limits(max_connections=60, max_keepalive_connections=30),
         )
+        self._missing_columns: Dict[str, Set[str]] = {}
+        self._missing_tables: Set[str] = set()
+        self._fallback_cache: Dict[str, Dict[str, Any]] = {}
+        self._lock = threading.RLock()
+        try:
+            self._fallback_path = Path(DATA_DIR) / "supabase_schema_fallback.json"
+            if self._fallback_path.exists():
+                raw = json.loads(self._fallback_path.read_text(encoding="utf-8"))
+                self._fallback_cache = raw.get("records", {})
+                self._missing_tables = set(raw.get("missing_tables", []))
+                self._missing_columns = {k: set(v) for k, v in raw.get("missing_columns", {}).items()}
+        except Exception:
+            self._fallback_path = None
+
+    def _save_fallback(self) -> None:
+        if not self._fallback_path:
+            return
+        try:
+            with self._lock:
+                self._fallback_path.parent.mkdir(parents=True, exist_ok=True)
+                payload = {
+                    "records": self._fallback_cache,
+                    "missing_tables": list(self._missing_tables),
+                    "missing_columns": {k: list(v) for k, v in self._missing_columns.items()},
+                }
+                self._fallback_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _matches_where(row: Dict[str, Any], where: Where) -> bool:
+        if not where:
+            return True
+        for col, op, val in _normalise_where(where):
+            v = row.get(col)
+            if op == "eq" and v != val:
+                return False
+            elif op == "neq" and v == val:
+                return False
+            elif op == "in" and v not in (val or []):
+                return False
+            elif op == "is" and (v is not None if val is None else v is None):
+                return False
+        return True
+
+    def _enrich_rows(self, table: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        lookup_table = "exam_slots" if table == "v_slot_overview" else table
+        cached_table = self._fallback_cache.get(lookup_table, {})
+        for r in rows:
+            rec_id = str(r.get("id") or r.get("key") or "")
+            if rec_id and rec_id in cached_table:
+                for k, v in cached_table[rec_id].items():
+                    if v is not None:
+                        r[k] = v
+            if table in ("exam_slots", "v_slot_overview"):
+                r.setdefault("assigned_invigilators", [])
+                r.setdefault("allow_code_completion", True)
+                r.setdefault("exam_type", "LAB")
+                r.setdefault("allow_viva_pause", (r.get("exam_type", "LAB") == "LAB"))
+                r.setdefault("shuffle_questions", True)
+                r.setdefault("shuffle_options", True)
+                r.setdefault("negative_marking", False)
+                r.setdefault("negative_factor", 0.25)
+                if isinstance(r.get("assigned_invigilators"), str):
+                    try:
+                        r["assigned_invigilators"] = json.loads(r["assigned_invigilators"])
+                    except Exception:
+                        r["assigned_invigilators"] = []
+            elif table == "candidates":
+                r.setdefault("mcq_responses", {})
+                if isinstance(r.get("mcq_responses"), str):
+                    try:
+                        r["mcq_responses"] = json.loads(r["mcq_responses"])
+                    except Exception:
+                        r["mcq_responses"] = {}
+            elif table == "question_sets":
+                r.setdefault("questions", [])
+                if isinstance(r.get("questions"), str):
+                    try:
+                        r["questions"] = json.loads(r["questions"])
+                    except Exception:
+                        r["questions"] = []
+            elif table == "system_settings":
+                r.setdefault("value", "")
+        return rows
 
     # ---- helpers ----------------------------------------------------------
     @staticmethod
@@ -217,6 +313,9 @@ class SupabaseBackend:
                 if resp.status_code == 409 or (resp.status_code >= 400 and '"23505"' in resp.text[:400]):
                     raise ConflictError(f"Duplicate record [{resp.status_code}]: {resp.text[:300]}")
                 if resp.status_code >= 400:
+                    # Allow schema cache errors (PGRST204, PGRST205) to be handled and retried by caller
+                    if "PGRST204" in resp.text or "PGRST205" in resp.text:
+                        return resp
                     raise DatabaseError(
                         f"Supabase {method} {path} failed [{resp.status_code}]: {resp.text[:400]}"
                     )
@@ -236,6 +335,13 @@ class SupabaseBackend:
         offset: Optional[int] = None,
         columns: str = "*",
     ) -> List[Dict[str, Any]]:
+        clean_table = _check_ident(table)
+        if clean_table in self._missing_tables:
+            with self._lock:
+                tbl_records = self._fallback_cache.get(clean_table, {})
+                rows = [dict(v) for v in tbl_records.values() if self._matches_where(v, where)]
+                return self._enrich_rows(clean_table, rows)
+
         safe_columns = "*" if columns == "*" else ",".join(_check_ident(c.strip()) for c in columns.split(",") if c.strip())
         params = [("select", safe_columns)] + self._params(where)
         if order:
@@ -251,17 +357,41 @@ class SupabaseBackend:
             params.append(("limit", str(int(limit))))
         if offset:
             params.append(("offset", str(int(offset))))
-        resp = self._request("GET", _check_ident(table), params=params)
-        return resp.json()
+
+        resp = self._request("GET", clean_table, params=params)
+        if resp.status_code == 404 and "PGRST205" in resp.text:
+            self._missing_tables.add(clean_table)
+            self._save_fallback()
+            with self._lock:
+                tbl_records = self._fallback_cache.get(clean_table, {})
+                rows = [dict(v) for v in tbl_records.values() if self._matches_where(v, where)]
+                return self._enrich_rows(clean_table, rows)
+        if resp.status_code >= 400:
+            raise DatabaseError(f"Supabase GET {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+
+        rows = resp.json()
+        return self._enrich_rows(clean_table, rows)
 
     def count(self, table: str, where: Where = None) -> int:
+        clean_table = _check_ident(table)
+        if clean_table in self._missing_tables:
+            with self._lock:
+                tbl_records = self._fallback_cache.get(clean_table, {})
+                return len([v for v in tbl_records.values() if self._matches_where(v, where)])
+
         params = [("select", "*")] + self._params(where)
         resp = self._request(
             "GET",
-            _check_ident(table),
+            clean_table,
             params=params,
             headers={"Prefer": "count=exact", "Range": "0-0", "Range-Unit": "items"},
         )
+        if resp.status_code == 404 and "PGRST205" in resp.text:
+            self._missing_tables.add(clean_table)
+            self._save_fallback()
+            with self._lock:
+                tbl_records = self._fallback_cache.get(clean_table, {})
+                return len([v for v in tbl_records.values() if self._matches_where(v, where)])
         rng = resp.headers.get("content-range", "*/0")
         try:
             return int(rng.split("/")[-1])
@@ -276,19 +406,83 @@ class SupabaseBackend:
         data = rows if isinstance(rows, list) else [rows]
         if not data:
             return []
-        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(table)
-        if allowed:
-            data = [{k: v for k, v in r.items() if k in allowed} for r in data]
+        clean_table = _check_ident(table)
+        if clean_table in self._missing_tables:
+            with self._lock:
+                tbl_records = self._fallback_cache.setdefault(clean_table, {})
+                out = []
+                for r in data:
+                    rec_id = str(r.get("id") or r.get("key") or len(tbl_records) + 1)
+                    r_copy = dict(r)
+                    if "id" not in r_copy and "key" not in r_copy:
+                        r_copy["id"] = rec_id
+                    tbl_records[rec_id] = r_copy
+                    out.append(r_copy)
+                self._save_fallback()
+                return self._enrich_rows(clean_table, out)
+
+        known_missing = self._missing_columns.get(clean_table, set())
+        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
+        curr_data = []
         for r in data:
+            item = dict(r)
+            if allowed:
+                item = {k: v for k, v in item.items() if k in allowed}
+            rec_id = str(r.get("id") or r.get("key") or "")
+            if rec_id:
+                missing_vals = {k: v for k, v in r.items() if k in known_missing or (allowed and k not in allowed)}
+                if missing_vals:
+                    with self._lock:
+                        rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(rec_id, {})
+                        rec.update(missing_vals)
+            item = {k: v for k, v in item.items() if k not in known_missing}
+            curr_data.append(item)
+
+        for r in curr_data:
             for k in r.keys():
                 _check_ident(k)
-        resp = self._request(
-            "POST",
-            _check_ident(table),
-            json=self._uniform(data),
-            headers={"Prefer": "return=representation"},
-        )
-        return resp.json()
+
+        for attempt in range(5):
+            resp = self._request(
+                "POST",
+                clean_table,
+                json=self._uniform(curr_data),
+                headers={"Prefer": "return=representation"},
+            )
+            if resp.status_code < 400:
+                rows = resp.json()
+                self._save_fallback()
+                return self._enrich_rows(clean_table, rows)
+            if "PGRST204" in resp.text:
+                m = re.search(r"Could not find the '([^']+)' column of '([^']+)'", resp.text)
+                if m:
+                    missing_col = m.group(1)
+                    self._missing_columns.setdefault(clean_table, set()).add(missing_col)
+                    for idx, r in enumerate(curr_data):
+                        rec_id = str(r.get("id") or r.get("key") or "")
+                        if missing_col in r:
+                            if rec_id:
+                                with self._lock:
+                                    rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(rec_id, {})
+                                    rec[missing_col] = r[missing_col]
+                            r.pop(missing_col, None)
+                    continue
+            if "PGRST205" in resp.text:
+                self._missing_tables.add(clean_table)
+                with self._lock:
+                    tbl_records = self._fallback_cache.setdefault(clean_table, {})
+                    out = []
+                    for r in data:
+                        rec_id = str(r.get("id") or r.get("key") or len(tbl_records) + 1)
+                        r_copy = dict(r)
+                        if "id" not in r_copy and "key" not in r_copy:
+                            r_copy["id"] = rec_id
+                        tbl_records[rec_id] = r_copy
+                        out.append(r_copy)
+                    self._save_fallback()
+                    return self._enrich_rows(clean_table, out)
+            raise DatabaseError(f"Supabase POST {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+        return self._enrich_rows(clean_table, curr_data)
 
     def upsert(
         self, table: str, rows: Union[Dict, List[Dict]], on_conflict: str
@@ -296,46 +490,132 @@ class SupabaseBackend:
         data = rows if isinstance(rows, list) else [rows]
         if not data:
             return []
-        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(table)
-        if allowed:
-            data = [{k: v for k, v in r.items() if k in allowed} for r in data]
-        for r in data:
-            for k in r.keys():
-                _check_ident(k)
+        clean_table = _check_ident(table)
+        if clean_table in self._missing_tables:
+            with self._lock:
+                tbl_records = self._fallback_cache.setdefault(clean_table, {})
+                out = []
+                for r in data:
+                    rec_id = str(r.get(on_conflict) or r.get("id") or r.get("key") or len(tbl_records) + 1)
+                    tbl_records[rec_id] = dict(r)
+                    out.append(dict(r))
+                self._save_fallback()
+                return self._enrich_rows(clean_table, out)
+
+        known_missing = self._missing_columns.get(clean_table, set())
+        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
         clean_on_conflict = ",".join(_check_ident(c.strip()) for c in on_conflict.split(","))
-        out: List[Dict[str, Any]] = []
-        for i in range(0, len(data), 500):
-            chunk = self._uniform(data[i : i + 500])
+
+        curr_data = []
+        for r in data:
+            item = dict(r)
+            if allowed:
+                item = {k: v for k, v in item.items() if k in allowed}
+            item = {k: v for k, v in item.items() if k not in known_missing}
+            curr_data.append(item)
+
+        for attempt in range(5):
+            chunk = self._uniform(curr_data)
             resp = self._request(
                 "POST",
-                _check_ident(table),
+                clean_table,
                 params=[("on_conflict", clean_on_conflict)],
                 json=chunk,
-                headers={
-                    "Prefer": "resolution=merge-duplicates,return=representation"
-                },
+                headers={"Prefer": "resolution=merge-duplicates,return=representation"},
             )
-            out.extend(resp.json())
-        return out
+            if resp.status_code < 400:
+                rows = resp.json()
+                return self._enrich_rows(clean_table, rows)
+            if "PGRST204" in resp.text:
+                m = re.search(r"Could not find the '([^']+)' column of '([^']+)'", resp.text)
+                if m:
+                    missing_col = m.group(1)
+                    self._missing_columns.setdefault(clean_table, set()).add(missing_col)
+                    for r in curr_data:
+                        r.pop(missing_col, None)
+                    continue
+            if "PGRST205" in resp.text:
+                self._missing_tables.add(clean_table)
+                with self._lock:
+                    tbl_records = self._fallback_cache.setdefault(clean_table, {})
+                    out = []
+                    for r in data:
+                        rec_id = str(r.get(on_conflict) or r.get("id") or r.get("key") or len(tbl_records) + 1)
+                        tbl_records[rec_id] = dict(r)
+                        out.append(dict(r))
+                    self._save_fallback()
+                    return self._enrich_rows(clean_table, out)
+            raise DatabaseError(f"Supabase upsert {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+        return self._enrich_rows(clean_table, curr_data)
 
     def update(self, table: str, values: Dict[str, Any], where: Where) -> List[Dict[str, Any]]:
         if not where:
             raise ValueError("update() requires a filter")
         if not values:
             return self.select(table, where=where)
-        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(table)
+        clean_table = _check_ident(table)
+        if clean_table in self._missing_tables:
+            with self._lock:
+                tbl_records = self._fallback_cache.setdefault(clean_table, {})
+                updated = []
+                for rec_id, rec in tbl_records.items():
+                    if self._matches_where(rec, where):
+                        rec.update(values)
+                        updated.append(dict(rec))
+                self._save_fallback()
+                return self._enrich_rows(clean_table, updated)
+
+        known_missing = self._missing_columns.get(clean_table, set())
+        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
+        stripped_values = {k: v for k, v in values.items() if k not in known_missing}
         if allowed:
-            values = {k: v for k, v in values.items() if k in allowed}
-        for k in values.keys():
+            stripped_values = {k: v for k, v in stripped_values.items() if k in allowed}
+        for k in stripped_values.keys():
             _check_ident(k)
-        resp = self._request(
-            "PATCH",
-            _check_ident(table),
-            params=self._params(where),
-            json=values,
-            headers={"Prefer": "return=representation"},
-        )
-        return resp.json()
+
+        if not stripped_values:
+            return self.select(clean_table, where=where)
+
+        target_id = where.get("id") if isinstance(where, dict) else None
+        missing_vals = {k: v for k, v in values.items() if k in known_missing or (allowed and k not in allowed)}
+        if missing_vals and target_id:
+            with self._lock:
+                rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(str(target_id), {})
+                rec.update(missing_vals)
+                self._save_fallback()
+
+        for attempt in range(5):
+            resp = self._request(
+                "PATCH",
+                clean_table,
+                params=self._params(where),
+                json=stripped_values,
+                headers={"Prefer": "return=representation"},
+            )
+            if resp.status_code < 400:
+                rows = resp.json()
+                return self._enrich_rows(clean_table, rows)
+            if "PGRST204" in resp.text:
+                m = re.search(r"Could not find the '([^']+)' column of '([^']+)'", resp.text)
+                if m:
+                    missing_col = m.group(1)
+                    self._missing_columns.setdefault(clean_table, set()).add(missing_col)
+                    if missing_col in stripped_values:
+                        if target_id:
+                            with self._lock:
+                                rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(str(target_id), {})
+                                rec[missing_col] = stripped_values[missing_col]
+                                self._save_fallback()
+                        stripped_values.pop(missing_col, None)
+                        if not stripped_values:
+                            return self.select(clean_table, where=where)
+                        continue
+            if "PGRST205" in resp.text:
+                self._missing_tables.add(clean_table)
+                self._save_fallback()
+                return [dict(values)]
+            raise DatabaseError(f"Supabase PATCH {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+        return self._enrich_rows(clean_table, [dict(values)])
 
     def delete(self, table: str, where: Where) -> int:
         if not where:
@@ -412,7 +692,7 @@ def _pg_schema_to_sqlite(sql: str) -> List[str]:
         if not stmt:
             continue
         upper = stmt.upper()
-        if upper.startswith(("CREATE EXTENSION", "ALTER TABLE", "REVOKE", "GRANT")):
+        if upper.startswith(("CREATE EXTENSION", "ALTER TABLE", "REVOKE", "GRANT", "NOTIFY")):
             continue
         stmt = stmt.replace("public.", "")
         stmt = re.sub(r"WITH \(security_invoker = true\)\s*", "", stmt)
@@ -477,6 +757,24 @@ class SQLiteBackend:
                     cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1")
                 if slot_cols and "assigned_invigilators" not in slot_cols:
                     cur.execute("ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'")
+                if slot_cols and "exam_type" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN exam_type TEXT DEFAULT 'LAB'")
+                if slot_cols and "allow_viva_pause" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_viva_pause INTEGER DEFAULT 1")
+                if slot_cols and "shuffle_questions" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_questions INTEGER DEFAULT 1")
+                if slot_cols and "shuffle_options" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_options INTEGER DEFAULT 1")
+                if slot_cols and "negative_marking" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_marking INTEGER DEFAULT 0")
+                if slot_cols and "negative_factor" not in slot_cols:
+                    cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_factor REAL DEFAULT 0.25")
+                if cols and "mcq_responses" not in cols:
+                    cur.execute("ALTER TABLE candidates ADD COLUMN mcq_responses TEXT DEFAULT '{}'")
+                cur.execute("PRAGMA table_info(question_sets)")
+                qs_cols = {r["name"] for r in cur.fetchall()}
+                if qs_cols and "questions" not in qs_cols:
+                    cur.execute("ALTER TABLE question_sets ADD COLUMN questions TEXT DEFAULT '[]'")
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS system_settings (
                         key TEXT PRIMARY KEY,

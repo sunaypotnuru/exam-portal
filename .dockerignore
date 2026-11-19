@@ -17,5 +17,6 @@ _to_delete
 **/*.bat
 !launch_exam_kiosk.bat
 !restore_workstation.bat
+!client_agent/*.bat
 .agents/
 screenshots/

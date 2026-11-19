@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw, Download, Image as ImageIcon } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
-export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
+export default function ImageViewer({ filePath, fileInfo, theme = 'light' }) {
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -79,7 +79,7 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        backgroundColor: isDark ? '#080d1a' : '#f8fafc',
+        backgroundColor: isDark ? '#131421' : '#f8fafc',
         color: isDark ? '#e2e8f0' : '#0f172a',
         overflow: 'hidden',
         userSelect: 'none',
@@ -95,20 +95,20 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '8px 16px',
-          backgroundColor: isDark ? '#0f172a' : '#ffffff',
-          borderBottom: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
+          backgroundColor: isDark ? '#1b1c31' : '#ffffff',
+          borderBottom: `1px solid ${isDark ? '#232541' : '#e2e8f0'}`,
           fontSize: '13px',
           zIndex: 10,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <ImageIcon size={16} color="#0284c7" />
+          <ImageIcon size={16} color="#00e8c6" />
           <span style={{ fontWeight: 600, color: isDark ? '#f1f5f9' : '#0f172a' }}>{filePath}</span>
           <span
             style={{
               fontSize: '11px',
-              backgroundColor: isDark ? '#1e293b' : '#e0f2fe',
-              color: isDark ? '#38bdf8' : '#0369a1',
+              backgroundColor: isDark ? '#232541' : '#e0f2fe',
+              color: isDark ? '#00e8c6' : '#0369a1',
               padding: '2px 8px',
               borderRadius: '4px',
               fontWeight: 600,
@@ -128,8 +128,8 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
             onClick={zoomOut}
             title="Zoom Out"
             style={{
-              background: isDark ? '#1e293b' : '#f1f5f9',
-              border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+              background: isDark ? '#232541' : '#f1f5f9',
+              border: `1px solid ${isDark ? '#32365c' : '#cbd5e1'}`,
               color: isDark ? '#f8fafc' : '#334155',
               padding: '4px 8px',
               borderRadius: '4px',
@@ -147,8 +147,8 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
             onClick={zoomIn}
             title="Zoom In"
             style={{
-              background: isDark ? '#1e293b' : '#f1f5f9',
-              border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+              background: isDark ? '#232541' : '#f1f5f9',
+              border: `1px solid ${isDark ? '#32365c' : '#cbd5e1'}`,
               color: isDark ? '#f8fafc' : '#334155',
               padding: '4px 8px',
               borderRadius: '4px',
@@ -163,8 +163,8 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
             onClick={resetZoom}
             title="Reset Zoom"
             style={{
-              background: isDark ? '#1e293b' : '#f1f5f9',
-              border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+              background: isDark ? '#232541' : '#f1f5f9',
+              border: `1px solid ${isDark ? '#32365c' : '#cbd5e1'}`,
               color: isDark ? '#f8fafc' : '#334155',
               padding: '4px 8px',
               borderRadius: '4px',
@@ -209,7 +209,7 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
           overflow: 'hidden',
           cursor: scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'default',
           backgroundImage: isDark
-            ? 'radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px), radial-gradient(rgba(255, 255, 255, 0.04) 1px, #080d1a 1px)'
+            ? 'radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px), radial-gradient(rgba(255, 255, 255, 0.04) 1px, #131421 1px)'
             : 'radial-gradient(rgba(0, 0, 0, 0.06) 1px, transparent 1px), radial-gradient(rgba(0, 0, 0, 0.03) 1px, #f8fafc 1px)',
           backgroundSize: '20px 20px',
           backgroundPosition: '0 0, 10px 10px',
@@ -236,8 +236,8 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'dark' }) {
                 ? '0 12px 30px -5px rgba(0, 0, 0, 0.7), 0 8px 12px -6px rgba(0, 0, 0, 0.7)'
                 : '0 12px 30px -5px rgba(0, 0, 0, 0.15), 0 8px 12px -6px rgba(0, 0, 0, 0.1)',
               borderRadius: '8px',
-              border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
-              backgroundColor: isDark ? '#0f172a' : '#ffffff',
+              border: `1px solid ${isDark ? '#232541' : '#cbd5e1'}`,
+              backgroundColor: isDark ? '#1b1c31' : '#ffffff',
               transform: `scale(${scale}) translate(${position.x / scale}px, ${position.y / scale}px)`,
               transition: isDragging ? 'none' : 'transform 0.15s ease-out',
               opacity: loaded ? 1 : 0,

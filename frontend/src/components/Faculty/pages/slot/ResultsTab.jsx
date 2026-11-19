@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Download, FlaskConical, FileSpreadsheet, ShieldCheck, ShieldX, Upload, Eye, Search } from 'lucide-react';
+import { Download, FlaskConical, FileSpreadsheet, ShieldCheck, ShieldX, Upload, Eye, Search, RotateCcw, Loader2 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast, fmtDateTime } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
@@ -7,6 +7,14 @@ import { facultyApi, downloadUrl } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
 export default function ResultsTab({ slot, editor, user }) {
+  if (user?.role === 'INVIGILATOR' || !editor) {
+    return (
+      <div className="f-alert" style={{ margin: '20px 0' }}>
+        Access Restricted: Evaluation and grading are reserved for Faculty.
+      </div>
+    );
+  }
+
   const toast = useToast();
   const { data, reload } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
   const subs = useAsync(() => facultyApi.submissions(slot.id), [slot.id]);
@@ -15,6 +23,21 @@ export default function ResultsTab({ slot, editor, user }) {
   const [marks, setMarks] = useState({});
   const [verify, setVerify] = useState(null);
   const [q, setQ] = useState('');
+  const [evaluatingRoll, setEvaluatingRoll] = useState(null);
+
+  const regradeSingle = async (roll) => {
+    setEvaluatingRoll(roll);
+    try {
+      const r = await facultyApi.evaluate(slot.id, roll);
+      toast(`Re-graded ${roll}: score ${r.score}/${r.max_score}`, 'success');
+      reload();
+      subs.reload();
+    } catch (err) {
+      toast(`Evaluation failed: ${err.message}`, 'error');
+    } finally {
+      setEvaluatingRoll(null);
+    }
+  };
   const fileRef = useRef(null);
   const subMap = useMemo(() => Object.fromEntries((subs.data?.submissions || []).map((s) => [s.roll_number, s])), [subs.data]);
   const rows = (data?.candidates || []).filter((c) => !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase()));
@@ -106,6 +129,16 @@ export default function ResultsTab({ slot, editor, user }) {
                     <td className="mono f-sub" title={s?.hmac_signature}>{s?.hmac_signature ? `${s.hmac_signature.slice(0, 10)}…` : '—'}</td>
                     <td className="nowrap">
                       {s && (m.marks !== undefined || m.remarks !== undefined) && <button className="f-btn sm f-btn-primary" onClick={() => saveMarks(c)}>Save</button>}
+                      {c.status !== 'REGISTERED' && (
+                        <button
+                          className="f-icon-btn"
+                          title="Re-grade candidate submission"
+                          disabled={evaluatingRoll === c.roll_number}
+                          onClick={() => regradeSingle(c.roll_number)}
+                        >
+                          {evaluatingRoll === c.roll_number ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
+                        </button>
+                      )}
                       {c.status !== 'REGISTERED' && <button className="f-icon-btn" title="Open" onClick={() => setOpen(c.roll_number)}><Eye size={15} /></button>}
                       {s && <a className="f-icon-btn" title="Download sealed evidence" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${c.roll_number}/evidence`)}><Download size={15} /></a>}
                     </td>

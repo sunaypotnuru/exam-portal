@@ -196,6 +196,8 @@ def test_guard_passes_syn_events_through():
 @pytest.mark.parametrize("name,path", [
     ("discord", ""), ("Discord", "/opt/discord/Discord"), ("firefox", "/usr/lib/firefox/firefox"), ("slack", ""),
     ("code", "/usr/share/code/code"), ("anydesk", ""), ("obs", ""), ("teamviewer", ""), ("claude", ""),
+    ("msedge", "/opt/microsoft/msedge/msedge"), ("chromium", "/usr/lib/chromium/chromium"), ("opera", ""),
+    ("cody", ""), ("supermaven", ""),
     ("Electron", "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"),
     ("Messages", "/System/Applications/Messages.app/Contents/MacOS/Messages"),
     ("Safari", "/Applications/Safari.app/Contents/MacOS/Safari"),
@@ -212,7 +214,6 @@ def test_blacklisted_processes_are_matched(name, path):
 @pytest.mark.parametrize("name,path", [
     ("chrome", "/opt/google/chrome/chrome"), ("Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
     ("Google Chrome Helper", "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"),
-    ("msedge", "/opt/microsoft/msedge/msedge"), ("chromium", "/usr/lib/chromium/chromium"),
     ("python3", "/usr/bin/python3"), ("bash", "/bin/bash"), ("sudo", "/usr/bin/sudo"), ("systemd", "/sbin/init"),
     ("paste", "/usr/bin/paste"),            # coreutils - must never be mistaken for the macOS "Paste" app
     ("mail", "/usr/bin/mail"), ("tor", "/usr/bin/tor"), ("peek", ""),
@@ -398,3 +399,201 @@ def test_macos_trackpad_lock_and_restore_cycle(tmp_path):
     wd._dock_restore()
     assert not state_file.exists(), "dock_state.json should be unlinked after restore"
     assert wd._dock_saved == {}
+
+
+def test_exam_browsers_strictly_chrome():
+    """Requirement 1: EXAM_BROWSERS must be strictly Google Chrome (no Edge, no Chromium)."""
+    expected = {
+        "chrome", "google-chrome", "google-chrome-stable", "google chrome", "google chrome helper",
+        "chrome_crashpad_handler",
+    }
+    assert px.EXAM_BROWSERS == expected
+    for forbidden in ("msedge", "microsoft edge", "microsoft-edge", "microsoft-edge-stable", "chromium", "chromium-browser", "chromium-bin"):
+        assert forbidden not in px.EXAM_BROWSERS
+
+
+def test_blacklist_posix_comprehensive_browsers_and_ai():
+    """Requirement 2 & 3: BLACKLIST_POSIX contains Edge, Opera, Brave, Vivaldi, Arc, and modern AI tools."""
+    for b in (
+        "msedge", "microsoft edge", "microsoft-edge", "microsoft-edge-stable", "msedgeview2",
+        "opera", "opera gx", "opera_gx", "operagx",
+        "brave", "brave-browser", "brave browser",
+        "vivaldi", "vivaldi-bin",
+        "arc", "arc browser",
+        "chromium", "chromium-browser", "chromium-bin",
+    ):
+        assert b in px.BLACKLIST_POSIX, f"Browser {b} should be in BLACKLIST_POSIX"
+
+    for ai in (
+        "cody", "supermaven", "continue", "mitmproxy", "mitmweb", "mitmdump",
+        "cluely", "interviewcoder", "finalroundai", "deepseek", "grok",
+        "chatbox", "cherrystudio", "warp", "copilot", "chatgpt", "claude",
+    ):
+        assert ai in px.BLACKLIST_POSIX, f"AI/cheat app {ai} should be in BLACKLIST_POSIX"
+
+
+def test_is_blacklisted_posix_matches_all_required_threats():
+    """Verify is_blacklisted_posix triggers on Edge, Opera variants, Cody, Supermaven, Mitmproxy, Warp, etc."""
+    threats = [
+        ("msedge", "/opt/microsoft/msedge/msedge"),
+        ("Microsoft Edge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        ("opera", "/usr/bin/opera"),
+        ("opera gx", "/Applications/Opera GX.app/Contents/MacOS/Opera GX"),
+        ("opera_gx", "/usr/bin/opera_gx"),
+        ("brave", "/usr/bin/brave"),
+        ("arc", "/Applications/Arc.app/Contents/MacOS/Arc"),
+        ("cody", "/usr/local/bin/cody"),
+        ("supermaven", "/usr/bin/supermaven"),
+        ("continue", "/usr/bin/continue"),
+        ("mitmproxy", "/usr/local/bin/mitmproxy"),
+        ("cluely", "/usr/bin/cluely"),
+        ("interviewcoder", "/Applications/InterviewCoder.app/Contents/MacOS/InterviewCoder"),
+        ("finalroundai", "/Applications/FinalRoundAI.app/Contents/MacOS/FinalRoundAI"),
+        ("deepseek", "/usr/bin/deepseek"),
+        ("grok", "/usr/bin/grok"),
+        ("chatbox", "/Applications/Chatbox.app/Contents/MacOS/Chatbox"),
+        ("cherrystudio", "/Applications/CherryStudio.app/Contents/MacOS/CherryStudio"),
+        ("warp", "/Applications/Warp.app/Contents/MacOS/Warp"),
+    ]
+    for name, path in threats:
+        assert px.is_blacklisted_posix(name, path), f"Expected {name} ({path}) to be blacklisted"
+
+
+def test_dock_autohide_and_keys():
+    """Requirement 4: Verify 'autohide' is in _DOCK_KEYS for macOS dock hiding/restoration."""
+    WatchdogClass = px._make_watchdog_class()
+    assert "autohide" in WatchdogClass._DOCK_KEYS
+    assert "mcx-expose-disabled" in WatchdogClass._DOCK_KEYS
+    assert "showMissionControlGestureEnabled" in WatchdogClass._DOCK_KEYS
+
+
+def test_linux_panel_suppression_mock(tmp_path, monkeypatch):
+    """Requirement 4: Verify Linux panel / dock suppression in _dock_lock and _dock_restore."""
+    commands_run = []
+
+    def mock_run(cmd, **kwargs):
+        commands_run.append(cmd)
+        if cmd[:3] == ["gsettings", "range", "org.gnome.shell.extensions.dash-to-dock"]:
+            return (0, "type b")
+        if cmd[:3] == ["gsettings", "get", "org.gnome.shell.extensions.dash-to-dock"]:
+            return (0, "true")
+        if "xdotool" in cmd and "search" in cmd:
+            return (0, "12345 67890")
+        return (0, "")
+
+    monkeypatch.setattr(px, "IS_MAC", False)
+    monkeypatch.setattr(px, "IS_LINUX", True)
+    monkeypatch.setattr(px, "_have", lambda tool: True)
+    monkeypatch.setattr(px, "_run", mock_run)
+
+    import proctor_agent
+    sys.modules.setdefault("proctor_agent", proctor_agent)
+    wd = px.make_watchdog("http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path))
+    wd._fg_supported = True
+
+    # Call _dock_lock on Linux
+    wd._dock_lock()
+    state_file = tmp_path / "dock_state.json"
+    assert state_file.is_file()
+    saved = json.loads(state_file.read_text())
+    assert "gsettings:org.gnome.shell.extensions.dash-to-dock:dock-fixed" in saved
+    assert saved.get("x11:unmapped_panels") == "12345,67890"
+
+    # Verify unmap command was executed for panels
+    assert any(c[:3] == ["xdotool", "windowunmap", "12345"] for c in commands_run)
+    assert any(c[:3] == ["xdotool", "windowunmap", "67890"] for c in commands_run)
+
+    # Call _dock_restore on Linux
+    commands_run.clear()
+    wd._dock_restore()
+    assert not state_file.exists()
+    assert wd._dock_saved == {}
+    assert any(c[:3] == ["xdotool", "windowmap", "12345"] for c in commands_run)
+    assert any(c[:3] == ["xdotool", "windowmap", "67890"] for c in commands_run)
+
+
+def test_focus_exam_window_strictly_chrome(monkeypatch):
+    """Requirement 5: Verify _focus_exam_window only focuses Google Chrome."""
+    import proctor_agent
+    sys.modules.setdefault("proctor_agent", proctor_agent)
+    wd = px.make_watchdog("http://localhost:8000", "slot-1", "ROLL1", "key", str(wd_tmp := "/tmp"))
+
+    # On macOS
+    mac_cmds = []
+    monkeypatch.setattr(px, "IS_MAC", True)
+    monkeypatch.setattr(px, "_run", lambda cmd, **kw: (mac_cmds.append(cmd) or (0, "")))
+    wd._focus_exam_window()
+    assert len(mac_cmds) == 1
+    assert mac_cmds[0] == ["open", "-a", "Google Chrome"]
+    assert "Microsoft Edge" not in str(mac_cmds)
+
+    # On Linux
+    linux_cmds = []
+    monkeypatch.setattr(px, "IS_MAC", False)
+    wd._fg_supported = True
+    def mock_linux_run(cmd, **kw):
+        linux_cmds.append(cmd)
+        if "getwindowname" in cmd:
+            return (0, "Online Examination System - Examination")
+        if "search" in cmd:
+            return (0, "99999")
+        return (0, "")
+    monkeypatch.setattr(px, "_run", mock_linux_run)
+    wd._focus_exam_window()
+    assert any(c[:3] == ["xdotool", "windowactivate", "99999"] for c in linux_cmds)
+    assert "edge" not in str(linux_cmds)
+
+
+def test_is_kiosk_chrome_process_disambiguation(monkeypatch):
+    """Requirement 6: Verify Chrome kiosk session vs rogue multi-profile disambiguation."""
+    kiosk_cmd = "/opt/google/chrome/chrome --kiosk --user-data-dir=/tmp/kiosk_profile http://localhost:8000/?kiosk=1"
+    rogue_cmd = "/opt/google/chrome/chrome --user-data-dir=/home/student/.config/google-chrome"
+    plain_cmd = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+    monkeypatch.setattr(px, "get_process_cmdline", lambda pid: {
+        100: kiosk_cmd,
+        200: rogue_cmd,
+        300: plain_cmd,
+        400: "",
+    }.get(pid, ""))
+
+    assert px.is_kiosk_chrome_process(100, server_host="localhost") is True
+    assert px.is_kiosk_chrome_process(200, server_host="localhost") is False
+    assert px.is_kiosk_chrome_process(300, server_host="localhost") is False
+    assert px.is_kiosk_chrome_process(400, server_host="localhost") is True  # fail-safe
+
+
+def test_posix_window_title_blacklist_and_exam_filter():
+    """Verify POSIX agent includes BLACKLIST_WINDOW_TITLES and rejects blacklisted titles in _is_exam_title."""
+    assert hasattr(px, "BLACKLIST_WINDOW_TITLES")
+    assert "chatgpt" in px.BLACKLIST_WINDOW_TITLES
+    assert "claude" in px.BLACKLIST_WINDOW_TITLES
+    assert "cheat engine" in px.BLACKLIST_WINDOW_TITLES
+    assert "devtools" in px.BLACKLIST_WINDOW_TITLES
+
+    wd = px._make_watchdog_class()("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+    assert wd._is_exam_title("UAI Lab Examinations")
+    assert wd._is_exam_title("Online Exam Portal")
+
+    # Blacklisted titles must be rejected even if containing 'exam'
+    assert not wd._is_exam_title("ChatGPT - Exam Questions")
+    assert not wd._is_exam_title("Stack Overflow - Exam Answers")
+    assert not wd._is_exam_title("Discord - Exam Group")
+    assert not wd._is_exam_title("")
+
+
+def test_posix_regex_pattern_blacklist_matching():
+    """Verify is_blacklisted_posix catches patterned and versioned malicious processes."""
+    assert px.is_blacklisted_posix("CheatEngine-7.5")
+    assert px.is_blacklisted_posix("cheatengine_x64")
+    assert px.is_blacklisted_posix("teamviewer_15")
+    assert px.is_blacklisted_posix("discord-ptb")
+    assert px.is_blacklisted_posix("obs-studio")
+    assert px.is_blacklisted_posix("chatgpt-desktop")
+    assert px.is_blacklisted_posix("outlook")
+    assert px.is_blacklisted_posix("olk")
+    assert px.is_blacklisted_posix("hxoutlook")
+    assert px.is_blacklisted_posix("wireshark")
+    assert px.is_blacklisted_posix("tcpview")
+    assert px.is_blacklisted_posix("auto-clicker")
+

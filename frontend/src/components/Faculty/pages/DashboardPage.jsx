@@ -5,7 +5,7 @@ import { useAsync, fmtTime, useDebounced } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import { useLiveEvent, useLive } from '../../../hooks/useFacultySocket';
 
-export default function DashboardPage({ go }) {
+export default function DashboardPage({ go, user }) {
   const dash = useAsync(() => facultyApi.dashboard(), [], { interval: 15000 });
   const recent = useAsync(() => facultyApi.telemetry({ min_severity: 'MEDIUM', limit: 60 }), []);
   const { feed } = useLive();
@@ -16,9 +16,16 @@ export default function DashboardPage({ go }) {
   const seen = new Set();
   const events = merged.filter((t) => (t.id ? (seen.has(t.id) ? false : seen.add(t.id)) : true)).slice(0, 40);
 
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+
   return (
     <div className="f-page">
-      <div className="f-page-head"><div><h1>Dashboard</h1><p>Live overview of every examination running right now.</p></div></div>
+      <div className="f-page-head">
+        <div>
+          <h1>{isSuperAdmin ? 'System-Wide Dashboard' : 'Faculty Dashboard'}</h1>
+          <p>{isSuperAdmin ? 'Institutional analytics and live overview of all examination slots across all departments.' : 'Live overview of your examinations running right now.'}</p>
+        </div>
+      </div>
       <div className="f-stats">
         <Stat icon={Radio} label="Live exams" value={d.slots_live ?? '—'} tone="green" hint={`${d.slots_draft ?? 0} draft · ${d.slots_completed ?? 0} completed`} />
         <Stat icon={Users} label="Candidates writing" value={d.candidates_live ?? '—'} tone="blue" />

@@ -21,6 +21,9 @@ class Presence:
         self._agent: Dict[Tuple[str, str], float] = {}
         self._agent_info: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self._evacuated: Dict[Tuple[str, str], bool] = {}
+        self._browser_focus: Dict[Tuple[str, str], bool] = {}
+        self._browser_visible: Dict[Tuple[str, str], bool] = {}
+        self._browser_fs: Dict[Tuple[str, str], bool] = {}
         self._lock = threading.Lock()
         # last reported state, used by the monitor to emit transitions once
         self.reported_browser: Dict[Tuple[str, str], bool] = {}
@@ -53,6 +56,14 @@ class Presence:
     def browser_seen(self, slot_id: str, roll: str) -> None:
         with self._lock:
             self._browser[self._k(slot_id, roll)] = time.time()
+
+    def browser_heartbeat(self, slot_id: str, roll: str, focus: bool = True, visible: bool = True, fs: bool = True) -> None:
+        key = self._k(slot_id, roll)
+        with self._lock:
+            self._browser[key] = time.time()
+            self._browser_focus[key] = bool(focus)
+            self._browser_visible[key] = bool(visible)
+            self._browser_fs[key] = bool(fs)
 
     def browser_connected(self, slot_id: str, roll: str, delta: int) -> None:
         with self._lock:
@@ -98,6 +109,9 @@ class Presence:
             key = self._k(slot_id, roll)
             self._browser.pop(key, None)
             self._browser_conns.pop(key, None)
+            self._browser_focus.pop(key, None)
+            self._browser_visible.pop(key, None)
+            self._browser_fs.pop(key, None)
             self._agent.pop(key, None)
             self._agent_info.pop(key, None)
             self._evacuated.pop(key, None)
@@ -111,6 +125,9 @@ class Presence:
             for k in keys_to_del:
                 self._browser.pop(k, None)
                 self._browser_conns.pop(k, None)
+                self._browser_focus.pop(k, None)
+                self._browser_visible.pop(k, None)
+                self._browser_fs.pop(k, None)
                 self._agent.pop(k, None)
                 self._agent_info.pop(k, None)
                 self._evacuated.pop(k, None)
@@ -126,6 +143,9 @@ class Presence:
             a = self._agent.get(key, 0)
             info = self._agent_info.get(key, {})
             evac = self._evacuated.get(key, False)
+            focus = self._browser_focus.get(key, True)
+            visible = self._browser_visible.get(key, True)
+            fullscreen = self._browser_fs.get(key, True)
         return {
             "browser_online": conns > 0 and now - b < HEARTBEAT_TIMEOUT_SECONDS,
             "browser_last_seen": b or None,
@@ -133,6 +153,9 @@ class Presence:
             "agent_last_seen": a or None,
             "agent_info": info,
             "is_evacuated": evac,
+            "focus": focus,
+            "visible": visible,
+            "fullscreen": fullscreen,
         }
 
     def online_count(self) -> int:

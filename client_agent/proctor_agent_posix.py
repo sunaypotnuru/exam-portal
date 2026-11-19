@@ -68,11 +68,10 @@ def _core():
 # =============================================================================
 # Policy lists (lower-case executable / bundle names, no extension)
 # =============================================================================
-# Browsers that may run the exam. Never killed, never reported when in front.
+# Browsers that may run the exam. Strictly Google Chrome only. Never killed, never reported when in front.
 EXAM_BROWSERS = {
     "chrome", "google-chrome", "google-chrome-stable", "google chrome", "google chrome helper",
-    "chromium", "chromium-browser", "chromium-bin", "microsoft edge", "microsoft edge helper",
-    "msedge", "microsoft-edge", "microsoft-edge-stable", "chrome_crashpad_handler",
+    "chrome_crashpad_handler",
 }
 
 BLACKLIST_POSIX = {
@@ -81,13 +80,14 @@ BLACKLIST_POSIX = {
     # ---------------------------------------------------------------------------
     "chatgpt", "claude", "cursor", "windsurf", "ollama", "ollama app", "lmstudio", "lm studio", "lm-studio",
     "gpt4all", "github-copilot", "antigravity", "trae", "zed", "zed-editor", "perplexity", "gemini",
-    "deepseek", "grok", "cluely", "interviewcoder", "boltai", "msty", "kiro",
+    "deepseek", "deepseek-coder", "deepseek-chat", "grok", "cluely", "interviewcoder", "interview coder", "interviewai", "boltai", "msty", "kiro",
+    "cody", "sourcegraph cody", "supermaven",
     # newer / niche AI tools that appeared after v7.3
-    "chatbox", "cherry studio", "cherrystudio", "jan", "poe", "monica", "sider", "copilot",
-    "kimi", "qwen", "doubao", "warp",                    # warp = AI-native terminal
+    "chatbox", "chatboxapp", "chatbox app", "cherry studio", "cherrystudio", "jan", "poe", "monica", "sider", "copilot",
+    "kimi", "qwen", "doubao", "warp", "warp terminal", "warp-terminal", "bolt", "bolt.new", "v0",                    # warp = AI-native terminal
     "finalroundai", "final round ai", "parakeetai", "parakeet",
     "leetcode wizard", "interviewai", "interview coder",
-    "codeium", "tabnine", "continue",                   # AI autocomplete daemons
+    "codeium", "tabnine", "continue", "continue-gui", "continue.bin",   # AI autocomplete daemons
     "aider", "mentat", "void", "aide",                  # AI coding assistants
     "openai", "anthropic", "mistral",                   # standalone desktop clients
     "gpt4all", "dalai", "koboldcpp", "textgenwebui",    # local model runners
@@ -150,6 +150,7 @@ BLACKLIST_POSIX = {
     "discord", "slack", "teams", "teams-for-linux", "microsoft teams", "msteams", "zoom", "zoom.us", "telegram",
     "telegram-desktop", "whatsapp", "whatsapp-for-linux", "signal-desktop", "element-desktop", "skype",
     "skypeforlinux", "viber", "wechat", "messenger", "thunderbird",
+    "outlook", "microsoft outlook", "olk", "hxoutlook", "evolution", "kmail",
     # additional
     "line", "kakaotalk", "rocketchat", "mattermost", "keybase",
     "wire", "wickr", "threema",                         # secure messengers
@@ -160,14 +161,17 @@ BLACKLIST_POSIX = {
     "google-chat", "google chat",
     "navi",                                             # AI-powered communication assistant
     # ---------------------------------------------------------------------------
-    # Other browsers (only exam browser allowed)
+    # Other browsers (strictly Google Chrome kiosk only; Edge & others terminated immediately)
     # ---------------------------------------------------------------------------
-    "firefox", "firefox-bin", "firefox-esr", "brave", "brave-browser", "brave browser", "opera", "vivaldi",
-    "vivaldi-bin", "torbrowser", "tor-browser", "tor browser", "epiphany", "gnome-web", "falkon", "midori",
+    "microsoft edge", "microsoft edge helper", "msedge", "microsoft-edge", "microsoft-edge-stable", "msedgeview2",
+    "chromium", "chromium-browser", "chromium-bin",
+    "firefox", "firefox-bin", "firefox-esr", "brave", "brave-browser", "brave browser",
+    "opera", "opera gx", "opera_gx", "operagx", "vivaldi", "vivaldi-bin",
+    "torbrowser", "tor-browser", "tor browser", "epiphany", "gnome-web", "falkon", "midori",
     "konqueror", "qutebrowser", "safari", "waterfox", "librewolf", "thorium", "duckduckgo",
     "comet", "sidekick",
     # additional
-    "arc", "orion", "max", "colibri", "lynx",           # alt browsers
+    "arc", "arc browser", "orion", "max", "colibri", "lynx",           # alt browsers
     "yandex browser", "yandex-browser",
     "baidu browser",
     "maxthon", "pale moon", "palemoon",
@@ -178,7 +182,8 @@ BLACKLIST_POSIX = {
     # ---------------------------------------------------------------------------
     # Debuggers / network sniffers / cheat tools / tunneling & tampering
     # ---------------------------------------------------------------------------
-    "wireshark", "tshark", "dumpcap", "fiddler", "charles", "mitmproxy", "burpsuite", "ghidra", "x64dbg", "lldb", "autokey",
+    "wireshark", "tshark", "dumpcap", "fiddler", "fiddler everywhere", "charles", "mitmproxy", "mitmweb", "mitmdump",
+    "httpdebuggerui", "burpsuite", "ghidra", "x64dbg", "lldb", "autokey",
     "ngrok", "cloudflared", "localtunnel", "socat", "httptoolkit",
     # additional
     "proxyman", "charles proxy",                        # macOS network proxy debuggers
@@ -202,6 +207,14 @@ BLACKLIST_POSIX = {
     "karabiner", "karabiner-elements",                  # key remapper — can bypass blocks
     "hammerspoon",                                      # macOS Lua scripting (automation)
     "keystroke pro",
+    # auto-clickers, macro tools & input simulation
+    "autoclicker", "opautoclicker", "speedautoclicker", "gsautoclicker", "auto_clicker", "auto-clicker",
+    "clicker", "fastclicker", "fast-clicker", "tgmacro", "macrorecorder", "tinytask", "robloxautoclicker",
+    "murgee", "actionaz", "pulover", "jitbit", "macroexpress", "mouseclicker", "x-mouse", "xmouse",
+    "minimousemacro", "easyclicker", "automouseclicker", "freeautoclicker", "cliclick",
+    "mac-auto-mouse-click", "macautoclicker", "murgee autoclicker", "auto mouse click",
+    # additional AI tools & coding agents
+    "opendevin", "devin", "claude-code", "claudecode", "gemini-cli", "amazon-q", "bito", "augment",
     # ---------------------------------------------------------------------------
     # Virtual machines / emulators / containers
     # ---------------------------------------------------------------------------
@@ -284,6 +297,33 @@ BLACKLIST_POSIX = {
     "infuse",
     "plex", "emby",
     "spotify", "apple music",                           # can be used to store audio hints
+    # ---------------------------------------------------------------------------
+    # Cross-platform parity with Windows proctor agent (Office, IDEs, remote, sniffers)
+    # ---------------------------------------------------------------------------
+    "acrobat", "acrord32", "action", "ahk", "airhost", "ammyy_admin", "anaconda-navigator", "androidstudio64",
+    "anydesk.service", "anythingllm", "artmoney", "atnsoft", "auto-mouse-click", "autohotkey64", "autohotkeyu64",
+    "bcastdvr", "burpsuitepro", "chatgpt desktop", "cheat engine.x86_64", "cheatengine", "cheatengine-i386",
+    "cheatengine-x86_64", "cheatengine.x86_64", "chrome_remote_desktop_host", "chromoting", "claude desktop",
+    "clion64", "clipclip", "com.docker.backend", "com.docker.proxy", "connectwisecontrol.client", "cpthost",
+    "datagrip64", "de4dot", "devcpp", "devenv", "discordcanary", "discorddevelopment", "discordptb", "dnspy",
+    "dnspy.console", "docker-desktop", "dockerd", "dotpeek", "duetdisplay", "element", "epicprivacybrowser", "excel",
+    "ezvid", "flashback", "foxitreader", "frpc", "frps", "fsquirt", "gamebar", "gamebarft", "gamebarpresencewriter",
+    "gemini desktop", "gemini-desktop", "gimp-2.10", "git-bash", "goland64", "greenshot", "hd-player",
+    "hxcalendarappimm", "hxtsr", "icecream screen recorder", "ida", "ida64", "idea64", "iexplore", "ilspy",
+    "jumpdesktop", "keysender", "ldplayer", "lighttable", "localai", "lync", "microsoft.copilot", "mintty", "mmc",
+    "ms-teams", "mspaint", "mstsc", "nc", "ncat", "netbeans64", "netcat", "notepad", "notepad++", "notepad3",
+    "notion calendar", "nox", "obs32", "obs64", "ollama_llama_server", "ollydbg", "outplayed", "paintdotnet",
+    "perfmon", "phpstorm64", "powerpnt", "processhacker", "procexp", "procexp64", "pycharm64", "radmin", "raycast",
+    "regedit", "remoting_host", "resmon", "rider64", "rubymine64", "rview", "screencast", "screenclippinghost",
+    "screenconnect.clientservice", "screenconnect.windowsclient", "screenrec", "screensketch", "screentogif", "scylla",
+    "scylla_x64", "scylla_x86", "signal", "skypeapp", "skypehost", "snagit32", "snagiteditor", "snip", "snippingtool",
+    "snippingtoolapp", "soapui", "spacedesk", "spacedeskservice", "splashtopwiredxdisplay", "srstreamer", "ssms",
+    "stickynotes", "streamlabs desktop", "streamlabs obs", "streamlabs-obs", "studio64", "sumatrapdf", "superkeys",
+    "systeminformer", "taskmgr", "tcpview", "tcpview64", "teamviewer_service", "teamviewermeeting", "tv_w32",
+    "tv_x64", "ultraviewer_desktop", "vboxsvc", "vmplayer", "vmware-hostd", "webstorm64", "whatsapp.host",
+    "whatsapp.root", "whatsappdesktop", "windowssandbox", "windowssandboxclient", "winvnc", "winword", "wolframalpha",
+    "wordpad", "wox", "wsl", "wslhost", "x32dbg", "x96dbg", "xsplit.core", "yandex", "zen", "zoomit", "zoomit64",
+    "zoommeetings",
 }
 
 # Short or generic macOS application NAMES: matched only against the .app bundle, never against a bare
@@ -291,14 +331,15 @@ BLACKLIST_POSIX = {
 # v7.4: significantly expanded from 23 → 60+ entries
 BLACKLIST_MAC_APPS = {
     # browsers
-    "arc", "zen", "orion", "comet", "dia", "caret", "yandex", "maxthon", "colibri",
+    "microsoft edge", "opera", "opera gx", "brave", "vivaldi", "arc", "chromium", "zen", "orion", "comet", "dia", "caret", "yandex", "maxthon", "colibri",
     # AI tools (macOS-specific app bundles)
     "chatgpt", "claude", "copilot", "gemini", "perplexity", "ollama",
-    "cursor", "windsurf", "jan", "lm studio", "gpt4all",
+    "cursor", "windsurf", "jan", "lm studio", "gpt4all", "cody", "supermaven", "continue",
+    "cluely", "interviewcoder", "finalroundai", "deepseek", "grok", "chatbox", "cherrystudio", "warp",
     # communication
     "messages", "mail", "facetime", "signal", "element", "discord", "slack",
     "telegram", "whatsapp", "zoom", "skype", "viber", "wechat", "line",
-    "beeper", "mattermost", "keybase", "wire",
+    "beeper", "mattermost", "keybase", "wire", "microsoft outlook", "outlook", "thunderbird",
     # screen capture / recording
     "screenshot", "quicktime player", "kap", "loom", "screenflow",
     "cleanshot x", "snagit", "gyroflow toolbox",
@@ -347,8 +388,104 @@ def app_bundle_name(path: str) -> str:
     return ""
 
 
+BLACKLIST_WINDOW_TITLES = (
+    # AI assistants
+    "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
+    "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
+    "meta ai", "v0.dev", "kimi", "qwen", "chatgpt desktop", "claude desktop", "gemini desktop",
+    "cluely", "interviewcoder", "interview coder", "finalroundai", "final round ai",
+    "cherry studio", "cherrystudio", "warp",
+    "ollama", "lm studio", "lmstudio", "jan.ai", "gpt4all", "msty",
+    "codeium", "tabnine", "github copilot", "cursor ai", "windsurf",
+    # cheating / tutor sites
+    "stack overflow", "stackoverflow", "geeksforgeeks", "w3schools", "leetcode", "hackerrank", "codeforces",
+    "programiz", "tutorialspoint", "javatpoint", "github", "gitlab", "replit", "onlinegdb", "jdoodle", "codepen",
+    "jsfiddle", "godbolt", "quora", "chegg", "coursehero", "brainly", "numerade", "scribd",
+    "pastebin", "gist.github", "colab", "kaggle", "jupyter",
+    # communication
+    "whatsapp", "telegram web", "discord", "skype", "slack", "messenger", "signal", "viber", "wechat",
+    "beeper", "mattermost", "keybase", "rocketchat",
+    # cloud storage / docs
+    "google drive", "google docs", "onedrive", "dropbox", "icloud", "mega.nz", "box.com",
+    # search / social
+    "google search", "- google search", "bing", "duckduckgo", "youtube", "reddit", "instagram", "facebook", "twitter",
+    "x.com", "tiktok", "linkedin",
+    # email
+    "mail -", "gmail", "outlook", "yahoo mail",
+    # browser hints
+    "extensions", "developer tools", "devtools", "incognito", "inprivate",
+    # cheat tools / sniffers
+    "cheat engine", "teamviewer", "anydesk", "obs studio", "obs 64", "streamlabs",
+    "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
+    "wireshark", "fiddler", "remote desktop", "quick assist", "proxyman", "charles proxy",
+    # other browsers
+    "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser", "arc browser",
+    "yandex browser",
+)
+
+BLACKLIST_NAME_PATTERNS = [
+    r"cheat\s*engine",
+    r"teamviewer",
+    r"anydesk",
+    r"discord",
+    r"obs(?:-studio|\d*)",
+    r"vncviewer",
+    r"cursor(?:\s*ai|\s*ide)?",
+    r"chatgpt",
+    r"ollama",
+    r"spacedesk",
+    r"duetdisplay",
+    r"process\s*hacker",
+    r"skype",
+    r"msteams",
+    r"telegram",
+    r"whatsapp",
+    r"deepseek",
+    r"copilot",
+    r"gemini",
+    r"claude",
+    r"autohotkey",
+    r"wireshark",
+    r"fiddler",
+    r"windsurf",
+    r"cluely",
+    r"interview\s*coder",
+    r"final\s*round\s*ai",
+    r"proxyman",
+    r"charles\s*proxy",
+    r"karabiner",
+    r"keyboard\s*maestro",
+    r"bettertouchtool",
+    r"hammerspoon",
+    r"dnspy",
+    r"ilspy",
+    r"auto\s*clicker",
+    r"tinytask",
+    r"macro\s*recorder",
+    r"tgmacro",
+    r"op\s*auto\s*clicker",
+    r"gs\s*auto\s*clicker",
+    r"mouse\s*clicker",
+    r"fast\s*clicker",
+    r"speed\s*auto\s*clicker",
+    r"pulover",
+    r"jitbit",
+    r"opendevin",
+    r"devin",
+    r"claude-code",
+    r"outlook",
+    r"\bolk\b",
+    r"hxoutlook",
+    r"cpthost",
+    r"bcastdvr",
+    r"gamebar",
+]
+
+_COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
+
+
 def is_blacklisted_posix(name: str, path: str = "") -> bool:
-    """True when a running executable must be terminated. Exact-name matching only (no fuzzy/substring rules)."""
+    """True when a running executable must be terminated."""
     low = (name or "").strip().lower()
     base = os.path.basename(path).lower() if path else low
     bundle = app_bundle_name(path)
@@ -363,7 +500,16 @@ def is_blacklisted_posix(name: str, path: str = "") -> bool:
         return False
     if bundle and (bundle in BLACKLIST_MAC_APPS or bundle in BLACKLIST_POSIX):
         return True
-    return bool({low, base} - {""} & BLACKLIST_POSIX)
+    if bool({low, base} - {""} & BLACKLIST_POSIX):
+        return True
+    no_punct = low.replace(" ", "").replace("-", "").replace("_", "")
+    if no_punct in BLACKLIST_POSIX:
+        return True
+    base_clean = base.replace(" ", "").replace("-", "").replace("_", "")
+    for pat in _COMPILED_BLACKLIST_PATTERNS:
+        if pat.search(base) or pat.search(base_clean) or pat.search(bundle or ""):
+            return True
+    return False
 
 
 # =============================================================================
@@ -685,7 +831,7 @@ def process_snapshot() -> List[Tuple[int, int, str, str]]:
 _SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
 
 
-def kill_tree(root_pid: int, procs: List[Tuple[int, int, str, str]]) -> None:
+def kill_tree(root_pid: int, procs: List[Tuple[int, int, str, str]]) -> bool:
     children: Dict[int, List[int]] = {}
     for pid, ppid, _n, _p in procs:
         children.setdefault(ppid, []).append(pid)
@@ -696,11 +842,50 @@ def kill_tree(root_pid: int, procs: List[Tuple[int, int, str, str]]) -> None:
             continue
         order.append(cur)
         stack.extend(children.get(cur, []))
+    any_killed = False
     for pid in reversed(order):
         try:
             os.kill(pid, _SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
+            any_killed = True
+        except ProcessLookupError:
             pass
+        except (PermissionError, OSError):
+            pass
+    return any_killed
+
+
+def get_process_cmdline(pid: int) -> str:
+    """Returns the command line arguments for a process PID."""
+    if psutil is not None:
+        try:
+            p = psutil.Process(pid)
+            return " ".join(p.cmdline())
+        except Exception:
+            pass
+    if IS_LINUX:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                raw = fh.read()
+            return raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            return ""
+    if IS_MAC:
+        rc, out = _run(["ps", "-p", str(pid), "-o", "command="], timeout=3)
+        if rc == 0:
+            return out.strip()
+    return ""
+
+
+def is_kiosk_chrome_process(pid: int, server_host: str = "") -> bool:
+    """True if the Chrome process belongs to the exam kiosk session, False if outside / rogue profile."""
+    cmd = get_process_cmdline(pid).lower()
+    if not cmd:
+        return True  # Fail safe if cmdline cannot be read
+    if "--kiosk" in cmd or "kiosk_profile" in cmd or "kiosk" in cmd:
+        return True
+    if server_host and server_host.lower() in cmd:
+        return True
+    return False
 
 
 def protected_pids(procs: List[Tuple[int, int, str, str]]) -> Set[int]:
@@ -768,6 +953,25 @@ def detect_vm() -> str:
         rc, out = _run(["systemd-detect-virt"])
         if rc == 0 and out and out != "none":
             return f"Virtualised ({out})"
+    try:
+        mac_int = uuid.getnode()
+        mac_hex = f"{mac_int:012x}".lower()
+        oui = mac_hex[:6]
+        vm_ouis = {
+            "000569": "VMware Virtual NIC",
+            "000c29": "VMware Virtual NIC",
+            "005056": "VMware Virtual NIC",
+            "001c14": "VMware Virtual NIC",
+            "080027": "VirtualBox Virtual NIC",
+            "00155d": "Hyper-V Virtual NIC",
+            "525400": "QEMU/KVM Virtual NIC",
+            "00163e": "Xen Virtual NIC",
+            "001c42": "Parallels Virtual NIC",
+        }
+        if oui in vm_ouis:
+            return f"{vm_ouis[oui]} ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
+    except Exception:
+        pass
     return ""
 
 
@@ -1260,24 +1464,114 @@ def _make_watchdog_class():
                     pass
             return name, title
 
+        def _is_exam_title(self, title: str) -> bool:
+            if not title:
+                return False
+            low = title.lower()
+            if any(k in low for k in BLACKLIST_WINDOW_TITLES):
+                return False
+            return "uai lab" in low or "exam" in low or "lockdown" in low or "examination" in low or bool(self._server_host and self._server_host in low)
+
         def _focus_exam_window(self) -> None:
             if IS_MAC:
-                for app in ("Google Chrome", "Microsoft Edge"):
-                    rc, _o = _run(["open", "-a", app], timeout=5)
-                    if rc == 0:
-                        return
+                _run(["open", "-a", "Google Chrome"], timeout=5)
                 return
             if self._fg_supported:
-                _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "chrom|edge|chrome"], as_user=True)
-                first = ids.split()[0] if ids.split() else ""
-                if first:
-                    _run(["xdotool", "windowactivate", first], as_user=True)
+                _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chrome"], as_user=True)
+                wids = ids.split() if ids.split() else []
+                target = ""
+                for wid in wids:
+                    _rc_n, title = _run(["xdotool", "getwindowname", wid], as_user=True)
+                    if self._is_exam_title(title):
+                        target = wid
+                        break
+                if not target and wids:
+                    target = wids[0]
+                if target:
+                    _run(["xdotool", "windowactivate", target], as_user=True)
+
+        def _close_blacklisted_browser_windows(self) -> None:
+            """Close extra Chrome windows outside the designated exam kiosk window."""
+            if IS_MAC:
+                script = '''
+                tell application "System Events"
+                    if exists (processes where name is "Google Chrome") then
+                        tell application "Google Chrome"
+                            set winList to every window
+                            repeat with w in winList
+                                set wt to (title of w) as text
+                                set isExam to false
+                                if wt contains "UAI Lab" or wt contains "Exam" or wt contains "Lockdown" or wt contains "Examination" then
+                                    set isExam to true
+                                end if
+                                if not isExam then
+                                    close w
+                                end if
+                            end repeat
+                        end tell
+                    end if
+                end tell
+                '''
+                _run(["osascript", "-e", script], timeout=3)
+            elif self._fg_supported:
+                _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chrome"], as_user=True)
+                if _rc == 0 and ids.strip():
+                    for wid in ids.split():
+                        _rc_t, title = _run(["xdotool", "getwindowname", wid], as_user=True)
+                        if title and not self._is_exam_title(title):
+                            _run(["xdotool", "windowclose", wid], as_user=True)
+                            self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {title[:60]}", throttle_s=5, process="chrome")
+                            self._speak("Secondary browser window closed.")
+                            self._focus_exam_window()
+
+        def _disambiguate_chrome(self, procs) -> None:
+            """Detect and terminate any secondary Chrome instance outside the kiosk session."""
+            keep = protected_pids(procs)
+            for pid, _ppid, name, path in procs:
+                if pid in keep:
+                    continue
+                low_name = name.lower()
+                base_path = os.path.basename(path).lower() if path else low_name
+                bundle = app_bundle_name(path)
+                if any(cand in ("chrome", "google-chrome", "google-chrome-stable", "google chrome") for cand in (low_name, base_path, bundle)):
+                    if not is_kiosk_chrome_process(pid, self._server_host):
+                        success = kill_tree(pid, procs)
+                        if success:
+                            self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile (PID {pid})", throttle_s=5, process=name)
+                            self._speak("Secondary browser window closed.")
+                            self._focus_exam_window()
 
         def _check_foreground(self) -> None:
             name, title = self._foreground()
             self._fg_name = name
+            low_title = title.lower() if title else ""
+            if low_title and any(k in low_title for k in BLACKLIST_WINDOW_TITLES):
+                if IS_MAC:
+                    _run(["osascript", "-e", 'tell application "System Events" to set frontProc to name of first application process whose frontmost is true\ntell application frontProc to close front window'], timeout=3)
+                elif self._fg_supported:
+                    _rc, wid = _run(["xdotool", "getwindowfocus"], as_user=True)
+                    if wid.strip().isdigit():
+                        _run(["xdotool", "windowclose", wid.strip()], as_user=True)
+                self.clear_clipboard()
+                self.report("BLACKLISTED_WINDOW_DETECTED", f"Terminated window with prohibited title '{title[:60]}' ({name})", throttle_s=8, process=name)
+                self._speak("Prohibited application detected from window title.")
+                self._focus_exam_window()
+                return
+            if name in EXAM_BROWSERS:
+                if title and not self._is_exam_title(title):
+                    if IS_MAC:
+                        _run(["osascript", "-e", 'tell application "Google Chrome" to close active window'], timeout=3)
+                    elif self._fg_supported:
+                        _rc, wid = _run(["xdotool", "getwindowfocus"], as_user=True)
+                        if wid.strip().isdigit():
+                            _run(["xdotool", "windowclose", wid.strip()], as_user=True)
+                    self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile: {title[:60]}", throttle_s=5, process=name)
+                    self._speak("Secondary browser window closed.")
+                    self._focus_exam_window()
+                return
             if name in FOREGROUND_OK:
                 return
+            self.clear_clipboard()
             self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=8, process=name)
             self._speak("Return to the examination window.")
             self._focus_exam_window()
@@ -1321,6 +1615,8 @@ def _make_watchdog_class():
                     self._scan_processes(procs)
                     if IS_MAC and any(n.lower() in ("screensharingd", "screensharingagent", "ardagent") for _p, _pp, n, _x in procs):
                         self.report("REMOTE_SESSION_DETECTED", "macOS Screen Sharing / Remote Management is active", throttle_s=60)
+                    self._disambiguate_chrome(procs)
+                    self._close_blacklisted_browser_windows()
                     self._check_foreground()
                     drives = removable_mounts()
                     for d in sorted(drives - self._pos_drives):
@@ -1331,18 +1627,22 @@ def _make_watchdog_class():
                     print(f"[WATCHDOG] {exc}")
                 time.sleep(0.5)  # Faster refocus: check every 0.5 seconds instead of 1.5
 
+        def clear_clipboard(self) -> None:
+            """Immediately and thoroughly flushes the system clipboard."""
+            if self._clip_tool:
+                for cmd in self._clip_tool:
+                    if IS_MAC:
+                        try:
+                            subprocess.run(cmd, input=b"", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+                        except (OSError, subprocess.SubprocessError):
+                            pass
+                    else:
+                        _run(cmd, timeout=2, as_user=True)
+
         def clipboard_loop(self) -> None:
             while self.running:
-                if self._clip_tool:
-                    for cmd in self._clip_tool:
-                        if IS_MAC:
-                            try:
-                                subprocess.run(cmd, input=b"", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-                            except (OSError, subprocess.SubprocessError):
-                                pass
-                        else:
-                            _run(cmd, timeout=3, as_user=True)
-                time.sleep(1.0)
+                self.clear_clipboard()
+                time.sleep(0.3)
 
         def volume_loop(self) -> None:
             if not self._pos_audio.available():
@@ -1358,7 +1658,7 @@ def _make_watchdog_class():
                 time.sleep(1.0)
 
         # ---- macOS Dock & Multitouch Trackpad lockdown, user domain, restored on exit ---
-        _DOCK_KEYS = ("mcx-expose-disabled", "showMissionControlGestureEnabled", "wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner")
+        _DOCK_KEYS = ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled", "wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner")
         _TRACKPAD_DOMAINS = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
         _TRACKPAD_INT_KEYS = (
             "TrackpadThreeFingerHorizSwipeGesture",      # 0 = disabled (swiping spaces/full screen apps)
@@ -1371,31 +1671,55 @@ def _make_watchdog_class():
         )
 
         def _dock_lock(self) -> None:
-            if not IS_MAC:
+            if IS_MAC:
+                # 1. Dock autohide, Mission Control, hot corners
+                for k in self._DOCK_KEYS:
+                    rc, val = _run(["defaults", "read", "com.apple.dock", k])
+                    self._dock_saved[f"dock:{k}"] = val if rc == 0 else None
+                _run(["defaults", "write", "com.apple.dock", "autohide", "-bool", "true"])
+                _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"])
+                _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"])
+                for k in self._DOCK_KEYS[3:]:
+                    _run(["defaults", "write", "com.apple.dock", k, "-int", "0"])
+
+                # 2. Multitouch trackpad gestures (swiping spaces/windows, Exposé, Launchpad, Notification Center)
+                for dom in self._TRACKPAD_DOMAINS:
+                    for k in self._TRACKPAD_INT_KEYS:
+                        rc, val = _run(["defaults", "read", dom, k])
+                        self._dock_saved[f"{dom}:{k}"] = val if rc == 0 else None
+                        _run(["defaults", "write", dom, k, "-int", "0"])
+
+                # 3. Global swipe history navigation
+                rc, val = _run(["defaults", "read", "-g", "AppleEnableSwipeNavigateWithScrolls"])
+                self._dock_saved["global:AppleEnableSwipeNavigateWithScrolls"] = val if rc == 0 else None
+                _run(["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"])
+
+                _run(["killall", "Dock"])
+                _run(["killall", "cfprefsd"])
+            elif IS_LINUX:
+                # Linux panel / dock suppression:
+                # 1. GNOME / Ubuntu Dash-to-Dock
+                if _have("gsettings"):
+                    schema = "org.gnome.shell.extensions.dash-to-dock"
+                    rc, _ = _run(["gsettings", "range", schema, "dock-fixed"], as_user=True)
+                    if rc == 0:
+                        for key in ("dock-fixed", "autohide", "intellihide"):
+                            rc_k, val_k = _run(["gsettings", "get", schema, key], as_user=True)
+                            self._dock_saved[f"gsettings:{schema}:{key}"] = val_k.strip() if rc_k == 0 else None
+                        _run(["gsettings", "set", schema, "dock-fixed", "false"], as_user=True)
+                        _run(["gsettings", "set", schema, "autohide", "true"], as_user=True)
+                        _run(["gsettings", "set", schema, "intellihide", "true"], as_user=True)
+                # 2. X11 panels / docks unmapping (plank, docky, xfce4-panel, etc.)
+                if self._fg_supported:
+                    rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "plank|docky|latte-dock|xfce4-panel|mate-panel|lxpanel|tint2|polybar"], as_user=True)
+                    if rc == 0 and ids.strip():
+                        wids = ids.split()
+                        self._dock_saved["x11:unmapped_panels"] = ",".join(wids)
+                        for wid in wids:
+                            _run(["xdotool", "windowunmap", wid], as_user=True)
+            else:
                 return
-            # 1. Dock and Mission Control
-            for k in self._DOCK_KEYS:
-                rc, val = _run(["defaults", "read", "com.apple.dock", k])
-                self._dock_saved[f"dock:{k}"] = val if rc == 0 else None
-            _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"])
-            _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"])
-            for k in self._DOCK_KEYS[2:]:
-                _run(["defaults", "write", "com.apple.dock", k, "-int", "0"])
 
-            # 2. Multitouch trackpad gestures (swiping spaces/windows, Exposé, Launchpad, Notification Center)
-            for dom in self._TRACKPAD_DOMAINS:
-                for k in self._TRACKPAD_INT_KEYS:
-                    rc, val = _run(["defaults", "read", dom, k])
-                    self._dock_saved[f"{dom}:{k}"] = val if rc == 0 else None
-                    _run(["defaults", "write", dom, k, "-int", "0"])
-
-            # 3. Global swipe history navigation
-            rc, val = _run(["defaults", "read", "-g", "AppleEnableSwipeNavigateWithScrolls"])
-            self._dock_saved["global:AppleEnableSwipeNavigateWithScrolls"] = val if rc == 0 else None
-            _run(["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"])
-
-            _run(["killall", "Dock"])
-            _run(["killall", "cfprefsd"])
             try:
                 os.makedirs(self.state_dir, exist_ok=True)
                 with open(os.path.join(self.state_dir, "dock_state.json"), "w") as fh:
@@ -1404,7 +1728,7 @@ def _make_watchdog_class():
                 pass
 
         def _dock_restore(self) -> None:
-            if not IS_MAC:
+            if not IS_MAC and not IS_LINUX:
                 return
             saved = self._dock_saved
             if not saved:
@@ -1414,37 +1738,50 @@ def _make_watchdog_class():
                         saved = json.load(fh)
                 except (OSError, ValueError):
                     return
-            for entry, v in saved.items():
-                if ":" not in entry:
-                    # Legacy dock key format
-                    k = entry
-                    if v is None:
-                        _run(["defaults", "delete", "com.apple.dock", k])
-                    else:
-                        flag = "-bool" if k in ("mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                        _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
-                    continue
+            if IS_MAC:
+                for entry, v in saved.items():
+                    if ":" not in entry:
+                        # Legacy dock key format
+                        k = entry
+                        if v is None:
+                            _run(["defaults", "delete", "com.apple.dock", k])
+                        else:
+                            flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
+                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
+                        continue
 
-                prefix, k = entry.split(":", 1)
-                if prefix == "dock":
-                    if v is None:
-                        _run(["defaults", "delete", "com.apple.dock", k])
-                    else:
-                        flag = "-bool" if k in ("mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                        _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
-                elif prefix in self._TRACKPAD_DOMAINS:
-                    if v is None:
-                        _run(["defaults", "delete", prefix, k])
-                    else:
-                        _run(["defaults", "write", prefix, k, "-int", str(v)])
-                elif prefix == "global":
-                    if v is None:
-                        _run(["defaults", "delete", "-g", k])
-                    else:
-                        _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")])
+                    prefix, k = entry.split(":", 1)
+                    if prefix == "dock":
+                        if v is None:
+                            _run(["defaults", "delete", "com.apple.dock", k])
+                        else:
+                            flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
+                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
+                    elif prefix in self._TRACKPAD_DOMAINS:
+                        if v is None:
+                            _run(["defaults", "delete", prefix, k])
+                        else:
+                            _run(["defaults", "write", prefix, k, "-int", str(v)])
+                    elif prefix == "global":
+                        if v is None:
+                            _run(["defaults", "delete", "-g", k])
+                        else:
+                            _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")])
 
-            _run(["killall", "Dock"])
-            _run(["killall", "cfprefsd"])
+                _run(["killall", "Dock"])
+                _run(["killall", "cfprefsd"])
+            elif IS_LINUX:
+                for entry, v in saved.items():
+                    if entry.startswith("gsettings:"):
+                        _, schema, k = entry.split(":", 2)
+                        if v is not None:
+                            _run(["gsettings", "set", schema, k, v], as_user=True)
+                unmapped = saved.get("x11:unmapped_panels")
+                if unmapped and _have("xdotool"):
+                    for wid in unmapped.split(","):
+                        if wid.strip():
+                            _run(["xdotool", "windowmap", wid.strip()], as_user=True)
+
             self._dock_saved = {}
             try:
                 os.unlink(os.path.join(self.state_dir, "dock_state.json"))

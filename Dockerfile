@@ -40,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
-RUN pip install -r /app/backend/requirements.txt
+RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r /app/backend/requirements.txt
 
 COPY backend/ /app/backend/
 COPY client_agent/ /app/client_agent/

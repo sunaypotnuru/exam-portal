@@ -1,4 +1,4 @@
-# Universal AI University — Faculty Examination Portal User Manual & Visual Guide
+# Faculty Examination Portal User Manual & Visual Guide
 **Platform Version:** ExamProctor Cloud v7.0.0 (High-Concurrency Edition)  
 **Target Audience:** Deans, Exam Superintendents, Faculty Members, and Lab Invigilators  
 **Last Updated:** October 2026  
@@ -54,7 +54,7 @@ The **UAI Faculty Examination Portal** provides an end-to-end, bank-grade secure
 
 #### Screenshot 01: Faculty Authentication (`01_faculty_login.png`)
 ![01_faculty_login.png](01_faculty_login.png)
-- **View Name:** Universal AI University — Faculty & Invigilator Portal Sign-In
+- **View Name:** Faculty & Invigilator Portal Sign-In
 - **Purpose:** Secure single sign-on for accredited faculty members, exam superintendents, and lab assistants.
 - **How to Use:**
   1. Open `http://<server-ip>:8000/faculty` in any standard modern browser.

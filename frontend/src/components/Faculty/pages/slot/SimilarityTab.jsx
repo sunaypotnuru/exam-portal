@@ -4,6 +4,7 @@ import { GitCompare } from 'lucide-react';
 import { SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
+import { registerJellyFishTheme } from '../../../../services/editorExtensions';
 
 export default function SimilarityTab({ slot }) {
   const toast = useToast();
@@ -56,7 +57,10 @@ export default function SimilarityTab({ slot }) {
       {compare && (
         <Modal title={`${compare.p.roll_a} ↔ ${compare.p.roll_b}`} subtitle={`${compare.file} — ${Math.round(compare.p.score * 100)}% overall similarity`} onClose={() => setCompare(null)} width={1200}>
           <div style={{ height: '65vh' }}>
-            <DiffEditor height="100%" theme="vs-dark" original={compare.a} modified={compare.b} options={{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }} />
+            <DiffEditor height="100%"
+              theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
+              beforeMount={registerJellyFishTheme}
+              original={compare.a} modified={compare.b} options={{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }} />
           </div>
         </Modal>
       )}

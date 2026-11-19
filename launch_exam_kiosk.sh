@@ -39,7 +39,7 @@ say_step() { printf '%s\n' "$*"; }
 fail() { printf '\n[ERROR] %s\n' "$*"; printf 'Press Enter to close...'; read -r _; exit 1; }
 
 echo "==============================================================================="
-echo "    UNIVERSAL AI UNIVERSITY - UAI LAB EXAMINATIONS - SECURE KIOSK ($PLATFORM)"
+echo "    ONLINE EXAMINATION SYSTEM - SECURE KIOSK ($PLATFORM)"
 echo "==============================================================================="
 echo "  Server : $SERVER_URL"
 [ -n "$ROLL" ] && echo "  Candidate : $ROLL   Exam : $LAB_ID"

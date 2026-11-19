@@ -20,11 +20,11 @@ from fastapi import HTTPException
 
 from main import faculty_editor, super_admin_auth, kiosk_auth
 from exam_service import service, ServiceError
-from security import verify_token, sign_token, agent_key
+from security import verify_token, sign_token, agent_key, hash_password
 from database import repo, _check_ident
 from evidence_packager import verify_and_unpack
 from polyglot_sandbox import safe_rel_path
-from config import HMAC_SECRET_KEY, SUPER_ADMIN_EMAIL
+from config import HMAC_SECRET_KEY, SUPER_ADMIN_EMAIL, SUPER_ADMIN_PASSWORD
 
 
 @pytest.fixture
@@ -352,11 +352,10 @@ def test_invigilator_assigned_slot_permitted_and_restricted_actions(client, test
     assert r_evac.status_code == 200
     assert r_evac.json()["candidate"]["is_evacuated"] is True
 
-    # Invigilator CAN enter viva and grading marks for submitted candidate
+    # Invigilator CANNOT enter viva or alter grading marks (restricted to faculty/admin)
     service.seal_submission(slot, cand, mode="FORCED", submitted_by="inv_assigned@test.com")
     r_marks = client.put(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/marks", headers=headers, json={"faculty_marks": 18.5, "faculty_remarks": "Solid viva answers"})
-    assert r_marks.status_code == 200
-    assert r_marks.json()["submission"]["faculty_marks"] == 18.5
+    assert r_marks.status_code == 403
 
     # Invigilator CANNOT perform structural changes (delete slot, modify config, alter papers, create slot)
     r_del = client.delete(f"/api/faculty/slots/{slot['id']}", headers=headers)
@@ -470,7 +469,7 @@ def test_public_and_super_admin_branding(client):
     # 3. Super admin can update branding
     repo.upsert("faculty_users", {
         "email": SUPER_ADMIN_EMAIL,
-        "password_hash": "dummy",
+        "password_hash": hash_password(SUPER_ADMIN_PASSWORD, validate_strength=False),
         "full_name": "Super Admin",
         "role": "SUPER_ADMIN",
         "is_active": True,

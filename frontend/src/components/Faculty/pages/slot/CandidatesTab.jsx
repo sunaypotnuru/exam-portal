@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { UserPlus, Users, Shuffle, Trash2, Search, FileSpreadsheet } from 'lucide-react';
+import {
+  UserPlus, Users, Shuffle, Trash2, Search, FileSpreadsheet,
+  Upload, Key, Send, TimerReset, Printer, KeyRound,
+} from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal, Field } from '../../common';
 import { useAsync, useToast, YEARS } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
@@ -15,6 +18,11 @@ export default function CandidatesTab({ slot, editor, user }) {
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState({ roll_number: '', full_name: '', password: '', assigned_set: '' });
   const [enroll, setEnroll] = useState({ year: slot.target_year || '3rd Year', rolls: '' });
+  const [bulkCsv, setBulkCsv] = useState('');
+  const [activeCandidate, setActiveCandidate] = useState(null);
+  const [newPw, setNewPw] = useState('');
+  const [extendMins, setExtendMins] = useState('15');
+
   const cands = (data?.candidates || []).filter((c) => {
     if (q && !`${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase())) return false;
     if (statusFilter === 'ALL') return true;
@@ -32,9 +40,140 @@ export default function CandidatesTab({ slot, editor, user }) {
     }
   }, [slot.id]);
 
-  const act = async (fn, msg) => { try { const r = await fn(); toast(typeof msg === 'function' ? msg(r) : msg, 'success'); setDialog(null); reload(); } catch (e) { toast(e.message, 'error', 7000); } };
+  const act = async (fn, msg) => {
+    try {
+      const r = await fn();
+      toast(typeof msg === 'function' ? msg(r) : msg, 'success');
+      setDialog(null);
+      setActiveCandidate(null);
+      reload();
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+    }
+  };
+
   const reassign = (c, s) => act(() => facultyApi.cand(slot.id, c.roll_number, 'set', { assigned_set: s }), `${c.roll_number} → ${s.replace('_', ' ')}`);
   const remove = (c) => window.confirm(`Remove ${c.roll_number} from this exam?`) && act(() => facultyApi.removeCandidate(slot.id, c.roll_number), 'Candidate removed');
+
+  const handleBulkUpload = async () => {
+    const lines = bulkCsv.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) {
+      toast('No CSV data provided', 'warn');
+      return;
+    }
+    let startIdx = 0;
+    if (lines[0].toLowerCase().includes('roll')) startIdx = 1;
+    const candidates = [];
+    for (let i = startIdx; i < lines.length; i++) {
+      const parts = lines[i].split(',').map((s) => s.trim().replace(/^["']|["']$/g, ''));
+      if (parts[0]) {
+        candidates.push({
+          roll_number: parts[0].toUpperCase(),
+          full_name: parts[1] || '',
+          password: parts[2] || '',
+          assigned_set: parts[3] || '',
+        });
+      }
+    }
+    if (!candidates.length) {
+      toast('Could not find any valid candidate rows in CSV', 'error');
+      return;
+    }
+    await act(() => facultyApi.bulkCandidates(slot.id, candidates), (r) => `${r.imported || candidates.length} candidates imported`);
+  };
+
+  const exportPasswords = (format = 'csv') => {
+    const list = data?.candidates || [];
+    if (!list.length) {
+      toast('No candidates enrolled to export.', 'info');
+      return;
+    }
+    if (format === 'csv') {
+      const esc = (v) => {
+        let s = String(v ?? '');
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+        return `"${s.replace(/"/g, '""')}"`;
+      };
+      const headers = ['Roll Number', 'Full Name', 'Password', 'Assigned Set', 'Subject', 'Date/Time'];
+      const rows = [headers.join(',')];
+      list.forEach((c) => {
+        rows.push([
+          esc(c.roll_number),
+          esc(c.full_name),
+          esc(c.password_plain || c.password || '******'),
+          esc(c.assigned_set),
+          esc(slot.subject_name || slot.exam_title),
+          esc(slot.start_time),
+        ].join(','));
+      });
+      const blob = new Blob([rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `passwords_${slot.exam_lab_id || slot.id}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast('Candidate passwords exported successfully.', 'success');
+    } else if (format === 'print') {
+      const printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        toast('Popup blocked — please allow popups to view printable slips.', 'warn');
+        return;
+      }
+      const html = `
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8" />
+            <title>Candidate Slips - ${slot.exam_lab_id || slot.id}</title>
+            <style>
+              body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 20px; color: #0f172a; }
+              .header { text-align: center; margin-bottom: 24px; border-bottom: 2px solid #0284c7; padding-bottom: 12px; }
+              .header h2 { margin: 0 0 6px 0; }
+              .header p { margin: 0; color: #475569; font-size: 14px; }
+              .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+              .slip { border: 1.5px dashed #94a3b8; padding: 14px 18px; border-radius: 6px; page-break-inside: avoid; background: #fafafa; }
+              .slip-head { display: flex; justify-content: space-between; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 8px; font-weight: 700; font-size: 13px; }
+              .field { font-size: 13px; margin: 5px 0; display: flex; }
+              .field b { width: 110px; color: #334155; }
+              .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; font-weight: 700; color: #0284c7; }
+              @media print {
+                button { display: none; }
+                body { margin: 10px; }
+                .slip { background: #fff; border-color: #64748b; }
+              }
+            </style>
+          </head>
+          <body>
+            <button onclick="window.print()" style="margin-bottom:16px;padding:8px 18px;font-size:14px;font-weight:600;background:#0284c7;color:#fff;border:none;border-radius:4px;cursor:pointer;">
+              🖨️ Print Slips
+            </button>
+            <div class="header">
+              <h2>${slot.exam_lab_id || 'EXAM'} — ${slot.subject_name || slot.exam_title || 'Examination'}</h2>
+              <p>Candidate Entry Slips · Keep Confidential</p>
+            </div>
+            <div class="grid">
+              ${list.map((c) => `
+                <div class="slip">
+                  <div class="slip-head">
+                    <span>${slot.exam_lab_id || ''}</span>
+                    <span>Set: ${(c.assigned_set || 'SET_A').replace('_', ' ')}</span>
+                  </div>
+                  <div class="field"><b>Roll Number:</b> <span class="mono">${c.roll_number}</span></div>
+                  <div class="field"><b>Full Name:</b> <span>${c.full_name || 'N/A'}</span></div>
+                  <div class="field"><b>Password:</b> <span class="mono">${c.password_plain || c.password || '******'}</span></div>
+                </div>
+              `).join('')}
+            </div>
+          </body>
+        </html>
+      `;
+      printWindow.document.write(html);
+      printWindow.document.close();
+    }
+  };
 
   const exportAttendanceCsv = () => {
     const list = data?.candidates || [];
@@ -78,17 +217,43 @@ export default function CandidatesTab({ slot, editor, user }) {
     <div>
       <div className="f-toolbar">
         <div className="f-toolbar-left">
-          <div className="f-segment"><button className={view === 'sets' ? 'on' : ''} onClick={() => setView('sets')}>By paper set</button><button className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}>Table</button></div>
+          <div className="f-segment">
+            <button className={view === 'sets' ? 'on' : ''} onClick={() => setView('sets')}>By paper set</button>
+            <button className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}>Table</button>
+          </div>
           <span className="f-muted">{data?.candidates?.length || 0} enrolled</span>
         </div>
         <div className="f-toolbar-right">
-          {isEditor && !locked && <>
-            <button className="f-btn sm" onClick={() => setDialog('enroll')}><Users size={14} /> Enroll from directory</button>
-            <button className="f-btn sm" onClick={() => setDialog('add')}><UserPlus size={14} /> Add candidate</button>
-            <button className="f-btn sm" onClick={() => act(() => facultyApi.shuffle(slot.id, 'random'), (r) => `Shuffled — ${r.changed} candidate(s) moved (only those not started)`)}><Shuffle size={14} /> Shuffle sets</button>
-          </>}
-          <button className="f-btn sm" onClick={exportAttendanceCsv} title="Download Attendance CSV sheet"><FileSpreadsheet size={14} /> Attendance CSV</button>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', background: 'var(--f-card-bg)', color: 'var(--f-text)', border: '1px solid var(--f-border)' }}>
+          {isEditor && !locked && (
+            <>
+              <button className="f-btn sm" onClick={() => setDialog('enroll')} title="Enroll from existing student database">
+                <Users size={14} /> Enroll from directory
+              </button>
+              <button className="f-btn sm" onClick={() => setDialog('bulk')} title="Bulk import candidates via CSV text or file">
+                <Upload size={14} /> Import CSV
+              </button>
+              <button className="f-btn sm" onClick={() => setDialog('add')} title="Add a single candidate">
+                <UserPlus size={14} /> Add candidate
+              </button>
+              <button className="f-btn sm" onClick={() => act(() => facultyApi.shuffle(slot.id, 'random'), (r) => `Shuffled — ${r.changed} candidate(s) moved`)}>
+                <Shuffle size={14} /> Shuffle sets
+              </button>
+            </>
+          )}
+          <button className="f-btn sm" onClick={() => exportPasswords('csv')} title="Download candidate login passwords as CSV">
+            <Key size={14} /> Passwords CSV
+          </button>
+          <button className="f-btn sm" onClick={() => exportPasswords('print')} title="Open printable password slips in new window">
+            <Printer size={14} /> Print Slips
+          </button>
+          <button className="f-btn sm" onClick={exportAttendanceCsv} title="Download Attendance CSV sheet">
+            <FileSpreadsheet size={14} /> Attendance CSV
+          </button>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', background: 'var(--f-card-bg)', color: 'var(--f-text)', border: '1px solid var(--f-border)' }}
+          >
             <option value="ALL">All Statuses</option>
             <option value="PRESENT">Present only</option>
             <option value="ABSENT">Absent only</option>
@@ -109,9 +274,14 @@ export default function CandidatesTab({ slot, editor, user }) {
                 <div className="f-set-col-head"><SetBadge set={code} /> <b>{code.replace('_', ' ')}</b><span>{inSet.length}</span></div>
                 {inSet.map((c) => (
                   <div key={c.roll_number} className="f-set-item">
-                    <div><b className="mono">{c.roll_number}</b><div className="f-sub">{c.full_name}</div></div>
+                    <div>
+                      <b className="mono">{c.roll_number}</b>
+                      <div className="f-sub">{c.full_name}</div>
+                    </div>
                     {isEditor && c.status === 'REGISTERED' && !locked ? (
-                      <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>{codes.map((s) => <option key={s} value={s}>{s.split('_')[1]}</option>)}</select>
+                      <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
+                        {codes.map((s) => <option key={s} value={s}>{s.split('_')[1]}</option>)}
+                      </select>
                     ) : <CandidateStatus c={c} />}
                   </div>
                 ))}
@@ -122,14 +292,70 @@ export default function CandidatesTab({ slot, editor, user }) {
       ) : (
         <div className="f-table-wrap">
           <table className="f-table">
-            <thead><tr><th>Roll number</th><th>Name</th><th>Set</th><th>Status</th><th>Logins</th><th>Violation pts</th><th>Files</th><th /></tr></thead>
+            <thead>
+              <tr>
+                <th>Roll number</th>
+                <th>Name</th>
+                <th>Set</th>
+                <th>Status</th>
+                <th>Logins</th>
+                <th>Violation pts</th>
+                <th>Files</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
             <tbody>
               {cands.map((c) => (
                 <tr key={c.roll_number}>
-                  <td className="mono"><b>{c.roll_number}</b></td><td>{c.full_name}</td>
-                  <td>{isEditor && c.status === 'REGISTERED' && !locked ? <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>{codes.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}</select> : <SetBadge set={c.assigned_set} />}</td>
-                  <td><CandidateStatus c={c} /></td><td>{c.login_count}</td><td>{c.violation_points}</td><td>{c.total_draft_files}</td>
-                  <td>{isEditor && c.status === 'REGISTERED' && <button className="f-icon-btn danger" title="Remove" onClick={() => remove(c)}><Trash2 size={14} /></button>}</td>
+                  <td className="mono"><b>{c.roll_number}</b></td>
+                  <td>{c.full_name}</td>
+                  <td>
+                    {isEditor && c.status === 'REGISTERED' && !locked ? (
+                      <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
+                        {codes.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+                      </select>
+                    ) : <SetBadge set={c.assigned_set} />}
+                  </td>
+                  <td><CandidateStatus c={c} /></td>
+                  <td>{c.login_count}</td>
+                  <td>{c.violation_points}</td>
+                  <td>{c.total_draft_files}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <div style={{ display: 'inline-flex', gap: '4px', justifyContent: 'flex-end' }}>
+                      {isEditor && (
+                        <button
+                          className="f-icon-btn"
+                          title="Reset Candidate Password"
+                          onClick={() => { setActiveCandidate(c); setNewPw(''); setDialog('reset-pw'); }}
+                        >
+                          <KeyRound size={14} />
+                        </button>
+                      )}
+                      {c.status === 'ACTIVE' && (
+                        <>
+                          <button
+                            className="f-icon-btn"
+                            title="Extend Exam Time"
+                            onClick={() => { setActiveCandidate(c); setExtendMins('15'); setDialog('extend-time'); }}
+                          >
+                            <TimerReset size={14} />
+                          </button>
+                          <button
+                            className="f-icon-btn danger"
+                            title="Force Submit Workspace"
+                            onClick={() => { setActiveCandidate(c); setDialog('force-submit'); }}
+                          >
+                            <Send size={14} />
+                          </button>
+                        </>
+                      )}
+                      {isEditor && c.status === 'REGISTERED' && (
+                        <button className="f-icon-btn danger" title="Remove Candidate" onClick={() => remove(c)}>
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -138,22 +364,206 @@ export default function CandidatesTab({ slot, editor, user }) {
       )}
 
       {dialog === 'add' && (
-        <Modal title="Add candidate" subtitle="Students in the directory only need their roll number; their directory password is reused." onClose={() => setDialog(null)} width={560}
-          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" onClick={() => act(() => facultyApi.addCandidate(slot.id, form), `${form.roll_number.toUpperCase()} added`)}>Add</button></>}>
+        <Modal
+          title="Add candidate"
+          subtitle="Students in the directory only need their roll number; their directory password is reused."
+          onClose={() => setDialog(null)}
+          width={560}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button className="f-btn f-btn-primary" onClick={() => act(() => facultyApi.addCandidate(slot.id, form), `${form.roll_number.toUpperCase()} added`)}>
+                Add
+              </button>
+            </>
+          }
+        >
           <div className="f-grid2">
-            <Field label="Roll number *"><input className="mono" value={form.roll_number} onChange={(e) => setForm({ ...form, roll_number: e.target.value.toUpperCase() })} /></Field>
-            <Field label="Full name"><input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
-            <Field label="Password" hint="Required if not in the directory"><input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
-            <Field label="Paper set"><select value={form.assigned_set} onChange={(e) => setForm({ ...form, assigned_set: e.target.value })}><option value="">Auto (least loaded)</option>{codes.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}</select></Field>
+            <Field label="Roll number *">
+              <input className="mono" value={form.roll_number} onChange={(e) => setForm({ ...form, roll_number: e.target.value.toUpperCase() })} />
+            </Field>
+            <Field label="Full name">
+              <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
+            </Field>
+            <Field label="Password" hint="Required if not in the directory">
+              <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            </Field>
+            <Field label="Paper set">
+              <select value={form.assigned_set} onChange={(e) => setForm({ ...form, assigned_set: e.target.value })}>
+                <option value="">Auto (least loaded)</option>
+                {codes.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+              </select>
+            </Field>
           </div>
         </Modal>
       )}
-      {dialog === 'enroll' && (
-        <Modal title="Enroll from student directory" subtitle="Already-enrolled students are skipped; new ones are distributed round-robin across sets." onClose={() => setDialog(null)} width={560}
-          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" onClick={() => act(() => facultyApi.enroll(slot.id, enroll.rolls.trim() ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) } : { year: enroll.year }), (r) => `${r.enrolled} student(s) enrolled`)}>Enroll</button></>}>
-          <Field label="Academic year"><select value={enroll.year} onChange={(e) => setEnroll({ ...enroll, year: e.target.value })}>{YEARS.map((y) => <option key={y}>{y}</option>)}<option value="ALL">All years</option></select></Field>
-          <Field label="…or specific roll numbers" hint="Comma / space / newline separated. Overrides the year."><textarea rows={4} className="mono" value={enroll.rolls} onChange={(e) => setEnroll({ ...enroll, rolls: e.target.value })} /></Field>
+
+      {dialog === 'bulk' && (
+        <Modal
+          title="Bulk Import Candidates (CSV)"
+          subtitle="Format per line: Roll Number, Full Name, Password, Set Code (optional)"
+          onClose={() => setDialog(null)}
+          width={600}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button className="f-btn f-btn-primary" onClick={handleBulkUpload}>
+                Import Candidates
+              </button>
+            </>
+          }
+        >
+          <Field label="CSV Data (Paste or edit)" hint="Header row is automatically skipped if it contains 'roll'">
+            <textarea
+              rows={8}
+              className="mono"
+              placeholder={`21CS01,John Doe,pass123,SET_A\n21CS02,Jane Smith,pass456,SET_B`}
+              value={bulkCsv}
+              onChange={(e) => setBulkCsv(e.target.value)}
+            />
+          </Field>
+          <div style={{ marginTop: '8px' }}>
+            <label className="f-btn sm" style={{ cursor: 'pointer' }}>
+              <Upload size={14} /> Upload .CSV File
+              <input
+                type="file"
+                accept=".csv,.txt"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    const reader = new FileReader();
+                    reader.onload = (evt) => setBulkCsv(evt.target?.result || '');
+                    reader.readAsText(file);
+                  }
+                }}
+              />
+            </label>
+          </div>
         </Modal>
+      )}
+
+      {dialog === 'enroll' && (
+        <Modal
+          title="Enroll from student directory"
+          subtitle="Already-enrolled students are skipped; new ones are distributed round-robin across sets."
+          onClose={() => setDialog(null)}
+          width={560}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button
+                className="f-btn f-btn-primary"
+                onClick={() => act(() => facultyApi.enroll(slot.id, enroll.rolls.trim() ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) } : { year: enroll.year }), (r) => `${r.enrolled} student(s) enrolled`)}
+              >
+                Enroll
+              </button>
+            </>
+          }
+        >
+          <Field label="Academic year">
+            <select value={enroll.year} onChange={(e) => setEnroll({ ...enroll, year: e.target.value })}>
+              {YEARS.map((y) => <option key={y}>{y}</option>)}
+              <option value="ALL">All years</option>
+            </select>
+          </Field>
+          <Field label="…or specific roll numbers" hint="Comma / space / newline separated. Overrides the year.">
+            <textarea rows={4} className="mono" value={enroll.rolls} onChange={(e) => setEnroll({ ...enroll, rolls: e.target.value })} />
+          </Field>
+        </Modal>
+      )}
+
+      {dialog === 'reset-pw' && activeCandidate && (
+        <Modal
+          title={`Reset Password for ${activeCandidate.roll_number}`}
+          subtitle={`Set a new temporary password for ${activeCandidate.full_name || activeCandidate.roll_number}`}
+          onClose={() => { setDialog(null); setActiveCandidate(null); }}
+          width={440}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => { setDialog(null); setActiveCandidate(null); }}>Cancel</button>
+              <button
+                className="f-btn f-btn-primary"
+                disabled={!newPw.trim()}
+                onClick={() => act(() => facultyApi.resetCandidatePassword(slot.id, activeCandidate.roll_number, newPw.trim()), 'Password reset successfully')}
+              >
+                Update Password
+              </button>
+            </>
+          }
+        >
+          <Field label="New Password *">
+            <input
+              type="text"
+              className="mono"
+              autoFocus
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              placeholder="e.g. TempPass@123"
+            />
+          </Field>
+        </Modal>
+      )}
+
+      {dialog === 'extend-time' && activeCandidate && (
+        <Modal
+          title={`Extend Time for ${activeCandidate.roll_number}`}
+          subtitle="Grants extra minutes to candidate's countdown timer"
+          onClose={() => { setDialog(null); setActiveCandidate(null); }}
+          width={440}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => { setDialog(null); setActiveCandidate(null); }}>Cancel</button>
+              <button
+                className="f-btn f-btn-primary"
+                onClick={() => act(() => facultyApi.cand(slot.id, activeCandidate.roll_number, 'extend', { minutes: Number(extendMins) }), `Granted +${extendMins} minutes`)}
+              >
+                Apply Extension
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
+            {[5, 10, 15, 30].map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`f-btn sm ${extendMins === String(m) ? 'f-btn-primary' : ''}`}
+                onClick={() => setExtendMins(String(m))}
+              >
+                +{m}m
+              </button>
+            ))}
+          </div>
+          <Field label="Custom Minutes">
+            <input
+              type="number"
+              className="f-input"
+              value={extendMins}
+              onChange={(e) => setExtendMins(e.target.value)}
+            />
+          </Field>
+        </Modal>
+      )}
+
+      {dialog === 'force-submit' && activeCandidate && (
+        <Modal
+          title={`Force Submit ${activeCandidate.roll_number}?`}
+          subtitle="Seals the candidate's latest saved code and moves them to SUBMITTED status immediately."
+          onClose={() => { setDialog(null); setActiveCandidate(null); }}
+          width={480}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => { setDialog(null); setActiveCandidate(null); }}>Cancel</button>
+              <button
+                className="f-btn f-btn-danger"
+                onClick={() => act(() => facultyApi.cand(slot.id, activeCandidate.roll_number, 'force-submit', {}), 'Candidate force-submitted')}
+              >
+                Seal & Submit
+              </button>
+            </>
+          }
+        />
       )}
     </div>
   );

@@ -30,5 +30,7 @@ Claude outputs/
 
 # documentation and utility scripts
 scripts/
+!scripts/package_kiosk_releases.py
+release-assets/
 screenshots/
 markdown_files/ 

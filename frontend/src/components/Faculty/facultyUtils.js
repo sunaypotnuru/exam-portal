@@ -82,7 +82,8 @@ export function useDebounced(fn, ms = 600) {
 }
 
 export const SEVERITIES = ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
-export const YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'];
+export const DEFAULT_YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+export const YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 export const LANGUAGE_OPTIONS = [
   ['python', 'Python'], ['c', 'C'], ['cpp', 'C++'], ['java', 'Java'], ['javascript', 'JavaScript'], ['typescript', 'TypeScript'],
   ['go', 'Go'], ['rust', 'Rust'], ['php', 'PHP'], ['ruby', 'Ruby'], ['r', 'R'], ['bash', 'Bash'], ['sql', 'SQL'],

@@ -2,14 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
   Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
-  Send, Download, FlaskConical, Code2, History, ShieldAlert, Info, RefreshCw,
-  Undo2, LifeBuoy, Award, CheckCircle, Save, Camera,
+  Send, Download, FlaskConical, Code2, History, ShieldAlert, ShieldCheck, ShieldOff,
+  AlertTriangle, Info, RefreshCw, Undo2, LifeBuoy, Award, CheckCircle, Save, Camera,
 } from 'lucide-react';
 import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
 import { facultyApi, downloadUrl } from '../../services/api';
 import { useLiveEvent } from '../../hooks/useFacultySocket';
+import { registerJellyFishTheme } from '../../services/editorExtensions';
 
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 
@@ -25,6 +26,9 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [snapTime, setSnapTime] = useState(() => Date.now());
   const [dialog, setDialog] = useState(null);
   const [text, setText] = useState('');
+  const [incidentRemarks, setIncidentRemarks] = useState('');
+  const [incidentSeverity, setIncidentSeverity] = useState('HIGH');
+  const [incidentCategory, setIncidentCategory] = useState('UNAUTHORIZED_MATERIALS');
   const [evalRes, setEvalRes] = useState(null);
   const [busy, setBusy] = useState(false);
   const [marks, setMarks] = useState('');
@@ -155,47 +159,202 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     return Object.entries(by).sort((a, b) => b[1] - a[1]);
   }, [telemetry]);
 
+  const submitWarn = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    try {
+      await facultyApi.candWarn(slot.id, roll, text.trim());
+      toast(`Warning dispatched to ${roll}`, 'success');
+      setDialog(null);
+      setText('');
+      await load();
+      await loadTelemetry();
+      if (onChanged) onChanged();
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitIncident = async () => {
+    if (!incidentRemarks.trim()) return;
+    setBusy(true);
+    try {
+      await facultyApi.candIncident(slot.id, roll, incidentRemarks.trim(), incidentSeverity, incidentCategory);
+      toast(`Official incident logged for ${roll}`, 'success');
+      setDialog(null);
+      setIncidentRemarks('');
+      await load();
+      await loadTelemetry();
+      if (onChanged) onChanged();
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Drawer title={<span className="f-drawer-title"><span className={`dot ${presence.browser_online ? 'dot-on' : 'dot-off'}`} /> {c?.full_name || roll} <span className="mono f-muted">{roll}</span></span>}
-      subtitle={c ? <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><CandidateStatus c={c} /><SetBadge set={c.assigned_set} /> {timing?.started ? `${fmtClock(timing.remaining_seconds)} left` : 'not started'} · {c.violation_points} violation pts · login ×{c.login_count}</span> : 'Loading…'}
-      onClose={onClose} width={1040}
-      actions={c && (
-        <div className="f-btn-row">
-          {live && (c.is_locked
-            ? <button className="f-btn sm f-btn-success" disabled={busy} onClick={() => run('unlock', {}, 'Unlocked')}><Unlock size={14} /> Unlock</button>
-            : <button className="f-btn sm f-btn-danger" disabled={busy} onClick={() => { setText('Locked by invigilator'); setDialog('lock'); }}><Lock size={14} /> Lock</button>)}
-          {live && (c.is_paused
-            ? <button className="f-btn sm" disabled={busy} onClick={() => run('resume', {}, 'Resumed')}><PlayCircle size={14} /> Resume</button>
-            : <button className="f-btn sm" disabled={busy} onClick={() => run('pause', {}, 'Paused for viva')}><PauseCircle size={14} /> Viva pause</button>)}
-          {c.status !== 'SUBMITTED' && <button className="f-btn sm" onClick={() => { setText('10'); setDialog('extend'); }}><TimerReset size={14} /> Time</button>}
-          {slot.status === 'LAUNCHED' && <button className="f-btn sm" onClick={() => { setText(''); setDialog('message'); }}><MessageSquare size={14} /> Message</button>}
-          {live && <button className="f-btn sm" onClick={() => setDialog('reset')}><RotateCcw size={14} /> Reset session</button>}
-          {live && (
+    <Drawer
+      title={
+        <span className="f-drawer-title">
+          <span className={`dot ${presence.browser_online ? 'dot-on' : 'dot-off'}`} />
+          {c?.full_name || roll} <span className="mono f-muted">{roll}</span>
+        </span>
+      }
+      subtitle={
+        c ? (
+          <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <CandidateStatus c={c} />
+            <SetBadge set={c.assigned_set} />
+            {presence?.focus === false ? (
+              <span className="focus-pill lost" style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid #f87171', padding: '2px 8px', borderRadius: '4px', fontSize: '.75rem', fontWeight: 700 }}>
+                <AlertTriangle size={12} /> Focus Lost
+              </span>
+            ) : c.status === 'ACTIVE' && presence?.browser_online ? (
+              <span className="focus-pill ok" style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', padding: '2px 8px', borderRadius: '4px', fontSize: '.75rem', fontWeight: 700 }}>
+                In Focus
+              </span>
+            ) : null}
+            {current?.file_path && (
+              <span style={{ background: '#1e293b', color: '#38bdf8', border: '1px solid #334155', padding: '2px 8px', borderRadius: '4px', fontSize: '.75rem', fontFamily: 'monospace' }}>
+                Question/File: {current.file_path}
+              </span>
+            )}
+            {timing?.started ? (
+              <span style={{ fontWeight: 700, color: '#1d4ed8' }}>{fmtClock(timing.remaining_seconds)} left</span>
+            ) : (
+              <span className="f-muted">not started</span>
+            )}
+            <span style={{ color: (c.violation_points || 0) > 0 ? '#ea580c' : '#64748b' }}>
+              <AlertTriangle size={12} /> {c.total_violations || 0} anomalies ({c.violation_points || 0} pts)
+            </span>
+            <span style={{ color: presence.agent_online ? '#059669' : '#dc2626', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+              {presence.agent_online ? <ShieldCheck size={13} /> : <ShieldOff size={13} />}
+              {presence.agent_online ? 'Agent Heartbeat OK' : 'Agent Offline'}
+            </span>
+          </span>
+        ) : 'Loading…'
+      }
+      onClose={onClose}
+      width={1060}
+      actions={
+        c && (
+          <div className="f-btn-row">
+            {/* Direct proctoring actions */}
             <button
               className="f-btn sm f-btn-warning"
-              style={{ background: '#b45309', color: '#fff', borderColor: '#d97706' }}
               disabled={busy}
-              onClick={() => { setText('Hardware/laptop trouble - emergency relief'); setDialog('evacuate'); }}
-              title="Emergency relief: Release kiosk lockdown and proctor hooks so student can restart or use laptop"
+              onClick={() => { setText('Warning: Please keep your eyes focused on your screen and avoid suspicious gestures.'); setDialog('warn'); }}
+              title="Send high-priority warning modal directly to student screen"
             >
-              <LifeBuoy size={14} /> Evacuate Laptop
+              <AlertTriangle size={14} /> Send Warning
             </button>
-          )}
-          {c.status === 'ACTIVE' && <button className="f-btn sm f-btn-ghost-danger" onClick={() => setDialog('force')}><Send size={14} /> Force submit</button>}
-          {isEditor && slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing"><Undo2 size={14} /> Unsubmit</button>}
-          {c.status === 'SUBMITTED' && <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}><Download size={14} /> Evidence</a>}
-          {c.status !== 'REGISTERED' && <button className="f-btn sm" disabled={busy} onClick={evaluate}><FlaskConical size={14} /> Evaluate</button>}
-        </div>
-      )}>
+
+            {c.is_locked ? (
+              <button className="f-btn sm f-btn-success" disabled={busy} onClick={() => { setText('Cleared by invigilator'); setDialog('unlock'); }} title="Unlock workstation">
+                <Unlock size={14} /> Unlock Workstation
+              </button>
+            ) : (
+              <button className="f-btn sm f-btn-danger" disabled={busy} onClick={() => { setText('Suspicious activity / multiple anomalies detected by invigilator'); setDialog('lock'); }} title="Lock workstation">
+                <Lock size={14} /> Lock Workstation
+              </button>
+            )}
+
+            {c.is_paused ? (
+              <button className="f-btn sm f-btn-success" disabled={busy} onClick={() => run('resume', {}, 'Viva resumed')}>
+                <PlayCircle size={14} /> Resume Viva
+              </button>
+            ) : (
+              <button className="f-btn sm" disabled={busy} onClick={() => run('pause', {}, 'Paused for viva')}>
+                <PauseCircle size={14} /> Pause Viva
+              </button>
+            )}
+
+            {c.status !== 'SUBMITTED' && c.status !== 'REGISTERED' && (
+              <button className="f-btn sm f-btn-ghost-danger" disabled={busy} onClick={() => setDialog('force')} title="Force submit candidate and seal workspace">
+                <Send size={14} /> Force Submit
+              </button>
+            )}
+
+            <button
+              className="f-btn sm"
+              style={{ background: '#7c2d12', color: '#ffedd5', borderColor: '#ea580c' }}
+              disabled={busy}
+              onClick={() => { setIncidentRemarks(''); setIncidentSeverity('HIGH'); setIncidentCategory('UNAUTHORIZED_MATERIALS'); setDialog('incident'); }}
+              title="Record official invigilator incident remarks on candidate file"
+            >
+              <ShieldAlert size={14} /> Log Incident
+            </button>
+
+            {slot.status === 'LAUNCHED' && (
+              <button
+                className="f-btn sm f-btn-warning"
+                style={{ background: '#b45309', color: '#fff', borderColor: '#f59e0b' }}
+                onClick={() => { setText('Malpractice suspicion detected. Please face the screen and cease all unauthorized actions.'); setDialog('warn'); }}
+                title="Send official warning directly to student's screen in real time"
+              >
+                <ShieldAlert size={14} /> Warn Candidate
+              </button>
+            )}
+
+            {c.status !== 'SUBMITTED' && (
+              <button className="f-btn sm" onClick={() => { setText('10'); setDialog('extend'); }}>
+                <TimerReset size={14} /> Time
+              </button>
+            )}
+
+            {slot.status === 'LAUNCHED' && (
+              <button className="f-btn sm" onClick={() => { setText(''); setDialog('message'); }}>
+                <MessageSquare size={14} /> Message
+              </button>
+            )}
+
+            {live && (
+              <button
+                className="f-btn sm f-btn-warning"
+                style={{ background: '#b45309', color: '#fff', borderColor: '#d97706' }}
+                disabled={busy}
+                onClick={() => { setText('Hardware/laptop trouble - emergency relief'); setDialog('evacuate'); }}
+                title="Emergency relief: Release kiosk lockdown and proctor hooks so student can restart or use laptop"
+              >
+                <LifeBuoy size={14} /> Evacuate Laptop
+              </button>
+            )}
+
+            {live && <button className="f-btn sm" onClick={() => setDialog('reset')}><RotateCcw size={14} /> Reset session</button>}
+
+            {isEditor && slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && (
+              <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing">
+                <Undo2 size={14} /> Unsubmit
+              </button>
+            )}
+
+            {isEditor && c.status === 'SUBMITTED' && (
+              <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}>
+                <Download size={14} /> Evidence
+              </a>
+            )}
+
+            {isEditor && c.status !== 'REGISTERED' && (
+              <button className="f-btn sm" disabled={busy} onClick={evaluate}>
+                <FlaskConical size={14} /> Evaluate
+              </button>
+            )}
+          </div>
+        )
+      }
+    >
       <div className="f-tabs small">
         {[
           ['code', Code2, 'Live code'],
           ['timeline', History, 'Code timeline'],
           ['identity', Camera, 'Webcam / Identity'],
-          ['grading', Award, 'Grading & Viva'],
+          ...(isEditor ? [['grading', Award, 'Grading & Viva']] : []),
           ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter((t) => t.points > 0).length})`],
           ['session', Info, 'Session & device'],
-          ...(evalRes ? [['eval', FlaskConical, 'Evaluation']] : []),
+          ...(isEditor && evalRes ? [['eval', FlaskConical, 'Evaluation']] : []),
         ].map(([k, Icon, l]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon size={14} /> {l}</button>
         ))}
@@ -223,42 +382,47 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 )}
               </div>
             )}
-            <Editor height="100%" theme="vs-dark" path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
+            <Editor height="100%"
+              theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
+              beforeMount={registerJellyFishTheme}
+              path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
               value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
               options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />
-            <div className="f-grading-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', background: '#0a0f1d', borderTop: '1px solid #1e293b', color: '#cbd5e1', fontSize: '.8rem', flexShrink: 0 }}>
-              <Award size={15} color="#38bdf8" />
-              <span>Auto: <b style={{ color: '#38bdf8' }}>{info?.submission?.score ?? (evalRes?.score ?? '—')}</b> / {info?.submission?.max_score ?? (evalRes?.max_score ?? '—')}</span>
-              <span style={{ color: '#475569' }}>|</span>
-              <span style={{ fontWeight: 600 }}>Marks:</span>
-              <input
-                type="number"
-                className="f-input sm"
-                style={{ width: 75, background: '#111827', color: '#fff', borderColor: '#334155' }}
-                placeholder="Marks"
-                value={marks}
-                onChange={(e) => setMarks(e.target.value)}
-                disabled={!info?.submission}
-                title={info?.submission ? 'Faculty marks' : 'Candidate must submit before marks can be saved'}
-              />
-              <input
-                type="text"
-                className="f-input sm"
-                style={{ flex: 1, background: '#111827', color: '#fff', borderColor: '#334155' }}
-                placeholder={info?.submission ? 'Viva / evaluation remarks...' : 'Candidate not submitted yet (use Force Submit or wait for completion)'}
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-                disabled={!info?.submission}
-              />
-              <button
-                className="f-btn sm f-btn-primary"
-                disabled={busy || !info?.submission}
-                onClick={saveMarks}
-                title="Save marks & remarks to student submission"
-              >
-                <Save size={13} /> Save
-              </button>
-            </div>
+            {isEditor && (
+              <div className="f-grading-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', background: 'var(--d-panel-2, #f1f5f9)', borderTop: '1px solid var(--d-border, #e2e8f0)', color: 'var(--d-text, #0f172a)', fontSize: '.8rem', flexShrink: 0 }}>
+                <Award size={15} color="#0284c7" />
+                <span>Auto: <b style={{ color: '#0284c7' }}>{info?.submission?.score ?? (evalRes?.score ?? '—')}</b> / {info?.submission?.max_score ?? (evalRes?.max_score ?? '—')}</span>
+                <span style={{ color: '#64748b' }}>|</span>
+                <span style={{ fontWeight: 600 }}>Marks:</span>
+                <input
+                  type="number"
+                  className="f-input sm"
+                  style={{ width: 75 }}
+                  placeholder="Marks"
+                  value={marks}
+                  onChange={(e) => setMarks(e.target.value)}
+                  disabled={!info?.submission}
+                  title={info?.submission ? 'Faculty marks' : 'Candidate must submit before marks can be saved'}
+                />
+                <input
+                  type="text"
+                  className="f-input sm"
+                  style={{ flex: 1, background: '#111827', color: '#fff', borderColor: '#334155' }}
+                  placeholder={info?.submission ? 'Viva / evaluation remarks...' : 'Candidate not submitted yet (use Force Submit or wait for completion)'}
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  disabled={!info?.submission}
+                />
+                <button
+                  className="f-btn sm f-btn-primary"
+                  disabled={busy || !info?.submission}
+                  onClick={saveMarks}
+                  title="Save marks & remarks to student submission"
+                >
+                  <Save size={13} /> Save
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -455,6 +619,12 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
           <div><span>Logins</span><b>{c.login_count}</b></div>
           <div><span>Keystrokes</span><b>{c.keystrokes}</b></div>
           <div><span>Violation points</span><b>{c.violation_points} / {slot.max_violations}</b></div>
+          <div>
+            <span>Malpractice Risk</span>
+            <b style={{ color: (c.risk_score >= 80 ? '#ef4444' : c.risk_score >= 55 ? '#f97316' : c.risk_score >= 25 ? '#eab308' : '#22c55e') }}>
+              {c.risk_score ?? 0} / 100 ({c.risk_level ?? 'LOW'})
+            </b>
+          </div>
           <div className="wide"><span>User agent</span><b className="mono small">{c.last_user_agent || '—'}</b></div>
           <div><span>Security agent</span><b>{presence.agent_online ? 'online' : 'offline'}</b></div>
           <div><span>Agent host</span><b>{agent.hostname || '—'}</b></div>
@@ -478,6 +648,108 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
         </div>
       )}
 
+      {dialog === 'warn' && (
+        <Modal
+          title={`Send Official Warning to ${roll}`}
+          subtitle="This warning appears as an urgent modal on the candidate's screen and is announced via audio."
+          onClose={() => setDialog(null)}
+          width={520}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={submitWarn}>
+                <Send size={14} /> Send Official Warning
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <label style={{ fontSize: '.85rem', fontWeight: 600 }}>Candidate: {c?.full_name} ({roll})</label>
+            <textarea
+              className="f-textarea"
+              rows={4}
+              autoFocus
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="e.g. Warning: Keep your face visible to the webcam and remain focused on your code."
+            />
+          </div>
+        </Modal>
+      )}
+      {dialog === 'unlock' && (
+        <Modal
+          title={`Unlock Workstation for ${roll}?`}
+          subtitle="Restores the student's screen and allows them to resume their examination immediately."
+          onClose={() => setDialog(null)}
+          width={480}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button className="f-btn f-btn-success" disabled={busy} onClick={() => run('unlock', { reason: text }, 'Workstation unlocked')}>
+                <Unlock size={14} /> Unlock Workstation
+              </button>
+            </>
+          }
+        >
+          <label className="f-field">
+            <span>Unlock Note / Reason</span>
+            <input className="f-input" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Cleared by invigilator" />
+          </label>
+        </Modal>
+      )}
+      {dialog === 'incident' && (
+        <Modal
+          title={`Log Official Incident Report on ${roll}`}
+          subtitle="Records official proctor incident observations into the candidate's permanent examination file."
+          onClose={() => setDialog(null)}
+          width={540}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button className="f-btn f-btn-danger" disabled={busy || !incidentRemarks.trim()} onClick={submitIncident}>
+                <ShieldAlert size={14} /> Record Incident Report
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label className="f-field">
+              <span>Incident Category</span>
+              <select value={incidentCategory} onChange={(e) => setIncidentCategory(e.target.value)}>
+                <option value="UNAUTHORIZED_MATERIALS">Unauthorized Materials / Notes</option>
+                <option value="COMMUNICATION_TALKING">Communication / Talking to Peer</option>
+                <option value="IMPERSONATION_SUBSTITUTE">Impersonation / Substitute Candidate</option>
+                <option value="UNAUTHORIZED_DEVICE">Unauthorized Device / Phone / Smartwatch</option>
+                <option value="LEAVING_SEAT">Leaving Seat / Camera Obstruction</option>
+                <option value="SCREEN_TAMPERING">Screen Tampering / VM / Second Display</option>
+                <option value="GENERAL_MISCONDUCT">General Misconduct / Rule Violation</option>
+              </select>
+            </label>
+
+            <label className="f-field">
+              <span>Severity Level</span>
+              <select value={incidentSeverity} onChange={(e) => setIncidentSeverity(e.target.value)}>
+                <option value="CRITICAL">CRITICAL (Immediate Disqualification / Exam Nullification)</option>
+                <option value="HIGH">HIGH (Serious Breach / Disciplinary Referral)</option>
+                <option value="MEDIUM">MEDIUM (Moderate Anomaly / Suspicious Conduct)</option>
+                <option value="LOW">LOW (Minor Advisory Observation)</option>
+              </select>
+            </label>
+
+            <label className="f-field">
+              <span>Official Invigilator Remarks *</span>
+              <textarea
+                className="f-textarea"
+                rows={4}
+                required
+                value={incidentRemarks}
+                onChange={(e) => setIncidentRemarks(e.target.value)}
+                placeholder="Provide objective facts: time observed, actions taken, confiscated items, physical desk location, etc."
+              />
+            </label>
+          </div>
+        </Modal>
+      )}
       {dialog === 'lock' && (
         <Modal title={`Lock ${roll}`} subtitle="The student's screen is blocked instantly; their work is preserved." onClose={() => setDialog(null)} width={480}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-danger" disabled={busy} onClick={() => run('lock', { reason: text }, 'Workstation locked')}>Lock now</button></>}>

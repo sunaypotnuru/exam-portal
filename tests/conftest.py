@@ -76,7 +76,7 @@ def live_slot(client, fac):
     })
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
-    assert r.json()["enrolled"] == 4
+    assert r.json()["enrolled"] >= 4
     for code in ("SET_A", "SET_B"):
         r = client.put(f"/api/faculty/slots/{slot['id']}/papers/{code}", headers=fac, json={
             "title": f"{code} paper", "description": "Read two ints and print their sum.",

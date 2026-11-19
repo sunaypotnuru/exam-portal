@@ -20,5 +20,11 @@ if exist "%~dp0..\launch_exam_kiosk.bat" (
 ) else (
     echo Downloading launcher from %SERVER_ADDR% ...
     curl -s -f "%SERVER_ADDR%/api/kiosk/launcher.bat" -o "%TEMP%\UAI_Exam_Kiosk.bat"
+    if errorlevel 1 (
+        echo [ERROR] Failed to download launcher from %SERVER_ADDR%.
+        echo Please ensure the exam server is running and accessible.
+        pause
+        exit /b 1
+    )
     call "%TEMP%\UAI_Exam_Kiosk.bat" "%SERVER_ADDR%"
 )

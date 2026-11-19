@@ -4,6 +4,7 @@ import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle
 import { SetBadge, Field, Empty } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
+import { registerJellyFishTheme } from '../../../../services/editorExtensions';
 
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 const MATCH = [['exact', 'Exact (trailing spaces ignored)'], ['ignore_whitespace', 'Ignore all whitespace'], ['ignore_case', 'Ignore case'], ['contains', 'Output contains'], ['regex', 'Regular expression']];
@@ -136,7 +137,10 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
                     <label className="f-check"><input type="checkbox" disabled={frozen || testsOnly} checked={!!cur.read_only} onChange={(e) => updFile(cur.file_path, { read_only: e.target.checked })} /> Read-only for students (data / header files)</label>
                     {!frozen && !testsOnly && <button className="f-icon-btn danger" onClick={() => removeFile(cur.file_path)}><Trash2 size={14} /></button>}
                   </div>
-                  <Editor height="100%" theme="vs-dark" path={`paper/${slot.id}/${active}/${cur.file_path}`} language={lang(cur.file_path)} value={cur.file_content}
+                  <Editor height="100%"
+                    theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
+                    beforeMount={registerJellyFishTheme}
+                    path={`paper/${slot.id}/${active}/${cur.file_path}`} language={lang(cur.file_path)} value={cur.file_content}
                     onChange={(v) => !(frozen || testsOnly) && updFile(cur.file_path, { file_content: v || '' })}
                     options={{ readOnly: frozen || testsOnly, minimap: { enabled: false }, fontSize: 13, automaticLayout: true, scrollBeyondLastLine: false }} />
                 </>
@@ -177,6 +181,218 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   );
 }
 
+function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload, onDirtyChange }) {
+  const toast = useToast();
+  const [draft, setDraft] = useState(() => ({
+    title: initialSet?.title || `MCQ Paper — ${active.replace('_', ' ')}`,
+    description: initialSet?.description || 'Objective multiple-choice question paper.',
+    questions: (initialSet?.questions || []).map((q, idx) => ({
+      id: q.id || `q${idx + 1}`,
+      question: q.question || q.title || '',
+      code_snippet: q.code_snippet || '',
+      options: (q.options && q.options.length)
+        ? q.options.map((o) => ({ id: o.id || 'A', text: o.text || '' }))
+        : [
+            { id: 'A', text: '' },
+            { id: 'B', text: '' },
+            { id: 'C', text: '' },
+            { id: 'D', text: '' },
+          ],
+      correct_option: q.correct_option || 'A',
+      points: Number(q.points || q.marks || 1),
+      negative_points: Number(q.negative_points || 0),
+    })),
+  }));
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const upd = (patch) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setDirty(true);
+    if (onDirtyChange) onDirtyChange(true);
+  };
+
+  const updQ = (idx, patch) => {
+    const nextQ = draft.questions.map((q, i) => (i === idx ? { ...q, ...patch } : q));
+    upd({ questions: nextQ });
+  };
+
+  const updOpt = (qIdx, optIdx, text) => {
+    const q = draft.questions[qIdx];
+    const nextOpts = q.options.map((o, i) => (i === optIdx ? { ...o, text } : o));
+    updQ(qIdx, { options: nextOpts });
+  };
+
+  const addQuestion = () => {
+    const newQ = {
+      id: `q${Date.now().toString(36)}`,
+      question: '',
+      code_snippet: '',
+      options: [
+        { id: 'A', text: '' },
+        { id: 'B', text: '' },
+        { id: 'C', text: '' },
+        { id: 'D', text: '' },
+      ],
+      correct_option: 'A',
+      points: 2,
+      negative_points: 0.5,
+    };
+    upd({ questions: [...draft.questions, newQ] });
+  };
+
+  const removeQuestion = (idx) => {
+    if (!window.confirm('Remove this question?')) return;
+    upd({ questions: draft.questions.filter((_, i) => i !== idx) });
+  };
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await facultyApi.savePaper(slot.id, active, {
+        title: draft.title,
+        description: draft.description,
+        files: [],
+        test_cases: [],
+        questions: draft.questions,
+      });
+      toast(`${active.replace('_', ' ')} MCQ paper saved`, 'success');
+      setDirty(false);
+      if (onDirtyChange) onDirtyChange(false);
+      onReload();
+      if (onSaved) onSaved();
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const totalMarks = draft.questions.reduce((s, q) => s + Number(q.points || 0), 0);
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ fontSize: '.9rem', color: 'var(--muted, #9ca3af)' }}>
+          <b>{draft.questions.length}</b> Questions · <b>{totalMarks}</b> Total Marks
+          {slot.negative_marking && <span style={{ marginLeft: 8, color: '#f59e0b' }}>(Negative marking enabled)</span>}
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {!frozen && (
+            <button className="f-btn sm" onClick={addQuestion} disabled={busy}>
+              <Plus size={14} /> Add Question
+            </button>
+          )}
+          {!frozen && (
+            <button className="f-btn sm f-btn-primary" onClick={save} disabled={busy || !dirty}>
+              <Save size={14} /> {dirty ? 'Save Questions' : 'Saved'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="f-paper" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <section className="f-card">
+          <Field label="Paper Title">
+            <input value={draft.title} disabled={frozen} onChange={(e) => upd({ title: e.target.value })} />
+          </Field>
+          <Field label="Instructions shown to candidates">
+            <textarea rows={3} value={draft.description} disabled={frozen} onChange={(e) => upd({ description: e.target.value })} />
+          </Field>
+        </section>
+
+        {draft.questions.map((q, qIdx) => (
+          <section key={q.id || qIdx} className="f-card" style={{ borderLeft: '4px solid var(--primary, #3b82f6)' }}>
+            <div className="f-card-head" style={{ marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="badge badge-launched" style={{ fontSize: '.8rem' }}>Question {qIdx + 1}</span>
+                <span className="mono" style={{ color: 'var(--muted, #9ca3af)', fontSize: '.75rem' }}>ID: {q.id}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <label style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)' }}>Points:</label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    step={0.5}
+                    value={q.points}
+                    disabled={frozen}
+                    style={{ width: 64, padding: '4px 6px', fontSize: '.85rem' }}
+                    onChange={(e) => updQ(qIdx, { points: Number(e.target.value) })}
+                  />
+                </div>
+                {!frozen && (
+                  <button className="f-icon-btn danger" onClick={() => removeQuestion(qIdx)} title="Delete question">
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <Field label="Question Statement *">
+              <textarea
+                rows={3}
+                required
+                value={q.question}
+                disabled={frozen}
+                placeholder="Enter the question text here…"
+                onChange={(e) => updQ(qIdx, { question: e.target.value })}
+              />
+            </Field>
+
+            <Field label="Code snippet / context (optional)">
+              <textarea
+                rows={3}
+                className="mono"
+                value={q.code_snippet}
+                disabled={frozen}
+                placeholder="Optional code block to accompany question…"
+                onChange={(e) => updQ(qIdx, { code_snippet: e.target.value })}
+              />
+            </Field>
+
+            <div style={{ marginTop: 12 }}>
+              <label style={{ fontSize: '.82rem', fontWeight: 600, display: 'block', marginBottom: 6 }}>
+                Answer Options & Correct Key:
+              </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {q.options.map((opt, optIdx) => (
+                  <div key={opt.id || optIdx} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: frozen ? 'default' : 'pointer' }}>
+                      <input
+                        type="radio"
+                        name={`correct_${q.id || qIdx}`}
+                        checked={q.correct_option === opt.id}
+                        disabled={frozen}
+                        onChange={() => updQ(qIdx, { correct_option: opt.id })}
+                      />
+                      <span className="mono" style={{ fontWeight: 700, minWidth: 20 }}>{opt.id}.</span>
+                    </label>
+                    <input
+                      value={opt.text}
+                      disabled={frozen}
+                      placeholder={`Option ${opt.id} text…`}
+                      style={{ flex: 1 }}
+                      onChange={(e) => updOpt(qIdx, optIdx, e.target.value)}
+                    />
+                    {q.correct_option === opt.id && (
+                      <span style={{ fontSize: '.75rem', color: '#10b981', fontWeight: 600 }}>✓ Correct</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        ))}
+
+        {draft.questions.length === 0 && (
+          <Empty text="No questions added yet. Click 'Add Question' above to create one." />
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function PapersTab({ slot, editor, onSaved }) {
   const { data, reload } = useAsync(() => facultyApi.papers(slot.id), [slot.id]);
   const [active, setActive] = useState(slot.set_codes?.[0] || 'SET_A');
@@ -205,17 +421,30 @@ export default function PapersTab({ slot, editor, onSaved }) {
       </div>
 
       {!currentSet ? <Empty text="Set not found." /> : (
-        <PaperSetEditor
-          key={`${slot.id}-${active}`}
-          slot={slot}
-          active={active}
-          initialSet={currentSet}
-          frozen={frozen}
-          testsOnly={testsOnly}
-          onSaved={onSaved}
-          onReload={reload}
-          onDirtyChange={setIsDirty}
-        />
+        slot.exam_type === 'MCQ' ? (
+          <MCQPaperSetEditor
+            key={`${slot.id}-${active}`}
+            slot={slot}
+            active={active}
+            initialSet={currentSet}
+            frozen={frozen}
+            onSaved={onSaved}
+            onReload={reload}
+            onDirtyChange={setIsDirty}
+          />
+        ) : (
+          <PaperSetEditor
+            key={`${slot.id}-${active}`}
+            slot={slot}
+            active={active}
+            initialSet={currentSet}
+            frozen={frozen}
+            testsOnly={testsOnly}
+            onSaved={onSaved}
+            onReload={reload}
+            onDirtyChange={setIsDirty}
+          />
+        )
       )}
     </div>
   );

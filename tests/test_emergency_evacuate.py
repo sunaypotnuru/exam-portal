@@ -152,3 +152,33 @@ def test_api_cand_evacuate_endpoint(evac_env):
     # Candidate in DB has session cleared
     db_cand = service.get_candidate(slot["id"], roll)
     assert db_cand["active_session_id"] == ""
+
+
+def test_evacuate_submitted_and_locked_states(evac_env):
+    slot, cand = evac_env
+    faculty_user = {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"}
+    roll = cand["roll_number"]
+
+    # Start candidate
+    slot, cand, _ = service.student_login(
+        slot["exam_lab_id"], "enter-pw", roll, "cand-pw", "127.0.0.1", "Mozilla/5.0", "fp-test2"
+    )
+    service.start_exam(slot, cand)
+
+    # 1. Active but locked candidate CAN be evacuated
+    service.set_lock(slot["id"], roll, True, faculty_user, "Cheating suspicion lock")
+    locked_cand = service.get_candidate(slot["id"], roll)
+    assert locked_cand["is_locked"] is True
+    assert locked_cand["status"] == "ACTIVE"
+    evac_locked = service.evacuate_candidate(slot["id"], roll, faculty_user, "Hardware malfunction while locked")
+    assert evac_locked.get("agent_info", {}).get("evacuated") is True
+
+    # 2. Candidate who has SUBMITTED cannot be evacuated
+    service.seal_submission(slot, cand, mode="FORCED", submitted_by="faculty@uai.edu")
+    sub_cand = service.get_candidate(slot["id"], roll)
+    assert sub_cand["status"] == "SUBMITTED"
+
+    with pytest.raises(ServiceError) as exc_info:
+        service.evacuate_candidate(slot["id"], roll, faculty_user, "Attempt evacuate submitted")
+    assert exc_info.value.status == 409
+    assert "already submitted" in exc_info.value.detail.lower()

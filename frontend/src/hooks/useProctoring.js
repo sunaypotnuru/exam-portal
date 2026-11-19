@@ -3,27 +3,65 @@ import { studentApi, isMac } from '../services/api';
 import { voiceAnnouncer } from '../services/voice';
 
 /**
- * Browser-side anomaly detectors and anti-malpractice enforcement.
- * Every detected security event is securely reported to the server.
+ * Enterprise Browser-Side Proctoring & Lockdown Engine.
+ *
+ * Capabilities:
+ *  1. Comprehensive Keyboard Event Trap:
+ *     - Swallows and blocks F1-F12, PrintScreen, Win/Meta keys, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+F4.
+ *     - Blocks DevTools shortcuts (Ctrl+Shift+I/J/C/M/K/E/P, Ctrl+U, Cmd+Opt+I/J/C).
+ *     - Blocks Ctrl+P, Ctrl+S (unless in editor), Ctrl+O, Ctrl+H, Ctrl+J, Ctrl+N/T/W.
+ *     - Restricts Copy/Cut/Select-All outside legitimate code editor / inputs.
+ *  2. Paste Burst & Clipboard Leak Detection:
+ *     - Analyzes paste payload length and origin.
+ *     - Flags CLIPBOARD_BURST on large external blocks (> 80 chars) not matching internal clipboard.
+ *  3. Multi-Vector DevTools Detection:
+ *     - Vector 1: Viewport dimension shrinking delta (docked inspector).
+ *     - Vector 2: Debugger statement timing trap (detects paused execution or open inspector).
+ *     - Vector 3: Console DOM inspection getter trap.
+ *  4. Multi-Monitor & Extended Display Detection:
+ *     - window.screen.isExtended, screen bounds changes, and viewport mouse exit traps.
+ *  5. Tab Switch & Visibility Duration Tracking:
+ *     - Measures exact seconds spent outside the exam tab.
+ *     - Accumulates violation strikes and triggers quarantine lockdown when threshold is exceeded.
  */
-export default function useProctoring({ enabled, onFullscreenChange, onServerResult, onBlocked }) {
-  const cb = useRef({ onFullscreenChange, onServerResult, onBlocked });
+export default function useProctoring({ enabled, onFullscreenChange, onServerResult, onBlocked, onThresholdExceeded }) {
+  const cb = useRef({ onFullscreenChange, onServerResult, onBlocked, onThresholdExceeded });
   useEffect(() => {
-    cb.current = { onFullscreenChange, onServerResult, onBlocked };
+    cb.current = { onFullscreenChange, onServerResult, onBlocked, onThresholdExceeded };
   });
 
   useEffect(() => {
     if (!enabled) return undefined;
     const last = {};
+    let strikes = 0;
+    let tabHiddenAt = 0;
+    let blurStartedAt = 0;
+
     const report = (type, detail, extra = {}) => {
       const now = Date.now();
-      if (now - (last[type] || 0) < 1500) return;
+      if (now - (last[type] || 0) < 1400) return;
       last[type] = now;
       studentApi.telemetry(type, { detail, ...extra, url: window.location.pathname })
-        .then((r) => { if (cb.current.onServerResult) cb.current.onServerResult(r); })
+        .then((r) => {
+          if (cb.current.onServerResult) cb.current.onServerResult(r);
+        })
         .catch(() => {});
     };
-    const blocked = (msg) => { if (cb.current.onBlocked) cb.current.onBlocked(msg); };
+
+    const blocked = (msg) => {
+      if (cb.current.onBlocked) cb.current.onBlocked(msg);
+    };
+
+    const checkStrikes = (reason) => {
+      strikes += 1;
+      if (strikes >= 5) {
+        report('LOCKDOWN_THRESHOLD_EXCEEDED', `Proctoring violation limit reached (${strikes} strikes): ${reason}`, { strikes });
+        voiceAnnouncer.speak('Violation threshold exceeded. Workstation locked.', true);
+        if (cb.current.onThresholdExceeded) {
+          cb.current.onThresholdExceeded(`Violation threshold reached (${strikes} strikes): ${reason}`);
+        }
+      }
+    };
 
     const onFs = () => {
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -31,55 +69,73 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       if (!fs) {
         voiceAnnouncer.announceFullscreenExit();
         report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode');
+        checkStrikes('Left fullscreen');
       }
     };
 
     const onVis = () => {
       if (document.hidden) {
+        tabHiddenAt = Date.now();
         voiceAnnouncer.announceTabSwitch();
         report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)');
+        checkStrikes('Tab switched away');
+      } else if (tabHiddenAt > 0) {
+        const awaySecs = Math.max(1, Math.round((Date.now() - tabHiddenAt) / 1000));
+        tabHiddenAt = 0;
+        report('TAB_SWITCH_RETURN', `Returned to exam after ${awaySecs}s in another application`, { duration_seconds: awaySecs });
       }
     };
 
     let blurTimer = null;
     const onBlur = () => {
       clearTimeout(blurTimer);
+      blurStartedAt = Date.now();
       blurTimer = setTimeout(() => {
-        // If the browser window as a whole has focus, do not report blur
         if (document.hasFocus()) return;
-        report('WINDOW_BLUR', 'Exam window lost focus');
+        report('WINDOW_BLUR', 'Exam window lost focus to another application');
+        checkStrikes('Window lost focus');
       }, 400);
     };
 
     const onFocus = () => {
       clearTimeout(blurTimer);
+      if (blurStartedAt > 0) {
+        const blurSecs = Math.max(1, Math.round((Date.now() - blurStartedAt) / 1000));
+        blurStartedAt = 0;
+        if (blurSecs >= 3) {
+          report('WINDOW_BLUR_RETURN', `Exam window regained focus after ${blurSecs}s blur`, { duration_seconds: blurSecs });
+        }
+      }
     };
 
-    // On macOS the Command key is the everyday modifier (Cmd+C / Cmd+S / Cmd+Z ...): it must neither be
-    // reported as a "Windows key" press nor shadow the Ctrl-based rules, and Option+Arrow / Option+letter
-    // are normal text-editing and typing combinations there.
     const MAC = isMac();
     const mod = (e) => e.ctrlKey || (MAC && e.metaKey);
-    const ALT_BLOCKED = MAC ? ['Tab', 'F4'] : ['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'F4', 'd', 'D'];
-    const MOD_BLOCKED = MAC ? ['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm', 'l', 'e', 'k', 'd', 'b'] : ['t', 'n', 'w', 'p', 'o', 'r', 'j', 'l', 'e', 'k', 'd', 'b'];
     const keyOf = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
     const combo = (e) => `${e.ctrlKey ? 'Ctrl+' : ''}${e.metaKey && MAC ? 'Cmd+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`;
 
-    const KEY_BLOCKS = [
-      (e) => mod(e) && !e.altKey && !e.shiftKey && MOD_BLOCKED.includes(keyOf(e)),
-      (e) => e.ctrlKey && e.key === 'Tab',
-      (e) => e.altKey && ALT_BLOCKED.includes(e.key),
-      (e) => e.ctrlKey && ['PageUp', 'PageDown'].includes(e.key),
-      (e) => ['F1', 'F3', 'F5', 'F6', 'F7', 'F10', 'F11'].includes(e.key),
-      (e) => mod(e) && e.shiftKey && ['n', 'p', 't', 'w', 'b', 'o', 'Delete'].includes(keyOf(e)),
-    ];
+    const FUNCTION_KEYS = new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
+    const MOD_BLOCKED = new Set(['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm', 'l', 'e', 'k', 'd', 'b', 'u']);
 
     const onKey = (e) => {
-      if (!MAC && (e.key === 'Meta' || e.metaKey)) {
+      // 1. Windows / Meta Key Trap
+      if (e.key === 'Meta' || (!MAC && e.metaKey)) {
         e.preventDefault();
-        report('WINDOWS_KEY_ATTEMPT', 'Windows/Meta key pressed');
+        e.stopPropagation();
+        report('WINDOWS_KEY_ATTEMPT', 'Windows/Meta key intercepted');
+        blocked('Windows key shortcuts are disabled.');
         return;
       }
+
+      // 2. PrintScreen / Screenshot Trap
+      if (e.key === 'PrintScreen' || e.key === 'Snapshot') {
+        e.preventDefault();
+        e.stopPropagation();
+        report('SCREENSHOT_ATTEMPT', 'PrintScreen key intercepted');
+        blocked('Taking screenshots is strictly prohibited.');
+        return;
+      }
+
+      // 3. Task Manager shortcuts
       if (e.shiftKey && e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -87,37 +143,87 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         blocked('Task Manager is disabled during the exam.');
         return;
       }
+
+      // 4. Context Menu key
       if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
         e.preventDefault();
         e.stopPropagation();
         report('CONTEXT_MENU', 'Context menu key blocked');
         return;
       }
+
       const k = keyOf(e);
+
+      // 5. Developer Tools shortcuts (multi-platform)
       const devtools = e.key === 'F12'
-        || (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k'].includes(k))
+        || (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k', 'm', 'e', 'p'].includes(k))
         || (e.ctrlKey && k === 'u')
-        || (MAC && e.metaKey && e.altKey && ['KeyI', 'KeyJ', 'KeyC', 'KeyU', 'KeyK'].includes(e.code))
-        || (MAC && e.metaKey && e.shiftKey && ['KeyI', 'KeyJ', 'KeyC'].includes(e.code));
+        || (MAC && e.metaKey && e.altKey && ['i', 'j', 'c', 'u', 'k'].includes(k))
+        || (MAC && e.metaKey && e.shiftKey && ['i', 'j', 'c'].includes(k));
+
       if (devtools) {
         e.preventDefault();
         e.stopPropagation();
-        report('DEVTOOLS_ATTEMPT', `Blocked ${combo(e)}`);
+        report('DEVTOOLS_ATTEMPT', `Blocked developer tools shortcut ${combo(e)}`);
         blocked('Developer tools are disabled during the exam.');
+        checkStrikes('Attempted DevTools shortcut');
         return;
       }
-      if (mod(e) && k === 's') { e.preventDefault(); return; } // handled by editor save
-      if (mod(e) && k === 'f' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; }
-      if (mod(e) && k === 'h' && !e.target.closest?.('.monaco-editor')) { e.preventDefault(); return; } // prevent history outside editor
-      if (KEY_BLOCKS.some((fn) => { try { return fn(e); } catch { return false; } })) {
+
+      // 6. Function Keys Trap (F1 - F12)
+      if (FUNCTION_KEYS.has(e.key)) {
         e.preventDefault();
         e.stopPropagation();
-        report('TAB_SWITCH_ATTEMPT', `Blocked shortcut ${combo(e)}`);
+        report('KEYBOARD_TRAP', `Function key ${e.key} blocked`);
+        return;
+      }
+
+      // 7. Alt+Tab / Alt+F4 / Alt+Esc / Window Switching Combos
+      if (e.altKey && ['Tab', 'Escape', 'F4', 'ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        report('TAB_SWITCH_ATTEMPT', `Blocked ${combo(e)}`);
+        blocked('Window switching shortcuts are disabled.');
+        return;
+      }
+
+      // 8. Ctrl+Tab / Ctrl+PageUp / Ctrl+PageDown tab cycling
+      if (e.ctrlKey && ['Tab', 'PageUp', 'PageDown'].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        report('TAB_SWITCH_ATTEMPT', `Blocked ${combo(e)}`);
+        return;
+      }
+
+      // 9. Document save shortcut (allow in code editor only, suppress browser Save As)
+      if (mod(e) && k === 's') {
+        e.preventDefault();
+        return;
+      }
+
+      // 10. Select All (Ctrl+A / Cmd+A) - allow inside editor/inputs, block outside
+      if (mod(e) && k === 'a') {
+        const inInput = !!e.target?.closest?.('.monaco-editor, input, textarea, .term');
+        if (!inInput) {
+          e.preventDefault();
+          report('SELECT_ALL_BLOCKED', 'Select All blocked outside code editor');
+          return;
+        }
+      }
+
+      // 11. Restricted browser shortcuts (Ctrl+P, Ctrl+O, Ctrl+H, Ctrl+T, etc.)
+      if (mod(e) && !e.altKey && MOD_BLOCKED.has(k)) {
+        const isEditorFind = (k === 'f' || k === 'h') && !!e.target?.closest?.('.monaco-editor');
+        if (!isEditorFind) {
+          e.preventDefault();
+          e.stopPropagation();
+          report('BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
+          return;
+        }
       }
     };
 
     const onCopy = (e) => {
-      // Legitimate copy targets: code editor, terminal, input fields, textareas, or explicitly permitted areas
       const isAllowed = !!e.target?.closest?.('.monaco-editor, input, textarea, [data-allow-copy="true"], .term');
       if (!isAllowed) {
         e.preventDefault();
@@ -127,20 +233,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       }
     };
 
-    const onDragStart = (e) => {
-      // Prevent dragging text or elements
-      const isEditor = !!e.target?.closest?.('.monaco-editor');
-      if (!isEditor) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-
     const onPaste = (e) => {
-      // 1. Explicitly permitted areas (e.g. stdin input in terminal, assistant modals)
+      // 1. Explicitly permitted areas (e.g. terminal stdin, assistant modal)
       if (e.target?.closest?.('[data-allow-paste="true"]')) return;
 
-      // If Monaco's internal paste command is currently executing, prevent duplicate paste and don't report
+      // 2. Monaco editor internal paste command execution
       if (typeof window !== 'undefined' && window.__uai_pasting_internal) {
         e.preventDefault();
         return;
@@ -149,18 +246,23 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       const pastedText = (e.clipboardData && e.clipboardData.getData('text')) || '';
       const internalClip = typeof window !== 'undefined' ? window.__uai_internal_clip : '';
 
-      // 2. Allow if the pasted text matches the student's internal editor clipboard
+      // 3. Allowed if matches candidate's internal in-editor clipboard
       if (internalClip && pastedText === internalClip) {
-        // Internal copy-paste within student's editor: allow Monaco to execute it cleanly
         return;
       }
 
-      // 3. Otherwise, block external paste and report anomaly
+      // 4. Block external paste and detect potential huge external solution bursts
       e.preventDefault();
       e.stopPropagation();
       voiceAnnouncer.announcePasteBlocked();
       const len = pastedText.length;
-      report('PASTE_BLOCKED', `Blocked paste of ${len} characters from the system clipboard`, { length: len });
+
+      if (len > 80) {
+        report('CLIPBOARD_BURST', `Detected unauthorized clipboard paste burst of ${len} characters`, { length: len });
+        checkStrikes('External code paste burst');
+      } else {
+        report('PASTE_BLOCKED', `Blocked external paste of ${len} characters`, { length: len });
+      }
       blocked('Pasting external content is not allowed. Copy/paste works inside your own code editor only.');
     };
 
@@ -172,6 +274,12 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
 
     const onDragOver = (e) => e.preventDefault();
+    const onDragStart = (e) => {
+      if (!e.target?.closest?.('.monaco-editor')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
 
     const onContext = (e) => {
       e.preventDefault();
@@ -181,30 +289,78 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
     const onPrint = () => report('PRINT_ATTEMPT', 'Print dialog requested');
     const onBeforeUnload = (e) => {
-      report('PAGE_UNLOAD', 'Tried to close or reload the exam page');
+      report('PAGE_UNLOAD', 'Candidate tried to reload or close the exam window');
       e.preventDefault();
       e.returnValue = '';
       return '';
     };
-    const onOffline = () => report('NETWORK_OFFLINE', 'Browser reported network offline');
-    const onOnline = () => report('NETWORK_ONLINE', 'Browser back online');
+
+    const onOffline = () => report('NETWORK_OFFLINE', 'Workstation network disconnected');
+    const onOnline = () => report('NETWORK_ONLINE', 'Workstation network reconnected');
+
     const onLeave = (e) => {
-      if (!e.relatedTarget && e.clientY <= 0) report('MOUSE_LEFT_WINDOW', 'Mouse left the exam window');
+      if (!e.relatedTarget && (e.clientY <= 0 || e.clientX <= 0 || e.clientX >= window.innerWidth)) {
+        report('MOUSE_LEFT_WINDOW', 'Mouse pointer exited exam viewport');
+      }
     };
 
-    // Docked DevTools / screen-extension heuristics
+    // Multi-Vector DevTools & Multi-Monitor Periodic Watchdog
     let devOpen = false;
     let multiMon = false;
+
+    // Console getter trap for DevTools detection
+    const consoleTrapElement = typeof document !== 'undefined' ? document.createElement('div') : null;
+    if (consoleTrapElement) {
+      try {
+        Object.defineProperty(consoleTrapElement, 'id', {
+          get: () => {
+            report('DEVTOOLS_OPENED', 'DevTools console inspection triggered');
+            checkStrikes('Opened DevTools console');
+            return '';
+          },
+        });
+      } catch { /* ignore */ }
+    }
+
     const poll = setInterval(() => {
+      // Vector 1: Viewport dimension shrinking delta
       const w = window.outerWidth - window.innerWidth;
       const h = window.outerHeight - window.innerHeight;
-      const open = w > 240 || h > 240;
-      if (open && !devOpen) report('DEVTOOLS_OPEN', `Viewport shrunk by ${w}x${h}px — developer tools likely docked`);
+      const open = w > 170 || h > 170;
+      if (open && !devOpen) {
+        report('DEVTOOLS_OPENED', `Viewport shrunk by ${w}x${h}px — docked developer tools detected`);
+        checkStrikes('Docked DevTools detected');
+      }
       devOpen = open;
+
+      // Vector 2: Debugger timing statement trap
+      try {
+        const t0 = performance.now();
+        // eslint-disable-next-line no-debugger
+        (function() { debugger; })();
+        const dt = performance.now() - t0;
+        if (dt > 120) {
+          report('DEVTOOLS_OPENED', `DevTools debugger timing trap triggered (${Math.round(dt)}ms latency)`);
+          checkStrikes('DevTools debugger trap');
+        }
+      } catch { /* ignore */ }
+
+      // Vector 3: Console inspection trap
+      if (consoleTrapElement) {
+        try {
+          console.log('%c', consoleTrapElement);
+        } catch { /* ignore */ }
+      }
+
+      // Multi-Monitor / Extended Display Detection
       const extended = !!(window.screen && window.screen.isExtended);
-      if (extended && !multiMon) report('MULTIPLE_MONITORS', 'Browser reports an extended (multi-monitor) desktop');
+      if (extended && !multiMon) {
+        report('MULTI_MONITOR', 'Browser reports an active extended (multi-monitor) desktop');
+        voiceAnnouncer.speak('Multiple displays detected. Secondary display is prohibited.', true);
+        checkStrikes('Extended desktop / multi-monitor detected');
+      }
       multiMon = extended;
-    }, 3000);
+    }, 2800);
 
     document.addEventListener('fullscreenchange', onFs);
     document.addEventListener('webkitfullscreenchange', onFs);

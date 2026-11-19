@@ -58,6 +58,18 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const refresh = useDebounced(reload, 1500);
   useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh(); }, [slotId]);
   const editor = user?.role !== 'INVIGILATOR';
+  const isInvigilator = user?.role === 'INVIGILATOR';
+
+  const accessibleTabs = isInvigilator
+    ? [
+        ['monitor', Activity, 'Live Monitor'],
+        ['candidates', Users, 'Candidates'],
+        ['anomalies', ShieldAlert, 'Anomalies'],
+      ]
+    : TABS;
+
+  const allowedTabKeys = new Set(accessibleTabs.map(([k]) => k));
+  const activeTab = allowedTabKeys.has(tab) ? tab : 'monitor';
 
   const doReveal = async () => {
     if (passwords) return true;
@@ -147,8 +159,8 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
           <div className="f-btn-row">
             {editor && slot.status !== 'COMPLETED' && <button className="f-btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>}
             {editor && <button className="f-btn" onClick={doClone}><Copy size={14} /> Clone</button>}
-            <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Archive ZIP</a>
-            <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Results</a>
+            {editor && <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Archive ZIP</a>}
+            {editor && <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Results</a>}
             {editor && slot.status === 'COMPLETED' && (
               <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')} title="Delete slot and free storage">
                 <Trash2 size={14} /> Delete slot
@@ -164,8 +176,8 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       </div>
 
       <div className="f-tabs">
-        {TABS.map(([k, Icon, l]) => (
-          <button key={k} className={tab === k ? 'on' : ''} onClick={() => go('slots', slot.id, k)}>
+        {accessibleTabs.map(([k, Icon, l]) => (
+          <button key={k} className={activeTab === k ? 'on' : ''} onClick={() => go('slots', slot.id, k)}>
             <Icon size={15} /> {l}
             {k === 'monitor' && slot.status === 'LAUNCHED' && <i className="dot dot-on pulse" />}
             {k === 'anomalies' && Number(slot.total_violations) > 0 && <em>{slot.total_violations}</em>}
@@ -174,13 +186,13 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       </div>
 
       <div className="f-tab-body">
-        {tab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} editor={editor} user={user} />}
-        {tab === 'candidates' && <CandidatesTab slot={slot} editor={editor} user={user} />}
-        {tab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} user={user} />}
-        {tab === 'anomalies' && <SlotAnomaliesTab slot={slot} go={go} />}
-        {tab === 'results' && <ResultsTab slot={slot} editor={editor} user={user} />}
-        {tab === 'similarity' && <SimilarityTab slot={slot} />}
-        {tab === 'activity' && <ActivityTab slot={slot} />}
+        {activeTab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} editor={editor} user={user} />}
+        {activeTab === 'candidates' && <CandidatesTab slot={slot} editor={editor} user={user} />}
+        {!isInvigilator && activeTab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} user={user} />}
+        {activeTab === 'anomalies' && <SlotAnomaliesTab slot={slot} go={go} />}
+        {!isInvigilator && activeTab === 'results' && <ResultsTab slot={slot} editor={editor} user={user} />}
+        {!isInvigilator && activeTab === 'similarity' && <SimilarityTab slot={slot} />}
+        {!isInvigilator && activeTab === 'activity' && <ActivityTab slot={slot} />}
       </div>
 
       {broadcastOpen && (

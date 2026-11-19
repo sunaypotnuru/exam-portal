@@ -3,6 +3,7 @@ import { ShieldCheck, LogOut } from 'lucide-react';
 import StudentLoginModal from './StudentLoginModal';
 import PreExamBriefing from './PreExamBriefing';
 import StudentView from './StudentView';
+import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import { studentApi, tokens } from '../../services/api';
@@ -20,6 +21,7 @@ export default function StudentApp() {
   const [booting, setBooting] = useState(!!tokens.student());
   const [revoked, setRevoked] = useState('');
   const [messages, setMessages] = useState([]);
+  const [activeWarning, setActiveWarning] = useState(null);
   const [submission, setSubmission] = useState(null);
   const [agentOnline, setAgentOnline] = useState(false);
   const [agentSanitized, setAgentSanitized] = useState(true);
@@ -108,6 +110,21 @@ export default function StudentApp() {
             return [...prev, { id: msgId, message: msg.message, sender: 'Invigilator', created_at: msg.at || new Date().toISOString(), fresh: true }];
           });
         }
+        break;
+      }
+      case 'warning': {
+        const warnPayload = {
+          id: msg.id || `w-${Date.now()}`,
+          message: msg.message,
+          sender: msg.sender || 'Invigilator',
+          created_at: msg.at || new Date().toISOString(),
+        };
+        setActiveWarning(warnPayload);
+        setMessages((prev) => {
+          if (prev.some((x) => x.id === msg.id)) return prev;
+          voiceAnnouncer.speak(`Official Warning from Invigilator: ${msg.message}`, true);
+          return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: true }];
+        });
         break;
       }
       case 'message': {
@@ -259,8 +276,11 @@ export default function StudentApp() {
             <div><span>Candidate</span><b>{state.full_name} · {state.roll_number}</b></div>
             <div><span>Exam</span><b>{state.slot?.exam_lab_id}</b></div>
             <div><span>Paper set</span><b>{state.assigned_set?.replace('_', ' ')}</b></div>
+            {submission?.score != null && (
+              <div><span>Score Achieved</span><b style={{ color: '#10b981', fontSize: '1.05rem' }}>{submission.score} / {submission.max_score} {submission.evaluation?.percentage != null ? `(${submission.evaluation.percentage}%)` : ''}</b></div>
+            )}
             {submission?.hmac_signature && <div><span>Seal</span><b className="mono" style={{ color: '#34d399' }}>{submission.hmac_signature.slice(0, 32)}…</b></div>}
-            {submission?.total_files != null && <div><span>Files sealed</span><b>{submission.total_files}</b></div>}
+            {submission?.total_files != null && <div><span>Items sealed</span><b>{submission.total_files}</b></div>}
           </div>
           <p className="stu-muted" style={{ fontSize: '.8rem' }}>You may now close the exam window (Alt+F4) and leave the examination hall quietly.</p>
           <button className="stu-btn stu-btn-ghost" style={{ marginTop: 14 }} onClick={logout}>Finish</button>
@@ -273,18 +293,36 @@ export default function StudentApp() {
     return <PreExamBriefing state={state} agentOnline={agentOnline} agentSanitized={agentSanitized} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />;
   }
 
+  const isMCQ = state.slot?.exam_type === 'MCQ';
+
   return (
     <>
       {state.status === 'ACTIVE' && <WebcamCapture />}
-      <StudentView
-        state={state}
-        setState={setState}
-        connected={connected}
-        agentOnline={agentOnline}
-        messages={messages}
-        setMessages={setMessages}
-        onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
-      />
+      {isMCQ ? (
+        <StudentMCQView
+          state={state}
+          setState={setState}
+          connected={connected}
+          agentOnline={agentOnline}
+          messages={messages}
+          setMessages={setMessages}
+          activeWarning={activeWarning}
+          onDismissWarning={() => setActiveWarning(null)}
+          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
+        />
+      ) : (
+        <StudentView
+          state={state}
+          setState={setState}
+          connected={connected}
+          agentOnline={agentOnline}
+          messages={messages}
+          setMessages={setMessages}
+          activeWarning={activeWarning}
+          onDismissWarning={() => setActiveWarning(null)}
+          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
+        />
+      )}
     </>
   );
 }

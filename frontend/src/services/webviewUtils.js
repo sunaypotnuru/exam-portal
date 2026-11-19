@@ -36,11 +36,11 @@ export const isPreviewable = (p) => isHtmlFile(p) || isReactFile(p);
  * Inline workspace CSS/JS, resolve relative workspace images, transpile React/JSX,
  * and inject strict Content-Security-Policy into student preview documents.
  */
-export function bundle(content, files = {}, theme = 'dark', targetFile = 'index.html') {
+export function bundle(content, files = {}, theme = 'light', targetFile = 'index.html') {
   if (!content && !targetFile) return '';
   const resolve = (p) => (p || '').replace(/^(\.\/|\/)/, '');
   const isDark = theme === 'dark';
-  const defaultBg = isDark ? '#0a0e17' : '#ffffff';
+  const defaultBg = isDark ? '#131421' : '#ffffff';
   const defaultColor = isDark ? '#e2e8f0' : '#0f172a';
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';

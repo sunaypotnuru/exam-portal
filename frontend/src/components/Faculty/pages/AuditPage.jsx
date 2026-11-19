@@ -1,17 +1,112 @@
 import React, { useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Download, Calendar, RotateCcw } from 'lucide-react';
 import { Empty } from '../common';
-import { useAsync, fmtDateTime } from '../facultyUtils';
+import { useAsync, fmtDateTime, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 
 export default function AuditPage() {
+  const toast = useToast();
   const { data, loading } = useAsync(() => facultyApi.audit(1500), [], { interval: 30000 });
   const [q, setQ] = useState('');
-  const rows = (data?.audit || []).filter((a) => !q || `${a.actor} ${a.action} ${a.target} ${a.slot_id} ${a.ip}`.toLowerCase().includes(q.toLowerCase()));
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  const rows = (data?.audit || []).filter((a) => {
+    if (q && !`${a.actor} ${a.action} ${a.target} ${a.slot_id} ${a.ip}`.toLowerCase().includes(q.toLowerCase())) return false;
+    if (startDate) {
+      const itemDate = new Date(a.created_at).setHours(0, 0, 0, 0);
+      const filterStart = new Date(startDate).setHours(0, 0, 0, 0);
+      if (itemDate < filterStart) return false;
+    }
+    if (endDate) {
+      const itemDate = new Date(a.created_at).setHours(23, 59, 59, 999);
+      const filterEnd = new Date(endDate).setHours(23, 59, 59, 999);
+      if (itemDate > filterEnd) return false;
+    }
+    return true;
+  });
+
+  const exportAuditCsv = () => {
+    if (!rows.length) {
+      toast('No audit logs to export', 'info');
+      return;
+    }
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Time', 'Actor', 'Role', 'Action', 'Target', 'Details', 'IP'];
+    const csvContent = [headers.join(',')];
+    rows.forEach((a) => {
+      csvContent.push([
+        esc(a.created_at),
+        esc(a.actor),
+        esc(a.actor_role),
+        esc(a.action),
+        esc(a.target),
+        esc(a.details ? JSON.stringify(a.details) : ''),
+        esc(a.ip),
+      ].join(','));
+    });
+    const blob = new Blob([csvContent.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.href = url;
+    downloadAnchor.download = `audit_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    document.body.removeChild(downloadAnchor);
+    URL.revokeObjectURL(url);
+    toast('Audit logs exported to CSV', 'success');
+  };
+
   return (
     <div className="f-page">
-      <div className="f-page-head"><div><h1>Audit Log</h1><p>Every faculty action, login and failed login across the platform (append-only).</p></div></div>
-      <div className="f-toolbar"><div /><div className="f-toolbar-right"><div className="f-search"><Search size={15} /><input placeholder="Search actor, action, target…" value={q} onChange={(e) => setQ(e.target.value)} /></div></div></div>
+      <div className="f-page-head">
+        <div>
+          <h1>Audit Log</h1>
+          <p>Every faculty action, login and failed login across the platform (append-only).</p>
+        </div>
+      </div>
+      <div className="f-toolbar" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '13px' }}>
+            <Calendar size={14} className="f-muted" />
+            <span>From:</span>
+            <input
+              type="date"
+              className="f-input sm"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '13px' }}>
+            <span>To:</span>
+            <input
+              type="date"
+              className="f-input sm"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+          </div>
+          {(startDate || endDate) && (
+            <button
+              className="f-btn sm f-btn-ghost"
+              onClick={() => { setStartDate(''); setEndDate(''); }}
+              title="Clear date range"
+            >
+              <RotateCcw size={12} /> Clear Dates
+            </button>
+          )}
+        </div>
+        <div className="f-toolbar-right">
+          <span className="f-muted">{rows.length} log entry(s)</span>
+          <button className="f-btn sm" onClick={exportAuditCsv} title="Download filtered audit logs as CSV">
+            <Download size={14} /> Export CSV
+          </button>
+          <div className="f-search">
+            <Search size={15} />
+            <input placeholder="Search actor, action, target…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+        </div>
+      </div>
       <section className="f-card">
         {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text="No entries." /> : (
           <div className="f-table-wrap">

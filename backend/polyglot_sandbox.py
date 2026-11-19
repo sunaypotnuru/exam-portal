@@ -282,6 +282,9 @@ def _ts_type_roots() -> str:
         proj_types = PROJECT_ROOT / "node_modules" / "@types"
         if (proj_types / "node").exists():
             return str(proj_types)
+        for fallback in (Path("/usr/local/lib/node_modules/@types"), Path("/usr/lib/node_modules/@types")):
+            if (fallback / "node").exists():
+                return str(fallback)
     except Exception:
         pass
     return ""

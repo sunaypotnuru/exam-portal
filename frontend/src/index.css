@@ -26,18 +26,20 @@ body.theme-light {
 }
 
 body.theme-dark {
-  --d-bg: #0b1120;
-  --d-panel: #111a2e;
-  --d-panel-2: #16213a;
-  --d-border: #23314f;
-  --d-text: #e6edf7;
-  --d-muted: #8ea0bd;
-  --d-accent: #38bdf8;
-  --l-bg: #0b1120;
-  --l-card: #111a2e;
-  --l-border: #23314f;
-  --l-text: #e6edf7;
-  --l-muted: #8ea0bd;
+  /* Pawel Borkar JellyFish official palette */
+  --d-bg: #131421;
+  --d-panel: #1b1c31;
+  --d-panel-2: #232541;
+  --d-border: #232541;
+  --d-text: #e2e8f0;
+  --d-muted: #94a3b8;
+  --d-accent: #00e8c6;
+  --d-accent-alt: #9b6bdf;
+  --l-bg: #131421;
+  --l-card: #1b1c31;
+  --l-border: #232541;
+  --l-text: #e2e8f0;
+  --l-muted: #94a3b8;
 }
 
 body.theme-contrast {
@@ -65,15 +67,15 @@ body.theme-dark .f-modal,
 body.theme-dark .f-drawer,
 body.theme-dark .f-chip,
 body.theme-dark .f-login-card {
-  background: #111a2e;
-  color: #e6edf7;
-  border-color: #23314f;
+  background: #1b1c31;
+  color: #e2e8f0;
+  border-color: #232541;
 }
 
 body.theme-dark .f-table th {
-  background: #16213a;
+  background: #232541;
   color: #94a3b8;
-  border-bottom-color: #23314f;
+  border-bottom-color: #232541;
 }
 
 body.theme-dark .f-field input,
@@ -81,9 +83,14 @@ body.theme-dark .f-field select,
 body.theme-dark .f-field textarea,
 body.theme-dark .f-input,
 body.theme-dark .f-search {
-  background: #0f172a;
-  color: #e6edf7;
-  border-color: #23314f;
+  background: #131421;
+  color: #e2e8f0;
+  border-color: #232541;
+}
+
+body.theme-dark .f-sidebar {
+  background: #1b1c31;
+  border-right-color: #232541;
 }
 
 body.theme-contrast .f-card,

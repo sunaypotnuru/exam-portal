@@ -2,7 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } f
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Play, Square, Trash2, Terminal as TerminalIcon } from 'lucide-react';
+import { Play, Square, Trash2, Terminal as TerminalIcon, Copy, Check, Loader2 } from 'lucide-react';
 import { tokens, wsUrl, studentApi } from '../../services/api';
 
 const XTERM_THEMES = {
@@ -29,25 +29,25 @@ const XTERM_THEMES = {
     brightWhite: '#0f172a',
   },
   dark: {
-    background: '#070b14',
+    background: '#131421',
     foreground: '#e2e8f0',
-    cursor: '#38bdf8',
-    selectionBackground: 'rgba(56,189,248,.3)',
-    black: '#0f172a',
+    cursor: '#00e8c6',
+    selectionBackground: 'rgba(0, 232, 198, 0.25)',
+    black: '#1b1c31',
     red: '#f87171',
     green: '#4ade80',
     yellow: '#facc15',
     blue: '#60a5fa',
-    magenta: '#c084fc',
-    cyan: '#38bdf8',
+    magenta: '#9b6bdf',
+    cyan: '#00e8c6',
     white: '#f8fafc',
     brightBlack: '#64748b',
     brightRed: '#fca5a5',
     brightGreen: '#86efac',
     brightYellow: '#fde047',
     brightBlue: '#93c5fd',
-    brightMagenta: '#d8b4fe',
-    brightCyan: '#67e8f9',
+    brightMagenta: '#c084fc',
+    brightCyan: '#00e8c6',
     brightWhite: '#ffffff',
   },
   contrast: {
@@ -337,6 +337,37 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     }
   };
 
+  const [copied, setCopied] = useState(false);
+
+  const copyOutput = async () => {
+    const term = termRef.current;
+    if (!term) return;
+    let text = term.getSelection();
+    if (!text) {
+      const buffer = term.buffer.active;
+      const lines = [];
+      for (let i = 0; i < buffer.length; i++) {
+        const line = buffer.getLine(i);
+        if (line) lines.push(line.translateToString(true));
+      }
+      while (lines.length && !lines[lines.length - 1].trim()) {
+        lines.pop();
+      }
+      text = lines.join('\n');
+    }
+    if (text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
   const clear = () => {
     outputQueueRef.current = [];
     if (termRef.current) termRef.current.clear();
@@ -346,6 +377,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     run,
     stop,
     clear,
+    copyOutput,
     write: (t) => {
       if (termRef.current) termRef.current.writeln(t);
     },
@@ -355,13 +387,16 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     <div className="term" data-allow-paste="true">
       <div className="term-head">
         <span><TerminalIcon size={14} color="#38bdf8" /> TERMINAL {entryFile ? <em>— {entryFile}</em> : null}</span>
-        <div>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
           {running ? (
-            <button className="stu-mini danger" onClick={stop}><Square size={12} /> Stop</button>
+            <button className="stu-mini danger" onClick={stop} title="Stop process (Ctrl+C)"><Square size={12} /> Stop</button>
           ) : (
-            <button className="stu-mini success" onClick={run} disabled={!entryFile || disabled}><Play size={12} /> Run</button>
+            <button className="stu-mini success" onClick={run} disabled={!entryFile || disabled} title="Run active file (Ctrl+Enter)"><Play size={12} /> Run</button>
           )}
-          <button className="stu-mini" onClick={clear}><Trash2 size={12} /> Clear</button>
+          <button className="stu-mini" onClick={copyOutput} title="Copy terminal output to clipboard">
+            {copied ? <Check size={12} color="#4ade80" /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy'}
+          </button>
+          <button className="stu-mini" onClick={clear} title="Clear terminal"><Trash2 size={12} /> Clear</button>
         </div>
       </div>
       <div ref={hostRef} className="term-body" data-allow-paste="true" />

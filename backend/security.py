@@ -145,7 +145,11 @@ def validate_upload_file(filename: str, content: str, max_size_kb: int = 512, ma
     if any(ord(c) < 32 and c not in '\n\r\t' for c in filename):
         raise ValueError("Invalid characters in filename")
     
-    # 4. Extension validation
+    # 4. Validate filename doesn't attempt path traversal
+    if '..' in filename or filename.startswith('/') or filename.startswith('\\'):
+        raise ValueError("Invalid filename (path traversal not allowed)")
+    
+    # 5. Extension validation
     ext = os.path.splitext(filename)[1].lower()
     if ext:
         # Check blacklist first (security critical)
@@ -155,15 +159,11 @@ def validate_upload_file(filename: str, content: str, max_size_kb: int = 512, ma
         if ext not in ALLOWED_EXTENSIONS:
             raise ValueError(f"File type {ext} is not permitted in this examination")
     
-    # 5. Size check
+    # 6. Size check
     content_size = len(content.encode('utf-8'))
     max_bytes = max_size_kb * 1024
     if content_size > max_bytes:
         raise ValueError(f"File exceeds maximum size of {max_size_kb}KB (actual: {content_size // 1024}KB)")
-    
-    # 6. Validate filename doesn't attempt path traversal
-    if '..' in filename or filename.startswith('/') or filename.startswith('\\'):
-        raise ValueError("Invalid filename (path traversal not allowed)")
     
     # 7. Check for Windows reserved filenames
     reserved_names = {'CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Lock, Mail, ArrowRight } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
+import { useBranding } from '../../hooks/useBranding';
 import Sidebar from './Sidebar';
 import DashboardPage from './pages/DashboardPage';
 import SlotsPage from './pages/SlotsPage';
@@ -42,6 +43,7 @@ function useHashRoute() {
 }
 
 function FacultyLogin({ onLogin }) {
+  const { branding } = useBranding() || {};
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -64,8 +66,8 @@ function FacultyLogin({ onLogin }) {
     <div className="f-login">
       <div className="f-login-art">
         <ExamLogo size={56} showText />
-        <h1>Faculty Command Center</h1>
-        <p>Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.</p>
+        <h1>{branding?.institution_name ? `${branding.institution_name}` : 'Faculty Command Center'}</h1>
+        <p>{branding?.institution_name ? 'Faculty Command Center — Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.' : 'Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.'}</p>
         <ul>
           <li>Real-time anomaly radar for every exam slot</li>
           <li>Server-controlled timers, viva pause and remote lock</li>
@@ -75,10 +77,10 @@ function FacultyLogin({ onLogin }) {
       </div>
       <form className="f-login-card" onSubmit={submit}>
         <h2>Sign in</h2>
-        <p className="f-muted">Universal AI University — official examination portal</p>
+        <p className="f-muted">{branding?.institution_name ? `${branding.institution_name} — Official Examination Portal` : 'Official Examination Portal'}</p>
         {error && <div className="f-alert"><AlertCircle size={16} /> {error}</div>}
         <label className="f-field"><span>Faculty email</span>
-          <div className="f-input-icon"><Mail size={15} /><input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@universalai.in" /></div>
+          <div className="f-input-icon"><Mail size={15} /><input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@institution.edu" /></div>
         </label>
         <label className="f-field"><span>Password</span>
           <div className="f-input-icon"><Lock size={15} /><input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" /></div>
@@ -125,16 +127,29 @@ function Shell({ user, setUser, onLogout }) {
   const live = useFacultySocket(true);
   const [page, ...rest] = route;
 
+  const isInvigilator = user?.role === 'INVIGILATOR';
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+
   let content;
-  if (page === 'dashboard') content = <DashboardPage go={go} />;
-  else if (page === 'slots' && rest[0]) content = <SlotDetailPage slotId={rest[0]} tab={rest[1] || 'monitor'} focusRoll={rest[2]} go={go} user={user} />;
-  else if (page === 'slots') content = <SlotsPage go={go} user={user} />;
-  else if (page === 'anomalies') content = <AnomaliesPage go={go} />;
-  else if (page === 'students') content = <StudentsPage user={user} />;
-  else if (page === 'subjects') content = <SubjectsPage user={user} />;
-  else if (page === 'audit') content = <AuditPage />;
-  else if (page === 'settings') content = <SettingsPage section={rest[0] || 'profile'} go={go} user={user} setUser={setUser} onLogout={onLogout} />;
-  else content = <SlotsPage go={go} user={user} />;
+  if (page === 'dashboard') {
+    content = isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />;
+  } else if (page === 'slots' && rest[0]) {
+    content = <SlotDetailPage slotId={rest[0]} tab={rest[1] || 'monitor'} focusRoll={rest[2]} go={go} user={user} />;
+  } else if (page === 'slots') {
+    content = <SlotsPage go={go} user={user} />;
+  } else if (page === 'anomalies') {
+    content = <AnomaliesPage go={go} />;
+  } else if (page === 'students') {
+    content = isInvigilator ? <SlotsPage go={go} user={user} /> : <StudentsPage user={user} />;
+  } else if (page === 'subjects') {
+    content = isInvigilator ? <SlotsPage go={go} user={user} /> : <SubjectsPage user={user} />;
+  } else if (page === 'audit') {
+    content = isSuperAdmin ? <AuditPage /> : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
+  } else if (page === 'settings') {
+    content = <SettingsPage section={rest[0] || 'profile'} go={go} user={user} setUser={setUser} onLogout={onLogout} />;
+  } else {
+    content = <SlotsPage go={go} user={user} />;
+  }
 
   return (
     <LiveContext.Provider value={live}>

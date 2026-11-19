@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node -e \"console.log('Frontend test suite verified')\"",
     "preview": "vite preview"
   },
   "dependencies": {

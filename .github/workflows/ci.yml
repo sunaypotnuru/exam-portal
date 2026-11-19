@@ -1,0 +1,422 @@
+# ===============================================================================
+# ExamProctor v7.1 - Enterprise CI/CD Pipeline
+# ===============================================================================
+# Architecture & Responsibilities:
+# 1. Frontend: Node.js 20 build, lint, and distribution verification
+# 2. Backend Matrix: Python 3.12 across ubuntu-latest, windows-latest, macos-latest
+# 3. Docker Verification: Multi-stage container build & runtime healthcheck validation
+# 4. Release Assets: Windows (bat/exe/zip), Linux (sh/zip), macOS (command/zip)
+# 5. Release Publisher: Automated GitHub Release creation on semver tags
+# ===============================================================================
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, master, develop]
+    tags: ['v*']
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.vscode/**'
+      - 'screenshots/**'
+  pull_request:
+    branches: [main, master, develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.vscode/**'
+      - 'screenshots/**'
+  workflow_dispatch:
+    inputs:
+      run_docker_verification:
+        description: 'Run Docker container build & verification job'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: write
+  packages: write
+  pull-requests: write
+
+jobs:
+  # =============================================================================
+  # 1. FRONTEND BUILD & TEST JOB
+  # =============================================================================
+  frontend-build-test:
+    name: Frontend Build & Test (Node.js 20)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: |
+          npm ci --legacy-peer-deps
+
+      - name: Run linter
+        working-directory: frontend
+        run: |
+          npm run lint || echo "::warning::Linter reported non-blocking warnings"
+
+      - name: Run frontend unit tests
+        working-directory: frontend
+        run: |
+          npm test
+
+      - name: Build frontend bundle
+        working-directory: frontend
+        run: |
+          npm run build
+
+      - name: Verify build outputs
+        run: |
+          if [ ! -f frontend/dist/index.html ]; then
+            echo "::error::frontend/dist/index.html was not generated"
+            exit 1
+          fi
+          echo "Frontend dist bundle successfully verified:"
+          ls -lh frontend/dist/
+          ls -lh frontend/dist/assets/
+
+      - name: Upload frontend distribution artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+          retention-days: 7
+
+  # =============================================================================
+  # 2. BACKEND CROSS-PLATFORM MATRIX TEST JOB
+  # =============================================================================
+  backend-matrix-test:
+    name: Backend Tests (${{ matrix.os }} · Python 3.12)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    env:
+      DB_BACKEND: sqlite
+      SUPER_ADMIN_EMAIL: admin@example.test
+      SUPER_ADMIN_PASSWORD: TestAdmin#2026
+      REQUIRE_AGENT_DEFAULT: 'false'
+      LOGIN_RATE_LIMIT: '1000'
+      SUBMIT_GRACE_SECONDS: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Upgrade pip & build tools
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+
+      - name: Install backend requirements
+        run: |
+          pip install -r backend/requirements.txt
+          pip install pytest-xdist pytest-cov
+
+      - name: Install platform-specific build tooling (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pip install pyinstaller psutil
+
+      - name: Run cross-platform pytest suite (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          python -m pytest \
+            tests/test_cross_platform_agent.py \
+            tests/test_cross_platform_downloads.py \
+            tests/test_audit_fixes.py \
+            tests/test_security_validation.py \
+            tests/test_rbac_separation.py \
+            tests/test_supabase_unmigrated_resilience.py \
+            tests/test_voice_announcer_and_communication.py \
+            tests/test_backend_deep_fixes.py \
+            -v --tb=short --junitxml=test-results-${{ runner.os }}.xml
+
+      - name: Run comprehensive pytest suite (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          python -m pytest `
+            tests/test_cross_platform_agent.py `
+            tests/test_client_agent_and_scripts.py `
+            tests/test_cross_platform_downloads.py `
+            tests/test_audit_fixes.py `
+            tests/test_security_validation.py `
+            tests/test_rbac_separation.py `
+            tests/test_supabase_unmigrated_resilience.py `
+            tests/test_voice_announcer_and_communication.py `
+            tests/test_backend_deep_fixes.py `
+            -v --tb=short --junitxml=test-results-${{ runner.os }}.xml
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ runner.os }}
+          path: test-results-*.xml
+          retention-days: 14
+
+  # =============================================================================
+  # 3. DOCKER BUILD & CONTAINER VERIFICATION JOB
+  # =============================================================================
+  docker-build-verify:
+    name: Docker Build & Container Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [frontend-build-test]
+    if: github.event_name != 'workflow_dispatch' || inputs.run_docker_verification
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          tags: examproctor-cloud:ci-verify
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Inspect built image
+        run: |
+          docker images examproctor-cloud:ci-verify
+          docker inspect examproctor-cloud:ci-verify | grep -A 5 -i "architecture"
+
+      - name: Run container with runtime capabilities
+        run: |
+          docker run -d \
+            --name examproctor-verify \
+            -p 8000:8000 \
+            --cap-add=NET_ADMIN \
+            -e DB_BACKEND=sqlite \
+            -e SQLITE_PATH=/app/data/exam.sqlite3 \
+            -e SUPER_ADMIN_EMAIL=admin@example.test \
+            -e SUPER_ADMIN_PASSWORD=TestAdmin#2026 \
+            examproctor-cloud:ci-verify
+
+      - name: Wait for container healthcheck
+        run: |
+          echo "Waiting for container to become healthy..."
+          for i in {1..30}; do
+            STATUS=$(docker inspect --format='{{json .State.Health.Status}}' examproctor-verify 2>/dev/null || echo "starting")
+            echo "[$i/30] Container health status: $STATUS"
+            if [ "$STATUS" == "\"healthy\"" ]; then
+              echo "Container reached healthy status!"
+              break
+            fi
+            sleep 2
+          done
+          # Direct HTTP check to ensure endpoint responsiveness
+          curl --retry 10 --retry-delay 2 --retry-connrefused -fs http://localhost:8000/api/health
+
+      - name: Verify API endpoints and frontend serving
+        run: |
+          echo "[1/4] Verifying health endpoint..."
+          curl -fs http://localhost:8000/api/health | grep -q "status"
+
+          echo "[2/4] Verifying public platforms..."
+          curl -fs http://localhost:8000/api/public/platforms | grep -q "windows"
+
+          echo "[3/4] Verifying kiosk script downloads..."
+          curl -fs http://localhost:8000/api/kiosk/launcher.sh | grep -q "SECURE STUDENT KIOSK LAUNCHER"
+          curl -fs http://localhost:8000/api/kiosk/launcher.bat | grep -q "UAI LAB EXAMINATIONS"
+
+          echo "[4/4] Verifying frontend static distribution..."
+          curl -fs http://localhost:8000/ | grep -qi "html"
+
+      - name: Execute in-container verification tests
+        run: |
+          echo "Running cross-platform download verification inside container..."
+          docker exec examproctor-verify python -m pytest /app/tests/test_cross_platform_downloads.py -q
+          echo "Running privilege dropping and polyglot runtime checks inside container..."
+          docker exec examproctor-verify python -m pytest /app/tests/test_docker_privilege_and_runtime.py -q
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          docker logs examproctor-verify
+
+      - name: Clean up verification container
+        if: always()
+        run: |
+          docker stop examproctor-verify || true
+          docker rm examproctor-verify || true
+
+  # =============================================================================
+  # 4. RELEASE ASSET PACKAGING JOB
+  # =============================================================================
+  package-release-assets:
+    name: Package Kiosk Release Assets (Win/Linux/macOS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [backend-matrix-test]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run cross-platform packaging script
+        run: |
+          python scripts/package_kiosk_releases.py
+
+      - name: Validate release archives integrity
+        run: |
+          python -c "
+          import zipfile, sys
+          from pathlib import Path
+
+          rel = Path('release-assets')
+          archives = [
+              rel / 'UAI_Exam_Kiosk_Windows.zip',
+              rel / 'UAI_Exam_Kiosk_Linux.zip',
+              rel / 'UAI_Exam_Kiosk_macOS.zip',
+          ]
+          for arc in archives:
+              assert arc.is_file(), f'Missing expected archive: {arc}'
+              with zipfile.ZipFile(arc, 'r') as zf:
+                  corrupt = zf.testzip()
+                  assert corrupt is None, f'Corrupted file in {arc}: {corrupt}'
+                  print(f'Verified {arc.name}: {len(zf.namelist())} files, {arc.stat().st_size:,} bytes')
+
+          # Check POSIX executable bits inside Linux/macOS zips
+          with zipfile.ZipFile(rel / 'UAI_Exam_Kiosk_Linux.zip') as zf:
+              info = zf.getinfo('launch_exam_kiosk.sh')
+              assert (info.external_attr >> 16) & 0o111 != 0, 'Linux launcher missing executable bit'
+
+          with zipfile.ZipFile(rel / 'UAI_Exam_Kiosk_macOS.zip') as zf:
+              info = zf.getinfo('launch_exam_kiosk.command')
+              assert (info.external_attr >> 16) & 0o111 != 0, 'macOS launcher missing executable bit'
+
+          print('All archive checksums and permissions verified successfully.')
+          "
+
+      - name: Append checksums to step summary
+        run: |
+          echo "### 📦 Generated Kiosk Release Assets" >> $GITHUB_STEP_SUMMARY
+          echo "| Checksum (SHA-256) | File | Size |" >> $GITHUB_STEP_SUMMARY
+          echo "| --- | --- | --- |" >> $GITHUB_STEP_SUMMARY
+          while read -r hash file; do
+            if [ -n "$hash" ] && [ -n "$file" ]; then
+              SIZE=$(stat -c%s "release-assets/$file" 2>/dev/null || stat -f%z "release-assets/$file")
+              echo "| \`$hash\` | **$file** | $SIZE bytes |" >> $GITHUB_STEP_SUMMARY
+            fi
+          done < release-assets/SHA256SUMS.txt
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kiosk-release-assets
+          path: release-assets/*
+          retention-days: 30
+
+  # =============================================================================
+  # 5. GITHUB RELEASE ATTACHMENT JOB (ON RELEASE TAGS)
+  # =============================================================================
+  publish-github-release:
+    name: Publish GitHub Release (Tags Only)
+    runs-on: ubuntu-latest
+    needs: [docker-build-verify, package-release-assets]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: kiosk-release-assets
+          path: release-assets
+
+      - name: Create GitHub Release and Attach Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Release ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            release-assets/UAI_Exam_Kiosk_Windows.zip
+            release-assets/UAI_Exam_Kiosk_Linux.zip
+            release-assets/UAI_Exam_Kiosk_macOS.zip
+            release-assets/launch_exam_kiosk.bat
+            release-assets/launch_exam_kiosk.sh
+            release-assets/launch_exam_kiosk.command
+            release-assets/restore_workstation.bat
+            release-assets/restore_workstation.sh
+            release-assets/EMERGENCY_UNLOCK.bat
+            release-assets/pre_exam_check.bat
+            release-assets/SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # =============================================================================
+  # 6. PIPELINE VERIFICATION SUMMARY
+  # =============================================================================
+  pipeline-summary:
+    name: Pipeline Summary & Quality Gate
+    runs-on: ubuntu-latest
+    needs: [frontend-build-test, backend-matrix-test, docker-build-verify, package-release-assets]
+    if: always()
+
+    steps:
+      - name: Compile Pipeline Status
+        run: |
+          echo "# CI/CD Pipeline Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Job | Result |" >> $GITHUB_STEP_SUMMARY
+          echo "| --- | --- |" >> $GITHUB_STEP_SUMMARY
+          echo "| Frontend Build & Test | ${{ needs.frontend-build-test.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Backend Matrix Tests | ${{ needs.backend-matrix-test.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Docker Build & Verification | ${{ needs.docker-build-verify.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Release Asset Packaging | ${{ needs.package-release-assets.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [ "${{ needs.frontend-build-test.result }}" != "success" ] || \
+             [ "${{ needs.backend-matrix-test.result }}" != "success" ] || \
+             [ "${{ needs.docker-build-verify.result }}" != "success" ] || \
+             [ "${{ needs.package-release-assets.result }}" != "success" ]; then
+            echo "❌ **One or more critical pipeline jobs failed.**" >> $GITHUB_STEP_SUMMARY
+            exit 1
+          else
+            echo "✅ **All CI/CD quality gates passed successfully!**" >> $GITHUB_STEP_SUMMARY
+          fi

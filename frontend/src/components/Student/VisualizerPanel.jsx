@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { BarChart2, Globe, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp } from 'lucide-react';
+import { BarChart2, Globe, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2, Play } from 'lucide-react';
 import { studentApi } from '../../services/api';
 import { bundle } from '../../services/webviewUtils';
 
@@ -9,13 +9,14 @@ export default function VisualizerPanel({
   onOpenFile,
   onOpenSplitPreview,
   refreshTrigger = 0,
-  theme = 'dark',
+  theme = 'light',
 }) {
   const [tab, setTab] = useState('plots'); // 'plots' | 'web'
   const [artifacts, setArtifacts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedHtml, setSelectedHtml] = useState(null);
   const [expandedPlot, setExpandedPlot] = useState(null);
+  const [plotZoom, setPlotZoom] = useState(100);
 
   const isDark = theme === 'dark';
 
@@ -84,7 +85,7 @@ export default function VisualizerPanel({
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        backgroundColor: isDark ? '#080d1a' : '#f8fafc',
+        backgroundColor: isDark ? '#131421' : '#f8fafc',
         color: isDark ? '#e2e8f0' : '#0f172a',
         overflow: 'hidden',
       }}
@@ -93,8 +94,8 @@ export default function VisualizerPanel({
       <div
         style={{
           padding: '12px 14px 8px',
-          borderBottom: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-          backgroundColor: isDark ? '#0d131f' : '#ffffff',
+          borderBottom: `1px solid ${isDark ? '#232541' : '#e2e8f0'}`,
+          backgroundColor: isDark ? '#1b1c31' : '#ffffff',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
@@ -104,23 +105,100 @@ export default function VisualizerPanel({
               VISUALIZER & OUTPUT
             </span>
           </div>
-          <button
-            onClick={fetchArtifacts}
-            title="Refresh Visualizations"
-            disabled={loading}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: isDark ? '#94a3b8' : '#64748b',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              padding: '4px',
-              borderRadius: '4px',
-            }}
-          >
-            <RefreshCw size={14} className={loading ? 'spin-icon' : ''} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            {tab === 'plots' && plots.length > 0 && (
+              <>
+                <button
+                  onClick={() => setPlotZoom((z) => Math.max(60, z - 15))}
+                  title="Zoom Out Figures"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: isDark ? '#94a3b8' : '#64748b',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '3px',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <ZoomOut size={13} />
+                </button>
+                <span style={{ fontSize: '10px', color: '#64748b', minWidth: '30px', textAlign: 'center' }}>
+                  {plotZoom}%
+                </span>
+                <button
+                  onClick={() => setPlotZoom((z) => Math.min(200, z + 15))}
+                  title="Zoom In Figures"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: isDark ? '#94a3b8' : '#64748b',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '3px',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <ZoomIn size={13} />
+                </button>
+                <button
+                  onClick={() => setPlotZoom(100)}
+                  title="Reset Figure Zoom"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: isDark ? '#94a3b8' : '#64748b',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '3px',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <RotateCcw size={12} />
+                </button>
+                <button
+                  onClick={() => {
+                    if (window.confirm('Clear all generated visualizations from panel?')) {
+                      setArtifacts([]);
+                    }
+                  }}
+                  title="Clear Visualizations"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: isDark ? '#94a3b8' : '#64748b',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '3px',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </>
+            )}
+            <button
+              onClick={fetchArtifacts}
+              title="Refresh Visualizations"
+              disabled={loading}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: isDark ? '#94a3b8' : '#64748b',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                padding: '4px',
+                borderRadius: '4px',
+              }}
+            >
+              <RefreshCw size={14} className={loading ? 'spin-icon' : ''} />
+            </button>
+          </div>
         </div>
 
         {/* Tab Controls */}
@@ -131,7 +209,7 @@ export default function VisualizerPanel({
             backgroundColor: isDark ? '#050a14' : '#f1f5f9',
             padding: '3px',
             borderRadius: '6px',
-            border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
+            border: `1px solid ${isDark ? '#232541' : '#cbd5e1'}`,
           }}
         >
           <button
@@ -148,8 +226,8 @@ export default function VisualizerPanel({
               borderRadius: '4px',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: tab === 'plots' ? (isDark ? '#1e293b' : '#ffffff') : 'transparent',
-              color: tab === 'plots' ? '#0284c7' : (isDark ? '#64748b' : '#64748b'),
+              backgroundColor: tab === 'plots' ? (isDark ? '#232541' : '#ffffff') : 'transparent',
+              color: tab === 'plots' ? (isDark ? '#00e8c6' : '#0284c7') : (isDark ? '#94a3b8' : '#64748b'),
               boxShadow: tab === 'plots' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
               transition: 'all 0.15s ease',
             }}
@@ -186,8 +264,8 @@ export default function VisualizerPanel({
               borderRadius: '4px',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: tab === 'web' ? (isDark ? '#1e293b' : '#ffffff') : 'transparent',
-              color: tab === 'web' ? '#0284c7' : (isDark ? '#64748b' : '#64748b'),
+              backgroundColor: tab === 'web' ? (isDark ? '#232541' : '#ffffff') : 'transparent',
+              color: tab === 'web' ? (isDark ? '#00e8c6' : '#0284c7') : (isDark ? '#94a3b8' : '#64748b'),
               boxShadow: tab === 'web' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
               transition: 'all 0.15s ease',
             }}
@@ -285,8 +363,8 @@ export default function VisualizerPanel({
                     className="plot-card"
                     data-path={art.path}
                     style={{
-                      backgroundColor: isDark ? '#0d131f' : '#ffffff',
-                      border: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
+                      backgroundColor: isDark ? '#1b1c31' : '#ffffff',
+                      border: `1px solid ${isDark ? '#232541' : '#e2e8f0'}`,
                       borderRadius: '8px',
                       overflow: 'hidden',
                       boxShadow: isDark ? 'none' : '0 2px 4px rgba(0,0,0,0.04)',
@@ -298,8 +376,8 @@ export default function VisualizerPanel({
                       onClick={() => onOpenFile && onOpenFile(art.path)}
                       title="Click to open graph in editor tab"
                       style={{
-                        height: isExpanded ? '240px' : '140px',
-                        backgroundColor: isDark ? '#090d16' : '#ffffff',
+                        height: isExpanded ? `${Math.round(240 * (plotZoom / 100))}px` : `${Math.round(140 * (plotZoom / 100))}px`,
+                        backgroundColor: isDark ? '#131421' : '#ffffff',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -327,8 +405,8 @@ export default function VisualizerPanel({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        borderTop: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-                        backgroundColor: isDark ? '#0a0f19' : '#f8fafc',
+                        borderTop: `1px solid ${isDark ? '#232541' : '#e2e8f0'}`,
+                        backgroundColor: isDark ? '#17182b' : '#f8fafc',
                       }}
                     >
                       <div style={{ overflow: 'hidden', flex: 1 }}>
@@ -354,8 +432,8 @@ export default function VisualizerPanel({
                           onClick={() => setExpandedPlot(isExpanded ? null : art.path)}
                           title={isExpanded ? "Collapse View" : "Expand View"}
                           style={{
-                            background: isDark ? '#1e293b' : '#ffffff',
-                            border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+                            background: isDark ? '#232541' : '#ffffff',
+                            border: `1px solid ${isDark ? '#32365c' : '#cbd5e1'}`,
                             color: isDark ? '#e2e8f0' : '#334155',
                             padding: '4px 6px',
                             borderRadius: '4px',
@@ -389,8 +467,8 @@ export default function VisualizerPanel({
                           onClick={(e) => handleDownload(e, art)}
                           title="Download Image"
                           style={{
-                            background: isDark ? '#1e293b' : '#ffffff',
-                            border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+                            background: isDark ? '#232541' : '#ffffff',
+                            border: `1px solid ${isDark ? '#32365c' : '#cbd5e1'}`,
                             color: isDark ? '#e2e8f0' : '#334155',
                             padding: '4px 6px',
                             borderRadius: '4px',
@@ -428,9 +506,9 @@ export default function VisualizerPanel({
                   onChange={(e) => setSelectedHtml(e.target.value)}
                   style={{
                     flex: 1,
-                    backgroundColor: isDark ? '#0c121d' : '#ffffff',
+                    backgroundColor: isDark ? '#17182b' : '#ffffff',
                     color: isDark ? '#f1f5f9' : '#0f172a',
-                    border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
+                    border: `1px solid ${isDark ? '#232541' : '#cbd5e1'}`,
                     borderRadius: '6px',
                     padding: '6px 8px',
                     fontSize: '12px',
@@ -470,10 +548,10 @@ export default function VisualizerPanel({
               <div
                 style={{
                   flex: 1,
-                  border: `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
+                  border: `1px solid ${isDark ? '#232541' : '#cbd5e1'}`,
                   borderRadius: '6px',
                   overflow: 'hidden',
-                  backgroundColor: isDark ? '#0b0f19' : '#ffffff',
+                  backgroundColor: isDark ? '#131421' : '#ffffff',
                   display: 'flex',
                   flexDirection: 'column',
                 }}

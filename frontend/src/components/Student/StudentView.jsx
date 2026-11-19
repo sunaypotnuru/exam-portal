@@ -3,17 +3,19 @@ import Editor from '@monaco-editor/react';
 import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
-  HelpCircle, Sparkles, Sun, Moon, Contrast, ChevronUp, ChevronDown,
+  HelpCircle, Sparkles, Sun, Moon, Contrast, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2, Code2,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
 import LockdownOverlay from './LockdownOverlay';
+import WebcamCapture from './WebcamCapture';
 import AssistantModal from './AssistantModal';
 import VisualizerPanel from './VisualizerPanel';
 import ImageViewer from './ImageViewer';
 import ShortcutsModal from './ShortcutsModal';
 import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel, PreviewPanel } from './SidePanels';
 import ExamLogo from '../Common/ExamLogo';
+import { useBranding } from '../../hooks/useBranding';
 import useProctoring from '../../hooks/useProctoring';
 import { studentApi, draftStore, isMac } from '../../services/api';
 import { isPreviewable } from '../../services/webviewUtils';
@@ -30,6 +32,42 @@ const LANG_BY_EXT = {
   css: 'css', json: 'json', md: 'markdown', xml: 'xml', yaml: 'yaml', yml: 'yaml', txt: 'plaintext', csv: 'plaintext',
 };
 const RUNNABLE = { py: 'python', c: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', r: 'r', sh: 'bash', bash: 'bash', sql: 'sql' };
+
+const LANG_OPTIONS = [
+  { id: 'python', label: 'Python 3', ext: 'py' },
+  { id: 'c', label: 'C (GCC)', ext: 'c' },
+  { id: 'cpp', label: 'C++ (G++)', ext: 'cpp' },
+  { id: 'java', label: 'Java 21', ext: 'java' },
+  { id: 'javascript', label: 'JavaScript (Node)', ext: 'js' },
+  { id: 'typescript', label: 'TypeScript', ext: 'ts' },
+  { id: 'go', label: 'Go', ext: 'go' },
+  { id: 'rust', label: 'Rust', ext: 'rs' },
+  { id: 'sql', label: 'SQL (RDBMS)', ext: 'sql' },
+];
+
+const LANG_TEMPLATES = {
+  python: '# Python 3 Solution\n\ndef main():\n    # Write your solution here\n    pass\n\nif __name__ == "__main__":\n    main()\n',
+  c: '#include <stdio.h>\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n',
+  cpp: '#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n',
+  java: 'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}\n',
+  javascript: '// JavaScript Solution\nfunction main() {\n    // Write your solution here\n}\nmain();\n',
+  typescript: '// TypeScript Solution\nfunction main(): void {\n    // Write your solution here\n}\nmain();\n',
+  go: 'package main\n\nimport "fmt"\n\nfunc main() {\n    // Write your solution here\n    fmt.Println("Running")\n}\n',
+  rust: 'fn main() {\n    // Write your solution here\n}\n',
+  sql: '-- SQL Solution\nSELECT 1;\n',
+};
+
+const LANG_MAIN_FILES = {
+  python: 'solution.py',
+  c: 'main.c',
+  cpp: 'main.cpp',
+  java: 'Main.java',
+  javascript: 'solution.js',
+  typescript: 'solution.ts',
+  go: 'main.go',
+  rust: 'main.rs',
+  sql: 'solution.sql',
+};
 const ext = (p) => (p || '').split('.').pop().toLowerCase();
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp', 'bmp']);
 const isImage = (p) => IMAGE_EXTS.has(ext(p));
@@ -41,7 +79,8 @@ const fmt = (secs) => {
 };
 const BULK_INSERT_CHARS = 160;
 
-export default function StudentView({ state, setState, connected, agentOnline, messages, setMessages, onSubmitted }) {
+export default function StudentView({ state, setState, connected, agentOnline, messages, setMessages, activeWarning, onDismissWarning, onSubmitted }) {
+  const { branding } = useBranding();
   const roll = state.roll_number;
   const allowCodeCompletion = state.slot?.allow_code_completion ?? true;
   const backupKey = `uai_unsaved_${state.slot?.id}_${roll}`;
@@ -82,6 +121,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     return 'light';
   });
 
+  const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
+  const [markedForReview, setMarkedForReview] = useState({});
+  const [questionStatus, setQuestionStatus] = useState({});
+  const [submittingQ, setSubmittingQ] = useState(false);
+
   useEffect(() => {
     try {
       localStorage.setItem('uai_theme', theme);
@@ -104,6 +148,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const savePromiseRef = useRef(null);
   const announcedRef = useRef({});
   const knownPlotsRef = useRef(new Set());
+  const boilerplatesRef = useRef({});
 
   useEffect(() => {
     contentsRef.current = contents;
@@ -257,7 +302,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         ]);
         if (!alive) return;
         const map = {};
-        fres.files.filter((f) => !f.is_directory).forEach((f) => { map[f.file_path] = f.file_content || ''; });
+        fres.files.filter((f) => !f.is_directory).forEach((f) => {
+          map[f.file_path] = f.file_content || '';
+          boilerplatesRef.current[f.file_path] = f.file_content || '';
+        });
         let restoredDirty = {};
         try {
           const backup = JSON.parse(draftStore.get(backupKey) || '{}');
@@ -375,6 +423,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     enabled: state.status === 'ACTIVE',
     onFullscreenChange: setIsFullscreen,
     onBlocked: (m) => toast(m, 'warn'),
+    onThresholdExceeded: (reason) => {
+      setState((s) => ({ ...s, is_locked: true, lock_reason: reason }));
+    },
     onServerResult: (r) => { if (r && !r.throttled) setState((s) => ({ ...s, violation_points: r.violation_points, is_locked: r.is_locked || s.is_locked })); },
   });
 
@@ -614,6 +665,103 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   const unreadMsgs = messages.filter((m) => m.fresh).length;
   const lastToastedMsgIdRef = useRef(null);
+
+  const questions = useMemo(() => {
+    if (paper?.questions && Array.isArray(paper.questions) && paper.questions.length > 0) {
+      return paper.questions;
+    }
+    if (paper?.title || paper?.description) {
+      return [{
+        id: 'q1',
+        title: paper.title || 'Question 1',
+        description: paper.description || '',
+        marks: paper.total_marks || 10,
+        test_cases: paper.test_cases || [],
+      }];
+    }
+    return [];
+  }, [paper]);
+
+  const activeQ = questions[activeQuestionIdx] || questions[0] || null;
+
+  useEffect(() => {
+    if (activeQuestionIdx >= questions.length && questions.length > 0) {
+      setActiveQuestionIdx(0);
+    }
+  }, [questions.length, activeQuestionIdx]);
+
+  useEffect(() => {
+    if (questions.length > 0 && !questionStatus[activeQuestionIdx]) {
+      setQuestionStatus((s) => ({ ...s, [activeQuestionIdx]: 'visited' }));
+    }
+  }, [activeQuestionIdx, questions.length, questionStatus]);
+
+  const availableLanguages = useMemo(() => {
+    if (allowed && allowed.length > 0) {
+      return LANG_OPTIONS.filter((opt) => allowed.includes(opt.id) || allowed.includes(opt.ext));
+    }
+    return LANG_OPTIONS;
+  }, [allowed]);
+
+  const currentActiveLang = runLang(activeFile) || monacoLang(activeFile);
+
+  const handleLanguageChange = (langId) => {
+    const targetFile = LANG_MAIN_FILES[langId] || `solution.${langId}`;
+    if (contents[targetFile] !== undefined) {
+      openFile(targetFile);
+    } else {
+      const tpl = LANG_TEMPLATES[langId] || '';
+      setContents((c) => ({ ...c, [targetFile]: tpl }));
+      boilerplatesRef.current[targetFile] = tpl;
+      setFiles((f) => [...f, { file_path: targetFile }].sort((a, b) => a.file_path.localeCompare(b.file_path)));
+      setDirty((d) => ({ ...d, [targetFile]: true }));
+      openFile(targetFile);
+      studentApi.save([{ file_path: targetFile, file_content: tpl }]).catch(() => {});
+    }
+    toast(`Language active: ${langId.toUpperCase()}`, 'info');
+  };
+
+  const handleResetCode = () => {
+    if (!activeFile || readOnly.includes(activeFile)) return;
+    const currentLangKey = runLang(activeFile) || monacoLang(activeFile);
+    const original = boilerplatesRef.current[activeFile] || (LANG_TEMPLATES[currentLangKey] || '');
+    if (window.confirm(`Reset "${activeFile}" back to initial template code? Any unsaved edits will be discarded.`)) {
+      setContents((c) => ({ ...c, [activeFile]: original }));
+      setDirty((d) => ({ ...d, [activeFile]: true }));
+      setSaveStatus('dirty');
+      toast(`Reset ${activeFile} to boilerplate`, 'info');
+    }
+  };
+
+  const toggleMarkForReview = () => {
+    const nextVal = !markedForReview[activeQuestionIdx];
+    setMarkedForReview((prev) => ({ ...prev, [activeQuestionIdx]: nextVal }));
+    toast(nextVal ? `Question ${activeQuestionIdx + 1} marked for review` : `Question ${activeQuestionIdx + 1} unmarked`, 'info');
+  };
+
+  const handleSubmitQuestion = async () => {
+    setSubmittingQ(true);
+    try {
+      await saveAll();
+      const res = await runTests(activeQ?.id);
+      const total = (res?.cases || []).length;
+      const passed = (res?.cases || []).filter((c) => c.passed).length;
+      toast(`Evaluated Q${activeQuestionIdx + 1}: ${passed}/${total} test cases passed`, passed === total ? 'info' : 'warn');
+      setQuestionStatus((s) => ({ ...s, [activeQuestionIdx]: 'attempted' }));
+    } catch (err) {
+      toast(`Submission evaluation failed: ${err.message}`, 'error');
+    } finally {
+      setSubmittingQ(false);
+    }
+  };
+
+  const examSummary = useMemo(() => {
+    const total = questions.length;
+    const attempted = Object.values(questionStatus).filter((s) => s === 'attempted').length;
+    const marked = Object.values(markedForReview).filter(Boolean).length;
+    const unattempted = Math.max(0, total - attempted);
+    return { total, attempted, unattempted, marked };
+  }, [questions, questionStatus, markedForReview]);
   useEffect(() => {
     if (side === 'messages' && unreadMsgs) setMessages((ms) => ms.map((m) => ({ ...m, fresh: false })));
   }, [side, unreadMsgs, setMessages]);
@@ -687,7 +835,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         <div className="ide-top-left">
           <ExamLogo size={28} showText={false} />
           <div className="ide-exam">
-            <b>{state.slot?.exam_lab_id}</b>
+            <b>{branding?.institution_name ? `${branding.institution_name} • ${state.slot?.exam_lab_id}` : state.slot?.exam_lab_id}</b>
             <span>{state.slot?.subject_name || state.slot?.exam_title}</span>
           </div>
           <span className={`set-badge set-badge-${(state.assigned_set || 'SET_A').split('_')[1]?.toLowerCase()}`}>{state.assigned_set?.replace('_', ' ')}</span>
@@ -696,8 +844,32 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           <Clock size={16} /> {state.is_paused ? 'PAUSED ' : ''}{fmt(remaining)}
         </div>
         <div className="ide-top-right">
-          <button className="stu-btn stu-btn-success sm" onClick={() => termRef.current && termRef.current.run()} disabled={!canRun || running} title={runLang(activeFile) ? 'Run (Ctrl+Enter)' : 'Open a runnable source file'}>
-            <Play size={13} fill="#fff" /> {running ? 'Running…' : 'Run'}
+          <select
+            className="stu-select sm"
+            value={currentActiveLang}
+            onChange={(e) => handleLanguageChange(e.target.value)}
+            disabled={!workable || isImage(activeFile)}
+            title="Select Language / Starter Template"
+          >
+            {availableLanguages.map((l) => (
+              <option key={l.id} value={l.id}>{l.label}</option>
+            ))}
+          </select>
+          <button
+            className="stu-btn stu-btn-ghost sm"
+            onClick={handleResetCode}
+            disabled={!workable || !activeFile || isImage(activeFile)}
+            title="Reset active file to original starter boilerplate"
+          >
+            <RotateCcw size={13} /> Reset
+          </button>
+          <button
+            className="stu-btn stu-btn-success sm"
+            onClick={() => termRef.current && termRef.current.run()}
+            disabled={!canRun || running}
+            title={runLang(activeFile) ? 'Run (Ctrl+Enter)' : 'Open a runnable source file'}
+          >
+            {running ? <Loader2 size={13} className="spin" /> : <Play size={13} fill="#fff" />} {running ? 'Running…' : 'Run'}
           </button>
           {hasPreviewable && (
             <button
@@ -717,6 +889,36 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           <div className="ide-user"><b>{state.full_name}</b><span className="mono">{roll}</span></div>
         </div>
       </header>
+
+      {/* Live Invigilator Warning Alert Banner */}
+      {activeWarning && (
+        <div
+          role="alert"
+          style={{
+            background: 'linear-gradient(90deg, #991b1b 0%, #7f1d1d 100%)',
+            color: '#fee2e2',
+            padding: '8px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: '2px solid #ef4444',
+            zIndex: 900,
+            fontSize: '13px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600 }}>
+            <ShieldAlert size={18} color="#fca5a5" />
+            <span>⚠️ PROCTOR WARNING: {activeWarning.message}</span>
+          </div>
+          <button
+            className="stu-btn stu-btn-warning sm"
+            onClick={onDismissWarning}
+            style={{ fontWeight: 700, padding: '3px 10px', fontSize: '11px' }}
+          >
+            Acknowledge
+          </button>
+        </div>
+      )}
 
       <div className="ide-main">
         {/* ---------- activity bar ---------- */}
@@ -805,19 +1007,89 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <div className="ide-question-header">
                 <div className="ide-question-header-left">
                   <BookOpen size={14} className="question-header-icon" />
-                  <span className="question-header-title" title={paper.title || 'Question Paper'}>
-                    {paper.title || 'Question Paper'}
+                  <span className="question-header-title" title={activeQ?.title || paper.title || 'Question Paper'}>
+                    {activeQ ? `Q${activeQuestionIdx + 1}: ${activeQ.title}` : (paper.title || 'Question Paper')}
                   </span>
                   <span className={`set-badge set-badge-${(paper.set_code || state.assigned_set || 'SET_A').split('_')[1]?.toLowerCase() || 'a'}`}>
                     {(paper.set_code || state.assigned_set || 'SET_A').replace('_', ' ')}
                   </span>
-                  {paper.total_marks ? (
+                  {(activeQ?.marks || paper.total_marks) ? (
                     <span className="question-marks-badge">
-                      {paper.total_marks} Marks
+                      {activeQ?.marks || paper.total_marks} Marks
                     </span>
                   ) : null}
+
+                  {/* Question Palette Buttons */}
+                  {questions.length > 1 && (
+                    <div className="question-palette">
+                      {questions.map((q, idx) => {
+                        const isCur = idx === activeQuestionIdx;
+                        const isMkd = markedForReview[idx];
+                        const isAtt = questionStatus[idx] === 'attempted';
+                        const isVis = questionStatus[idx] === 'visited';
+                        let cls = 'palette-btn';
+                        if (isCur) cls += ' current';
+                        if (isMkd) cls += ' marked';
+                        else if (isAtt) cls += ' attempted';
+                        else if (isVis) cls += ' visited';
+                        return (
+                          <button
+                            key={q.id || idx}
+                            className={cls}
+                            onClick={() => setActiveQuestionIdx(idx)}
+                            title={`Jump to Q${idx + 1}: ${q.title || ''} (${isMkd ? 'Marked for Review' : isAtt ? 'Attempted' : isVis ? 'Visited' : 'Unvisited'})`}
+                          >
+                            {idx + 1}
+                            {isMkd && <Bookmark size={9} className="palette-mark-icon" fill="currentColor" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
+
                 <div className="ide-question-header-right">
+                  {/* Prev / Next / Mark for Review / Submit Question */}
+                  {questions.length > 1 && (
+                    <div className="question-nav-controls">
+                      <button
+                        className="question-nav-btn"
+                        disabled={activeQuestionIdx === 0}
+                        onClick={() => setActiveQuestionIdx((i) => Math.max(0, i - 1))}
+                        title="Previous Question"
+                      >
+                        <ChevronLeft size={13} /> Prev
+                      </button>
+                      <button
+                        className="question-nav-btn"
+                        disabled={activeQuestionIdx >= questions.length - 1}
+                        onClick={() => setActiveQuestionIdx((i) => Math.min(questions.length - 1, i + 1))}
+                        title="Next Question"
+                      >
+                        Next <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    className={`question-action-btn ${markedForReview[activeQuestionIdx] ? 'marked-review' : ''}`}
+                    onClick={toggleMarkForReview}
+                    title="Toggle Mark for Review"
+                  >
+                    <Bookmark size={13} fill={markedForReview[activeQuestionIdx] ? 'currentColor' : 'none'} />
+                    <span>{markedForReview[activeQuestionIdx] ? 'Marked' : 'Review'}</span>
+                  </button>
+
+                  <button
+                    className="question-action-btn submit-btn"
+                    onClick={handleSubmitQuestion}
+                    disabled={submittingQ || !workable}
+                    title="Evaluate & Submit active question"
+                  >
+                    {submittingQ ? <Loader2 size={13} className="spin" /> : <CheckCircle size={13} />}
+                    <span>Submit Q</span>
+                  </button>
+
                   {!questionCollapsed && (
                     <div className="question-zoom-controls">
                       <button
@@ -843,7 +1115,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                     title={questionCollapsed ? 'Expand Question Panel' : 'Collapse Question Panel'}
                   >
                     {questionCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-                    <span>{questionCollapsed ? 'Show Question' : 'Collapse'}</span>
+                    <span>{questionCollapsed ? 'Show' : 'Hide'}</span>
                   </button>
                 </div>
               </div>
@@ -851,13 +1123,13 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               {!questionCollapsed && (
                 <div className="ide-question-body" style={{ fontSize: `${questionZoom * 0.01 * 0.88}rem` }}>
                   <div className="ide-question-content">
-                    {paper.description || 'Complete the tasks in the provided files.'}
+                    {activeQ?.description || paper.description || 'Complete the tasks in the provided files.'}
                   </div>
-                  {paper.test_cases?.length > 0 && (
+                  {((activeQ?.test_cases?.length > 0) || (paper.test_cases?.length > 0)) && (
                     <div className="ide-question-samples">
                       <div className="sample-title">Sample Test Cases</div>
                       <div className="sample-cards">
-                        {paper.test_cases.filter((tc) => !tc.hidden).slice(0, 3).map((tc, idx) => (
+                        {(activeQ?.test_cases || paper.test_cases).filter((tc) => !tc.hidden).slice(0, 3).map((tc, idx) => (
                           <div key={idx} className="sample-card">
                             <div className="sample-card-head">
                               <b>Case #{idx + 1}</b> {tc.marks ? <span>({tc.marks} pts)</span> : null}
@@ -1050,14 +1322,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
         <div className="ide-status-right">
           <span>{state.slot?.faculty_in_charge}</span>
-          <button
-            className="ide-status-btn viva"
-            onClick={() => setAssistant('PAUSE')}
-            disabled={!workable}
-            title="Pause exam for oral viva examination"
-          >
-            <Clock size={12} /> Pause for Viva
-          </button>
+          {state.slot?.allow_viva_pause && state.slot?.exam_type !== 'MCQ' && (
+            <button
+              className="ide-status-btn viva"
+              onClick={() => setAssistant('PAUSE')}
+              disabled={!workable}
+              title="Pause exam for oral viva examination"
+            >
+              <Clock size={12} /> Pause for Viva
+            </button>
+          )}
           <button
             className="ide-status-btn submit"
             onClick={() => setAssistant('SUBMIT')}
@@ -1071,8 +1345,45 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
 
+      {/* Live Warning Modal Dialog Overlay */}
+      {activeWarning && (
+        <div className="ovl ovl-red" style={{ zIndex: 10000 }}>
+          <div className="ovl-card" style={{ borderColor: '#ef4444', maxWidth: 520, background: '#1c1917' }}>
+            <ShieldAlert size={60} color="#f87171" style={{ margin: '12px auto' }} />
+            <h2 style={{ color: '#fef2f2', fontSize: 22, fontWeight: 800, margin: '8px 0' }}>OFFICIAL PROCTOR WARNING</h2>
+            <div style={{
+              background: 'rgba(239, 68, 68, 0.15)',
+              border: '1px solid rgba(239, 68, 68, 0.4)',
+              borderRadius: 8,
+              padding: '14px 18px',
+              margin: '16px 0',
+              color: '#fee2e2',
+              fontSize: 15,
+              lineHeight: 1.5,
+              textAlign: 'left',
+            }}>
+              <div style={{ fontSize: 12, color: '#fca5a5', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>
+                Issued by {activeWarning.sender || 'Invigilator'}
+              </div>
+              <div style={{ fontWeight: 600 }}>{activeWarning.message}</div>
+            </div>
+            <p style={{ color: '#fca5a5', fontSize: 13, marginBottom: 16 }}>
+              Continued non-compliance (looking away, talking, presence of multiple individuals, leaving exam window) will result in immediate examination disqualification and workstation quarantine.
+            </p>
+            <button
+              className="stu-btn stu-btn-danger"
+              style={{ width: '100%', padding: '12px 16px', fontSize: 14, fontWeight: 700 }}
+              onClick={onDismissWarning}
+            >
+              I Acknowledge and Will Comply
+            </button>
+          </div>
+        </div>
+      )}
+
       <LockdownOverlay state={state} isFullscreen={isFullscreen} connected={connected} disconnectedSecs={disconnectedSecs} agentOnline={agentOnline} timeOver={timeOver} onReenterFullscreen={reenterFs} onResumeViva={() => setAssistant('RESUME')} />
-      {assistant && <AssistantModal action={assistant} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
+      <WebcamCapture />
+      {assistant && <AssistantModal action={assistant} examSummary={examSummary} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
     </div>
   );

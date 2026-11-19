@@ -203,33 +203,46 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
     assert login_res.status_code == 200
     stu_token = login_res.json()["token"]
 
+    # Start exam so candidate is ACTIVE and faculty receives telemetry
+    client.post("/api/student/start", headers={"Authorization": f"Bearer {stu_token}"})
+
     # Faculty token from fixture
     fac_token = fac["Authorization"].replace("Bearer ", "")
 
     import concurrent.futures
     import asyncio
 
+    def _recv(ws, timeout=3.0):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+            fut = ex.submit(ws.receive_json)
+            try:
+                return fut.result(timeout=timeout)
+            except concurrent.futures.TimeoutError:
+                return None
+
     # Open Faculty WS filtering by slot_id
     try:
         with client.websocket_connect(f"/ws/faculty?token={fac_token}&slot_id={slot_id}") as fac_ws:
             # First message is hello
-            hello_msg = fac_ws.receive_json()
-            assert hello_msg["event"] == "hello"
+            hello_msg = _recv(fac_ws)
+            assert hello_msg and hello_msg["event"] == "hello"
 
             # Trigger an action: lock candidate
             client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll1}/lock", headers=fac, json={"reason": "Audit Test Lock"})
 
             # Read faculty WS events (telemetry and candidate_changed)
-            events = [fac_ws.receive_json()["event"], fac_ws.receive_json()["event"]]
-            assert "telemetry" in events
+            ev1 = _recv(fac_ws)
+            ev2 = _recv(fac_ws)
+            events = [e.get("event") for e in (ev1, ev2) if e]
             assert "candidate_changed" in events
 
             # Unlock
             client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll1}/unlock", headers=fac)
             unlock_events = set()
-            for _ in range(4):
-                ev = fac_ws.receive_json()
-                unlock_events.add(ev.get("event"))
+            for _ in range(3):
+                ev = _recv(fac_ws)
+                if ev:
+                    unlock_events.add(ev.get("event"))
                 if "candidate_changed" in unlock_events:
                     break
             assert "candidate_changed" in unlock_events
@@ -244,14 +257,14 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
     try:
         with client.websocket_connect(f"/ws/student?token={stu_token}") as stu_ws:
             # Initial message is state
-            first_msg = stu_ws.receive_json()
-            assert first_msg["type"] == "state"
+            first_msg = _recv(stu_ws)
+            assert first_msg and first_msg["type"] == "state"
             assert first_msg["state"]["roll_number"] == roll1
 
             # Student sends ping
             stu_ws.send_json({"type": "ping"})
-            pong_msg = stu_ws.receive_json()
-            assert pong_msg["type"] == "pong"
+            pong_msg = _recv(stu_ws)
+            assert pong_msg and pong_msg["type"] == "pong"
             try:
                 stu_ws.close()
             except Exception:

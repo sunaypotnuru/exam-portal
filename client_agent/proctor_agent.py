@@ -69,8 +69,9 @@ except ImportError:
     psutil = None
     _HAVE_PSUTIL = False
 
+from ctypes import wintypes
+
 if IS_WINDOWS:
-    from ctypes import wintypes
     import winreg
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -104,18 +105,20 @@ BLACKLIST_PROCESSES = {
     "ssms.exe", "pgadmin4.exe", "heidisql.exe", "postman.exe", "notepad.exe", "wordpad.exe", "winword.exe",
     "onenote.exe", "obsidian.exe", "notion.exe",
     # remote desktop & screen sharing
-    "anydesk.exe", "anydesk.service.exe", "teamviewer.exe", "teamviewer_service.exe", "teamviewermeeting.exe", "tvnserver.exe", "winvnc.exe", "rustdesk.exe",
+    "anydesk.exe", "anydesk.service.exe", "teamviewer.exe", "teamviewer_service.exe", "teamviewermeeting.exe", "tv_w32.exe", "tv_x64.exe", "tvnserver.exe", "winvnc.exe", "rustdesk.exe",
     "parsec.exe", "ammyy.exe", "ammyy_admin.exe", "logmein.exe", "mstsc.exe", "vncviewer.exe", "ultraviewer.exe",
     "ultraviewer_desktop.exe", "supremo.exe", "tightvnc.exe", "realvnc.exe", "splashtop.exe", "srstreamer.exe",
     "dwagent.exe", "jumpdesktop.exe", "chrome_remote_desktop_host.exe", "remoting_host.exe", "quickassist.exe",
     # screen recording / capture
-    "obs64.exe", "obs32.exe", "obs.exe", "camtasia.exe", "bandicam.exe", "streamlabs obs.exe", "xsplit.core.exe",
+    "obs64.exe", "obs32.exe", "obs.exe", "camtasia.exe", "bandicam.exe", "streamlabs obs.exe", "streamlabs-obs.exe", "streamlabs desktop.exe", "xsplit.core.exe",
     "fraps.exe", "sharex.exe", "lightshot.exe", "greenshot.exe", "snagit32.exe", "snagiteditor.exe", "loom.exe",
     "snippingtool.exe", "snippingtoolapp.exe", "screenclippinghost.exe", "screensketch.exe",
-    # communication
+    "bcastdvr.exe", "gamebar.exe", "gamebarft.exe", "gamebarpresencewriter.exe",
+    # communication & email
+    "outlook.exe", "olk.exe", "hxoutlook.exe", "hxcalendarappimm.exe", "hxtsr.exe",
     "discord.exe", "discordptb.exe", "discordcanary.exe", "discorddevelopment.exe", "telegram.exe", "whatsapp.exe",
-    "whatsapp.root.exe", "whatsapp.host.exe", "slack.exe", "teams.exe", "ms-teams.exe", "msteams.exe",
-    "zoom.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe", "skype.exe",
+    "whatsapp.root.exe", "whatsapp.host.exe", "whatsappdesktop.exe", "slack.exe", "teams.exe", "ms-teams.exe", "msteams.exe",
+    "zoom.exe", "zoommeetings.exe", "cpthost.exe", "airhost.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe", "skype.exe", "skypeapp.exe", "skypehost.exe", "lync.exe",
     # other browsers (only dedicated Google Chrome kiosk session is permitted)
     "msedge.exe", "msedgeview2.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "torbrowser.exe", "iexplore.exe", "arc.exe",
     "comet.exe", "dia.exe", "waterfox.exe", "librewolf.exe", "chromium.exe", "sidekick.exe", "yandex.exe", "safari.exe",
@@ -196,6 +199,18 @@ BLACKLIST_PROCESSES = {
     "fsquirt.exe",
     # additional text expanders (could paste pre-stored answers)
     "espanso.exe", "textexpander.exe",
+    # auto-clickers, macro tools & input simulation
+    "autoclicker.exe", "opautoclicker.exe", "speedautoclicker.exe", "gsautoclicker.exe",
+    "auto_clicker.exe", "auto-clicker.exe", "clicker.exe", "fastclicker.exe", "fast-clicker.exe",
+    "tgmacro.exe", "macrorecorder.exe", "tinytask.exe", "robloxautoclicker.exe", "murgee.exe",
+    "actionaz.exe", "pulover.exe", "jitbit.exe", "macroexpress.exe", "mouseclicker.exe",
+    "x-mouse.exe", "xmouse.exe", "atnsoft.exe", "keysender.exe", "superkeys.exe", "minimousemacro.exe",
+    "easyclicker.exe", "auto-mouse-click.exe", "automouseclicker.exe", "freeautoclicker.exe",
+    # additional AI desktop assistants & coding agents
+    "opendevin.exe", "devin.exe", "claude-code.exe", "claudecode.exe", "gemini-cli.exe",
+    "amazon-q.exe", "bito.exe", "augment.exe", "deepseek-coder.exe", "deepseek-chat.exe",
+    # additional screen recorders / capture
+    "action.exe", "ezvid.exe", "screencast.exe", "snip.exe", "icecream screen recorder.exe",
 }
 
 BLACKLIST_WINDOW_TITLES = (
@@ -269,6 +284,26 @@ BLACKLIST_NAME_PATTERNS = [
     r"hammerspoon",
     r"dnspy",
     r"ilspy",
+    r"auto\s*clicker",
+    r"tinytask",
+    r"macro\s*recorder",
+    r"tgmacro",
+    r"op\s*auto\s*clicker",
+    r"gs\s*auto\s*clicker",
+    r"mouse\s*clicker",
+    r"fast\s*clicker",
+    r"speed\s*auto\s*clicker",
+    r"pulover",
+    r"jitbit",
+    r"opendevin",
+    r"devin",
+    r"claude-code",
+    r"outlook",
+    r"\bolk\b",
+    r"hxoutlook",
+    r"cpthost",
+    r"bcastdvr",
+    r"gamebar",
 ]
 
 _COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
@@ -294,9 +329,13 @@ def is_blacklisted_process(name: str) -> bool:
         return False
     if low in BLACKLIST_PROCESSES:
         return True
+    no_punct = low.replace(" ", "").replace("-", "").replace("_", "")
+    if no_punct in BLACKLIST_PROCESSES:
+        return True
     base = low[:-4] if low.endswith(".exe") else low
+    base_clean = base.replace(" ", "").replace("-", "").replace("_", "")
     for pat in _COMPILED_BLACKLIST_PATTERNS:
-        if pat.search(base):
+        if pat.search(base) or pat.search(base_clean):
             return True
     return False
 
@@ -575,10 +614,26 @@ def restore_touchpad_gestures() -> None:
         print(f"[TOUCHPAD] Could not restore gestures: {exc}")
 
 
+def _attach_interactive_desktop() -> None:
+    """Ensures current thread and process are attached to interactive desktop (winsta0\\default)."""
+    if not IS_WINDOWS:
+        return
+    try:
+        hwinsta = user32.OpenWindowStationW("winsta0", False, 0x037F)
+        if hwinsta:
+            user32.SetProcessWindowStation(hwinsta)
+            hdesk = user32.OpenDesktopW("default", 0, False, 0x01FF)
+            if hdesk:
+                user32.SetThreadDesktop(hdesk)
+    except Exception:
+        pass
+
+
 def hide_taskbar_global() -> None:
     """Completely hide and disable the Windows Taskbar and Start button during the exam."""
     if not IS_WINDOWS:
         return
+    _attach_interactive_desktop()
     for cls_name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
         try:
             w = user32.FindWindowW(cls_name, None)
@@ -593,6 +648,7 @@ def restore_taskbar_global() -> None:
     """Safely restore and re-enable the Windows Taskbar and Start button upon exam conclusion."""
     if not IS_WINDOWS:
         return
+    _attach_interactive_desktop()
     for cls_name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
         try:
             w = user32.FindWindowW(cls_name, None)
@@ -701,55 +757,67 @@ _winevent_hook = None
 _winevent_proc_ref = None
 WM_QUIT = 0x0012
 
+WINFUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+ULONG_PTR = getattr(wintypes, "ULONG_PTR", ctypes.c_size_t)
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),
+        ("scanCode", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR)
+    ]
+
+class DISPLAY_DEVICEW(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("DeviceName", wintypes.WCHAR * 32),
+        ("DeviceString", wintypes.WCHAR * 128),
+        ("StateFlags", wintypes.DWORD),
+        ("DeviceID", wintypes.WCHAR * 128),
+        ("DeviceKey", wintypes.WCHAR * 128),
+    ]
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", ctypes.c_wchar * 260)
+    ]
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+LRESULT = ctypes.c_ssize_t
+HOOKPROC = WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+WNDENUMPROC = WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+MONITORENUMPROC = WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+WINEVENTPROC = WINFUNCTYPE(
+    None,
+    wintypes.HANDLE,    # hWinEventHook
+    wintypes.DWORD,     # event
+    wintypes.HWND,      # hwnd
+    ctypes.c_long,      # idObject
+    ctypes.c_long,      # idChild
+    wintypes.DWORD,     # idEventThread
+    wintypes.DWORD      # dwmsEventTime
+)
+
 if IS_WINDOWS:
-    ULONG_PTR = getattr(wintypes, "ULONG_PTR", ctypes.c_size_t)
-
-    class KBDLLHOOKSTRUCT(ctypes.Structure):
-        _fields_ = [
-            ("vkCode", wintypes.DWORD),
-            ("scanCode", wintypes.DWORD),
-            ("flags", wintypes.DWORD),
-            ("time", wintypes.DWORD),
-            ("dwExtraInfo", ULONG_PTR)
-        ]
-
-    class DISPLAY_DEVICEW(ctypes.Structure):
-        _fields_ = [
-            ("cb", wintypes.DWORD),
-            ("DeviceName", wintypes.WCHAR * 32),
-            ("DeviceString", wintypes.WCHAR * 128),
-            ("StateFlags", wintypes.DWORD),
-            ("DeviceID", wintypes.WCHAR * 128),
-            ("DeviceKey", wintypes.WCHAR * 128),
-        ]
-
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [
-            ("dwSize", wintypes.DWORD),
-            ("cntUsage", wintypes.DWORD),
-            ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.c_size_t),
-            ("th32ModuleID", wintypes.DWORD),
-            ("cntThreads", wintypes.DWORD),
-            ("th32ParentProcessID", wintypes.DWORD),
-            ("pcPriClassBase", ctypes.c_long),
-            ("dwFlags", wintypes.DWORD),
-            ("szExeFile", ctypes.c_wchar * 260)
-        ]
-
-    class MONITORINFO(ctypes.Structure):
-        _fields_ = [
-            ("cbSize", wintypes.DWORD),
-            ("rcMonitor", wintypes.RECT),
-            ("rcWork", wintypes.RECT),
-            ("dwFlags", wintypes.DWORD),
-        ]
-
-    LRESULT = ctypes.c_ssize_t
-    HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
-
     # 64-bit safe GetWindowLongPtrW
     GetWindowLongPtrW = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
     GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -1153,6 +1221,7 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif vk == VK["ESCAPE"] and (ctrl or shift):
                 if ctrl and shift:
                     desc = "Ctrl+Shift+Esc blocked"
+                    kill_task_manager()
                 elif shift:
                     desc = "Shift+Esc (Browser Task Manager) blocked"
                 else:
@@ -1258,6 +1327,10 @@ def _keyboard_proc(n_code, w_param, l_param):
 
             if blocked:
                 _agent.report(blocked[0], blocked[1])
+                try:
+                    _agent.clear_clipboard()
+                except Exception:
+                    pass
                 if blocked[2]:
                     speak(blocked[2])
                 return 1
@@ -1482,18 +1555,21 @@ class Watchdog:
                 mirroring.append(dev.DeviceString)
             idx += 1
         c_monitors = int(user32.GetSystemMetrics(80))
+        virtual_w = int(user32.GetSystemMetrics(78))
+        primary_w = int(user32.GetSystemMetrics(0))
         return {
-            "attached_monitors": max(attached, c_monitors),
+            "attached_monitors": max(attached, c_monitors, 2 if (virtual_w > primary_w and primary_w > 0) else 1),
             "mirroring_drivers": mirroring,
-            "virtual_width": int(user32.GetSystemMetrics(78)),
-            "primary_width": int(user32.GetSystemMetrics(0))
+            "virtual_width": virtual_w,
+            "primary_width": primary_w
         }
 
     @staticmethod
     def _detect_vm() -> str:
         """Sub-millisecond, zero-dependency virtual machine detection.
 
-        Inspects Win32 Registry BIOS keys, SCSI device map, and System32 driver signatures.
+        Inspects Win32 Registry BIOS keys, SCSI device map, System32 driver signatures,
+        VM service registrations, and Network Adapter MAC OUIs.
         Guards against VBS/HVCI Hyper-V root partition false positives on physical hardware.
         """
         if not IS_WINDOWS:
@@ -1550,10 +1626,17 @@ class Watchdog:
             vm_drivers = {
                 "VBoxMouse.sys": "VirtualBox Mouse Integration",
                 "VBoxGuest.sys": "VirtualBox Guest Additions",
+                "VBoxSF.sys": "VirtualBox Shared Folders",
+                "VBoxVideo.sys": "VirtualBox Video Driver",
                 "vmmouse.sys": "VMware Pointing Device",
                 "vmhgfs.sys": "VMware Shared Folders",
+                "vmusbmouse.sys": "VMware USB Mouse",
+                "vm3dmp.sys": "VMware 3D Driver",
                 "viostor.sys": "QEMU VirtIO Storage",
+                "vioscsi.sys": "QEMU VirtIO SCSI",
+                "virtio.sys": "VirtIO Bus Driver",
                 "prl_fs.sys": "Parallels Tools Driver",
+                "prl_mouse.sys": "Parallels Mouse Driver",
                 "xenevtchn.sys": "Xen Bus Driver",
                 "SbieDrv.sys": "Sandboxie Driver",
             }
@@ -1576,6 +1659,42 @@ class Watchdog:
                 pass
             except Exception:
                 pass
+
+            # 5. Network Adapter MAC OUI Check
+            try:
+                mac_int = uuid.getnode()
+                mac_hex = f"{mac_int:012x}".lower()
+                oui = mac_hex[:6]
+                vm_ouis = {
+                    "000569": "VMware Virtual NIC",
+                    "000c29": "VMware Virtual NIC",
+                    "005056": "VMware Virtual NIC",
+                    "001c14": "VMware Virtual NIC",
+                    "080027": "VirtualBox Virtual NIC",
+                    "00155d": "Hyper-V Virtual NIC",
+                    "525400": "QEMU/KVM Virtual NIC",
+                    "00163e": "Xen Virtual NIC",
+                    "001c42": "Parallels Virtual NIC",
+                }
+                if oui in vm_ouis:
+                    return f"{vm_ouis[oui]} ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
+            except Exception:
+                pass
+
+            # 6. Windows VM Integration Services in Registry
+            vm_svc_keys = [
+                (r"SYSTEM\CurrentControlSet\Services\VBoxGuest", "VirtualBox Guest Service"),
+                (r"SYSTEM\CurrentControlSet\Services\VBoxMouse", "VirtualBox Mouse Service"),
+                (r"SYSTEM\CurrentControlSet\Services\vmicheartbeat", "Hyper-V Integration Heartbeat"),
+                (r"SYSTEM\CurrentControlSet\Services\vmicrdv", "Hyper-V Remote Desktop Virtualization"),
+                (r"SYSTEM\CurrentControlSet\Services\VMTools", "VMware Tools Service"),
+            ]
+            for svc_path, svc_name in vm_svc_keys:
+                try:
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, svc_path):
+                        return f"{svc_name} present"
+                except OSError:
+                    pass
         except Exception:
             pass
         return ""
@@ -1638,6 +1757,9 @@ class Watchdog:
         if exam_hwnd and hwnd == exam_hwnd:
             return
 
+        # Immediate clipboard scrub upon any window switch away from exam
+        self.clear_clipboard()
+
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         name = self._process_name(pid.value)
@@ -1649,8 +1771,19 @@ class Watchdog:
         cls = class_buf.value
         me = os.getpid()
 
-        # 1. Instant suppression of Task Manager and process exploration tools
+        # 0. Instant suppression of windows matching blacklisted titles (AI tools, chat apps, search, cheat tools)
         low_title = title.lower()
+        if any(k in low_title for k in BLACKLIST_WINDOW_TITLES):
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            if pid.value != me and pid.value != getattr(self, "_exam_pid", 0) and name not in SYSTEM_PROTECTED_PROCESSES:
+                procs = self._process_snapshot()
+                self._kill_tree(pid.value, procs, image_name=name)
+            self.report("BLACKLISTED_WINDOW_DETECTED", f"Terminated window with prohibited title '{title[:60]}' ({name}, PID {pid.value})", throttle_s=10, process=name)
+            speak("Prohibited application detected from window title.")
+            self._focus_exam_window()
+            return
+
+        # 1. Instant suppression of Task Manager and process exploration tools
         if name in ("taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "resmon.exe", "perfmon.exe") or "task manager" in low_title:
             try:
                 handle = kernel32.OpenProcess(0x0001, False, pid.value)
@@ -1743,6 +1876,8 @@ class Watchdog:
 
     def focus_enforcement_loop(self) -> None:
         """High-frequency (30ms) focus watchdog ensuring zero-latency exam kiosk lock and taskbar suppression."""
+        if IS_WINDOWS:
+            _attach_interactive_desktop()
         while self.running and IS_WINDOWS:
             try:
                 if self.enforcing:
@@ -1795,7 +1930,11 @@ class Watchdog:
         return found
 
     def _is_exam_title(self, title: str) -> bool:
+        if not title:
+            return False
         low = title.lower()
+        if any(k in low for k in BLACKLIST_WINDOW_TITLES):
+            return False
         return "uai lab" in low or "exam" in low or "lockdown" in low or "examination" in low or bool(self._server_host and self._server_host in low)
 
     def _focus_exam_window(self, only_if_minimised: bool = False) -> bool:
@@ -1906,6 +2045,47 @@ class Watchdog:
             speak("Unauthorized browser window closed.")
             if exam_hwnd:
                 force_window_foreground(exam_hwnd)
+
+    def _scan_window_titles(self) -> None:
+        """Periodic scan of all top-level application windows for blacklisted window titles."""
+        if not IS_WINDOWS:
+            return
+        me = os.getpid()
+        exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
+
+        def cb(hwnd, _lparam):
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                if exam_hwnd and hwnd == exam_hwnd:
+                    return True
+                if not self._is_app_window(hwnd, allow_cloaked=False):
+                    return True
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value == me or pid.value == getattr(self, "_exam_pid", 0):
+                    return True
+                name = self._process_name(pid.value)
+                if name in SYSTEM_PROTECTED_PROCESSES:
+                    return True
+                buf = ctypes.create_unicode_buffer(300)
+                user32.GetWindowTextW(hwnd, buf, 300)
+                title = buf.value
+                if not title:
+                    return True
+                low = title.lower()
+                if any(k in low for k in BLACKLIST_WINDOW_TITLES):
+                    user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+                    time.sleep(0.04)
+                    procs = self._process_snapshot()
+                    self._kill_tree(pid.value, procs, image_name=name)
+                    self.report("BLACKLISTED_WINDOW_DETECTED", f"Closed prohibited application window: '{title[:60]}' ({name}, PID {pid.value})", throttle_s=10, process=name)
+                    speak("Prohibited application detected from window title.")
+            except Exception:
+                pass
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
 
     @staticmethod
     def _removable_drives() -> set:
@@ -2020,6 +2200,7 @@ class Watchdog:
         """Immediate pre-exam cleanup sweep to terminate all prohibited applications cleanly and suppress taskbar."""
         kill_task_manager()
         hide_taskbar_global()
+        self._scan_window_titles()
         me = os.getpid()
         killed = set()
         failed = []
@@ -2096,6 +2277,9 @@ class Watchdog:
                     self._check_virtual_desktop()
                     self._check_foreground()
                     self._close_blacklisted_browser_windows()
+                    self._scan_window_titles()
+                    self._check_hosts_tampering()
+                    self._check_virtual_cameras()
                     if self._focus_exam_window(only_if_minimised=True):
                         self.report("WINDOW_MINIMIZED", "The exam window was minimised and has been restored", throttle_s=5)
                         speak("Do not minimise the examination window.")
@@ -2109,6 +2293,42 @@ class Watchdog:
             except Exception as exc:
                 print(f"[WATCHDOG] {exc}")
             time.sleep(0.4)  # High-frequency watchdog scan: check every 0.4 seconds matching offline enforcer
+
+    def _check_hosts_tampering(self) -> None:
+        """Inspects hosts file for DNS hijacking of university / exam domains."""
+        try:
+            hosts_path = os.path.expandvars(r"%SystemRoot%\System32\drivers\etc\hosts")
+            if os.path.isfile(hosts_path):
+                content = open(hosts_path, "r", encoding="utf-8", errors="ignore").read()
+                suspicious = [
+                    line for line in content.splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                    and any(dom in line.lower() for dom in ("universalai", "examproctor", "supabase"))
+                ]
+                if suspicious:
+                    self.report("HOSTS_FILE_TAMPERED", f"Redirection entry in hosts file: {suspicious[0][:60]}", throttle_s=60)
+        except Exception:
+            pass
+
+    def _check_virtual_cameras(self) -> None:
+        """Detects virtual camera devices / drivers (OBS, ManyCam, vMix)."""
+        try:
+            if not IS_WINDOWS:
+                return
+            import winreg
+            kpath = r"SYSTEM\CurrentControlSet\Control\DeviceClasses\{65e8773d-8f56-11d0-a3b9-00a0c9223196}"
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, kpath) as key:
+                    count = winreg.QueryInfoKey(key)[0]
+                    for i in range(min(count, 30)):
+                        sub = winreg.EnumKey(key, i).lower()
+                        if any(v in sub for v in ("obs", "manycam", "vmix", "splitcam", "fakecam", "droidcam", "iriun")):
+                            self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device registered: {sub[:60]}", throttle_s=60)
+                            break
+            except Exception:
+                pass
+        except Exception:
+            pass
 
     @staticmethod
     def volume_step(audio, report) -> bool:
@@ -2134,20 +2354,27 @@ class Watchdog:
                     warned = True
             time.sleep(1.0)
 
+    def clear_clipboard(self) -> None:
+        """Immediately and thoroughly flushes the Windows clipboard."""
+        if not IS_WINDOWS:
+            return
+        try:
+            if user32.OpenClipboard(None):
+                user32.EmptyClipboard()
+                user32.CloseClipboard()
+        except Exception:
+            pass
+
     def clipboard_loop(self) -> None:
         while self.running and IS_WINDOWS:
-            try:
-                if user32.CountClipboardFormats() > 0 and user32.OpenClipboard(None):
-                    user32.EmptyClipboard()
-                    user32.CloseClipboard()
-            except Exception:
-                pass
-            time.sleep(1.0)
+            self.clear_clipboard()
+            time.sleep(0.3)
 
     def keyboard_loop(self) -> None:
         global _hook_handle, _hook_thread_id, _winevent_hook, _winevent_proc_ref
         if not IS_WINDOWS:
             return
+        _attach_interactive_desktop()
         _hook_thread_id = int(kernel32.GetCurrentThreadId())
         msg = wintypes.MSG()
         # Pre-initialize Win32 thread message queue so PostThreadMessageW never fails
@@ -2313,6 +2540,7 @@ class Watchdog:
     def start(self) -> None:
         global _agent
         _agent = self
+        _attach_interactive_desktop()
         self._disable_quick_edit()
         print("=" * 78)
         print(f"  UAI LAB EXAMINATIONS — SECURITY AGENT v{AGENT_VERSION}")

@@ -8,7 +8,7 @@
  * 5. Pylance & Polyglot IntelliSense (ms-python.vscode-pylance) - Deep Learning & Language snippets
  */
 
-// 1. JellyFish Theme Definition
+// 1. JellyFish Theme Definition (Pawel Borkar Official Palette)
 let themeRegistered = false;
 export function registerJellyFishTheme(monaco) {
   if (themeRegistered) return;
@@ -17,39 +17,39 @@ export function registerJellyFishTheme(monaco) {
     base: 'vs-dark',
     inherit: true,
     rules: [
-      { token: '', foreground: 'f8f8f2', background: '191528' },
+      { token: '', foreground: 'e2e8f0', background: '131421' },
       { token: 'comment', foreground: '6272a4', fontStyle: 'italic' },
-      { token: 'keyword', foreground: 'ff79c6', fontStyle: 'bold' },
-      { token: 'keyword.control', foreground: 'ff79c6' },
-      { token: 'operator', foreground: 'ff79c6' },
+      { token: 'keyword', foreground: '00e8c6', fontStyle: 'bold' },
+      { token: 'keyword.control', foreground: '9b6bdf' },
+      { token: 'operator', foreground: '00e8c6' },
       { token: 'string', foreground: 'f1fa8c' },
-      { token: 'string.escape', foreground: 'bd93f9' },
-      { token: 'number', foreground: 'bd93f9' },
+      { token: 'string.escape', foreground: '9b6bdf' },
+      { token: 'number', foreground: 'ff79c6' },
       { token: 'type', foreground: '8be9fd', fontStyle: 'italic' },
       { token: 'class', foreground: '8be9fd' },
       { token: 'function', foreground: '50fa7b' },
-      { token: 'identifier', foreground: 'f8f8f2' },
+      { token: 'identifier', foreground: 'e2e8f0' },
       { token: 'variable', foreground: 'ffb86c' },
       { token: 'variable.parameter', foreground: 'ffb86c', fontStyle: 'italic' },
-      { token: 'delimiter', foreground: 'ff79c6' },
+      { token: 'delimiter', foreground: '9b6bdf' },
       { token: 'tag', foreground: 'ff79c6', fontStyle: 'bold' },
       { token: 'tag.id', foreground: '8be9fd' },
-      { token: 'attribute.name', foreground: '50fa7b' },
+      { token: 'attribute.name', foreground: '00e8c6' },
       { token: 'attribute.value', foreground: 'f1fa8c' }
     ],
     colors: {
-      'editor.background': '#151221',
-      'editor.foreground': '#f8f8f2',
-      'editorCursor.foreground': '#bd93f9',
-      'editor.lineHighlightBackground': '#221c35',
+      'editor.background': '#131421',
+      'editor.foreground': '#e2e8f0',
+      'editorCursor.foreground': '#00e8c6',
+      'editor.lineHighlightBackground': '#1b1c31',
       'editorLineNumber.foreground': '#6272a4',
-      'editorLineNumber.activeForeground': '#ff79c6',
-      'editor.selectionBackground': '#44475a80',
-      'editor.inactiveSelectionBackground': '#44475a40',
-      'editorIndentGuide.background': '#3b3254',
-      'editorIndentGuide.activeBackground': '#ff79c6',
-      'editorBracketMatch.background': '#ff79c640',
-      'editorBracketMatch.border': '#ff79c6'
+      'editorLineNumber.activeForeground': '#00e8c6',
+      'editor.selectionBackground': '#23254180',
+      'editor.inactiveSelectionBackground': '#23254140',
+      'editorIndentGuide.background': '#232541',
+      'editorIndentGuide.activeBackground': '#00e8c6',
+      'editorBracketMatch.background': '#00e8c630',
+      'editorBracketMatch.border': '#00e8c6'
     }
   });
 }

@@ -141,8 +141,12 @@ export const studentApi = {
   run: (entry_file, stdin, files) => s('POST', '/student/run', { entry_file, stdin, files }),
   tests: (test_id, files) => s('POST', '/student/tests/run', { test_id, ...(files ? { files } : {}) }),
   telemetry: (event_type, details) => s('POST', '/student/telemetry', { event_type, details }, { keepalive: true }),
+  sendTelemetry: (event_type, details) => s('POST', '/student/telemetry', { event_type, details }, { keepalive: true }),
   viva: (action, password) => s('POST', '/student/viva', { action, password }),
   submit: (password, files) => s('POST', '/student/submit', { password, files }),
+  mcqQuestions: () => s('GET', '/student/mcq/questions'),
+  mcqResponse: (question_id, selected_option, marked_review) => s('POST', '/student/mcq/response', { question_id, selected_option, marked_review }),
+  mcqSubmit: (password) => s('POST', '/student/mcq/submit', { password }),
   messages: () => s('GET', '/student/messages'),
   sqlInfo: () => s('GET', '/student/sql-info'),
   sqlReset: () => s('POST', '/student/sql/reset'),
@@ -215,6 +219,8 @@ export const facultyApi = {
   changePassword: (current_password, new_password) => f('POST', '/faculty/me/password', { current_password, new_password }),
   dashboard: () => f('GET', '/faculty/dashboard'),
   system: () => f('GET', '/faculty/system'),
+  academicYears: () => f('GET', '/faculty/academic-years'),
+  setAcademicYears: (years) => f('PUT', '/faculty/academic-years', { years }),
   slots: () => f('GET', '/faculty/slots'),
   createSlot: (body) => f('POST', '/faculty/slots', body),
   slot: (id) => f('GET', `/faculty/slots/${enc(id)}`),
@@ -230,6 +236,18 @@ export const facultyApi = {
   enroll: (id, body) => f('POST', `/faculty/slots/${enc(id)}/candidates/enroll`, body),
   removeCandidate: (id, roll) => f('DELETE', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}`),
   cand: (id, roll, action, body = {}) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/${action}`, body),
+  candWarn: (id, roll, message) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/warn`, { message }),
+  candRisk: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/risk`),
+  candIncident: (id, roll, remarks, severity = 'HIGH', category = 'UNAUTHORIZED_MATERIALS') =>
+    f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/incident`, { remarks, severity, category }),
+  addIncidentNote: (id, roll, reason) =>
+    f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/incident-note`, { reason }),
+  resetCandidatePassword: (id, roll, password) =>
+    f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/reset-password`, { password }),
+  lockAll: (id, reason) =>
+    f('POST', `/faculty/slots/${enc(id)}/lock-all`, { reason }),
+  bulkCandidates: (id, students) =>
+    f('POST', `/faculty/slots/${enc(id)}/candidates/bulk-import`, { students }),
   candFiles: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/files`),
   candSnapshots: (id, roll, file) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshots${file ? `?file_path=${enc(file)}` : ''}`),
   candSnapshotUrl: (id, roll, type = 'latest', timestamp) =>
@@ -269,6 +287,8 @@ export const facultyApi = {
   addUser: (body) => f('POST', '/faculty/users', body),
   setUserActive: (email, is_active) => f('PATCH', `/faculty/users/${enc(email)}`, { is_active }),
   deleteUser: (email) => f('DELETE', `/faculty/users/${enc(email)}`),
+  resetUserPassword: (email, password) => f('POST', `/faculty/users/${enc(email)}/reset-password`, { password }),
+  updateProfile: (data) => f('PATCH', '/faculty/profile', data),
   getBranding: () => f('GET', '/faculty/settings/branding'),
   updateBranding: (body) => f('PUT', '/faculty/settings/branding', body),
 };
