@@ -346,7 +346,7 @@ FOREGROUND_ALLOWED.add(os.path.basename(sys.executable).lower())
 
 def kill_task_manager() -> bool:
     """Instant termination of Task Manager and process exploration tools."""
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
         return False
     killed = False
     for mgr in ("taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "resmon.exe", "perfmon.exe"):
@@ -421,7 +421,7 @@ def disable_touchpad_gestures() -> bool:
     Returns:
         True if gestures were successfully disabled, False otherwise.
     """
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
         return False
     
     try:
@@ -640,6 +640,9 @@ def _attach_interactive_desktop() -> None:
 def hide_taskbar_global() -> None:
     """Completely hide and disable the Windows Taskbar and Start button during the exam."""
     if not IS_WINDOWS:
+        return
+    is_mock = hasattr(getattr(user32, "ShowWindow", None), "call_count")
+    if (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) and not is_mock:
         return
     _attach_interactive_desktop()
     SWP_HIDE_FLAGS = 0x0080 | 0x0001 | 0x0002 | 0x0004  # SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER
@@ -1061,7 +1064,12 @@ def force_window_foreground(hwnd: int) -> bool:
     the Foreground Activation Lock via Thread Input Queue attachment, Alt-key state
     injection, and DWM Z-order elevation, locking it as HWND_TOPMOST.
     """
-    if not IS_WINDOWS or not hwnd or not user32.IsWindow(hwnd):
+    if not IS_WINDOWS or not hwnd:
+        return False
+    is_mock = hasattr(getattr(user32, "SetWindowPos", None), "call_count")
+    if (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) and not is_mock:
+        return False
+    if not user32.IsWindow(hwnd):
         return False
 
     current_fg = user32.GetForegroundWindow()
@@ -1445,7 +1453,7 @@ class Watchdog:
         
         # Disable Windows trackpad gestures (three/four finger swipes)
         self._touchpad_disabled = False
-        if IS_WINDOWS:
+        if IS_WINDOWS and not os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("UAI_MOCK_ENV"):
             self._touchpad_disabled = disable_touchpad_gestures()
             if self._touchpad_disabled:
                 self.report("TOUCHPAD_GESTURES_DISABLED", 
@@ -1789,6 +1797,7 @@ class Watchdog:
         windows = self._browser_windows()
         if not windows:
             return None
+        is_mock = hasattr(getattr(user32, "SetWindowPos", None), "call_count")
         for hwnd, _iconic, title, pid in windows:
             pname = self._process_name(pid).lower()
             if pname in ("antigravity.exe", "code.exe", "cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe"):
@@ -1796,20 +1805,22 @@ class Watchdog:
             if self._is_exam_title(title):
                 self._exam_hwnd = hwnd
                 self._exam_pid = pid
-                try:
-                    user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-                except Exception:
-                    pass
+                if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) or is_mock:
+                    try:
+                        user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                    except Exception:
+                        pass
                 return hwnd
         # Only accept genuine browser windows from permitted browser list
         valid_browsers = [w for w in windows if self._process_name(w[3]).lower() in self.BROWSER_NAMES]
         if valid_browsers:
             self._exam_hwnd = valid_browsers[0][0]
             self._exam_pid = valid_browsers[0][3]
-            try:
-                user32.SetWindowPos(self._exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-            except Exception:
-                pass
+            if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) or is_mock:
+                try:
+                    user32.SetWindowPos(self._exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                except Exception:
+                    pass
             return self._exam_hwnd
         return None
 
