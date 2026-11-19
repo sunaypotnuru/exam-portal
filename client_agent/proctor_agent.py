@@ -561,6 +561,15 @@ def restore_touchpad_gestures() -> None:
                 "FourFingerTapEnabled",
                 "ThreeFingerSwipeEnabled",
                 "FourFingerSwipeEnabled",
+                "ThreeFingerHorzAction",
+                "ThreeFingerUpAction",
+                "ThreeFingerDownAction",
+                "ThreeFingerTapAction",
+                "FourFingerHorzAction",
+                "FourFingerUpAction",
+                "FourFingerDownAction",
+                "FourFingerTapAction",
+                "EnableEdgy",
             )
             for k in ptp_keys:
                 orig = _touchpad_orig_settings.get(f"PTP_{k}")
@@ -572,21 +581,20 @@ def restore_touchpad_gestures() -> None:
         except Exception:
             pass
 
-        # 3. Restore EdgeUI AllowEdgeSwipe
+        # 3. Restore EdgeUI policies (AllowEdgeSwipe, TurnOffMultitaskingGestures)
         for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
             try:
-                orig = _touchpad_orig_settings.get(f"{hive_name}_AllowEdgeSwipe")
-                if orig is None:
+                key = winreg.OpenKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI", 0, winreg.KEY_SET_VALUE)
+                for val_name in ("AllowEdgeSwipe", "TurnOffMultitaskingGestures"):
                     try:
-                        key = winreg.OpenKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI", 0, winreg.KEY_SET_VALUE)
-                        winreg.DeleteValue(key, "AllowEdgeSwipe")
-                        winreg.CloseKey(key)
+                        winreg.DeleteValue(key, val_name)
                     except OSError:
                         pass
-                else:
-                    key = winreg.OpenKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI", 0, winreg.KEY_SET_VALUE)
-                    winreg.SetValueEx(key, "AllowEdgeSwipe", 0, winreg.REG_DWORD, orig)
-                    winreg.CloseKey(key)
+                winreg.CloseKey(key)
+                try:
+                    winreg.DeleteKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI")
+                except OSError:
+                    pass
             except Exception:
                 pass
 
@@ -656,16 +664,27 @@ def hide_taskbar_global() -> None:
 
 
 def restore_taskbar_global() -> None:
-    """Safely restore and re-enable the Windows Taskbar and Start button upon exam conclusion."""
+    """Safely restore and re-enable the Windows Taskbar, Start button, Task Switcher, and Shell Windows upon exam conclusion."""
     if not IS_WINDOWS:
         return
     _attach_interactive_desktop()
-    for cls_name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+    SWP_SHOW_FLAGS = 0x0040 | 0x0001 | 0x0002 | 0x0004  # SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER
+    for cls_name in (
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "StartMenuExperienceHost",
+        "XamlExplorerHostIslandWindow",
+        "MultitaskingViewFrame",
+        "TaskSwitcherWnd",
+        "Shell_Flyout",
+        "TopLevelWindowForOverflowXamlIsland",
+    ):
         try:
             w = user32.FindWindowW(cls_name, None)
             if w:
                 user32.ShowWindow(w, 5)  # SW_SHOW
                 user32.EnableWindow(w, True)
+                user32.SetWindowPos(w, 0, 0, 0, 0, 0, SWP_SHOW_FLAGS)
         except Exception:
             pass
 
@@ -679,18 +698,21 @@ def restore_topmost_windows() -> None:
         GWL_EXSTYLE = -20
         WS_EX_TOPMOST = 0x00000008
         HWND_NOTOPMOST = wintypes.HWND(-2)
-        SWP_FLAGS = 0x0002 | 0x0001  # SWP_NOMOVE | SWP_NOSIZE
+        SWP_FLAGS = 0x0002 | 0x0001 | 0x0040  # SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
 
         def enum_cb(hwnd, lparam):
-            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            if ex & WS_EX_TOPMOST:
-                buf = ctypes.create_unicode_buffer(256)
-                user32.GetClassNameW(hwnd, buf, 256)
-                if buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
-                    user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FLAGS)
+            try:
+                ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                if ex & WS_EX_TOPMOST:
+                    buf = ctypes.create_unicode_buffer(256)
+                    user32.GetClassNameW(hwnd, buf, 256)
+                    if buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "TaskSwitcherWnd", "MultitaskingViewFrame"):
+                        user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FLAGS)
+            except Exception:
+                pass
             return True
 
-        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
     except Exception:
         pass
@@ -1768,6 +1790,9 @@ class Watchdog:
         if not windows:
             return None
         for hwnd, _iconic, title, pid in windows:
+            pname = self._process_name(pid).lower()
+            if pname in ("antigravity.exe", "code.exe", "cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe"):
+                continue
             if self._is_exam_title(title):
                 self._exam_hwnd = hwnd
                 self._exam_pid = pid
@@ -1776,14 +1801,17 @@ class Watchdog:
                 except Exception:
                     pass
                 return hwnd
-        # If no explicit title matched yet, cache the first browser window found
-        self._exam_hwnd = windows[0][0]
-        self._exam_pid = windows[0][3]
-        try:
-            user32.SetWindowPos(self._exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-        except Exception:
-            pass
-        return self._exam_hwnd
+        # Only accept genuine browser windows from permitted browser list
+        valid_browsers = [w for w in windows if self._process_name(w[3]).lower() in self.BROWSER_NAMES]
+        if valid_browsers:
+            self._exam_hwnd = valid_browsers[0][0]
+            self._exam_pid = valid_browsers[0][3]
+            try:
+                user32.SetWindowPos(self._exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+            except Exception:
+                pass
+            return self._exam_hwnd
+        return None
 
     def _enforce_foreground_immediate(self, hwnd: int) -> None:
         """Sub-millisecond foreground enforcement and unauthorized window dismissal."""
@@ -2682,15 +2710,14 @@ class Watchdog:
             self._restore_system_policies()
             if IS_WINDOWS:
                 restore_taskbar_global()
-            # Restore touchpad gestures even on early exit
-            if IS_WINDOWS and getattr(self, '_touchpad_disabled', False):
+                restore_topmost_windows()
                 restore_touchpad_gestures()
             return
         
-        # Restore taskbar and touchpad gestures before stopping
+        # Restore taskbar, windows, and touchpad gestures before stopping
         if IS_WINDOWS:
             restore_taskbar_global()
-        if IS_WINDOWS and getattr(self, '_touchpad_disabled', False):
+            restore_topmost_windows()
             restore_touchpad_gestures()
         
         self.running = False
