@@ -634,12 +634,23 @@ def hide_taskbar_global() -> None:
     if not IS_WINDOWS:
         return
     _attach_interactive_desktop()
-    for cls_name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+    SWP_HIDE_FLAGS = 0x0080 | 0x0001 | 0x0002 | 0x0004  # SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER
+    for cls_name in (
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "StartMenuExperienceHost",
+        "XamlExplorerHostIslandWindow",
+        "MultitaskingViewFrame",
+        "TaskSwitcherWnd",
+        "Shell_Flyout",
+        "TopLevelWindowForOverflowXamlIsland",
+    ):
         try:
             w = user32.FindWindowW(cls_name, None)
             if w:
                 user32.ShowWindow(w, 0)  # SW_HIDE
                 user32.EnableWindow(w, False)
+                user32.SetWindowPos(w, 0, 0, 0, 0, 0, SWP_HIDE_FLAGS)
         except Exception:
             pass
 
@@ -657,6 +668,32 @@ def restore_taskbar_global() -> None:
                 user32.EnableWindow(w, True)
         except Exception:
             pass
+
+
+def restore_topmost_windows() -> None:
+    """Safely removes HWND_TOPMOST from all application windows upon exam conclusion."""
+    if not IS_WINDOWS:
+        return
+    try:
+        _attach_interactive_desktop()
+        GWL_EXSTYLE = -20
+        WS_EX_TOPMOST = 0x00000008
+        HWND_NOTOPMOST = wintypes.HWND(-2)
+        SWP_FLAGS = 0x0002 | 0x0001  # SWP_NOMOVE | SWP_NOSIZE
+
+        def enum_cb(hwnd, lparam):
+            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            if ex & WS_EX_TOPMOST:
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetClassNameW(hwnd, buf, 256)
+                if buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+                    user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FLAGS)
+            return True
+
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+    except Exception:
+        pass
 
 
 # -----------------------------------------------------------------------------
@@ -1856,6 +1893,10 @@ class Watchdog:
             return
 
         # 7. Any other application (CMD, PowerShell, Notepad, IDE, Word, Discord, etc.)
+        try:
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE immediately so intruder window vanishes sub-millisecond
+        except Exception:
+            pass
         self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=15, process=name)
         speak("Return to the examination window.")
         self._focus_exam_window()
@@ -1875,7 +1916,7 @@ class Watchdog:
             pass
 
     def focus_enforcement_loop(self) -> None:
-        """High-frequency (30ms) focus watchdog ensuring zero-latency exam kiosk lock and taskbar suppression."""
+        """High-frequency (15ms) focus watchdog ensuring zero-latency exam kiosk lock and taskbar suppression."""
         if IS_WINDOWS:
             _attach_interactive_desktop()
         while self.running and IS_WINDOWS:
@@ -1885,14 +1926,14 @@ class Watchdog:
                     exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
                     if exam_hwnd:
                         fg = user32.GetForegroundWindow()
-                        if fg != exam_hwnd:
+                        if fg and fg != exam_hwnd:
                             self._enforce_foreground_immediate(fg)
                         else:
                             # Continuously maintain HWND_TOPMOST so kiosk window stays on top of all windows
                             user32.SetWindowPos(exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
             except Exception:
                 pass
-            time.sleep(0.03)
+            time.sleep(0.015)
 
     BROWSER_NAMES = {"chrome.exe"}
 
@@ -2431,6 +2472,14 @@ class Watchdog:
             mode = wintypes.DWORD()
             if handle and handle != ctypes.c_void_p(-1).value and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
                 kernel32.SetConsoleMode(handle, (mode.value | 0x0080) & ~0x0040)  # +ENABLE_EXTENDED_FLAGS, -ENABLE_QUICK_EDIT_MODE
+
+            # Disable console close [X] button so student cannot click X to close agent
+            hwnd_console = kernel32.GetConsoleWindow()
+            if hwnd_console:
+                hmenu = user32.GetSystemMenu(hwnd_console, False)
+                if hmenu:
+                    user32.EnableMenuItem(hmenu, 0xF060, 0x0000 | 0x0001)  # SC_CLOSE, MF_BYCOMMAND | MF_GRAYED
+                    user32.DeleteMenu(hmenu, 0xF060, 0x0000)
         except Exception:
             pass
 
@@ -2520,6 +2569,23 @@ class Watchdog:
 
         try:
             restore_taskbar_global()
+        except Exception:
+            pass
+
+        try:
+            restore_topmost_windows()
+        except Exception:
+            pass
+
+        try:
+            # Restore ForegroundLockTimeout and unlock foreground window
+            SPI_SETFOREGROUNDLOCKTIMEOUT = 0x2001
+            SPIF_UPDATEINIFILE = 0x0001
+            SPIF_SENDCHANGE = 0x0002
+            user32.SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, ctypes.c_void_p(0), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
+            user32.LockSetForegroundWindow(2)  # LSFW_UNLOCK = 2
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, "ForegroundLockTimeout", 0, winreg.REG_DWORD, 0)
         except Exception:
             pass
 
