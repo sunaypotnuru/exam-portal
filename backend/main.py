@@ -1057,12 +1057,20 @@ VISUAL_ARTIFACT_EXTS = {
     ".bmp": "image/bmp",
     ".html": "text/html",
     ".htm": "text/html",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
 }
 
 
 @app.get("/api/student/artifacts")
 def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
     wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
+    if not wdir.exists():
+        # Materialize files if drafts exist
+        drafts = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
+        if drafts:
+            sandbox.prepare_workspace(ctx.slot["id"], ctx.cand["roll_number"], drafts)
     if not wdir.exists():
         return {"artifacts": []}
     artifacts = []
@@ -1079,10 +1087,11 @@ def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
                 try:
                     rel_path = fpath.relative_to(wdir).as_posix()
                     stat = fpath.stat()
+                    file_type = "pdf" if ext == ".pdf" else "doc" if ext in (".docx", ".doc") else "html" if ext in (".html", ".htm") else "image"
                     artifacts.append({
                         "name": fname,
                         "path": rel_path,
-                        "type": "image" if ext not in (".html", ".htm") else "html",
+                        "type": file_type,
                         "mime": VISUAL_ARTIFACT_EXTS[ext],
                         "size": stat.st_size,
                         "updated_at": int(stat.st_mtime * 1000),
@@ -1104,6 +1113,11 @@ def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth
         raise HTTPException(400, "Requested file type is not a viewable artifact.")
     wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
     unresolved_target = wdir / clean_path
+    if not unresolved_target.is_file():
+        # Ensure drafts are materialized to disk
+        drafts = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
+        if drafts:
+            sandbox.prepare_workspace(ctx.slot["id"], ctx.cand["roll_number"], drafts)
     if unresolved_target.is_symlink():
         raise HTTPException(403, "Symlinks are not permitted.")
     target = unresolved_target.resolve()
@@ -1118,11 +1132,14 @@ def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth
     headers = {
         "Cache-Control": "no-cache",
         "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'inline; filename="{os.path.basename(clean_path)}"',
     }
     if ext in (".html", ".htm"):
         headers["Content-Security-Policy"] = "sandbox allow-scripts allow-modals; default-src 'none'; img-src data: blob: 'self'; style-src 'unsafe-inline'; font-src data: 'self'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-src 'none';"
     elif ext == ".svg":
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline';"
+    elif ext == ".pdf":
+        headers["Content-Security-Policy"] = "default-src 'self' data: blob: 'unsafe-inline'; object-src 'self';"
     return FileResponse(str(target), media_type=media_type, headers=headers)
 
 

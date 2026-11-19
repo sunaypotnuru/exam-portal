@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { BarChart2, Globe, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2, Play } from 'lucide-react';
+import { BarChart2, Globe, FileText, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2, Play } from 'lucide-react';
 import { studentApi } from '../../services/api';
 import { bundle } from '../../services/webviewUtils';
 
@@ -47,7 +47,9 @@ export default function VisualizerPanel({
   }, [refreshTrigger]);
 
   const isImageFile = (p) => /\.(png|jpg|jpeg|svg|gif|webp|bmp)$/i.test(p || '');
+  const isPdfFile = (p) => /\.pdf$/i.test(p || '');
   const plots = useMemo(() => artifacts.filter((a) => a.type === 'image' || isImageFile(a.path)), [artifacts]);
+  const pdfDocs = useMemo(() => artifacts.filter((a) => a.type === 'pdf' || isPdfFile(a.path)), [artifacts]);
   const htmlFiles = useMemo(() => files.filter((f) => {
     const ext = (f.file_path || '').split('.').pop().toLowerCase();
     return ext === 'html' || ext === 'htm';
@@ -284,6 +286,44 @@ export default function VisualizerPanel({
                 }}
               >
                 {htmlFiles.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTab('docs')}
+            style={{
+              flex: 1,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '6px 10px',
+              fontSize: '12px',
+              fontWeight: 600,
+              borderRadius: '4px',
+              border: 'none',
+              cursor: 'pointer',
+              backgroundColor: tab === 'docs' ? (isDark ? '#232541' : '#ffffff') : 'transparent',
+              color: tab === 'docs' ? (isDark ? '#00e8c6' : '#0284c7') : (isDark ? '#94a3b8' : '#64748b'),
+              boxShadow: tab === 'docs' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <FileText size={14} color="#ef4444" />
+            Documents
+            {pdfDocs.length > 0 && (
+              <span
+                style={{
+                  fontSize: '10px',
+                  backgroundColor: '#ef4444',
+                  color: '#ffffff',
+                  padding: '1px 5px',
+                  borderRadius: '10px',
+                  fontWeight: 700,
+                }}
+              >
+                {pdfDocs.length}
               </span>
             )}
           </button>
@@ -568,6 +608,121 @@ export default function VisualizerPanel({
                   }}
                 />
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: PDF & Reference Documents */}
+      {tab === 'docs' && (
+        <div style={{ flex: 1, overflowY: 'auto', padding: '12px' }}>
+          {pdfDocs.length === 0 ? (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                textAlign: 'center',
+                padding: '24px 12px',
+                color: '#64748b',
+              }}
+            >
+              <div
+                style={{
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '50%',
+                  backgroundColor: isDark ? '#1b1c31' : '#e2e8f0',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: '10px',
+                  color: isDark ? '#94a3b8' : '#64748b',
+                }}
+              >
+                <FileText size={22} color="#ef4444" />
+              </div>
+              <p style={{ margin: '0 0 6px', fontSize: '13px', fontWeight: 600 }}>No PDF documents attached</p>
+              <p style={{ margin: 0, fontSize: '11px', maxWidth: '280px', lineHeight: '1.4' }}>
+                Starter PDF files, problem manuals, and reference question papers provided by faculty will appear here.
+              </p>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {pdfDocs.map((docItem) => (
+                <div
+                  key={docItem.path}
+                  style={{
+                    backgroundColor: isDark ? '#1b1c31' : '#ffffff',
+                    border: `1px solid ${isDark ? '#232541' : '#e2e8f0'}`,
+                    borderRadius: '8px',
+                    padding: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
+                      <FileText size={18} color="#ef4444" style={{ flexShrink: 0 }} />
+                      <div style={{ overflow: 'hidden' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 600, textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                          {docItem.name}
+                        </div>
+                        <div style={{ fontSize: '11px', color: isDark ? '#94a3b8' : '#64748b' }}>
+                          {docItem.size ? `${(docItem.size / 1024).toFixed(1)} KB` : 'Reference Document'}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        onClick={() => onOpenFile && onOpenFile(docItem.path)}
+                        title="Open in Code Editor Tab"
+                        style={{
+                          backgroundColor: '#0284c7',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '5px',
+                          padding: '4px 8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                      >
+                        <Eye size={12} /> View
+                      </button>
+                      <button
+                        onClick={(e) => handleDownload(e, docItem)}
+                        title="Download Document"
+                        style={{
+                          backgroundColor: isDark ? '#232541' : '#f1f5f9',
+                          color: isDark ? '#e2e8f0' : '#475569',
+                          border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+                          borderRadius: '5px',
+                          padding: '4px 7px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Download size={12} />
+                      </button>
+                    </div>
+                  </div>
+                  {/* Inline preview frame */}
+                  <div style={{ height: '220px', borderRadius: '6px', overflow: 'hidden', border: `1px solid ${isDark ? '#232541' : '#e2e8f0'}` }}>
+                    <iframe
+                      src={`${studentApi.artifactUrl(docItem.path)}#toolbar=0&navpanes=0`}
+                      title={docItem.name}
+                      style={{ width: '100%', height: '100%', border: 'none', backgroundColor: '#ffffff' }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

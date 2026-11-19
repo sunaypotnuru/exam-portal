@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS public.academic_students (
     id             TEXT PRIMARY KEY,
     roll_number    TEXT UNIQUE NOT NULL,
     full_name      TEXT NOT NULL,
-    year           TEXT NOT NULL CHECK (year IN ('1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year')),
+    year           TEXT NOT NULL,
     department     TEXT NOT NULL DEFAULT 'Computer Science & AI',
     section        TEXT NOT NULL DEFAULT '',
     email          TEXT NOT NULL DEFAULT '',
@@ -391,6 +391,11 @@ ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC N
 ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS mcq_responses JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students_year_check;
+
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_marks NUMERIC;
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_remarks TEXT NOT NULL DEFAULT '';
 
 -- Signal PostgREST to reload its schema cache
 NOTIFY pgrst, 'reload schema';

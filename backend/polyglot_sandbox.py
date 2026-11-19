@@ -461,7 +461,20 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
         if not _contained(wdir, target.parent):
             continue  # never write outside the candidate workspace (symlink escape)
         content = item.get("file_content") or ""
-        data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+        if isinstance(content, str) and (content.startswith("data:") and ";base64," in content):
+            import base64
+            try:
+                data = base64.b64decode(content.split(";base64,", 1)[1])
+            except Exception:
+                data = content.encode("utf-8")
+        elif isinstance(content, str) and content.startswith("__BASE64__:"):
+            import base64
+            try:
+                data = base64.b64decode(content[len("__BASE64__:"):])
+            except Exception:
+                data = content.encode("utf-8")
+        else:
+            data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
         if target.is_symlink():
             try:
                 target.unlink()

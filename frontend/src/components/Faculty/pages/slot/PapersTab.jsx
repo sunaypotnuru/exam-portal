@@ -46,12 +46,13 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
 
     uploadedFiles.forEach((f) => {
       const reader = new FileReader();
+      const name = f.name;
+      const ext = name.split('.').pop()?.toLowerCase() || '';
+      const isBinary = ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'zip', 'gz', 'tar', 'xlsx', 'xls', 'parquet'].includes(ext);
+      const isData = ['csv', 'tsv', 'json', 'txt', 'sql', 'dat', 'parquet', 'pdf', 'doc', 'docx', 'md'].includes(ext);
+
       reader.onload = (event) => {
         const content = event.target?.result || '';
-        const name = f.name;
-        const ext = name.split('.').pop()?.toLowerCase();
-        const isData = ['csv', 'tsv', 'json', 'txt', 'sql', 'dat', 'parquet'].includes(ext);
-
         const existingIdx = newFiles.findIndex((x) => x.file_path === name);
         if (existingIdx >= 0) {
           newFiles[existingIdx] = { file_path: name, file_content: content, read_only: isData };
@@ -65,7 +66,12 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
           toast(`Uploaded ${uploadedFiles.length} file(s) into paper set`, 'success');
         }
       };
-      reader.readAsText(f);
+
+      if (isBinary) {
+        reader.readAsDataURL(f);
+      } else {
+        reader.readAsText(f);
+      }
     });
     e.target.value = '';
   };
@@ -115,8 +121,8 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button className="f-btn sm" onClick={addFile}><FilePlus size={14} /> Add file</button>
                 <label className="f-btn sm" style={{ cursor: 'pointer', margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Upload size={14} /> Upload Dataset / Resource
-                  <input type="file" multiple style={{ display: 'none' }} onChange={handleUploadResource} />
+                  <Upload size={14} /> Upload Dataset / PDF Document
+                  <input type="file" multiple accept=".pdf,.doc,.docx,.csv,.tsv,.json,.txt,.sql,.dat,.png,.jpg,.jpeg,.zip" style={{ display: 'none' }} onChange={handleUploadResource} />
                 </label>
               </div>
             )}
@@ -137,12 +143,25 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
                     <label className="f-check"><input type="checkbox" disabled={frozen || testsOnly} checked={!!cur.read_only} onChange={(e) => updFile(cur.file_path, { read_only: e.target.checked })} /> Read-only for students (data / header files)</label>
                     {!frozen && !testsOnly && <button className="f-icon-btn danger" onClick={() => removeFile(cur.file_path)}><Trash2 size={14} /></button>}
                   </div>
-                  <Editor height="100%"
-                    theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
-                    beforeMount={registerJellyFishTheme}
-                    path={`paper/${slot.id}/${active}/${cur.file_path}`} language={lang(cur.file_path)} value={cur.file_content}
-                    onChange={(v) => !(frozen || testsOnly) && updFile(cur.file_path, { file_content: v || '' })}
-                    options={{ readOnly: frozen || testsOnly, minimap: { enabled: false }, fontSize: 13, automaticLayout: true, scrollBeyondLastLine: false }} />
+                  {cur.file_path.toLowerCase().endsWith('.pdf') ? (
+                    <div style={{ padding: 24, textAlign: 'center', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                      <FileText size={44} color="#ef4444" style={{ marginBottom: 12 }} />
+                      <h4 style={{ margin: '0 0 6px' }}>PDF Document: {cur.file_path}</h4>
+                      <p className="f-muted" style={{ margin: '0 0 16px', fontSize: '0.85rem' }}>
+                        Binary document stored securely. Students can view and reference this PDF in their interactive viewer during the exam.
+                      </p>
+                      {cur.file_content?.startsWith('data:application/pdf') && (
+                        <iframe src={cur.file_content} style={{ width: '100%', height: 240, border: '1px solid #cbd5e1', borderRadius: 6 }} title="PDF Preview" />
+                      )}
+                    </div>
+                  ) : (
+                    <Editor height="100%"
+                      theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
+                      beforeMount={registerJellyFishTheme}
+                      path={`paper/${slot.id}/${active}/${cur.file_path}`} language={lang(cur.file_path)} value={cur.file_content}
+                      onChange={(v) => !(frozen || testsOnly) && updFile(cur.file_path, { file_content: v || '' })}
+                      options={{ readOnly: frozen || testsOnly, minimap: { enabled: false }, fontSize: 13, automaticLayout: true, scrollBeyondLastLine: false }} />
+                  )}
                 </>
               ) : <Empty text="No starter file selected." />}
             </div>

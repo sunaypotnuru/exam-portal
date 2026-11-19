@@ -104,7 +104,18 @@ def package_draft_files(
 
         raw_content = item.get("file_content", "")
         if isinstance(raw_content, str):
-            content_bytes = raw_content.encode("utf-8")
+            if raw_content.startswith("data:") and ";base64," in raw_content:
+                try:
+                    content_bytes = base64.b64decode(raw_content.split(";base64,", 1)[1])
+                except Exception:
+                    content_bytes = raw_content.encode("utf-8")
+            elif raw_content.startswith("__BASE64__:"):
+                try:
+                    content_bytes = base64.b64decode(raw_content[len("__BASE64__:"):])
+                except Exception:
+                    content_bytes = raw_content.encode("utf-8")
+            else:
+                content_bytes = raw_content.encode("utf-8")
         else:
             content_bytes = raw_content or b""
         file_entries.append((rel_path, content_bytes))

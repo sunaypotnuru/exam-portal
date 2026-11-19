@@ -192,7 +192,7 @@ INTERACTIVE_CPU_SECONDS = max(60, env_int("INTERACTIVE_CPU_SECONDS", 60))
 MEMORY_LIMIT_MB = max(2048, env_int("MEMORY_LIMIT_MB", 2048))
 MAX_OUTPUT_BYTES = env_int("MAX_OUTPUT_BYTES", 256 * 1024)
 MAX_FILES_PER_WORKSPACE = env_int("MAX_FILES_PER_WORKSPACE", 60)
-MAX_FILE_SIZE_KB = env_int("MAX_FILE_SIZE_KB", 512)
+MAX_FILE_SIZE_KB = env_int("MAX_FILE_SIZE_KB", 10240)
 MAX_FILENAME_LENGTH = env_int("MAX_FILENAME_LENGTH", 255)
 
 # File upload validation (HIGH-001 security fix)
@@ -201,7 +201,8 @@ ALLOWED_EXTENSIONS = {
     '.py', '.java', '.c', '.cpp', '.cc', '.cxx', '.h', '.hpp',
     '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.go', '.rs', '.php', 
     '.rb', '.r', '.R', '.sh', '.bash', '.sql', '.txt', '.md', 
-    '.json', '.csv', '.xml', '.yaml', '.yml', '.html', '.css'
+    '.json', '.csv', '.xml', '.yaml', '.yml', '.html', '.css',
+    '.pdf', '.doc', '.docx', '.png', '.jpg', '.jpeg', '.svg'
 }
 
 # Blacklist of dangerous executable file extensions

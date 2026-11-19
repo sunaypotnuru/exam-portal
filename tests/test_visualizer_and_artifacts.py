@@ -307,3 +307,109 @@ def test_candidate_process_registry_and_termination():
             pass
 
 
+def test_pdf_and_document_workflow(client, fac):
+    """Verify end-to-end PDF document provision, base64 data decoding, artifact streaming, and submission packaging."""
+    import base64
+    from evidence_packager import package_draft_files, verify_and_unpack
+
+    roll = "PDFDOC01"
+    client.post(
+        "/api/faculty/students",
+        headers=fac,
+        json={"roll_number": roll, "full_name": "PDF Doc Student", "year": "3rd Year", "password": "pw-pdf"},
+    )
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "UAIEXAM-PDF-SUITE",
+            "exam_title": "PDF Document Exam",
+            "subject_id": "sub-pdf-01",
+            "faculty_in_charge": "Dr. Document",
+            "target_year": "3rd Year",
+            "entry_password": "enter-pdf",
+            "viva_password": "viva-pdf",
+            "finish_password": "finish-pdf",
+            "duration_mins": 60,
+            "num_sets": 1,
+            "sql_dialect": "sqlite",
+            "max_violations": 50,
+            "rolls": [roll],
+        },
+    )
+    assert r.status_code == 200, r.text
+    slot = r.json()["slot"]
+
+    # Minimal valid synthetic PDF payload
+    raw_pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\nxref\n0 4\n0000000000 65535 f\n0000000009 00000 n\n0000000056 00000 n\n0000000111 00000 n\ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n160\n%%EOF"
+    pdf_b64 = "data:application/pdf;base64," + base64.b64encode(raw_pdf_bytes).decode("ascii")
+
+    # Faculty saves question paper with Problem_Statement.pdf
+    save_res = client.put(
+        f"/api/faculty/slots/{slot['id']}/papers/SET_A",
+        headers=fac,
+        json={
+            "title": "Set A - Data Science Problem",
+            "description": "Please read Problem_Statement.pdf and implement solution.py",
+            "files": [
+                {"file_path": "Problem_Statement.pdf", "file_content": pdf_b64, "read_only": True},
+                {"file_path": "solution.py", "file_content": "# Solution code\nprint('Done')", "read_only": False},
+            ],
+            "test_cases": [],
+            "questions": [],
+        },
+    )
+    assert save_res.status_code == 200, save_res.text
+
+    # Launch slot
+    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
+
+    # Student login and start
+    login_resp = student_login(client, slot["exam_lab_id"], roll, "pw-pdf", entry="enter-pdf")
+    raw_tok = login_resp.json()["token"]
+    h = auth(login_resp)
+    start_res = client.post("/api/student/start", headers=h)
+    assert start_res.status_code == 200, start_res.text
+
+    # 1. Verify files endpoint returns Problem_Statement.pdf in read_only
+    f_res = client.get("/api/student/files", headers=h)
+    assert f_res.status_code == 200
+    file_paths = [x["file_path"] for x in f_res.json()["files"]]
+    assert "Problem_Statement.pdf" in file_paths
+    assert "Problem_Statement.pdf" in f_res.json()["read_only"]
+
+    # 2. Verify artifacts endpoint lists Problem_Statement.pdf as type=pdf
+    art_res = client.get("/api/student/artifacts", headers=h)
+    assert art_res.status_code == 200
+    pdf_arts = [a for a in art_res.json()["artifacts"] if a["path"] == "Problem_Statement.pdf"]
+    assert len(pdf_arts) == 1
+    assert pdf_arts[0]["type"] == "pdf"
+    assert pdf_arts[0]["mime"] == "application/pdf"
+
+    # 3. Stream artifact via Bearer Header
+    pdf_get = client.get("/api/student/artifacts/Problem_Statement.pdf", headers=h)
+    assert pdf_get.status_code == 200
+    assert "application/pdf" in pdf_get.headers.get("content-type", "")
+    assert pdf_get.content.startswith(b"%PDF-")
+
+    # 4. Stream artifact via Query Token (for iframe preview)
+    pdf_query = client.get(f"/api/student/artifacts/Problem_Statement.pdf?token={raw_tok}")
+    assert pdf_query.status_code == 200
+    assert "application/pdf" in pdf_query.headers.get("content-type", "")
+    assert pdf_query.content == raw_pdf_bytes
+
+    # 5. Verify packaging in final submission
+    container = package_draft_files(
+        draft_files=[
+            {"file_path": "Problem_Statement.pdf", "file_content": pdf_b64, "is_directory": False},
+            {"file_path": "solution.py", "file_content": "print('Done')", "is_directory": False},
+        ],
+        student_info={"roll_number": roll, "full_name": "PDF Doc Student", "slot_id": slot["id"]},
+    )
+    assert container["total_files"] == 2
+    is_valid, metadata, total_files = verify_and_unpack(container["raw_container"])
+    assert is_valid is True
+    assert "Problem_Statement.pdf" in metadata["file_list"]
+
+
+

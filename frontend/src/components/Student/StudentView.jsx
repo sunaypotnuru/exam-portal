@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
-  BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
+  BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
   HelpCircle, Sparkles, Sun, Moon, Contrast, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2, Code2,
 } from 'lucide-react';
@@ -12,6 +12,7 @@ import WebcamCapture from './WebcamCapture';
 import AssistantModal from './AssistantModal';
 import VisualizerPanel from './VisualizerPanel';
 import ImageViewer from './ImageViewer';
+import PdfViewer from './PdfViewer';
 import ShortcutsModal from './ShortcutsModal';
 import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel, PreviewPanel } from './SidePanels';
 import ExamLogo from '../Common/ExamLogo';
@@ -71,6 +72,11 @@ const LANG_MAIN_FILES = {
 const ext = (p) => (p || '').split('.').pop().toLowerCase();
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp', 'bmp']);
 const isImage = (p) => IMAGE_EXTS.has(ext(p));
+const PDF_EXTS = new Set(['pdf']);
+const isPdf = (p) => PDF_EXTS.has(ext(p));
+const DOC_EXTS = new Set(['doc', 'docx']);
+const isDoc = (p) => DOC_EXTS.has(ext(p));
+const isBinary = (p) => isImage(p) || isPdf(p) || isDoc(p);
 const monacoLang = (p) => LANG_BY_EXT[ext(p)] || 'plaintext';
 const runLang = (p) => RUNNABLE[ext(p)] || null;
 const fmt = (secs) => {
@@ -358,7 +364,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
     const runSave = async () => {
       setSaveStatus('saving');
-      const payload = paths.filter((p) => !readOnly.includes(p) && !isImage(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
+      const payload = paths.filter((p) => !readOnly.includes(p) && !isBinary(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
       const ks = keystrokesRef.current;
       try {
         if (payload.length) await studentApi.save(payload, ks);
@@ -848,7 +854,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             className="stu-select sm"
             value={currentActiveLang}
             onChange={(e) => handleLanguageChange(e.target.value)}
-            disabled={!workable || isImage(activeFile)}
+            disabled={!workable || isBinary(activeFile)}
             title="Select Language / Starter Template"
           >
             {availableLanguages.map((l) => (
@@ -858,7 +864,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           <button
             className="stu-btn stu-btn-ghost sm"
             onClick={handleResetCode}
-            disabled={!workable || !activeFile || isImage(activeFile)}
+            disabled={!workable || !activeFile || isBinary(activeFile)}
             title="Reset active file to original starter boilerplate"
           >
             <RotateCcw size={13} /> Reset
@@ -884,7 +890,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             {theme === 'dark' ? <Moon size={13} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={13} color="#38bdf8" /> : <Sun size={13} color="#f59e0b" />}
             {' '}{theme === 'dark' ? 'JellyFish' : theme === 'contrast' ? 'Contrast' : 'Daylight'}
           </button>
-          <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isImage(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
+          <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isBinary(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={reenterFs} title="Fullscreen"><Maximize2 size={14} /></button>
           <div className="ide-user"><b>{state.full_name}</b><span className="mono">{roll}</span></div>
         </div>
@@ -949,7 +955,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 }
                 return (
                   <div key={p} className={`file-row ${activeFile === p ? 'on' : ''}`} onClick={() => openFile(p)}>
-                    {readOnly.includes(p) ? <Lock size={13} /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} />}
+                    {readOnly.includes(p) ? <Lock size={13} /> : isPdf(p) ? <FileText size={14} color="#ef4444" /> : isDoc(p) ? <FileText size={14} color="#3b82f6" /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} />}
                     <span className="mono">{p}</span>
                     {dirty[p] && <i className="dirty-dot" />}
                     {!readOnly.includes(p) && workable && (
@@ -1180,7 +1186,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               }
               return (
                 <div key={t} className={`ide-tab ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)}>
-                  {isImage(t) ? <ImageIcon size={13} color="#38bdf8" /> : <FileCode size={13} />}
+                  {isPdf(t) ? <FileText size={13} color="#ef4444" /> : isDoc(t) ? <FileText size={13} color="#3b82f6" /> : isImage(t) ? <ImageIcon size={13} color="#38bdf8" /> : <FileCode size={13} />}
                   <span>{t}</span>
                   {dirty[t] && <i className="dirty-dot" />}
                   <button onClick={(e) => closeTab(t, e)}><X size={12} /></button>
@@ -1204,6 +1210,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 {activeFile ? (
                   isImage(activeFile) ? (
                     <ImageViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
+                  ) : isPdf(activeFile) ? (
+                    <PdfViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
                   ) : (
                     <Editor
                       path={activeFile}
