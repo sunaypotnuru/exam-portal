@@ -6,11 +6,11 @@ import { facultyApi, downloadUrl } from '../../../services/api';
 
 export default function StudentsPage({ user }) {
   const toast = useToast();
-  const [year, setYear] = useState('3rd Year');
+  const [year, setYear] = useState('ALL');
   const { data, reload, loading } = useAsync(() => facultyApi.students(year), [year]);
   const [q, setQ] = useState('');
   const [dialog, setDialog] = useState(null);
-  const [form, setForm] = useState({ roll_number: '', full_name: '', section: '', email: '', password: 'exam2026', department: 'Computer Science & AI', year: '3rd Year' });
+  const [form, setForm] = useState({ roll_number: '', full_name: '', section: '', email: '', password: 'exam2026', department: 'Computer Science & AI', year: '2nd Year' });
   const [editingStudent, setEditingStudent] = useState(null);
   const [bulk, setBulk] = useState('');
   const [file, setFile] = useState(null);
@@ -38,16 +38,16 @@ export default function StudentsPage({ user }) {
       setBusy(false);
     }
   };
-  const addOne = () => act(() => facultyApi.addStudent({ ...form, year: form.year || (year === 'ALL' ? '1st Year' : year) }), `${form.roll_number} saved`);
+  const addOne = () => act(() => facultyApi.addStudent({ ...form, year: form.year || (year === 'ALL' ? '2nd Year' : year) }), `${form.roll_number} saved`);
   const editOne = () => act(() => facultyApi.addStudent({ ...editingStudent }), `${editingStudent.roll_number} updated`);
   const addBulk = () => {
     const students = bulk.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
       const [roll_number, full_name, password, section] = l.split(/[,\t]/).map((x) => (x || '').trim());
-      return { roll_number, full_name: full_name || roll_number, password: password || 'exam2026', section, year: year === 'ALL' ? '1st Year' : year };
+      return { roll_number, full_name: full_name || roll_number, password: password || 'exam2026', section, year: year === 'ALL' ? '2nd Year' : year };
     });
     return act(() => facultyApi.bulkStudents(students), (r) => `${r.enrolled_count} saved${r.errors?.length ? `, ${r.errors.length} error(s)` : ''}`);
   };
-  const upload = () => act(() => facultyApi.uploadStudents(file, year === 'ALL' ? '1st Year' : year), (r) => `Imported ${r.enrolled_count} student(s)${r.errors?.length ? ` · ${r.errors.length} row error(s)` : ''}`);
+  const upload = () => act(() => facultyApi.uploadStudents(file, year === 'ALL' ? '2nd Year' : year), (r) => `Imported ${r.enrolled_count} student(s)${r.errors?.length ? ` · ${r.errors.length} row error(s)` : ''}`);
   const resetPw = (s) => { const pw = window.prompt(`New password for ${s.roll_number}:`, 'exam2026'); if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)'); };
   const del = (s) => window.confirm(`Remove ${s.roll_number} from the directory? (existing exam records are kept)`) && act(() => facultyApi.deleteStudent(s.roll_number), 'Removed');
 
@@ -98,7 +98,7 @@ export default function StudentsPage({ user }) {
         <div className="f-toolbar-right"><span className="f-muted">{rows.length} student(s)</span><div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
       </div>
       <section className="f-card">
-        {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text="No students in this year yet." /> : (
+        {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text={year === 'ALL' ? 'No students in directory yet.' : `No students in ${year} yet.`} /> : (
           <div className="f-table-wrap">
             <table className="f-table">
               <thead><tr><th>Roll number</th><th>Name</th><th>Year</th><th>Section</th><th>Department</th><th>Email</th><th /></tr></thead>
@@ -120,14 +120,14 @@ export default function StudentsPage({ user }) {
       </section>
 
       {dialog === 'add' && (
-        <Modal title={`Add student — ${year === 'ALL' ? '1st Year' : year}`} onClose={() => setDialog(null)} width={600}
+        <Modal title={`Add student ${year === 'ALL' ? '' : `— ${year}`}`} onClose={() => setDialog(null)} width={600}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !form.roll_number} onClick={addOne}>Save</button></>}>
           <div className="f-grid2">
             <Field label="Roll number *"><input className="mono" value={form.roll_number} onChange={(e) => setForm({ ...form, roll_number: e.target.value.toUpperCase() })} /></Field>
             <Field label="Full name *"><input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
             <Field label="Section"><input value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} /></Field>
             <Field label="Academic Year">
-              <select value={form.year || (year === 'ALL' ? '1st Year' : year)} onChange={(e) => setForm({ ...form, year: e.target.value })}>
+              <select value={form.year || (year === 'ALL' ? '2nd Year' : year)} onChange={(e) => setForm({ ...form, year: e.target.value })}>
                 {YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
               </select>
             </Field>
@@ -146,7 +146,7 @@ export default function StudentsPage({ user }) {
             <Field label="Full name *"><input value={editingStudent.full_name} onChange={(e) => setEditingStudent({ ...editingStudent, full_name: e.target.value })} /></Field>
             <Field label="Section"><input value={editingStudent.section || ''} onChange={(e) => setEditingStudent({ ...editingStudent, section: e.target.value })} /></Field>
             <Field label="Academic Year">
-              <select value={editingStudent.year || '3rd Year'} onChange={(e) => setEditingStudent({ ...editingStudent, year: e.target.value })}>
+              <select value={editingStudent.year || '2nd Year'} onChange={(e) => setEditingStudent({ ...editingStudent, year: e.target.value })}>
                 {YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
               </select>
             </Field>
@@ -157,7 +157,7 @@ export default function StudentsPage({ user }) {
       )}
 
       {dialog === 'bulk' && (
-        <Modal title={`Paste students — ${year === 'ALL' ? '1st Year' : year}`} subtitle="One per line: roll number, name, password, section (password & section optional)." onClose={() => setDialog(null)} width={640}
+        <Modal title={`Paste students ${year === 'ALL' ? '' : `— ${year}`}`} subtitle="One per line: roll number, name, password, section (password & section optional)." onClose={() => setDialog(null)} width={640}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !bulk.trim()} onClick={addBulk}>Save all</button></>}>
           <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'2026CS101, Aarav Sharma, exam2026, A\n2026CS102, Diya Patel'} />
         </Modal>
@@ -166,7 +166,7 @@ export default function StudentsPage({ user }) {
         <Modal title="Import from Excel / CSV" subtitle="Columns detected automatically: Roll Number, Full Name, Year, Department, Section, Email, Password." onClose={() => setDialog(null)} width={560}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !file} onClick={upload}>{busy ? 'Importing…' : 'Import'}</button></>}>
           <input type="file" accept=".xlsx,.csv" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          <p className="f-muted" style={{ marginTop: 10, fontSize: '.8rem' }}>Rows without a Year column go into <b>{year === 'ALL' ? '1st Year' : year}</b>. Existing roll numbers are updated.</p>
+          <p className="f-muted" style={{ marginTop: 10, fontSize: '.8rem' }}>Rows without a Year column go into <b>{year === 'ALL' ? '2nd Year' : year}</b>. Existing roll numbers are updated.</p>
         </Modal>
       )}
     </div>

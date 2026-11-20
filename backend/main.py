@@ -2120,8 +2120,28 @@ def add_candidate(slot_id: str, req: CandidateIn, user=Depends(faculty_editor)):
 def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    clean_rolls = [r.strip().upper() for r in (req.roll_numbers or []) if r and r.strip()]
+    if clean_rolls:
+        total_matching = len(clean_rolls)
+    else:
+        where: Dict[str, Any] = {}
+        if req.year and req.year != "ALL":
+            where["year"] = req.year
+        if req.department:
+            where["department"] = req.department
+        matching_students = repo.select("academic_students", where or None, columns="roll_number")
+        total_matching = len(matching_students)
+    existing_cands = repo.select("candidates", {"slot_id": slot["id"]}, columns="roll_number")
+    existing_rolls = {c["roll_number"] for c in existing_cands}
     n = service.enroll_from_directory(slot_id, req.year or "", user, department=req.department, rolls=req.roll_numbers)
-    return {"enrolled": n}
+    already_enrolled = total_matching - n
+    total_in_slot = len(existing_rolls) + n
+    return {
+        "enrolled": n,
+        "already_enrolled": max(0, already_enrolled),
+        "total_matching": total_matching,
+        "total_enrolled": total_in_slot,
+    }
 
 
 @app.delete("/api/faculty/slots/{slot_id}/candidates/{roll}")

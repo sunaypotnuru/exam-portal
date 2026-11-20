@@ -115,7 +115,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
       } else {
         res = await facultyApi.createSlot(body);
         toast(`Created ${res.slot.exam_lab_id}${res.enrolled ? ` — ${res.enrolled} students enrolled & distributed across sets` : ''}.`, 'success', 7000);
-        onSaved(res.slot);
+        onSaved(res.slot, res.enrolled);
       }
     } catch (ex) {
       setError(ex.message);

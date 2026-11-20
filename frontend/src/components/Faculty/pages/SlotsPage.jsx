@@ -187,7 +187,7 @@ export default function SlotsPage({ go, user }) {
           })}
         </div>
       )}
-      {creating && <SlotFormModal user={user} onClose={() => setCreating(false)} onSaved={(slot) => { setCreating(false); reload(); go('slots', slot.id, 'papers'); }} />}
+      {creating && <SlotFormModal user={user} onClose={() => setCreating(false)} onSaved={(slot, enrolled) => { setCreating(false); reload(); go('slots', slot.id, enrolled ? 'candidates' : 'papers'); }} />}
       {deletingSlot && (
         <DeleteSlotModal
           slot={deletingSlot}

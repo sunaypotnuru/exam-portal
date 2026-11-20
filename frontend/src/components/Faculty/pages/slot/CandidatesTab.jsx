@@ -11,13 +11,13 @@ import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 export default function CandidatesTab({ slot, editor, user }) {
   const toast = useToast();
   const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
-  const { data, reload } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
+  const { data, reload, loading } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
   const [view, setView] = useState('sets');
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState({ roll_number: '', full_name: '', password: '', assigned_set: '' });
-  const [enroll, setEnroll] = useState({ year: slot.target_year || '3rd Year', rolls: '' });
+  const [enroll, setEnroll] = useState({ year: slot.target_year || 'ALL', rolls: '' });
   const [bulkCsv, setBulkCsv] = useState('');
   const [activeCandidate, setActiveCandidate] = useState(null);
   const [newPw, setNewPw] = useState('');
@@ -265,7 +265,11 @@ export default function CandidatesTab({ slot, editor, user }) {
         </div>
       </div>
 
-      {cands.length === 0 ? <Empty text="No candidates enrolled yet. Use “Enroll from directory” or “Add candidate”." /> : view === 'sets' ? (
+      {loading && !data ? (
+        <div className="f-center-pad"><div className="spinner" /></div>
+      ) : cands.length === 0 ? (
+        <Empty text="No candidates enrolled yet. Use “Enroll from directory” or “Add candidate”." />
+      ) : view === 'sets' ? (
         <div className="f-set-columns" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(codes.length, 4))}, minmax(220px, 1fr))` }}>
           {codes.map((code) => {
             const inSet = cands.filter((c) => c.assigned_set === code);
@@ -454,7 +458,18 @@ export default function CandidatesTab({ slot, editor, user }) {
               <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
               <button
                 className="f-btn f-btn-primary"
-                onClick={() => act(() => facultyApi.enroll(slot.id, enroll.rolls.trim() ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) } : { year: enroll.year }), (r) => `${r.enrolled} student(s) enrolled`)}
+                onClick={() => act(
+                  () => facultyApi.enroll(slot.id, enroll.rolls.trim() ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) } : { year: enroll.year }),
+                  (r) => {
+                    if (r.enrolled > 0) {
+                      return `${r.enrolled} new student(s) enrolled & distributed across sets${r.already_enrolled ? ` (${r.already_enrolled} were already enrolled)` : ''}. Total in exam: ${r.total_enrolled || (cands.length + r.enrolled)}.`;
+                    }
+                    if (r.already_enrolled > 0) {
+                      return `All ${r.already_enrolled} matching students from the directory are already enrolled in this exam slot (Total: ${r.total_enrolled || cands.length}).`;
+                    }
+                    return 'No matching students found in the directory for the selected criteria.';
+                  }
+                )}
               >
                 Enroll
               </button>
@@ -463,8 +478,8 @@ export default function CandidatesTab({ slot, editor, user }) {
         >
           <Field label="Academic year">
             <select value={enroll.year} onChange={(e) => setEnroll({ ...enroll, year: e.target.value })}>
-              {YEARS.map((y) => <option key={y}>{y}</option>)}
               <option value="ALL">All years</option>
+              {YEARS.map((y) => <option key={y}>{y}</option>)}
             </select>
           </Field>
           <Field label="…or specific roll numbers" hint="Comma / space / newline separated. Overrides the year.">

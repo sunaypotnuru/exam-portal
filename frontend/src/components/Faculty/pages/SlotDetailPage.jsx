@@ -134,6 +134,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
           <div className="f-slot-header-facts">
             <span><UserCheck size={14} /> Faculty in charge: <b>{slot.faculty_in_charge || '—'}</b></span>
             {slot.target_year && <span>{slot.target_year}</span>}
+            <span><Users size={14} /> {slot.total_candidates || 0} enrolled</span>
             <span><Clock size={14} /> {slot.duration_mins} min</span>
             <span><Layers size={14} /> {slot.num_sets} set(s)</span>
             {slot.room && <span><MapPin size={14} /> {slot.room}</span>}
@@ -179,6 +180,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         {accessibleTabs.map(([k, Icon, l]) => (
           <button key={k} className={activeTab === k ? 'on' : ''} onClick={() => go('slots', slot.id, k)}>
             <Icon size={15} /> {l}
+            {k === 'candidates' && Number(slot.total_candidates) > 0 && <em>{slot.total_candidates}</em>}
             {k === 'monitor' && slot.status === 'LAUNCHED' && <i className="dot dot-on pulse" />}
             {k === 'anomalies' && Number(slot.total_violations) > 0 && <em>{slot.total_violations}</em>}
           </button>
