@@ -32,6 +32,7 @@ ExamProctor is a comprehensive online examination platform designed for conducti
 - **Polyglot Sandbox** - UID-isolated code execution with CPU/memory/network limits
 - **Real-time WebSocket** - Faculty dashboard updates instantly
 - **Docker Stack** - Server + MySQL + PostgreSQL containers
+- **GPU Acceleration** - Optional NVIDIA GPU passthrough for ML model training (TensorFlow/PyTorch)
 - **Scalable** - Tested with 100+ concurrent students
 - **Cross-platform** - Windows (production-ready), macOS, Linux client agents
 
@@ -64,11 +65,38 @@ Download and launch exam agent (requires Administrator privileges)
 ## System Requirements
 
 ### Server (Admin Laptop)
-- Windows 10/11, macOS, or Linux
-- Docker Desktop installed and running
-- 8GB RAM (16GB recommended)
-- 20GB free disk space
-- Administrator privileges
+
+**Minimum Configuration:**
+- OS: Windows 10/11, macOS, or Linux
+- CPU: 4 cores (Intel Core i5 / AMD Ryzen 5)
+- RAM: 8GB
+- Storage: 20GB free space (SSD recommended)
+- GPU: Optional (for ML training acceleration)
+- Network: 1 Gbps Ethernet or WiFi 5/6
+- Software: Docker Desktop installed and running
+- Privileges: Administrator/root access
+
+**Recommended for 50+ Students:**
+- CPU: 6-8 cores (Intel Core i7 / AMD Ryzen 7)
+- RAM: 16GB
+- Storage: 50GB SSD
+- GPU: NVIDIA GTX 1060 or better (4GB+ VRAM)
+- Network: 1 Gbps wired Ethernet
+
+**Capacity Guidelines:**
+
+| Students | CPU Cores | RAM  | Storage | GPU VRAM | Notes              |
+|----------|-----------|------|---------|----------|--------------------|
+| 1-25     | 4         | 8GB  | 20GB    | Optional | Basic exam         |
+| 25-50    | 4-6       | 12GB | 30GB    | 4GB      | Standard exam      |
+| 50-100   | 6-8       | 16GB | 50GB    | 6GB      | Large exam         |
+| 100-200  | 8+        | 24GB | 100GB   | 8GB+     | Requires GPU for ML|
+
+**GPU Requirements (for TensorFlow/PyTorch exams):**
+- NVIDIA GPU with CUDA support
+- 4GB+ VRAM (8GB recommended for 100+ students)
+- NVIDIA drivers + NVIDIA Container Toolkit
+- See `docs/GPU_SETUP_GUIDE.md` for setup instructions
 
 ### Student Laptop
 - Windows 10/11 (primary), macOS, or Linux
@@ -99,8 +127,10 @@ Download and launch exam agent (requires Administrator privileges)
 | Script | Purpose |
 |--------|---------|
 | **quick_deploy.bat** | One-click deployment with auto-configuration |
+| **START_WITH_GPU.bat** | GPU-enabled deployment (requires NVIDIA GPU + Container Toolkit) |
 | **pre_exam_check.bat** | Pre-exam system health check (critical) |
 | **stop_server.bat** | Stop all Docker containers |
+| **backup_exam_data.bat** | Backup exam data, databases, and configurations |
 | **cleanup_old_data.bat** | Archive old exam data |
 | **open_server_firewall.bat** | Configure Windows Firewall |
 
@@ -108,6 +138,7 @@ Download and launch exam agent (requires Administrator privileges)
 
 ## Documentation
 
+- **`docs/GPU_SETUP_GUIDE.md`** - GPU acceleration setup for ML workloads
 - **`markdown_files/DEPLOYMENT_SCRIPTS_GUIDE.md`** - Detailed script documentation
 - **`markdown_files/START_HERE.md`** - Comprehensive getting started guide
 - **`markdown_files/HTTPS_SETUP_GUIDE.md`** - Optional HTTPS deployment

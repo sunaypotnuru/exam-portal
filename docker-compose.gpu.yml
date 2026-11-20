@@ -1,0 +1,24 @@
+# GPU-enabled deployment for TensorFlow/PyTorch model training during exams
+# Prerequisites: NVIDIA GPU + NVIDIA Container Toolkit installed
+# Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+
+name: uai-exam
+
+services:
+  uai-exam-server:
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'
+          memory: 8G
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, compute, utility]
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - GPU_ENABLED=true
+      - GPU_MEMORY_LIMIT_MB=4096
+      - MAX_CONCURRENT_GPU_JOBS=4

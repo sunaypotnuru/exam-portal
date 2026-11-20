@@ -38,6 +38,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && npm install -g typescript@5 @types/node@20 \
     && rm -rf /var/lib/apt/lists/* /root/.npm
 
+# CUDA runtime libraries for GPU acceleration (optional, graceful CPU fallback)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        nvidia-cuda-toolkit-gcc || true \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r /app/backend/requirements.txt
@@ -75,7 +80,13 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && mkdir -p /app/data && chmod 711 /app/data \
     && chmod -R go-w /app
 
-ENV HOST=0.0.0.0 PORT=8000 EXAM_DATA_DIR=/app/data SQLITE_PATH=/app/data/local_exam_store_v7.sqlite3
+ENV HOST=0.0.0.0 \
+    PORT=8000 \
+    EXAM_DATA_DIR=/app/data \
+    SQLITE_PATH=/app/data/local_exam_store_v7.sqlite3 \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    TF_FORCE_GPU_ALLOW_GROWTH=true
 EXPOSE 8000
 WORKDIR /app/backend
 

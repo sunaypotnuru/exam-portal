@@ -526,8 +526,9 @@ def test_focus_exam_window_strictly_chrome(monkeypatch):
     monkeypatch.setattr(px, "IS_MAC", True)
     monkeypatch.setattr(px, "_run", lambda cmd, **kw: (mac_cmds.append(cmd) or (0, "")))
     wd._focus_exam_window()
-    assert len(mac_cmds) == 1
+    assert len(mac_cmds) == 2  # open -a + osascript for reliable focusing
     assert mac_cmds[0] == ["open", "-a", "Google Chrome"]
+    assert "osascript" in str(mac_cmds[1])  # Verify AppleScript command present
     assert "Microsoft Edge" not in str(mac_cmds)
 
     # On Linux
@@ -543,7 +544,8 @@ def test_focus_exam_window_strictly_chrome(monkeypatch):
         return (0, "")
     monkeypatch.setattr(px, "_run", mock_linux_run)
     wd._focus_exam_window()
-    assert any(c[:3] == ["xdotool", "windowactivate", "99999"] for c in linux_cmds)
+    # Check for windowactivate with --sync flag (actual implementation uses --sync)
+    assert any(c[:2] == ["xdotool", "windowactivate"] and "99999" in c for c in linux_cmds), f"Expected windowactivate command with window ID 99999, got: {linux_cmds}"
     assert "edge" not in str(linux_cmds)
 
 

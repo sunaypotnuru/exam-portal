@@ -75,6 +75,7 @@ from main_state import BOOT_TIME, presence
 from security import AccountLockout, RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
 from snapshot_manager import snapshot_manager
 from sql_engines import DIALECT_LABELS, sql_engines
+from gpu_config import HAS_GPU, GPU_ENABLED, GPU_MEMORY_LIMIT_MB, MAX_CONCURRENT_GPU_JOBS
 
 # Configure comprehensive logging for diagnostic purposes
 logging.basicConfig(
@@ -298,7 +299,7 @@ async def _conflict_error(_: Request, exc: ConflictError):
 
 @app.exception_handler(DatabaseError)
 async def _db_error(_: Request, exc: DatabaseError):
-    print(f"[DATABASE ERROR] {_sanitize_log_message(exc)}")
+    logger.error(f"Database error: {_sanitize_log_message(exc)}")
     return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable. Your work is safe in the editor — retrying automatically."})
 
 
@@ -306,7 +307,7 @@ async def _db_error(_: Request, exc: DatabaseError):
 async def _unhandled_error(_: Request, exc: Exception):
     if isinstance(exc, (HTTPException, StarletteHTTPException, RequestValidationError)):
         raise exc
-    print(f"[UNHANDLED SERVER ERROR] {type(exc).__name__}: {_sanitize_log_message(exc)}")
+    logger.error(f"Unhandled server error - {type(exc).__name__}: {_sanitize_log_message(exc)}")
     return JSONResponse(status_code=500, content={"detail": "An internal server error occurred."})
 
 
@@ -3633,7 +3634,7 @@ async def _monitor_loop():
                 if time.time() - last_deadline_scan > 10:
                     last_deadline_scan = time.time()
             except Exception as exc:
-                print(f"[MONITOR WARNING] {_sanitize_log_message(exc)}")
+                logger.warning(f"Monitor warning: {_sanitize_log_message(exc)}")
             await asyncio.sleep(3)
     except asyncio.CancelledError:
         pass
@@ -3645,7 +3646,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         try:
             _sweep_jobs()
         except Exception as exc:
-            print(f"[SWEEP WARNING] {_sanitize_log_message(exc)}")
+            logger.warning(f"Sweep warning: {_sanitize_log_message(exc)}")
     boot_grace = time.time() - BOOT_TIME < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
     live_slots = {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})} if scan_deadlines else None
     for key in list(presence.keys()):
@@ -3702,7 +3703,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                         try:
                             fut.result()
                         except Exception as exc:
-                            print(f"[AUTO-SUBMIT WARNING] {rn}: {_sanitize_log_message(exc)}")
+                            logger.warning(f"Auto-submit warning for {rn}: {_sanitize_log_message(exc)}")
             for cand in active_cands:
                 key = (sid, cand["roll_number"])
                 started = parse_ts(cand.get("start_time"))
@@ -3733,15 +3734,21 @@ async def _startup():
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
     _background_tasks.append(asyncio.create_task(_monitor_loop()))
+    
+    # Log GPU availability
+    if HAS_GPU:
+        logger.info(f"GPU acceleration: enabled (memory limit: {GPU_MEMORY_LIMIT_MB}MB, max concurrent jobs: {MAX_CONCURRENT_GPU_JOBS})")
+    else:
+        logger.info("GPU acceleration: disabled (CPU-only mode)")
 
     async def _safe_warmup():
         try:
             await asyncio.to_thread(sandbox.warmup_compilers)
         except Exception as exc:
-            print(f"[COMPILER WARMUP WARNING] {_sanitize_log_message(exc)}")
+            logger.warning(f"Compiler warmup warning: {_sanitize_log_message(exc)}")
 
     _background_tasks.append(asyncio.create_task(_safe_warmup()))
-    print(f"[UAI EXAMS] v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
+    logger.info(f"UAI Exams v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
 
 
 # =============================================================================
@@ -3749,6 +3756,11 @@ async def _startup():
 # =============================================================================
 if (REACT_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(REACT_DIST_DIR / "assets")), name="assets")
+
+# Mount vendor directory for offline React bundle and other static assets
+_vendor_dir = PROJECT_ROOT / "frontend" / "public" / "vendor"
+if _vendor_dir.exists():
+    app.mount("/vendor", StaticFiles(directory=str(_vendor_dir)), name="vendor")
 
 
 @app.get("/{full_path:path}", include_in_schema=False)
