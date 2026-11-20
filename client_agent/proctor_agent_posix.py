@@ -1511,6 +1511,7 @@ def _make_watchdog_class():
         def _focus_exam_window(self) -> None:
             if IS_MAC:
                 _run(["open", "-a", "Google Chrome"], timeout=5)
+                _run(["osascript", "-e", 'tell application "Google Chrome" to activate', "-e", 'tell application "System Events" to tell process "Google Chrome" to set frontmost to true'], timeout=3)
                 return
             if self._fg_supported:
                 _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chrome"], as_user=True)
@@ -1524,7 +1525,9 @@ def _make_watchdog_class():
                 if not target and wids:
                     target = wids[0]
                 if target:
-                    _run(["xdotool", "windowactivate", target], as_user=True)
+                    _run(["xdotool", "windowactivate", "--sync", target], as_user=True)
+                    if _have("wmctrl"):
+                        _run(["wmctrl", "-i", "-r", target, "-b", "add,fullscreen,maximized_vert,maximized_horz"], as_user=True)
 
         def _close_blacklisted_browser_windows(self) -> None:
             """Close extra Chrome windows outside the designated exam kiosk window."""

@@ -1961,6 +1961,9 @@ class Watchdog:
                     hide_taskbar_global()
                     exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
                     if exam_hwnd:
+                        if user32.IsIconic(exam_hwnd):
+                            user32.ShowWindow(exam_hwnd, 3)  # SW_MAXIMIZE
+                            user32.SetForegroundWindow(exam_hwnd)
                         fg = user32.GetForegroundWindow()
                         if fg and fg != exam_hwnd:
                             self._enforce_foreground_immediate(fg)

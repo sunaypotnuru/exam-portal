@@ -39,7 +39,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     subject_name: slot?.subject_name || '',
     faculty_in_charge: slot?.faculty_in_charge || user?.full_name || '',
     faculty_email: slot?.faculty_email || user?.email || '',
-    target_year: slot?.target_year || '3rd Year',
+    target_year: slot?.target_year || '1st Year',
     department: slot?.department || 'Computer Science & AI',
     room: slot?.room || '',
     instructions: slot?.instructions || '',
@@ -175,7 +175,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
             <button
               type="button"
               disabled={editing || live}
-              className={`f-btn ${f.exam_type === 'LAB' ? 'f-btn-primary' : ''}`}
+              className="f-btn"
               style={{
                 padding: '10px 14px',
                 textAlign: 'left',
@@ -186,24 +186,25 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
                 width: '100%',
                 minWidth: 0,
                 boxSizing: 'border-box',
-                border: f.exam_type === 'LAB' ? '2px solid var(--primary, #3b82f6)' : '1px solid var(--border, #d5dce6)',
-                background: f.exam_type === 'LAB' ? 'rgba(59, 130, 246, 0.12)' : 'transparent',
+                border: f.exam_type === 'LAB' ? '2px solid #2563eb' : '1px solid var(--border, #d5dce6)',
+                background: f.exam_type === 'LAB' ? '#eff6ff' : 'var(--surface, #ffffff)',
+                color: '#0f172a',
                 borderRadius: 8,
                 cursor: (editing || live) ? 'not-allowed' : 'pointer',
               }}
               onClick={() => setExamType('LAB')}
             >
-              <div style={{ fontWeight: 650, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'normal' }}>
+              <div style={{ fontWeight: 700, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, color: '#0f172a', whiteSpace: 'normal' }}>
                 💻 Laboratory Exam (Hands-on Coding)
               </div>
-              <div style={{ fontSize: '.75rem', color: 'var(--muted, #64748b)', whiteSpace: 'normal', lineHeight: 1.35 }}>
+              <div style={{ fontSize: '.75rem', color: '#475569', whiteSpace: 'normal', lineHeight: 1.35 }}>
                 Polyglot editor, compiler terminal, private SQL databases, optional Viva Voce pause.
               </div>
             </button>
             <button
               type="button"
               disabled={editing || live}
-              className={`f-btn ${f.exam_type === 'MCQ' ? 'f-btn-primary' : ''}`}
+              className="f-btn"
               style={{
                 padding: '10px 14px',
                 textAlign: 'left',
@@ -214,17 +215,18 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
                 width: '100%',
                 minWidth: 0,
                 boxSizing: 'border-box',
-                border: f.exam_type === 'MCQ' ? '2px solid var(--primary, #3b82f6)' : '1px solid var(--border, #d5dce6)',
-                background: f.exam_type === 'MCQ' ? 'rgba(59, 130, 246, 0.12)' : 'transparent',
+                border: f.exam_type === 'MCQ' ? '2px solid #2563eb' : '1px solid var(--border, #d5dce6)',
+                background: f.exam_type === 'MCQ' ? '#eff6ff' : 'var(--surface, #ffffff)',
+                color: '#0f172a',
                 borderRadius: 8,
                 cursor: (editing || live) ? 'not-allowed' : 'pointer',
               }}
               onClick={() => setExamType('MCQ')}
             >
-              <div style={{ fontWeight: 650, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'normal' }}>
+              <div style={{ fontWeight: 700, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, color: '#0f172a', whiteSpace: 'normal' }}>
                 📝 Multiple Choice / Quiz Exam (MCQ)
               </div>
-              <div style={{ fontSize: '.75rem', color: 'var(--muted, #64748b)', whiteSpace: 'normal', lineHeight: 1.35 }}>
+              <div style={{ fontSize: '.75rem', color: '#475569', whiteSpace: 'normal', lineHeight: 1.35 }}>
                 Anti-cheat question & option jumbling, negative marking, instant auto-grading.
               </div>
             </button>
@@ -255,7 +257,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Field label="Duration (minutes)"><input type="number" min={5} max={1440} value={f.duration_mins} onChange={set('duration_mins')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('duration_mins', f.exam_type === 'MCQ' ? 60 : 180, 5, 1440)} disabled={live} /></Field>
           <Field label="Question sets"><input type="number" min={1} max={8} value={f.num_sets} onChange={set('num_sets')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('num_sets', 4, 1, 8)} disabled={live} /></Field>
           <Field label="Late entry window (min)" hint="0 = no limit"><input type="number" min={0} value={f.late_entry_mins} onChange={set('late_entry_mins')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('late_entry_mins', 0, 0, 720)} /></Field>
-          <Field label="Scheduled start (optional)"><input type="datetime-local" value={f.scheduled_start} onChange={set('scheduled_start')} disabled={live} /></Field>
+          <Field label="Scheduled start"><input type="datetime-local" value={f.scheduled_start} onChange={set('scheduled_start')} disabled={live} /></Field>
         </div>
 
         {f.exam_type === 'MCQ' ? (

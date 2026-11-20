@@ -72,9 +72,11 @@ export default function SlotsPage({ go, user }) {
   };
 
   const handleDeleteSlot = async (slotToDelete) => {
+    const target = (slotToDelete && slotToDelete.id) ? slotToDelete : deletingSlot;
+    if (!target?.id) return;
     setDeleteBusy(true);
     try {
-      await facultyApi.removeSlot(slotToDelete.id);
+      await facultyApi.deleteSlot(target.id);
       toast('Exam slot deleted successfully', 'success');
       setDeletingSlot(null);
       reload();

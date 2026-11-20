@@ -61,7 +61,6 @@ const SECTIONS = [
   ['branding', Palette, 'Branding & Logo'],
   ['notifications', Bell, 'Alerts'],
   ['academic_structure', GraduationCap, 'Academic & Faculty Structure'],
-  ['subjects', BookMarked, 'Course Subjects'],
   ['access', Users, 'Faculty & Invigilators'],
   ['verify', FileCheck2, 'Verify evidence'],
   ['system', Server, 'System health'],
@@ -506,9 +505,9 @@ function Verify() {
   );
 }
 
-function AcademicStructureSection() {
+function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   const toast = useToast();
-  const [subTab, setSubTab] = useState('cohorts'); // 'cohorts' | 'designations' | 'departments'
+  const [subTab, setSubTab] = useState(initialTab); // 'cohorts' | 'subjects' | 'designations' | 'departments'
 
   // Cohorts state
   const [years, setYears] = useState([]);
@@ -678,6 +677,12 @@ function AcademicStructureSection() {
           <GraduationCap size={15} /> Academic Cohorts / Years
         </button>
         <button
+          className={`f-btn sm ${subTab === 'subjects' ? 'f-btn-primary' : 'f-btn-ghost'}`}
+          onClick={() => setSubTab('subjects')}
+        >
+          <BookMarked size={15} /> Courses & Subjects
+        </button>
+        <button
           className={`f-btn sm ${subTab === 'designations' ? 'f-btn-primary' : 'f-btn-ghost'}`}
           onClick={() => setSubTab('designations')}
         >
@@ -690,6 +695,10 @@ function AcademicStructureSection() {
           <Building2 size={15} /> Academic Departments
         </button>
       </div>
+
+      {subTab === 'subjects' && (
+        <SubjectsPage user={user} embedded={true} />
+      )}
 
       {subTab === 'cohorts' && (
         <div className="f-two-col wide-left">
@@ -1089,8 +1098,9 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
         {activeSection === 'security' && <Security onLogout={onLogout} />}
         {activeSection === 'branding' && <BrandingSection user={user} />}
         {activeSection === 'notifications' && <Notifications />}
-        {(activeSection === 'academic_structure' || activeSection === 'academic_years') && <AcademicStructureSection />}
-        {activeSection === 'subjects' && <SubjectsPage user={user} embedded={true} />}
+        {(activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (
+          <AcademicStructureSection user={user} initialTab={activeSection === 'subjects' ? 'subjects' : 'cohorts'} />
+        )}
         {activeSection === 'access' && <Access user={user} />}
         {activeSection === 'verify' && <Verify />}
         {activeSection === 'system' && <System />}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ShieldCheck, LogOut } from 'lucide-react';
+import { ShieldCheck, LogOut, Bell, X } from 'lucide-react';
 import StudentLoginModal from './StudentLoginModal';
 import PreExamBriefing from './PreExamBriefing';
 import StudentView from './StudentView';
@@ -22,10 +22,17 @@ export default function StudentApp() {
   const [revoked, setRevoked] = useState('');
   const [messages, setMessages] = useState([]);
   const [activeWarning, setActiveWarning] = useState(null);
+  const [broadcastToast, setBroadcastToast] = useState(null);
   const [submission, setSubmission] = useState(null);
   const [agentOnline, setAgentOnline] = useState(false);
   const [agentSanitized, setAgentSanitized] = useState(true);
   const stateRef = useRef(null);
+
+  useEffect(() => {
+    if (!broadcastToast) return;
+    const timer = setTimeout(() => setBroadcastToast(null), 12000);
+    return () => clearTimeout(timer);
+  }, [broadcastToast]);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
@@ -132,12 +139,12 @@ export default function StudentApp() {
           message: msg.message,
           sender: msg.sender || 'Invigilator',
           created_at: msg.at || new Date().toISOString(),
-          is_message: true,
+          is_broadcast: true,
         };
-        setActiveWarning(msgPayload);
+        setBroadcastToast(msgPayload);
         setMessages((prev) => {
           if (prev.some((x) => x.id === msg.id)) return prev;
-          return [...prev, { id: msg.id, message: msg.message, sender: msg.sender, created_at: msg.at || new Date().toISOString(), fresh: true }];
+          return [...prev, { id: msgPayload.id, message: msg.message, sender: msg.sender, created_at: msgPayload.created_at, fresh: true }];
         });
         break;
       }
@@ -301,6 +308,58 @@ export default function StudentApp() {
 
   return (
     <>
+      {/* Non-blocking slide-in universal announcement notification */}
+      {broadcastToast && (
+        <div
+          role="status"
+          style={{
+            position: 'fixed',
+            top: 18,
+            right: 20,
+            zIndex: 9999,
+            maxWidth: 420,
+            background: 'var(--surface-elevated, #1e293b)',
+            color: 'var(--text-bright, #f8fafc)',
+            border: '1px solid #3b82f6',
+            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3)',
+            borderRadius: 12,
+            padding: '12px 16px',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 12,
+          }}
+        >
+          <div style={{ background: '#3b82f6', borderRadius: 8, padding: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Bell size={18} color="#ffffff" />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: '.8rem', fontWeight: 700, color: '#60a5fa', marginBottom: 2 }}>
+              📢 ANNOUNCEMENT · {broadcastToast.sender || 'Invigilator'}
+            </div>
+            <div style={{ fontSize: '.86rem', lineHeight: 1.4, color: '#f1f5f9', wordBreak: 'break-word' }}>
+              {broadcastToast.message}
+            </div>
+          </div>
+          <button
+            onClick={() => setBroadcastToast(null)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#94a3b8',
+              cursor: 'pointer',
+              padding: 4,
+              borderRadius: 4,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            title="Dismiss announcement"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
       {state.status === 'ACTIVE' && <WebcamCapture />}
       {isMCQ ? (
         <StudentMCQView

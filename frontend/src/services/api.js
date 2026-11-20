@@ -231,6 +231,7 @@ export const facultyApi = {
   reopen: (id) => f('POST', `/faculty/slots/${enc(id)}/reopen`),
   clone: (id, exam_lab_id) => f('POST', `/faculty/slots/${enc(id)}/clone`, { exam_lab_id }),
   deleteSlot: (id) => f('DELETE', `/faculty/slots/${enc(id)}`),
+  removeSlot: (id) => f('DELETE', `/faculty/slots/${enc(id)}`),
   candidates: (id) => f('GET', `/faculty/slots/${enc(id)}/candidates`),
   addCandidate: (id, body) => f('POST', `/faculty/slots/${enc(id)}/candidates`, body),
   enroll: (id, body) => f('POST', `/faculty/slots/${enc(id)}/candidates/enroll`, body),
