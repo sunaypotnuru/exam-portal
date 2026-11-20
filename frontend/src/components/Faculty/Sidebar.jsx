@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { LayoutDashboard, CalendarClock, Radar, Users, BookMarked, ScrollText, Settings, LogOut, Wifi, WifiOff, Sun, Moon, Contrast } from 'lucide-react';
+import { LayoutDashboard, CalendarClock, Radar, Users, BookMarked, ScrollText, Settings, LogOut, Wifi, WifiOff } from 'lucide-react';
 import examLogo from '../../assets/exam_logo.png';
 import { useLive } from '../../hooks/useFacultySocket';
 import { useBranding } from '../../hooks/useBranding';
@@ -23,12 +23,6 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
     } catch {
       return 0;
     }
-  });
-  const [theme, setTheme] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('uai_theme') || 'light';
-    }
-    return 'light';
   });
 
   useEffect(() => {
@@ -63,17 +57,6 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
       localStorage.setItem('uai_last_seen_anomalies', String(t));
     } catch {
       /* ignore */
-    }
-  };
-
-  const cycleTheme = () => {
-    const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'contrast' : 'light';
-    setTheme(next);
-    try { localStorage.setItem('uai_theme', next); } catch { /* ignore */ }
-    if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
-      document.body.classList.add(`theme-${next}`);
-      document.documentElement.setAttribute('data-theme', next);
     }
   };
 
@@ -124,10 +107,6 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
       </nav>
       <div className="f-side-bottom">
         <div className={`f-live ${connected ? 'on' : ''}`}>{connected ? <Wifi size={13} /> : <WifiOff size={13} />} {connected ? 'Live feed connected' : 'Live feed reconnecting…'}</div>
-        <button className="f-nav-settings" onClick={cycleTheme} title="Switch theme (JellyFish Dark / Daylight / High Contrast)">
-          {theme === 'dark' ? <Moon size={16} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={16} color="#38bdf8" /> : <Sun size={16} color="#f59e0b" />}
-          <span>{theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}</span>
-        </button>
         <button className={`f-nav-settings ${page === 'settings' ? 'on' : ''}`} onClick={() => go('settings')}>
           <Settings size={18} /><span>{user?.role === 'INVIGILATOR' ? 'Profile & Password' : 'Settings'}</span>
         </button>

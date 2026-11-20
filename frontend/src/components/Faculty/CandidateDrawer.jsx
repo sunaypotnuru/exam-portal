@@ -383,7 +383,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </div>
             )}
             <Editor height="100%"
-              theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
+              theme="vs"
               beforeMount={registerJellyFishTheme}
               path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
               value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}

@@ -58,7 +58,7 @@ export default function SimilarityTab({ slot }) {
         <Modal title={`${compare.p.roll_a} ↔ ${compare.p.roll_b}`} subtitle={`${compare.file} — ${Math.round(compare.p.score * 100)}% overall similarity`} onClose={() => setCompare(null)} width={1200}>
           <div style={{ height: '65vh' }}>
             <DiffEditor height="100%"
-              theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
+              theme="vs"
               beforeMount={registerJellyFishTheme}
               original={compare.a} modified={compare.b} options={{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }} />
           </div>

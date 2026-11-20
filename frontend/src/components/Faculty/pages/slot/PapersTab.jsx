@@ -156,7 +156,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
                     </div>
                   ) : (
                     <Editor height="100%"
-                      theme={typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'dark' ? 'jellyfish' : typeof window !== 'undefined' && localStorage.getItem('uai_theme') === 'contrast' ? 'hc-black' : 'vs'}
+                      theme="vs"
                       beforeMount={registerJellyFishTheme}
                       path={`paper/${slot.id}/${active}/${cur.file_path}`} language={lang(cur.file_path)} value={cur.file_content}
                       onChange={(v) => !(frozen || testsOnly) && updFile(cur.file_path, { file_content: v || '' })}

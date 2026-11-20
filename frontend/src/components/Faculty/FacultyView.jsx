@@ -127,6 +127,15 @@ function Shell({ user, setUser, onLogout }) {
   const live = useFacultySocket(true);
   const [page, ...rest] = route;
 
+  // Faculty command center is permanently in Daylight White mode
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.body.classList.remove('theme-dark', 'theme-contrast');
+      document.body.classList.add('theme-light');
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  }, []);
+
   const isInvigilator = user?.role === 'INVIGILATOR';
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
