@@ -23,6 +23,8 @@ _backup_*/
 .mcp.json.local
 Claude outputs/
 .agents/
+supabase/
+
 
 # Windows standalone proctor agent binary distribution
 !client_agent/dist/exam_proctor_agent.exe
