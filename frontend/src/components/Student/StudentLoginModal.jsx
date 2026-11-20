@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Key, User, Hash, Lock, AlertCircle, ArrowRight, Sun, Moon, Contrast } from 'lucide-react';
+import { Key, User, Hash, Lock, AlertCircle, ArrowRight } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import { voiceAnnouncer } from '../../services/voice';
@@ -22,23 +22,6 @@ export default function StudentLoginModal({ onLoginSuccess }) {
   const [candidatePassword, setCandidatePassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [theme, setTheme] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('uai_theme') || 'light';
-    }
-    return 'light';
-  });
-
-  const cycleTheme = () => {
-    const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'contrast' : 'light';
-    setTheme(next);
-    try { localStorage.setItem('uai_theme', next); } catch { /* ignore */ }
-    if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
-      document.body.classList.add(`theme-${next}`);
-      document.documentElement.setAttribute('data-theme', next);
-    }
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -75,18 +58,6 @@ export default function StudentLoginModal({ onLoginSuccess }) {
   return (
     <div className="stu-center stu-login-bg">
       <div className="stu-card" style={{ width: '100%', maxWidth: 460 }}>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 2 }}>
-          <button
-            type="button"
-            className="stu-btn stu-btn-ghost sm"
-            onClick={cycleTheme}
-            title={`Current theme: ${theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}. Click to toggle.`}
-            style={{ fontSize: '0.74rem', padding: '3px 9px' }}
-          >
-            {theme === 'dark' ? <Moon size={13} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={13} color="#38bdf8" /> : <Sun size={13} color="#f59e0b" />}
-            {' '}{theme === 'dark' ? 'JellyFish' : theme === 'contrast' ? 'Contrast' : 'Daylight'}
-          </button>
-        </div>
         <div style={{ textAlign: 'center', marginBottom: 22 }}>
           <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}><ExamLogo size={46} showText /></div>
           <p className="stu-muted" style={{ fontSize: '.85rem' }}>Enter the credentials provided by your in-room invigilator to unlock your laboratory examination workstation.</p>

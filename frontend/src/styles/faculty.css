@@ -8,14 +8,172 @@
 .warn { color: #c2410c !important; } .crit { color: #b91c1c !important; font-weight: 700; }
 .nowrap { white-space: nowrap; }
 
-/* ---------- login ---------- */
-.f-login { height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr; }
-.f-login-art { background: linear-gradient(150deg, #0b1b3f 0%, #1e3a8a 60%, #0e7490 100%); color: #fff; padding: 64px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
-.f-login-art h1 { font-size: 2.3rem; font-weight: 900; letter-spacing: -.02em; } .f-login-art p { color: #c7d2fe; max-width: 520px; line-height: 1.6; }
-.f-login-art ul { list-style: none; display: grid; gap: 10px; color: #e0e7ff; font-size: .92rem; } .f-login-art li::before { content: '✓'; color: #34d399; font-weight: 900; margin-right: 10px; }
-.f-login-card { align-self: center; justify-self: center; width: min(420px, 90%); background: #fff; border: 1px solid var(--l-border); border-radius: 16px; padding: 34px; box-shadow: 0 25px 50px -20px rgba(15,23,42,.25); }
-.f-login-card h2 { font-size: 1.5rem; font-weight: 800; margin-bottom: 2px; }
-.f-input-icon { position: relative; display: flex; align-items: center; } .f-input-icon svg { position: absolute; left: 11px; color: #94a3b8; } .f-input-icon input { padding-left: 34px !important; }
+/* ---------- login (Faculty Command Center - JellyFish Dark Theme by default) ---------- */
+.f-login,
+body.theme-light .f-login,
+body.theme-dark .f-login,
+body.theme-contrast .f-login {
+  height: 100vh;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  background: #131421 !important;
+  color: #e2e8f0 !important;
+}
+
+.f-login-art,
+body.theme-light .f-login-art,
+body.theme-dark .f-login-art,
+body.theme-contrast .f-login-art {
+  background: linear-gradient(150deg, #0d122b 0%, #1e1b4b 50%, #0e2a47 100%) !important;
+  color: #fff !important;
+  padding: 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+}
+
+.f-login-art h1,
+body.theme-light .f-login-art h1,
+body.theme-dark .f-login-art h1,
+body.theme-contrast .f-login-art h1 {
+  font-size: 2.3rem;
+  font-weight: 900;
+  letter-spacing: -.02em;
+  color: #ffffff !important;
+}
+
+.f-login-art p,
+body.theme-light .f-login-art p,
+body.theme-dark .f-login-art p,
+body.theme-contrast .f-login-art p {
+  color: #c7d2fe !important;
+  max-width: 520px;
+  line-height: 1.6;
+}
+
+.f-login-art ul,
+body.theme-light .f-login-art ul,
+body.theme-dark .f-login-art ul,
+body.theme-contrast .f-login-art ul {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  color: #e0e7ff !important;
+  font-size: .92rem;
+}
+
+.f-login-art li::before {
+  content: '✓';
+  color: #34d399;
+  font-weight: 900;
+  margin-right: 10px;
+}
+
+.f-login-card,
+body.theme-light .f-login-card,
+body.theme-dark .f-login-card,
+body.theme-contrast .f-login-card {
+  align-self: center;
+  justify-self: center;
+  width: min(440px, 90%);
+  background: rgba(27, 28, 49, 0.95) !important;
+  border: 1px solid #232541 !important;
+  border-radius: 16px;
+  padding: 34px;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.85) !important;
+  backdrop-filter: blur(10px) !important;
+  color: #e2e8f0 !important;
+}
+
+.f-login-card h2,
+body.theme-light .f-login-card h2,
+body.theme-dark .f-login-card h2,
+body.theme-contrast .f-login-card h2 {
+  font-size: 1.5rem;
+  font-weight: 800;
+  margin-bottom: 2px;
+  color: #f8fafc !important;
+}
+
+.f-login-card .f-muted,
+body.theme-light .f-login-card .f-muted,
+body.theme-dark .f-login-card .f-muted,
+body.theme-contrast .f-login-card .f-muted {
+  color: #94a3b8 !important;
+}
+
+.f-login-card .f-field > span,
+body.theme-light .f-login-card .f-field > span,
+body.theme-dark .f-login-card .f-field > span,
+body.theme-contrast .f-login-card .f-field > span {
+  color: #94a3b8 !important;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: block;
+  margin-bottom: 6px;
+}
+
+.f-login-card .f-input-icon input,
+body.theme-light .f-login-card .f-input-icon input,
+body.theme-dark .f-login-card .f-input-icon input,
+body.theme-contrast .f-login-card .f-input-icon input {
+  background: #18192a !important;
+  border: 1px solid #282a45 !important;
+  color: #f1f5f9 !important;
+  font-size: 0.92rem;
+  border-radius: 8px;
+  padding-left: 34px !important;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.f-login-card .f-input-icon input::placeholder,
+body.theme-light .f-login-card .f-input-icon input::placeholder,
+body.theme-dark .f-login-card .f-input-icon input::placeholder,
+body.theme-contrast .f-login-card .f-input-icon input::placeholder {
+  color: #64748b !important;
+}
+
+.f-login-card .f-input-icon input:focus,
+body.theme-light .f-login-card .f-input-icon input:focus,
+body.theme-dark .f-login-card .f-input-icon input:focus,
+body.theme-contrast .f-login-card .f-input-icon input:focus {
+  background: #131421 !important;
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3) !important;
+}
+
+.f-login-card .f-input-icon svg,
+body.theme-light .f-login-card .f-input-icon svg,
+body.theme-dark .f-login-card .f-input-icon svg,
+body.theme-contrast .f-login-card .f-input-icon svg {
+  color: #38bdf8 !important;
+}
+
+.f-login-card .f-btn-primary,
+body.theme-light .f-login-card .f-btn-primary,
+body.theme-dark .f-login-card .f-btn-primary,
+body.theme-contrast .f-login-card .f-btn-primary {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  color: #fff !important;
+  border: none !important;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4) !important;
+}
+
+.f-login-card .f-btn-primary:hover:not(:disabled),
+body.theme-light .f-login-card .f-btn-primary:hover:not(:disabled),
+body.theme-dark .f-login-card .f-btn-primary:hover:not(:disabled),
+body.theme-contrast .f-login-card .f-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #1d4ed8, #1e40af) !important;
+}
+
+.f-input-icon { position: relative; display: flex; align-items: center; }
+.f-input-icon svg { position: absolute; left: 11px; color: #94a3b8; }
+.f-input-icon input { padding-left: 34px !important; }
 
 /* ---------- shell & sidebar ---------- */
 .f-shell { display: flex; height: 100vh; }
