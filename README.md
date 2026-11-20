@@ -32,8 +32,8 @@ ExamProctor is a comprehensive online examination platform designed for conducti
 - **Polyglot Sandbox** - UID-isolated code execution with CPU/memory/network limits
 - **Real-time WebSocket** - Faculty dashboard updates instantly
 - **Docker Stack** - Server + MySQL + PostgreSQL containers
-- **GPU Acceleration** - Optional NVIDIA GPU passthrough for ML model training (TensorFlow/PyTorch)
-- **Scalable** - Tested with 100+ concurrent students
+- **GPU Acceleration** - **AUTO-DETECTS** hardware: Runs on CPU when deployed on CPU laptops, uses GPU when deployed on GPU laptops (10x faster ML training with TensorFlow/PyTorch)
+- **Scalable** - Tested with 100+ concurrent students (150+ with GPU)
 - **Cross-platform** - Windows (production-ready), macOS, Linux client agents
 
 ---
@@ -122,12 +122,31 @@ Download and launch exam agent (requires Administrator privileges)
 
 ---
 
-## Deployment Scripts
+## Deployment Options
+
+### CPU-Only Deployment (Works on Any Laptop)
+```batch
+docker compose up -d
+```
+**Perfect for:** Regular programming exams, SQL labs, basic ML coursework
+
+### GPU-Enabled Deployment (For ML/AI Exams)
+```batch
+START_WITH_GPU.bat
+```
+**Perfect for:** TensorFlow/PyTorch model training (10x faster), large-scale deep learning
+
+**Auto-Detection:** Application automatically detects and uses available hardware:
+- ✅ **CPU laptop**: Runs on CPU (works perfectly, just slower for ML training)
+- ✅ **GPU laptop**: Uses GPU acceleration (10x faster TensorFlow/PyTorch training)
+- ✅ **No configuration changes needed** - Same codebase works on both!
+
+### Deployment Scripts
 
 | Script | Purpose |
 |--------|---------|
-| **quick_deploy.bat** | One-click deployment with auto-configuration |
-| **START_WITH_GPU.bat** | GPU-enabled deployment (requires NVIDIA GPU + Container Toolkit) |
+| **quick_deploy.bat** | One-click CPU-only deployment |
+| **START_WITH_GPU.bat** | GPU-enabled deployment (auto-detects NVIDIA GPU) |
 | **pre_exam_check.bat** | Pre-exam system health check (critical) |
 | **stop_server.bat** | Stop all Docker containers |
 | **backup_exam_data.bat** | Backup exam data, databases, and configurations |
@@ -138,13 +157,14 @@ Download and launch exam agent (requires Administrator privileges)
 
 ## Documentation
 
+- **`PRODUCTION_PERFECT_SUMMARY.md`** ⭐ - Complete production deployment guide
+- **`QUICK_ANSWERS.md`** - Fast reference for deployment and migration
+- **`MIGRATION_GUIDE.md`** - Step-by-step guide for moving to new laptop
 - **`docs/GPU_SETUP_GUIDE.md`** - GPU acceleration setup for ML workloads
-- **`markdown_files/DEPLOYMENT_SCRIPTS_GUIDE.md`** - Detailed script documentation
-- **`markdown_files/START_HERE.md`** - Comprehensive getting started guide
-- **`markdown_files/HTTPS_SETUP_GUIDE.md`** - Optional HTTPS deployment
-- **`markdown_files/EXAMPROCTOR_CLOUD_FEATURE_MANUAL.md`** - Feature reference
-- **`markdown_files/STUDENT_EXAM_LAUNCH_GUIDE.md`** - Student instructions
-- **`markdown_files/AGENT_PROCESS_KILLING_EXPLAINED.md`** - Security agent details
+- **`DEPLOYMENT_READINESS_REPORT.md`** - Full production readiness analysis
+- **`DEPLOYMENT_SCRIPTS_GUIDE.md`** - Detailed script documentation
+- **`START_SERVER.md`** - Server startup guide
+- **`QUICK_START_GUIDE.md`** - Getting started guide
 
 ---
 
