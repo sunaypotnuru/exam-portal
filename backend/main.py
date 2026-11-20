@@ -1690,7 +1690,9 @@ def faculty_get_snapshot(
     - first: Permanent first snapshot (for identification)
     - latest: Most recent snapshot (for current monitoring)
     """
-    slot = service.require_slot(slot_id)
+    slot = service.get_slot(slot_id, use_cache=True)
+    if not slot:
+        raise HTTPException(404, "Exam slot not found.")
     _assert_slot_access(slot, user)
     
     roll_upper = roll.upper()
@@ -1710,9 +1712,11 @@ def faculty_get_snapshot(
                 b'<text x="160" y="215" fill="#71717a" font-family="sans-serif" font-size="12" text-anchor="middle">No Snapshot Available</text>'
                 b'</svg>'
             )
-            return Response(content=svg_placeholder, media_type="image/svg+xml")
+            return Response(content=svg_placeholder, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=5"})
         
-        return Response(content=image_data, media_type="image/jpeg")
+        import hashlib
+        etag = hashlib.md5(image_data).hexdigest()[:16]
+        return Response(content=image_data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=2", "ETag": etag})
         
     except HTTPException:
         raise

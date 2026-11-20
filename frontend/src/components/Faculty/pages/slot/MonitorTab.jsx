@@ -388,20 +388,30 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
                 {viewMode === 'webcam' && (
                   <div className="f-cand-thumb">
-                    <img
-                      key={`${c.roll_number}-${snapTime}`}
-                      src={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTime)}
-                      alt={c.roll_number}
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                        const fallback = e.currentTarget.parentElement?.querySelector('.thumb-fallback');
-                        if (fallback) fallback.style.display = 'flex';
-                      }}
-                    />
-                    <div className="thumb-fallback" style={{ display: 'none' }}>
-                      <Camera size={26} style={{ opacity: 0.5 }} />
-                      <span>Webcam feed waiting</span>
-                    </div>
+                    {c.status === 'REGISTERED' && !c.login_count ? (
+                      <div className="thumb-fallback" style={{ display: 'flex' }}>
+                        <Camera size={26} style={{ opacity: 0.5 }} />
+                        <span>Not logged in yet</span>
+                      </div>
+                    ) : (
+                      <>
+                        <img
+                          loading="lazy"
+                          key={`${c.roll_number}-${snapTime}`}
+                          src={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTime)}
+                          alt={c.roll_number}
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                            const fallback = e.currentTarget.parentElement?.querySelector('.thumb-fallback');
+                            if (fallback) fallback.style.display = 'flex';
+                          }}
+                        />
+                        <div className="thumb-fallback" style={{ display: 'none' }}>
+                          <Camera size={26} style={{ opacity: 0.5 }} />
+                          <span>Webcam feed waiting</span>
+                        </div>
+                      </>
+                    )}
                     <span className={`f-risk-badge ${riskInfo.className}`}>
                       {riskInfo.label}
                     </span>

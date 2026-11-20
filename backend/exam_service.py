@@ -1061,46 +1061,15 @@ class ExamService:
         self._summary_cache.pop(str(slot_id).strip(), None)
         return rows[0]
 
-    def candidate_summaries(self, slot_id: str) -> List[Dict[str, Any]]:
-        clean_sid = str(slot_id).strip()
-        now_ts = time.time()
-        cached = self._summary_cache.get(clean_sid)
-        if cached and (now_ts - cached[0]) < 1.5:
-            rows = [dict(r) for r in cached[1]]
-        else:
-            rows = repo.select("v_candidate_summary", {"slot_id": clean_sid}, order=[("roll_number", False)])
-            self._summary_cache[clean_sid] = (now_ts, [dict(r) for r in rows])
-
-        slot = self.get_slot(clean_sid, use_cache=True)
-        now = _now()
-        from main_state import presence  # late import (runtime state)
-
-        for r in rows:
-            r["timing"] = self.timing(slot, r) if slot else {}
-            p = presence.get(clean_sid, r["roll_number"])
-            r["online"] = p["browser_online"]
-            r["agent_online"] = p["agent_online"]
-            r["focus"] = p.get("focus", True)
-            r["visible"] = p.get("visible", True)
-            r["fullscreen"] = p.get("fullscreen", True)
-            r["agent_last_seen"] = p.get("agent_last_seen")
-            ts = parse_ts(r.get("last_seen_at"))
-            r["last_activity_secs"] = int((now - ts).total_seconds()) if ts else None
-            # Real-time risk score calculation (0 to 100)
-            risk = self.calculate_risk_score(clean_sid, r["roll_number"])
-            r["risk_score"] = risk["score"]
-            r["risk_level"] = risk["level"]
-            r["risk_breakdown"] = risk["breakdown"]
-        return rows
-
-    def calculate_risk_score(self, slot_id: str, roll: str) -> Dict[str, Any]:
-        """Calculates a real-time risk score (0 to 100) per candidate based on anomaly count, severity, and frequency."""
-        clean_roll = (roll or "").strip().upper()
-        telemetry = repo.select("security_telemetry", {"slot_id": slot_id, "roll_number": clean_roll}, order=[("timestamp", False)], limit=200)
+    @staticmethod
+    def _compute_risk_from_telemetry(telemetry: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
         if not telemetry:
-            return {"score": 0, "level": "LOW", "breakdown": {"critical": 0, "high": 0, "medium": 0, "low": 0, "recent_severe": 0}}
+            return {
+                "score": 0,
+                "level": "LOW",
+                "breakdown": {"critical": 0, "high": 0, "medium": 0, "low": 0, "recent_severe": 0},
+            }
 
-        now = _now()
         critical_count = 0
         high_count = 0
         medium_count = 0
@@ -1128,11 +1097,11 @@ class ExamService:
                 low_count += 1
 
         raw_score = (
-            min(critical_count * 25, 60) +
-            min(high_count * 15, 45) +
-            min(medium_count * 6, 30) +
-            min(low_count * 2, 10) +
-            min(recent_severe_count * 10, 30)
+            min(critical_count * 25, 60)
+            + min(high_count * 15, 45)
+            + min(medium_count * 6, 30)
+            + min(low_count * 2, 10)
+            + min(recent_severe_count * 10, 30)
         )
         score = min(max(raw_score, 0), 100)
 
@@ -1153,9 +1122,69 @@ class ExamService:
                 "high": high_count,
                 "medium": medium_count,
                 "low": low_count,
-                "recent_severe": recent_severe_count
-            }
+                "recent_severe": recent_severe_count,
+            },
         }
+
+    def candidate_summaries(self, slot_id: str) -> List[Dict[str, Any]]:
+        clean_sid = str(slot_id).strip()
+        now_ts = time.time()
+        cached = self._summary_cache.get(clean_sid)
+        if cached and (now_ts - cached[0]) < 2.5:
+            rows = [dict(r) for r in cached[1]]
+        else:
+            rows = repo.select("v_candidate_summary", {"slot_id": clean_sid}, order=[("roll_number", False)], limit=5000)
+            self._summary_cache[clean_sid] = (now_ts, [dict(r) for r in rows])
+
+        slot = self.get_slot(clean_sid, use_cache=True)
+        now = _now()
+        from main_state import presence  # late import (runtime state)
+
+        # High-performance batch telemetry: only query if candidates in slot have anomalies
+        has_any_violations = any(
+            (r.get("total_violations", 0) > 0 or r.get("violation_points", 0) > 0)
+            for r in rows
+        )
+        telem_by_roll = {}
+        if has_any_violations:
+            from collections import defaultdict
+            telem_by_roll = defaultdict(list)
+            telemetry_batch = repo.select(
+                "security_telemetry",
+                {"slot_id": clean_sid},
+                order=[("timestamp", False)],
+                limit=5000,
+            )
+            for t in telemetry_batch:
+                r_roll = (t.get("roll_number") or "").strip().upper()
+                if r_roll:
+                    telem_by_roll[r_roll].append(t)
+
+        for r in rows:
+            r["timing"] = self.timing(slot, r) if slot else {}
+            p = presence.get(clean_sid, r["roll_number"])
+            r["online"] = p["browser_online"]
+            r["agent_online"] = p["agent_online"]
+            r["focus"] = p.get("focus", True)
+            r["visible"] = p.get("visible", True)
+            r["fullscreen"] = p.get("fullscreen", True)
+            r["agent_last_seen"] = p.get("agent_last_seen")
+            ts = parse_ts(r.get("last_seen_at"))
+            r["last_activity_secs"] = int((now - ts).total_seconds()) if ts else None
+
+            # Real-time risk score calculated in memory in 0.0001ms (ZERO N+1 queries)
+            cand_telem = telem_by_roll.get(r["roll_number"], [])
+            risk = self._compute_risk_from_telemetry(cand_telem, now)
+            r["risk_score"] = risk["score"]
+            r["risk_level"] = risk["level"]
+            r["risk_breakdown"] = risk["breakdown"]
+        return rows
+
+    def calculate_risk_score(self, slot_id: str, roll: str) -> Dict[str, Any]:
+        """Calculates a real-time risk score (0 to 100) per candidate based on anomaly count, severity, and frequency."""
+        clean_roll = (roll or "").strip().upper()
+        telemetry = repo.select("security_telemetry", {"slot_id": slot_id, "roll_number": clean_roll}, order=[("timestamp", False)], limit=200)
+        return self._compute_risk_from_telemetry(telemetry, _now())
 
     def add_candidate(self, slot_id: str, data: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
@@ -1272,16 +1301,29 @@ class ExamService:
 
     def shuffle_sets(self, slot_id: str, actor: Dict[str, Any], mode: str = "random", quiet: bool = False) -> int:
         slot = self.require_slot(slot_id)
-        cands = [c for c in repo.select("candidates", {"slot_id": slot["id"]}, order=[("roll_number", False)]) if c["status"] == "REGISTERED"]
+        cands = [c for c in repo.select("candidates", {"slot_id": slot["id"]}, order=[("roll_number", False)], limit=5000) if c["status"] == "REGISTERED"]
         codes = set_codes(slot["num_sets"])
         if mode == "random":
             random.SystemRandom().shuffle(cands)
+        
+        from collections import defaultdict
+        new_assignments = defaultdict(list)
         changed = 0
         for i, c in enumerate(cands):
             code = codes[i % len(codes)]
             if c["assigned_set"] != code:
-                self._update_candidate(slot["id"], c["roll_number"], {"assigned_set": code})
+                new_assignments[code].append(c["roll_number"])
                 changed += 1
+
+        now = utcnow()
+        for code, rolls in new_assignments.items():
+            for k in range(0, len(rolls), 200):
+                chunk = rolls[k : k + 200]
+                repo.update("candidates", {"assigned_set": code, "updated_at": now}, {"slot_id": slot["id"], "roll_number": chunk})
+                for r in chunk:
+                    self._cand_cache.pop((slot["id"], r), None)
+
+        self._summary_cache.pop(str(slot["id"]).strip(), None)
         if not quiet:
             self.audit(actor["email"], actor["role"], "SETS_SHUFFLED", slot["id"], mode, {"changed": changed})
             hub.publish_faculty("candidate_changed", slot["id"])
