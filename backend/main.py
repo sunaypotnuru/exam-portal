@@ -75,6 +75,7 @@ from main_state import BOOT_TIME, presence
 from security import AccountLockout, RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
 from snapshot_manager import snapshot_manager
 from sql_engines import DIALECT_LABELS, sql_engines
+from gpu_config import HAS_GPU, GPU_ENABLED, GPU_MEMORY_LIMIT_MB, MAX_CONCURRENT_GPU_JOBS
 
 # Configure comprehensive logging for diagnostic purposes
 logging.basicConfig(
@@ -3733,6 +3734,12 @@ async def _startup():
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
     _background_tasks.append(asyncio.create_task(_monitor_loop()))
+    
+    # Log GPU availability
+    if HAS_GPU:
+        logger.info(f"GPU acceleration: enabled (memory limit: {GPU_MEMORY_LIMIT_MB}MB, max concurrent jobs: {MAX_CONCURRENT_GPU_JOBS})")
+    else:
+        logger.info("GPU acceleration: disabled (CPU-only mode)")
 
     async def _safe_warmup():
         try:
