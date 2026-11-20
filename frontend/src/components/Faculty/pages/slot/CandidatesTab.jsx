@@ -4,7 +4,7 @@ import {
   Upload, Key, Send, TimerReset, Printer, KeyRound,
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal, Field } from '../../common';
-import { useAsync, useToast, YEARS } from '../../facultyUtils';
+import { useAsync, useToast, useDebounced, YEARS } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
@@ -33,10 +33,11 @@ export default function CandidatesTab({ slot, editor, user }) {
   });
   const codes = (slot.set_codes && slot.set_codes.length) ? slot.set_codes : Array.from({ length: slot.num_sets || 1 }, (_, i) => `SET_${String.fromCharCode(65 + i)}`);
   const locked = slot.status === 'COMPLETED';
+  const refresh = useDebounced(reload, 1200);
 
   useLiveEvent((m) => {
     if (m.slot_id === slot.id && ['candidate_changed', 'submission', 'submission_removed', 'presence'].includes(m.event)) {
-      reload();
+      refresh();
     }
   }, [slot.id]);
 

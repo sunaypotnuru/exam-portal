@@ -3114,7 +3114,7 @@ def students(year: Optional[str] = None, user=Depends(faculty_auth)):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to the global student directory.")
     where = {"year": year} if year and year != "ALL" else None
-    return {"students": [_public_student(s) for s in repo.select("academic_students", where, order=[("roll_number", False)])]}
+    return {"students": [_public_student(s) for s in repo.select("academic_students", where, order=[("roll_number", False)], limit=10000)]}
 
 
 def _student_row(d: Dict[str, Any], default_year: str = "1st Year") -> Dict[str, Any]:
@@ -3564,7 +3564,8 @@ def _monitor_tick(scan_deadlines: bool) -> None:
     if scan_deadlines and live_slots:
         import concurrent.futures
         for sid, slot in live_slots.items():
-            expired = [c for c in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}) if service.is_time_over(slot, c, grace=SUBMIT_GRACE_SECONDS)]
+            active_cands = repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, limit=5000)
+            expired = [c for c in active_cands if service.is_time_over(slot, c, grace=SUBMIT_GRACE_SECONDS)]
             if expired:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(expired))) as pool:
                     futs = {pool.submit(service.seal_submission, slot, c, mode="TIMEOUT", submitted_by="system-deadline"): c["roll_number"] for c in expired}
@@ -3574,7 +3575,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                             fut.result()
                         except Exception as exc:
                             print(f"[AUTO-SUBMIT WARNING] {rn}: {_sanitize_log_message(exc)}")
-            for cand in repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, columns="roll_number,start_time"):
+            for cand in active_cands:
                 key = (sid, cand["roll_number"])
                 started = parse_ts(cand.get("start_time"))
                 just_started = bool(started) and (datetime.now(timezone.utc) - started).total_seconds() < HEARTBEAT_TIMEOUT_SECONDS + 15

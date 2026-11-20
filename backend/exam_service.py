@@ -591,10 +591,15 @@ class ExamService:
         sealed = 0
         failures = []
         to_seal = []
-        for cand in repo.select("candidates", {"slot_id": slot["id"]}):
+        # Batch query: find all candidate rolls who have saved drafts in 1 query
+        drafts_rolls = {
+            d["roll_number"]
+            for d in repo.select("code_drafts", {"slot_id": slot["id"]}, columns="roll_number", limit=10000)
+        }
+        for cand in repo.select("candidates", {"slot_id": slot["id"]}, limit=5000):
             if cand["status"] == "SUBMITTED":
                 continue
-            if cand["status"] == "REGISTERED" and repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}) == 0:
+            if cand["status"] == "REGISTERED" and cand["roll_number"] not in drafts_rolls:
                 continue  # never started → nothing to seal (shown as ABSENT)
             to_seal.append(cand)
         if to_seal:
@@ -1246,8 +1251,8 @@ class ExamService:
                 where["year"] = year
             if department:
                 where["department"] = department
-            students = repo.select("academic_students", where or None, order=[("roll_number", False)])
-        existing = {c["roll_number"] for c in repo.select("candidates", {"slot_id": slot["id"]}, columns="roll_number")}
+            students = repo.select("academic_students", where or None, order=[("roll_number", False)], limit=10000)
+        existing = {c["roll_number"] for c in repo.select("candidates", {"slot_id": slot["id"]}, columns="roll_number", limit=10000)}
         codes = set_codes(slot["num_sets"])
         new_rows = []
         offset = len(existing)
@@ -1798,16 +1803,50 @@ class ExamService:
                 raise ServiceError(404, f"Candidate '{roll}' not found in slot.")
             targets = [target]
         else:
-            targets = repo.select("candidates", {"slot_id": slot["id"]})
-        n = 0
+            targets = repo.select("candidates", {"slot_id": slot["id"]}, limit=5000)
+
+        from collections import defaultdict
+        by_new_extra = defaultdict(list)
+        eligible = []
         for cand in targets:
             if not cand or cand["status"] == "SUBMITTED":
                 continue
             new_extra = max(-int(slot["duration_mins"]) + 5, int(cand.get("extra_mins") or 0) + minutes)
-            cand = self._update_candidate(slot["id"], cand["roll_number"], {"extra_mins": new_extra})
-            self.log_event(slot, cand, "TIME_EXTENDED", {"detail": f"{minutes:+d} min by {actor['full_name']} (total extra {new_extra} min)"}, source="SERVER")
+            by_new_extra[new_extra].append(cand["roll_number"])
+            eligible.append((cand, new_extra))
+
+        now = utcnow()
+        for new_extra, rolls in by_new_extra.items():
+            for k in range(0, len(rolls), 200):
+                chunk = rolls[k : k + 200]
+                repo.update("candidates", {"extra_mins": new_extra, "updated_at": now}, {"slot_id": slot["id"], "roll_number": chunk})
+                for r in chunk:
+                    self._cand_cache.pop((slot["id"], r), None)
+
+        self._summary_cache.pop(str(slot["id"]).strip(), None)
+
+        # Broadcast live updates to students and batch record audit telemetry
+        telem_rows = []
+        for cand, new_extra in eligible:
+            cand["extra_mins"] = new_extra
+            telem_rows.append({
+                "id": _id("t"),
+                "slot_id": slot["id"],
+                "roll_number": cand["roll_number"],
+                "event_type": "TIME_EXTENDED",
+                "severity": "INFO",
+                "points": 0,
+                "details": {"detail": f"{minutes:+d} min by {actor['full_name']} (total extra {new_extra} min)", "label": "Time Extended"},
+                "source": "SERVER",
+                "timestamp": now,
+            })
             hub.send_student(slot["id"], cand["roll_number"], "time_updated", timing=self.timing(slot, cand), message=f"Your exam time was changed by {minutes:+d} minutes.")
-            n += 1
+
+        if telem_rows:
+            for k in range(0, len(telem_rows), 200):
+                repo.insert("security_telemetry", telem_rows[k : k + 200])
+
+        n = len(eligible)
         self.audit(actor["email"], actor["role"], "TIME_EXTENDED", slot["id"], roll or "ALL", {"minutes": minutes, "count": n})
         hub.publish_faculty("candidate_changed", slot["id"])
         return n
