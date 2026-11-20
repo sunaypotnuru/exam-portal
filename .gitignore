@@ -36,3 +36,4 @@ scripts/
 release-assets/
 screenshots/
 markdown_files/ 
+.worktrees/

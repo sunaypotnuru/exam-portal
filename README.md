@@ -1,223 +1,191 @@
 # ExamProctor v7.1 - Online Examination Platform
 
-Complete proctored examination system with automated lockdown, real-time monitoring, and polyglot code execution.
+Secure, proctored examination system with automated lockdown, real-time monitoring, and multi-language code execution for educational institutions.
 
 ---
 
-## 🚀 Quick Start
+## Overview
 
-### **Start Server (Admin Laptop)**
+ExamProctor is a comprehensive online examination platform designed for conducting secure, proctored programming and SQL exams. Built with FastAPI (backend), React (frontend), and Docker containerization, it provides automated workstation lockdown, real-time student monitoring, and multi-language code execution in isolated sandboxes.
+
+## Core Features
+
+### Security & Proctoring
+- **Automated Lockdown** - Client agent locks student workstation during exam
+- **Real-time Monitoring** - Live webcam snapshots (30s intervals), screen recording, keystroke tracking
+- **Network Isolation** - Students can only access exam server, all other internet blocked
+- **Browser Lockdown** - Fullscreen enforcement, DevTools disabled, extensions blocked
+- **System Lockdown** - Task Manager, Alt+Tab, Win key, PrintScreen all disabled
+- **Evidence Packaging** - HMAC-signed tamper-proof submission archives
+- **Anomaly Detection** - Automatic flagging of suspicious behavior with strike system
+
+### Academic Capabilities
+- **14 Programming Languages** - Python, Java, C, C++, JavaScript, TypeScript, Go, Rust, PHP, Ruby, R, Bash, SQL
+- **SQL Database Labs** - Per-student isolated MySQL, PostgreSQL, and SQLite databases
+- **IDE-like Interface** - Monaco editor with IntelliSense, syntax highlighting, multi-file projects
+- **Interactive Terminal** - Full PTY support for stdin (scanf, input())
+- **Auto-grading** - Visible and hidden test cases with exact/fuzzy matching
+- **Plagiarism Detection** - Code similarity analysis using fingerprinting algorithms
+- **Live Code View** - Faculty can see student code in real-time
+
+### Technical Architecture
+- **Polyglot Sandbox** - UID-isolated code execution with CPU/memory/network limits
+- **Real-time WebSocket** - Faculty dashboard updates instantly
+- **Docker Stack** - Server + MySQL + PostgreSQL containers
+- **Scalable** - Tested with 100+ concurrent students
+- **Cross-platform** - Windows (production-ready), macOS, Linux client agents
+
+---
+
+## Quick Start
+
+### 1. Start Server (Admin Laptop)
 
 ```batch
-docker compose -f docker-compose.yml up -d
+docker compose up -d
 ```
 
-Wait 15 seconds for all containers to be healthy.
+### 2. Access Faculty Portal
 
-### **Access Admin Portal**
+**URL**: `http://localhost:8000/` (or `http://YOUR_IP:8000/` for network access)
 
-**URL**: `http://10.0.22.246:8000/` (replace with your actual IP from `ipconfig`)
-
-Or on your laptop: `http://localhost:8000/`
-
-**Login**:
+**Credentials**:
 - Email: `potnuru.sunay@universalai.in`
 - Password: `4kTSzWVd6M8AbJEr`
 
----
+### 3. Students Access Exam
 
-## 👨‍🎓 Student Setup
+Students navigate to: `http://YOUR_IP:8000/`
 
-### **1. Download Exam Agent**
-
-On student laptop: `http://YOUR_IP:8000/api/student/download-agent`
-
-### **2. Add Antivirus Exclusion**
-
-Windows Security → Exclusions → Add the extracted exam folder
-
-### **3. Launch Kiosk**
-
-Right-click `launch_exam_kiosk.bat` → Run as Administrator
-
-Enter:
-- Server: `http://YOUR_IP:8000/`
-- Lab ID: `UAIEXAM-2026-CS101`
-- Roll: `UAI05BT12500`
-- Entry password: `exam2026`
-
-Login: Roll `UAI05BT12500` / Password `exam2026`
-
-**Laptop locks into secure exam mode!** 🔒
+Download and launch exam agent (requires Administrator privileges)
 
 ---
 
-## 📋 What's Included
+## System Requirements
 
-### **Security Features**
-- ✅ Automated workstation lockdown
-- ✅ Webcam monitoring (30s snapshots)
-- ✅ Screen recording
-- ✅ Activity tracking (keystrokes, mouse, focus)
-- ✅ Network filtering (exam server only)
-- ✅ Browser lockdown (no DevTools, extensions, incognito)
-- ✅ System lockdown (no Task Manager, Win key, Alt+Tab)
-- ✅ Automatic cleanup on submission
-
-### **Supported Languages**
-Python, Java, C, C++, JavaScript, TypeScript, Go, Rust, PHP, Ruby, R, SQL (MySQL/PostgreSQL)
-
-### **Question Types**
-- Programming challenges with test cases
-- SQL database queries
-- Multi-file projects
-- Hidden/visible test cases
-- Auto-grading with detailed feedback
-
----
-
-## 🔧 Essential Scripts
-
-| Script | Purpose |
-|--------|---------|
-| **quick_deploy.bat** | Deploy HTTP server with auto-configuration |
-| **pre_exam_check.bat** | Verify system readiness before exam |
-| **cleanup_old_data.bat** | Archive old exam data |
-| **open_server_firewall.bat** | Configure Windows Firewall (admin laptop) |
-| **configure_student_firewall.bat** | Configure firewall (student laptop) |
-| **reset_admin_password.py** | Reset admin password if needed |
-| **stop_server.bat** | Stop all Docker containers |
-
----
-
-## 📖 Documentation
-
-- **`README.md`** - This file (comprehensive overview)
-- **`START_SERVER.md`** - HTTP deployment guide
-- **`QUICK_START_GUIDE.md`** - Step-by-step setup instructions
-- **`DEPLOYMENT_SCRIPTS_GUIDE.md`** - All scripts explained
-- **`markdown_files/`** - Additional guides and manuals
-
----
-
-## ⚙️ System Requirements
-
-### **Server (Admin Laptop)**
-- Windows 10/11
-- Docker Desktop installed
-- 8GB RAM minimum (16GB recommended)
+### Server (Admin Laptop)
+- Windows 10/11, macOS, or Linux
+- Docker Desktop installed and running
+- 8GB RAM (16GB recommended)
 - 20GB free disk space
 - Administrator privileges
 
-### **Student Laptop**
-- Windows 10/11
+### Student Laptop
+- Windows 10/11 (primary), macOS, or Linux
 - Chrome or Edge browser
 - Webcam
-- Administrator privileges (for kiosk mode)
+- Administrator privileges for agent installation
 - Same WiFi network as server
 
 ---
 
-## 🛑 Stop Server
+## Architecture
+
+**Docker Containers**:
+- `uai-exam-server` - FastAPI backend + React frontend + code sandbox
+- `exam-mysql` - MariaDB 11.4 for SQL labs
+- `exam-postgres` - PostgreSQL 16 for SQL labs
+
+**Security Model**:
+- Privilege-dropped sandbox execution (dynamic UID allocation)
+- iptables-based network isolation
+- HMAC-sealed evidence
+- Append-only audit logs
+
+---
+
+## Deployment Scripts
+
+| Script | Purpose |
+|--------|---------|
+| **quick_deploy.bat** | One-click deployment with auto-configuration |
+| **pre_exam_check.bat** | Pre-exam system health check (critical) |
+| **stop_server.bat** | Stop all Docker containers |
+| **cleanup_old_data.bat** | Archive old exam data |
+| **open_server_firewall.bat** | Configure Windows Firewall |
+
+---
+
+## Documentation
+
+- **`markdown_files/DEPLOYMENT_SCRIPTS_GUIDE.md`** - Detailed script documentation
+- **`markdown_files/START_HERE.md`** - Comprehensive getting started guide
+- **`markdown_files/HTTPS_SETUP_GUIDE.md`** - Optional HTTPS deployment
+- **`markdown_files/EXAMPROCTOR_CLOUD_FEATURE_MANUAL.md`** - Feature reference
+- **`markdown_files/STUDENT_EXAM_LAUNCH_GUIDE.md`** - Student instructions
+- **`markdown_files/AGENT_PROCESS_KILLING_EXPLAINED.md`** - Security agent details
+
+---
+
+## Key Capabilities
+
+- **14 Programming Languages** with compiler/interpreter support
+- **Isolated SQL Databases** (MySQL, PostgreSQL, SQLite) per student
+- **Real-time Faculty Dashboard** with live monitoring
+- **Auto-grading Engine** with test case evaluation
+- **Code Similarity Detection** for plagiarism prevention
+- **Evidence Packaging** with cryptographic integrity verification
+- **Audit Trail** with complete faculty action logs
+- **Multi-OS Support** (Windows, macOS, Linux)
+
+---
+
+## Production Deployment
+
+1. **Configure Environment** - Copy `.env.example` to `.env` and set credentials
+2. **Start Services** - Run `quick_deploy.bat` or `docker compose up -d`
+3. **Verify Health** - Run `pre_exam_check.bat` before exam
+4. **Create Exam** - Login to faculty portal and configure exam slot
+5. **Student Access** - Students download agent and launch exam
+
+**Always run `pre_exam_check.bat` before starting an exam to ensure all systems are operational.**
+
+---
+
+## Stop Server
 
 ```batch
-docker compose -f docker-compose.yml down
+stop_server.bat
+```
+
+Or:
+
+```batch
+docker compose down
 ```
 
 ---
 
-## 🔍 Troubleshooting
+## Support & Troubleshooting
 
-### **Can't Access via IP**
-
-Check firewall on **admin laptop**:
-```powershell
-netsh advfirewall firewall show rule name="UAI Exam Server"
+### Container Not Healthy
+```batch
+docker logs uai-exam-server
+docker compose restart
 ```
 
-If missing, run: `open_server_firewall.bat` as Administrator
-
-### **Antivirus Blocks Launcher**
-
-Add extracted folder to Windows Security exclusions, or disable temporarily during exam.
-
-### **Admin Login Fails**
-
-Reset password: `python reset_admin_password.py`
-
----
-
-## 📊 Architecture
-
+### Firewall Blocks Student Access
+```batch
+open_server_firewall.bat
 ```
-┌─────────────────┐
-│  Admin Laptop   │  http://localhost:8000/
-│  (Your PC)      │
-└────────┬────────┘
-         │ WiFi Network (10.0.x.x)
-         │
-    ┌────┴─────┬──────────┬───────────┐
-    │          │          │           │
-┌───▼────┐ ┌──▼─────┐ ┌──▼──────┐ ┌──▼──────┐
-│Student1│ │Student2│ │Student3 │ │StudentN │
-└────────┘ └────────┘ └─────────┘ └─────────┘
-    http://10.0.22.246:8000/
+(Run as Administrator)
+
+### View System Status
+```batch
+pre_exam_check.bat
 ```
 
-**Docker Stack**:
-- `uai-exam-server` - Backend (FastAPI + React)
-- `uai-exam-mysql` - MySQL database server
-- `uai-exam-postgres` - PostgreSQL database server
+---
 
-**Database**: Supabase (cloud) for persistent storage
+## Technology Stack
+
+- **Backend**: Python 3.12, FastAPI, Uvicorn, WebSockets
+- **Frontend**: React 19, Vite, Monaco Editor, xterm.js
+- **Databases**: Supabase (PostgreSQL), MariaDB 11, PostgreSQL 16, SQLite
+- **Containers**: Docker, Docker Compose
+- **Security**: PBKDF2-SHA256, HMAC, JWT, iptables, UID isolation
+- **Languages**: Python, Java, C/C++, JavaScript/TypeScript, Go, Rust, PHP, Ruby, R, SQL
 
 ---
 
-## 📝 Demo Credentials
-
-**Admin**:
-- Email: `potnuru.sunay@universalai.in`
-- Password: `4kTSzWVd6M8AbJEr`
-
-**Student**:
-- Roll: `UAI05BT12500`
-- Password: `exam2026`
-- Exam: `UAIEXAM-2026-CS101`
-
----
-
-## 🎯 Features
-
-- **Real-time Monitoring** - Watch all active students live
-- **Anomaly Detection** - Auto-flag suspicious behavior
-- **Code Similarity** - Detect plagiarism with MOSS-style fingerprinting
-- **Auto-grading** - Test cases with exact/fuzzy matching
-- **Evidence Packaging** - HMAC-signed tamper-proof submissions
-- **Audit Trail** - Complete activity logs for every action
-- **Multi-language** - 13 programming languages + SQL
-- **Scalable** - Support 100+ concurrent students
-
----
-
-## 🏆 Production Ready
-
-- ✅ 96.8% test coverage
-- ✅ Docker containerized deployment
-- ✅ HTTP deployment (simple and reliable)
-- ✅ Automated security lockdown
-- ✅ Complete audit trail
-- ✅ Tamper-proof evidence
-- ✅ Cross-platform agent (Windows/macOS/Linux)
-
----
-
-## 📞 Support
-
-For issues:
-1. Check `START_SERVER.md` for HTTP deployment guide
-2. Run `pre_exam_check.bat` to diagnose system issues
-3. Review Docker logs: `docker logs uai-exam-server`
-
----
-
-**Online Examination System** | Enterprise Platform | Version 7.1 | 2026
+**ExamProctor v7.1** | Secure Online Examination Platform | 2026
