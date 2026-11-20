@@ -526,8 +526,9 @@ def test_focus_exam_window_strictly_chrome(monkeypatch):
     monkeypatch.setattr(px, "IS_MAC", True)
     monkeypatch.setattr(px, "_run", lambda cmd, **kw: (mac_cmds.append(cmd) or (0, "")))
     wd._focus_exam_window()
-    assert len(mac_cmds) == 1
+    assert len(mac_cmds) == 2  # open -a + osascript for reliable focusing
     assert mac_cmds[0] == ["open", "-a", "Google Chrome"]
+    assert "osascript" in str(mac_cmds[1])  # Verify AppleScript command present
     assert "Microsoft Edge" not in str(mac_cmds)
 
     # On Linux
