@@ -54,6 +54,52 @@ export function registerJellyFishTheme(monaco) {
   });
 }
 
+// 1b. Antigravity Obsidian Dark Theme Definition (Exact Google Antigravity dark IDE palette)
+let antigravityThemeRegistered = false;
+export function registerAntigravityDarkTheme(monaco) {
+  if (antigravityThemeRegistered) return;
+  antigravityThemeRegistered = true;
+  monaco.editor.defineTheme('antigravity-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [
+      { token: '', foreground: 'e1e3e8', background: '060608' },
+      { token: 'comment', foreground: '646875', fontStyle: 'italic' },
+      { token: 'keyword', foreground: '569cd6', fontStyle: 'bold' },
+      { token: 'keyword.control', foreground: 'c586c0' },
+      { token: 'operator', foreground: 'd4d4d4' },
+      { token: 'string', foreground: 'ce9178' },
+      { token: 'string.escape', foreground: 'd7ba7d' },
+      { token: 'number', foreground: 'b5cea8' },
+      { token: 'type', foreground: '4ec9b0', fontStyle: 'italic' },
+      { token: 'class', foreground: '4ec9b0' },
+      { token: 'function', foreground: 'dcdcaa' },
+      { token: 'identifier', foreground: '9cdcfe' },
+      { token: 'variable', foreground: '9cdcfe' },
+      { token: 'variable.parameter', foreground: '9cdcfe', fontStyle: 'italic' },
+      { token: 'delimiter', foreground: '808080' },
+      { token: 'tag', foreground: '569cd6', fontStyle: 'bold' },
+      { token: 'tag.id', foreground: '9cdcfe' },
+      { token: 'attribute.name', foreground: '9cdcfe' },
+      { token: 'attribute.value', foreground: 'ce9178' }
+    ],
+    colors: {
+      'editor.background': '#060608',
+      'editor.foreground': '#e1e3e8',
+      'editorCursor.foreground': '#3b82f6',
+      'editor.lineHighlightBackground': '#111015',
+      'editorLineNumber.foreground': '#5f616d',
+      'editorLineNumber.activeForeground': '#f3f4f6',
+      'editor.selectionBackground': '#264f7880',
+      'editor.inactiveSelectionBackground': '#264f7840',
+      'editorIndentGuide.background': '#1e2028',
+      'editorIndentGuide.activeBackground': '#3b82f6',
+      'editorBracketMatch.background': '#3b82f630',
+      'editorBracketMatch.border': '#3b82f6'
+    }
+  });
+}
+
 // 2. Error Lens Extension (usernamehw.errorlens)
 export function setupErrorLens(editor, monaco) {
   let decorations = [];

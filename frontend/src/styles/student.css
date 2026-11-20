@@ -1,15 +1,15 @@
 /* ============================ STUDENT KIOSK ============================ */
 .mono { font-family: var(--font-mono); }
-.stu-center { height: 100vh; width: 100vw; display: flex; align-items: center; justify-content: center; padding: 24px; background: #131421; color: #e2e8f0; }
+.stu-center { height: 100vh; width: 100vw; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0b132b; color: #e2e8f0; }
 
-/* Student Login Backdrop (JellyFish Dark Theme by default - never affected by inside theme) */
+/* Student Login Backdrop (Midnight Blue & Cyan Glow Theme - never affected by inside theme) */
 .stu-login-bg,
 body.theme-light .stu-login-bg,
 body.theme-dark .stu-login-bg,
 body.theme-contrast .stu-login-bg {
-  background: radial-gradient(1200px 700px at 50% 0%, #1e1338 0%, transparent 70%),
-              radial-gradient(900px 600px at 80% 100%, #171030 0%, transparent 60%),
-              #131421 !important;
+  background: radial-gradient(1200px 650px at 15% 0%, #1e3a8a 0%, transparent 65%),
+              radial-gradient(950px 550px at 90% 100%, #0e7490 0%, transparent 60%),
+              #0b132b !important;
   color: #e2e8f0 !important;
 }
 
@@ -17,12 +17,12 @@ body.theme-contrast .stu-login-bg {
 body.theme-light .stu-login-bg .stu-card,
 body.theme-dark .stu-login-bg .stu-card,
 body.theme-contrast .stu-login-bg .stu-card {
-  background: rgba(27, 28, 49, 0.95) !important;
-  border: 1px solid #232541 !important;
+  background: rgba(13, 22, 45, 0.94) !important;
+  border: 1px solid rgba(56, 189, 248, 0.3) !important;
   border-radius: 16px;
   padding: 30px;
-  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.85) !important;
-  backdrop-filter: blur(10px) !important;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.85), 0 0 40px -10px rgba(37, 99, 235, 0.25) !important;
+  backdrop-filter: blur(12px) !important;
   color: #f8fafc !important;
 }
 
@@ -52,8 +52,8 @@ body.theme-light .stu-login-bg .stu-input-wrap input,
 body.theme-dark .stu-login-bg .stu-input-wrap input,
 body.theme-contrast .stu-login-bg .stu-input-wrap input {
   width: 100%;
-  background: #18192a !important;
-  border: 1px solid #282a45 !important;
+  background: #131e3a !important;
+  border: 1px solid #23355e !important;
   border-radius: 8px;
   padding: 11px 12px 11px 38px;
   color: #f1f5f9 !important;
@@ -73,34 +73,34 @@ body.theme-contrast .stu-login-bg .stu-input-wrap input::placeholder {
 body.theme-light .stu-login-bg .stu-input-wrap input:focus,
 body.theme-dark .stu-login-bg .stu-input-wrap input:focus,
 body.theme-contrast .stu-login-bg .stu-input-wrap input:focus {
-  background: #131421 !important;
-  border-color: #6366f1 !important;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.3) !important;
+  background: #0f172a !important;
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25) !important;
 }
 
 .stu-login-bg .stu-input-wrap svg,
 body.theme-light .stu-login-bg .stu-input-wrap svg,
 body.theme-dark .stu-login-bg .stu-input-wrap svg,
 body.theme-contrast .stu-login-bg .stu-input-wrap svg {
-  color: #818cf8 !important;
+  color: #38bdf8 !important;
 }
 
 .stu-login-bg .stu-btn-primary,
 body.theme-light .stu-login-bg .stu-btn-primary,
 body.theme-dark .stu-login-bg .stu-btn-primary,
 body.theme-contrast .stu-login-bg .stu-btn-primary {
-  background: linear-gradient(135deg, #4f46e5, #4338ca) !important;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
   color: #ffffff !important;
   border: none !important;
-  font-weight: 600;
-  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.4) !important;
+  font-weight: 650;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.45) !important;
 }
 
 .stu-login-bg .stu-btn-primary:hover:not(:disabled),
 body.theme-light .stu-login-bg .stu-btn-primary:hover:not(:disabled),
 body.theme-dark .stu-login-bg .stu-btn-primary:hover:not(:disabled),
 body.theme-contrast .stu-login-bg .stu-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #4338ca, #3730a3) !important;
+  background: linear-gradient(135deg, #1d4ed8, #1e40af) !important;
 }
 
 /* Base Card & Components (Daylight by default) */

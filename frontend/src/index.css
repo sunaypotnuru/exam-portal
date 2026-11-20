@@ -26,6 +26,22 @@ body.theme-light {
 }
 
 body.theme-dark {
+  /* Antigravity Obsidian Dark palette (Exact IDE theme: #060608 bg, #111015 panels, #16151b cards, #26252e borders) */
+  --d-bg: #060608;
+  --d-panel: #111015;
+  --d-panel-2: #16151b;
+  --d-border: #26252e;
+  --d-text: #f3f4f6;
+  --d-muted: #9496a1;
+  --d-accent: #3b82f6;
+  --l-bg: #060608;
+  --l-card: #111015;
+  --l-border: #26252e;
+  --l-text: #f3f4f6;
+  --l-muted: #9496a1;
+}
+
+body.theme-jellyfish {
   /* Pawel Borkar JellyFish official palette */
   --d-bg: #131421;
   --d-panel: #1b1c31;
@@ -42,21 +58,7 @@ body.theme-dark {
   --l-muted: #94a3b8;
 }
 
-body.theme-contrast {
-  --d-bg: #000000;
-  --d-panel: #050505;
-  --d-panel-2: #121212;
-  --d-border: #3b82f6;
-  --d-text: #ffffff;
-  --d-muted: #e2e8f0;
-  --d-accent: #60a5fa;
-  --l-bg: #000000;
-  --l-card: #080808;
-  --l-border: #3b82f6;
-  --l-text: #ffffff;
-  --l-muted: #e2e8f0;
-}
-
+/* Antigravity Dark components */
 body.theme-dark .f-card,
 body.theme-dark .f-slot-card,
 body.theme-dark .f-slot-header,
@@ -65,17 +67,16 @@ body.theme-dark .f-stat,
 body.theme-dark .f-toggle,
 body.theme-dark .f-modal,
 body.theme-dark .f-drawer,
-body.theme-dark .f-chip,
-body.theme-dark .f-login-card {
-  background: #1b1c31;
-  color: #e2e8f0;
-  border-color: #232541;
+body.theme-dark .f-chip {
+  background: #111015;
+  color: #f3f4f6;
+  border-color: #26252e;
 }
 
 body.theme-dark .f-table th {
-  background: #232541;
-  color: #94a3b8;
-  border-bottom-color: #232541;
+  background: #16151b;
+  color: #9496a1;
+  border-bottom-color: #26252e;
 }
 
 body.theme-dark .f-field input,
@@ -83,45 +84,50 @@ body.theme-dark .f-field select,
 body.theme-dark .f-field textarea,
 body.theme-dark .f-input,
 body.theme-dark .f-search {
+  background: #16151b;
+  color: #f3f4f6;
+  border-color: #26252e;
+}
+
+body.theme-dark .f-sidebar {
+  background: #111015;
+  border-right-color: #26252e;
+}
+
+/* JellyFish components */
+body.theme-jellyfish .f-card,
+body.theme-jellyfish .f-slot-card,
+body.theme-jellyfish .f-slot-header,
+body.theme-jellyfish .f-table,
+body.theme-jellyfish .f-stat,
+body.theme-jellyfish .f-toggle,
+body.theme-jellyfish .f-modal,
+body.theme-jellyfish .f-drawer,
+body.theme-jellyfish .f-chip {
+  background: #1b1c31;
+  color: #e2e8f0;
+  border-color: #232541;
+}
+
+body.theme-jellyfish .f-table th {
+  background: #232541;
+  color: #94a3b8;
+  border-bottom-color: #232541;
+}
+
+body.theme-jellyfish .f-field input,
+body.theme-jellyfish .f-field select,
+body.theme-jellyfish .f-field textarea,
+body.theme-jellyfish .f-input,
+body.theme-jellyfish .f-search {
   background: #131421;
   color: #e2e8f0;
   border-color: #232541;
 }
 
-body.theme-dark .f-sidebar {
+body.theme-jellyfish .f-sidebar {
   background: #1b1c31;
   border-right-color: #232541;
-}
-
-body.theme-contrast .f-card,
-body.theme-contrast .f-slot-card,
-body.theme-contrast .f-slot-header,
-body.theme-contrast .f-table,
-body.theme-contrast .f-stat,
-body.theme-contrast .f-toggle,
-body.theme-contrast .f-modal,
-body.theme-contrast .f-drawer,
-body.theme-contrast .f-chip,
-body.theme-contrast .f-login-card {
-  background: #080808;
-  color: #ffffff;
-  border-color: #3b82f6;
-}
-
-body.theme-contrast .f-table th {
-  background: #111111;
-  color: #ffffff;
-  border-bottom-color: #3b82f6;
-}
-
-body.theme-contrast .f-field input,
-body.theme-contrast .f-field select,
-body.theme-contrast .f-field textarea,
-body.theme-contrast .f-input,
-body.theme-contrast .f-search {
-  background: #000000;
-  color: #ffffff;
-  border-color: #3b82f6;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

@@ -125,35 +125,39 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   };
 
   return (
-    <Modal title={editing ? `Edit ${slot.exam_lab_id}` : 'Create examination slot'} subtitle={live ? 'Exam is LIVE — only operational settings can be changed.' : 'Every slot appears in the slot list with its subject and faculty in charge.'} onClose={onClose} width={860}
+    <Modal title={editing ? `Edit ${slot.exam_lab_id}` : 'Create examination slot'} subtitle={live ? 'Exam is LIVE — only operational settings can be changed.' : 'Every slot appears in the slot list with its subject and faculty in charge.'} onClose={onClose} width={800}
       footer={<><button className="f-btn" onClick={onClose} type="button">Cancel</button><button className="f-btn f-btn-primary" form="slot-form" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Create slot'}</button></>}>
       <form id="slot-form" onSubmit={submit}>
         {error && <div className="f-alert">{error}</div>}
 
         <div style={{ marginBottom: 16 }}>
           <div className="f-section-title" style={{ marginTop: 0 }}>Examination Mode</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, width: '100%', boxSizing: 'border-box' }}>
             <button
               type="button"
               disabled={editing || live}
               className={`f-btn ${f.exam_type === 'LAB' ? 'f-btn-primary' : ''}`}
               style={{
-                padding: '12px 16px',
+                padding: '10px 14px',
                 textAlign: 'left',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 4,
-                border: f.exam_type === 'LAB' ? '2px solid var(--primary, #3b82f6)' : '1px solid var(--border, #374151)',
+                whiteSpace: 'normal',
+                width: '100%',
+                minWidth: 0,
+                boxSizing: 'border-box',
+                border: f.exam_type === 'LAB' ? '2px solid var(--primary, #3b82f6)' : '1px solid var(--border, #d5dce6)',
                 background: f.exam_type === 'LAB' ? 'rgba(59, 130, 246, 0.12)' : 'transparent',
                 borderRadius: 8,
                 cursor: (editing || live) ? 'not-allowed' : 'pointer',
               }}
               onClick={() => setExamType('LAB')}
             >
-              <div style={{ fontWeight: 600, fontSize: '.95rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ fontWeight: 650, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'normal' }}>
                 💻 Laboratory Exam (Hands-on Coding)
               </div>
-              <div style={{ fontSize: '.78rem', color: 'var(--muted, #9ca3af)' }}>
+              <div style={{ fontSize: '.75rem', color: 'var(--muted, #64748b)', whiteSpace: 'normal', lineHeight: 1.35 }}>
                 Polyglot editor, compiler terminal, private SQL databases, optional Viva Voce pause.
               </div>
             </button>
@@ -162,23 +166,27 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
               disabled={editing || live}
               className={`f-btn ${f.exam_type === 'MCQ' ? 'f-btn-primary' : ''}`}
               style={{
-                padding: '12px 16px',
+                padding: '10px 14px',
                 textAlign: 'left',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 4,
-                border: f.exam_type === 'MCQ' ? '2px solid var(--primary, #3b82f6)' : '1px solid var(--border, #374151)',
+                whiteSpace: 'normal',
+                width: '100%',
+                minWidth: 0,
+                boxSizing: 'border-box',
+                border: f.exam_type === 'MCQ' ? '2px solid var(--primary, #3b82f6)' : '1px solid var(--border, #d5dce6)',
                 background: f.exam_type === 'MCQ' ? 'rgba(59, 130, 246, 0.12)' : 'transparent',
                 borderRadius: 8,
                 cursor: (editing || live) ? 'not-allowed' : 'pointer',
               }}
               onClick={() => setExamType('MCQ')}
             >
-              <div style={{ fontWeight: 600, fontSize: '.95rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ fontWeight: 650, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'normal' }}>
                 📝 Multiple Choice / Quiz Exam (MCQ)
               </div>
-              <div style={{ fontSize: '.78rem', color: 'var(--muted, #9ca3af)' }}>
-                Anti-cheat question & option jumbling, negative marking, instant auto-grading. No viva pause.
+              <div style={{ fontSize: '.75rem', color: 'var(--muted, #64748b)', whiteSpace: 'normal', lineHeight: 1.35 }}>
+                Anti-cheat question & option jumbling, negative marking, instant auto-grading.
               </div>
             </button>
           </div>

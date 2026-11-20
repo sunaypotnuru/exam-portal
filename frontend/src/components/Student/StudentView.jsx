@@ -25,7 +25,7 @@ const PREVIEW_TAB = '__preview__';
 
 const MOD = isMac() ? 'Cmd' : 'Ctrl';
 import { voiceAnnouncer } from '../../services/voice';
-import { registerJellyFishTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
+import { registerJellyFishTheme, registerAntigravityDarkTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
 
 const LANG_BY_EXT = {
   py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript',
@@ -122,7 +122,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('uai_theme') || 'light';
+      const stored = localStorage.getItem('uai_theme');
+      if (stored === 'dark' || stored === 'jellyfish' || stored === 'light') return stored;
     }
     return 'light';
   });
@@ -137,7 +138,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       localStorage.setItem('uai_theme', theme);
     } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
+      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast', 'theme-jellyfish');
       document.body.classList.add(`theme-${theme}`);
       document.documentElement.setAttribute('data-theme', theme);
     }
@@ -442,7 +443,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   });
 
   // ---- editor wiring ----------------------------------------------------------------
-  const beforeMount = (monaco) => { registerJellyFishTheme(monaco); registerPylanceIntelliSense(monaco); };
+  const beforeMount = (monaco) => {
+    registerJellyFishTheme(monaco);
+    registerAntigravityDarkTheme(monaco);
+    registerPylanceIntelliSense(monaco);
+  };
   const onMount = (editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
@@ -892,9 +897,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <Globe size={13} /> {activeFile === PREVIEW_TAB ? 'Code' : 'Preview'}
             </button>
           )}
-          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'contrast' : 'light'))} title={`Current: ${theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}. Click to cycle.`}>
-            {theme === 'dark' ? <Moon size={13} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={13} color="#38bdf8" /> : <Sun size={13} color="#f59e0b" />}
-            {' '}{theme === 'dark' ? 'JellyFish' : theme === 'contrast' ? 'Contrast' : 'Daylight'}
+          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'jellyfish' : 'light'))} title={`Current: ${theme === 'dark' ? 'Antigravity Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}>
+            {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
+            {' '}{theme === 'dark' ? 'Antigravity' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
           </button>
           <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isBinary(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={reenterFs} title="Fullscreen"><Maximize2 size={14} /></button>
@@ -1223,7 +1228,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                       path={activeFile}
                       language={monacoLang(activeFile)}
                       value={contents[activeFile] ?? ''}
-                      theme={theme === 'dark' ? 'jellyfish' : theme === 'contrast' ? 'hc-black' : 'vs'}
+                      theme={theme === 'dark' ? 'antigravity-dark' : theme === 'jellyfish' ? 'jellyfish' : 'vs'}
                       beforeMount={beforeMount}
                       onMount={onMount}
                       onChange={handleChange}

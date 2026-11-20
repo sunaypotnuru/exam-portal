@@ -49,7 +49,8 @@ export default function StudentMCQView({
   const [submitError, setSubmitError] = useState('');
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('uai_theme') || 'light';
+      const stored = localStorage.getItem('uai_theme');
+      if (stored === 'dark' || stored === 'jellyfish' || stored === 'light') return stored;
     }
     return 'light';
   });
@@ -59,14 +60,14 @@ export default function StudentMCQView({
       localStorage.setItem('uai_theme', theme);
     } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
+      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast', 'theme-jellyfish');
       document.body.classList.add(`theme-${theme}`);
       document.documentElement.setAttribute('data-theme', theme);
     }
   }, [theme]);
 
   const cycleTheme = () => {
-    setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'contrast' : 'light'));
+    setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'jellyfish' : 'light'));
   };
 
   // Timer calculations anchored to server tick
@@ -244,38 +245,38 @@ export default function StudentMCQView({
   });
 
   const isDark = theme === 'dark';
-  const isContrast = theme === 'contrast';
+  const isJellyfish = theme === 'jellyfish';
 
   const mcqColors = {
-    bg: isDark ? '#131421' : isContrast ? '#000000' : '#f8fafc',
-    headerBg: isDark ? '#1b1c31' : isContrast ? '#050505' : '#ffffff',
-    headerBorder: isDark ? '#232541' : isContrast ? '#3b82f6' : '#e2e8f0',
-    text: isDark ? '#e2e8f0' : isContrast ? '#ffffff' : '#0f172a',
-    muted: isDark ? '#94a3b8' : isContrast ? '#cbd5e1' : '#64748b',
-    border: isDark ? '#232541' : isContrast ? '#3b82f6' : '#e2e8f0',
-    cardBg: isDark ? '#1b1c31' : isContrast ? '#080808' : '#ffffff',
-    optBg: isDark ? '#1b1c31' : isContrast ? '#080808' : '#ffffff',
-    optBorder: isDark ? '#232541' : isContrast ? '#3b82f6' : '#cbd5e1',
-    optSelectedBg: isDark ? 'rgba(0, 232, 198, 0.12)' : isContrast ? '#1e3a8a' : '#eff6ff',
-    optSelectedBorder: isDark ? '#00e8c6' : isContrast ? '#60a5fa' : '#2563eb',
-    optSelectedText: isDark ? '#00e8c6' : isContrast ? '#ffffff' : '#1d4ed8',
-    optLetterBg: isDark ? '#232541' : isContrast ? '#1f2937' : '#f1f5f9',
-    optLetterColor: isDark ? '#cbd5e1' : isContrast ? '#ffffff' : '#475569',
-    codeBg: isDark ? '#131421' : isContrast ? '#000000' : '#f1f5f9',
-    codeText: isDark ? '#e2e8f0' : isContrast ? '#ffffff' : '#0f172a',
-    codeBorder: isDark ? '#232541' : isContrast ? '#3b82f6' : '#e2e8f0',
-    paletteBg: isDark ? '#1b1c31' : isContrast ? '#050505' : '#ffffff',
-    paletteLegendBg: isDark ? '#131421' : isContrast ? '#000000' : '#f8fafc',
-    modalBg: isDark ? '#1b1c31' : isContrast ? '#080808' : '#ffffff',
-    modalCardBg: isDark ? '#131421' : isContrast ? '#000000' : '#f1f5f9',
-    modalBorder: isDark ? '#232541' : isContrast ? '#3b82f6' : '#e2e8f0',
-    inputBg: isDark ? '#131421' : isContrast ? '#000000' : '#ffffff',
-    inputBorder: isDark ? '#232541' : isContrast ? '#3b82f6' : '#cbd5e1',
-    inputText: isDark ? '#e2e8f0' : isContrast ? '#ffffff' : '#0f172a',
-    timerBg: remaining < 300 ? (isDark ? 'rgba(239, 68, 68, 0.2)' : 'rgba(239, 68, 68, 0.12)') : (isDark ? '#131421' : isContrast ? '#000000' : '#f1f5f9'),
-    timerBorder: remaining < 300 ? '#ef4444' : (isDark ? '#232541' : isContrast ? '#60a5fa' : '#cbd5e1'),
-    timerColor: remaining < 300 ? '#ef4444' : (isDark ? '#00e8c6' : isContrast ? '#60a5fa' : '#0284c7'),
-    accent: isDark ? '#00e8c6' : isContrast ? '#60a5fa' : '#0284c7',
+    bg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f8fafc',
+    headerBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
+    headerBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
+    text: isDark ? '#f3f4f6' : isJellyfish ? '#e2e8f0' : '#0f172a',
+    muted: isDark ? '#9496a1' : isJellyfish ? '#94a3b8' : '#64748b',
+    border: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
+    cardBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
+    optBg: isDark ? '#16151b' : isJellyfish ? '#1b1c31' : '#ffffff',
+    optBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#cbd5e1',
+    optSelectedBg: isDark ? 'rgba(59, 130, 246, 0.15)' : isJellyfish ? 'rgba(0, 232, 198, 0.12)' : '#eff6ff',
+    optSelectedBorder: isDark ? '#3b82f6' : isJellyfish ? '#00e8c6' : '#2563eb',
+    optSelectedText: isDark ? '#60a5fa' : isJellyfish ? '#00e8c6' : '#1d4ed8',
+    optLetterBg: isDark ? '#16151b' : isJellyfish ? '#232541' : '#f1f5f9',
+    optLetterColor: isDark ? '#9496a1' : isJellyfish ? '#cbd5e1' : '#475569',
+    codeBg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f1f5f9',
+    codeText: isDark ? '#f3f4f6' : isJellyfish ? '#e2e8f0' : '#0f172a',
+    codeBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
+    paletteBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
+    paletteLegendBg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f8fafc',
+    modalBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
+    modalCardBg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f1f5f9',
+    modalBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
+    inputBg: isDark ? '#16151b' : isJellyfish ? '#131421' : '#ffffff',
+    inputBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#cbd5e1',
+    inputText: isDark ? '#f3f4f6' : isJellyfish ? '#e2e8f0' : '#0f172a',
+    timerBg: remaining < 300 ? 'rgba(239, 68, 68, 0.2)' : (isDark ? '#16151b' : isJellyfish ? '#131421' : '#f1f5f9'),
+    timerBorder: remaining < 300 ? '#ef4444' : (isDark ? '#26252e' : isJellyfish ? '#232541' : '#cbd5e1'),
+    timerColor: remaining < 300 ? '#ef4444' : (isDark ? '#60a5fa' : isJellyfish ? '#00e8c6' : '#0284c7'),
+    accent: isDark ? '#3b82f6' : isJellyfish ? '#00e8c6' : '#0284c7',
   };
 
   if (loading && !paper) {
@@ -335,11 +336,11 @@ export default function StudentMCQView({
             type="button"
             className="stu-btn stu-btn-ghost sm"
             onClick={cycleTheme}
-            title={`Current: ${theme === 'dark' ? 'JellyFish Dark' : theme === 'contrast' ? 'High Contrast' : 'Daylight'}. Click to cycle.`}
+            title={`Current: ${theme === 'dark' ? 'Antigravity Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}
             style={{ fontSize: '0.74rem', padding: '4px 8px' }}
           >
-            {theme === 'dark' ? <Moon size={13} color="#a78bfa" /> : theme === 'contrast' ? <Contrast size={13} color="#38bdf8" /> : <Sun size={13} color="#f59e0b" />}
-            {' '}{theme === 'dark' ? 'JellyFish' : theme === 'contrast' ? 'Contrast' : 'Daylight'}
+            {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
+            {' '}{theme === 'dark' ? 'Antigravity' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
           </button>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontWeight: 600, fontSize: '.88rem', color: mcqColors.text }}>{state.full_name}</div>
