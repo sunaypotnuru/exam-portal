@@ -201,17 +201,33 @@ def hash_password(password: str, validate_strength: bool = True) -> str:
 
 
 def verify_password(password: str, stored: str) -> bool:
+    """
+    Verify password using PBKDF2-SHA256 with constant-time comparison.
+    
+    HIGH-003 FIX: No early returns to prevent timing attacks.
+    All code paths take approximately same time.
+    """
+    # HIGH-003 FIX: Don't early-return; compute dummy hash to maintain constant time
     if not stored or password is None:
+        # Perform dummy computation to prevent timing oracle
+        _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
         return False
+    
     try:
         algo, iters, salt, digest = stored.split("$", 3)
         if algo != "pbkdf2_sha256":
+            # Perform dummy computation to maintain constant time
+            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
             return False
+        
         calc = hashlib.pbkdf2_hmac(
             "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iters)
         ).hex()
+        # HIGH-003 FIX: Use constant-time comparison for all cases
         return hmac.compare_digest(calc, digest)
-    except ValueError:
+    except (ValueError, UnicodeDecodeError, UnicodeEncodeError):
+        # Perform dummy computation even on error
+        _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
         return False
 
 
@@ -235,27 +251,76 @@ def sign_token(kind: str, payload: Dict[str, Any], ttl_seconds: int) -> str:
 
 
 def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
-    if not token or not isinstance(token, str) or "." not in token:
+    """
+    Verify HMAC-signed token (CRITICAL-007 fix).
+    
+    Security improvements:
+    - Explicit validation of token structure
+    - Protection against empty signature attacks
+    - Strict algorithm validation
+    - Narrow exception handling with security logging
+    """
+    # CRITICAL-007 FIX: Strict input validation
+    if not token or not isinstance(token, str):
         return None
+    
+    # Token must have exactly one dot separator (header.signature)
+    if token.count(".") != 1:
+        return None
+    
     try:
         raw, sig = token.rsplit(".", 1)
+        
+        # CRITICAL-007 FIX: Reject empty signatures
+        if not raw or not sig:
+            # Log potential attack attempt
+            print(f"[SECURITY] Token validation failed: empty signature or payload")
+            return None
+        
+        # CRITICAL-007 FIX: Verify HMAC signature with constant-time comparison
         expected = _b64e(hmac.new(APP_SECRET_KEY, raw.encode("ascii"), hashlib.sha256).digest())
         if not hmac.compare_digest(expected, sig):
             return None
+        
+        # Decode and parse body
         body = json.loads(_b64d(raw))
         if not isinstance(body, dict):
             return None
-        if body.get("k") != kind or int(body.get("exp", 0)) < time.time():
+        
+        # CRITICAL-007 FIX: Explicit algorithm validation (defense in depth)
+        # Our tokens use HMAC-SHA256 internally; reject if "alg" field exists and is wrong
+        if "alg" in body and body["alg"] != "HS256":
+            print(f"[SECURITY] Token rejected: invalid algorithm {body.get('alg')}")
             return None
+        
+        # Validate kind and expiration
+        if body.get("k") != kind:
+            return None
+        
+        exp_time = int(body.get("exp", 0))
+        if exp_time < time.time():
+            return None
+        
         return body
-    except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeEncodeError, UnicodeDecodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, UnicodeEncodeError) as e:
+        # CRITICAL-007 FIX: Log specific encoding/parsing errors (potential attacks)
+        print(f"[SECURITY] Token validation failed: {type(e).__name__}")
+        return None
+    except (ValueError, TypeError, AttributeError) as e:
+        # Expected errors from malformed tokens
         return None
 
 
 def agent_key(slot_id: str, roll_number: str) -> str:
-    """Deterministic per-candidate key embedded in the kiosk launcher."""
+    """
+    Deterministic per-candidate key embedded in the kiosk launcher.
+    
+    HIGH-005 FIX: Returns full 44-character base64 (256-bit security).
+    Previously truncated to 32 chars, reducing entropy to ~192 bits.
+    """
     msg = f"agent|{slot_id}|{roll_number.upper()}".encode("utf-8")
-    return _b64e(hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).digest())[:32]
+    # HIGH-005 FIX: Return full base64 digest (256-bit), not truncated
+    return _b64e(hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).digest())
 
 
 def derive_secret(*parts: str, length: int = 24) -> str:

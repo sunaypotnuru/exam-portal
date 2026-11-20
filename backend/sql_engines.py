@@ -194,12 +194,39 @@ def _tool_env(extra: Dict[str, str]) -> Dict[str, str]:
     return env
 
 
+def _validate_identifier(value: str, max_length: int = 64) -> bool:
+    """
+    Validate SQL identifier safety (CRITICAL-001 fix).
+    
+    SQL identifiers (database names, usernames) must only contain:
+    - Alphanumeric characters (a-z, A-Z, 0-9)
+    - Underscores (_)
+    
+    This prevents SQL injection through identifier manipulation.
+    """
+    if not value or len(value) > max_length:
+        return False
+    # Strict alphanumeric + underscore only, must start with letter or underscore
+    return bool(re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', value))
+
+
 def _names(slot_id: str, roll: str) -> Tuple[str, str, str]:
+    """
+    Generate database name, username, and password for a candidate.
+    
+    CRITICAL-001 FIX: Uses strict validation to prevent SQL injection.
+    All identifiers are guaranteed to be SQL-safe before use.
+    """
     digest = hashlib.sha1(f"{slot_id}|{roll.upper()}".encode()).hexdigest()
     roll_part = re.sub(r"[^a-z0-9]", "", roll.lower())[:24]
     db_name = f"lab_{roll_part}_{digest[:10]}"
     user = f"u_{digest[:14]}"
     password = derive_secret("sql", slot_id, roll.upper(), length=20)
+    
+    # Validate identifiers before returning (defense in depth)
+    if not _validate_identifier(db_name) or not _validate_identifier(user):
+        raise ValueError(f"Generated SQL identifiers failed validation (slot={slot_id}, roll={roll})")
+    
     return db_name, user, password
 
 
@@ -275,20 +302,29 @@ class SqlEngines:
             if key in self._provisioned:
                 return self._provisioned[key]
             db_name, user, password = _names(slot_id, roll)
+            
+            # CRITICAL-001 FIX: Validate identifiers before use
+            if not _validate_identifier(db_name) or not _validate_identifier(user):
+                raise RuntimeError(f"SQL identifier validation failed for slot={slot_id}, roll={roll}")
+            
             if dialect == "mysql":
                 conn = self._mysql_admin()
                 try:
                     with conn.cursor() as cur:
+                        # CRITICAL-001 FIX: Use backtick-quoted identifiers (validated above)
+                        # Database names cannot be parameterized in MySQL, but we've validated they're safe
                         cur.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
                         cur.execute("CREATE USER IF NOT EXISTS %s@'%%' IDENTIFIED BY %s", (user, password))
                         cur.execute("ALTER USER %s@'%%' IDENTIFIED BY %s", (user, password))
                         try:
-                            cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8 MAX_STATEMENT_TIME 15")
+                            # Use parameterized user (validated above for identifier safety)
+                            cur.execute("ALTER USER %s@'%%' WITH MAX_USER_CONNECTIONS 8 MAX_STATEMENT_TIME 15", (user,))
                         except Exception:
                             try:
-                                cur.execute(f"ALTER USER '{user}'@'%' WITH MAX_USER_CONNECTIONS 8")
+                                cur.execute("ALTER USER %s@'%%' WITH MAX_USER_CONNECTIONS 8", (user,))
                             except Exception:
                                 pass
+                        # Database name in GRANT must be backtick-quoted (MySQL limitation)
                         cur.execute(f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO %s@'%%'", (user,))
                         cur.execute("FLUSH PRIVILEGES")
                 finally:
@@ -301,21 +337,30 @@ class SqlEngines:
                     if not self._pg_hardened:
                         for maint in (POSTGRES_DB, "postgres", "template1"):
                             try:
-                                cur.execute(f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC')
+                                # Validate maintenance database names
+                                if _validate_identifier(maint):
+                                    cur.execute(f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC')
                             except Exception:
                                 pass
                         self._pg_hardened = True
                     cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (user,))
                     if cur.fetchone():
-                        cur.execute(f'ALTER ROLE "{user}" WITH LOGIN PASSWORD %s', (password,))
+                        # CRITICAL-001 FIX: Use psycopg2's sql.Identifier for role names
+                        # For ALTER ROLE, we use double-quoted identifier (validated above)
+                        from psycopg2 import sql
+                        cur.execute(sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD %s").format(sql.Identifier(user)), (password,))
                     else:
-                        cur.execute(f'CREATE ROLE "{user}" WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8', (password,))
-                    cur.execute(f"ALTER ROLE \"{user}\" SET statement_timeout = '15s'")
+                        from psycopg2 import sql
+                        cur.execute(
+                            sql.SQL("CREATE ROLE {} WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8").format(sql.Identifier(user)),
+                            (password,)
+                        )
+                    cur.execute(sql.SQL("ALTER ROLE {} SET statement_timeout = '15s'").format(sql.Identifier(user)))
                     cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db_name,))
                     if not cur.fetchone():
-                        cur.execute(f'CREATE DATABASE "{db_name}" OWNER "{user}"')
-                    cur.execute(f'REVOKE ALL ON DATABASE "{db_name}" FROM PUBLIC')
-                    cur.execute(f'GRANT ALL ON DATABASE "{db_name}" TO "{user}"')
+                        cur.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(db_name), sql.Identifier(user)))
+                    cur.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(db_name)))
+                    cur.execute(sql.SQL("GRANT ALL ON DATABASE {} TO {}").format(sql.Identifier(db_name), sql.Identifier(user)))
                 finally:
                     conn.close()
                 creds = {"host": POSTGRES_HOST, "port": POSTGRES_PORT, "user": user, "password": password, "database": db_name}
@@ -326,19 +371,27 @@ class SqlEngines:
 
     def reset(self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None) -> None:
         db_name, user, _ = _names(slot_id, roll)
+        
+        # CRITICAL-001 FIX: Validate identifiers
+        if not _validate_identifier(db_name) or not _validate_identifier(user):
+            raise RuntimeError(f"SQL identifier validation failed for slot={slot_id}, roll={roll}")
+        
         if dialect == "mysql":
             conn = self._mysql_admin()
             try:
                 with conn.cursor() as cur:
+                    # CRITICAL-001 FIX: Validated identifier, backtick-quoted
                     cur.execute(f"DROP DATABASE IF EXISTS `{db_name}`")
             finally:
                 conn.close()
         elif dialect == "postgresql":
             conn = self._pg_admin()
             try:
+                from psycopg2 import sql
                 cur = conn.cursor()
                 cur.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s", (db_name,))
-                cur.execute(f'DROP DATABASE IF EXISTS "{db_name}"')
+                # CRITICAL-001 FIX: Use psycopg2's sql.Identifier
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db_name)))
             finally:
                 conn.close()
         elif wdir is not None:
@@ -349,6 +402,12 @@ class SqlEngines:
 
     def drop_candidate_everywhere(self, slot_id: str, roll: str) -> None:
         db_name, user, _ = _names(slot_id, roll)
+        
+        # CRITICAL-001 FIX: Validate identifiers
+        if not _validate_identifier(db_name) or not _validate_identifier(user):
+            print(f"[SQL] Warning: Invalid identifiers for {roll}, skipping cleanup")
+            return
+        
         for dialect in ("mysql", "postgresql"):
             try:
                 if not self.status(dialect)[0]:
@@ -358,13 +417,16 @@ class SqlEngines:
                     conn = self._mysql_admin()
                     try:
                         with conn.cursor() as cur:
-                            cur.execute(f"DROP USER IF EXISTS '{user}'@'%'")
+                            # CRITICAL-001 FIX: Use parameterized query for DROP USER
+                            cur.execute("DROP USER IF EXISTS %s@'%%'", (user,))
                     finally:
                         conn.close()
                 else:
                     conn = self._pg_admin()
                     try:
-                        conn.cursor().execute(f'DROP ROLE IF EXISTS "{user}"')
+                        from psycopg2 import sql
+                        # CRITICAL-001 FIX: Use psycopg2's sql.Identifier
+                        conn.cursor().execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(user)))
                     finally:
                         conn.close()
             except Exception as exc:
