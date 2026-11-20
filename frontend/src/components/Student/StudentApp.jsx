@@ -77,7 +77,7 @@ export default function StudentApp() {
       case 'lock':
       case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
       case 'unlock':
-      case 'unlocked': applyPatch({ is_locked: false, lock_reason: '' }); voiceAnnouncer.speak('Your workstation has been unlocked. You may continue.', true); break;
+      case 'unlocked': applyPatch({ is_locked: false, lock_reason: '' }); break;
       case 'viva_pause':
       case 'pause':
       case 'paused': {
@@ -106,7 +106,6 @@ export default function StudentApp() {
           const msgId = msg.id || `t${msg.at || Date.now()}`;
           setMessages((prev) => {
             if (prev.some((x) => x.id === msgId)) return prev;
-            voiceAnnouncer.speak(msg.message, true);
             return [...prev, { id: msgId, message: msg.message, sender: 'Invigilator', created_at: msg.at || new Date().toISOString(), fresh: true }];
           });
         }
@@ -118,19 +117,26 @@ export default function StudentApp() {
           message: msg.message,
           sender: msg.sender || 'Invigilator',
           created_at: msg.at || new Date().toISOString(),
+          is_warning: true,
         };
         setActiveWarning(warnPayload);
         setMessages((prev) => {
           if (prev.some((x) => x.id === msg.id)) return prev;
-          voiceAnnouncer.speak(`Official Warning from Invigilator: ${msg.message}`, true);
           return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: true }];
         });
         break;
       }
       case 'message': {
+        const msgPayload = {
+          id: msg.id || `m-${Date.now()}`,
+          message: msg.message,
+          sender: msg.sender || 'Invigilator',
+          created_at: msg.at || new Date().toISOString(),
+          is_message: true,
+        };
+        setActiveWarning(msgPayload);
         setMessages((prev) => {
           if (prev.some((x) => x.id === msg.id)) return prev;
-          voiceAnnouncer.speak(`Message from invigilator: ${msg.message}`, true);
           return [...prev, { id: msg.id, message: msg.message, sender: msg.sender, created_at: msg.at || new Date().toISOString(), fresh: true }];
         });
         break;
@@ -150,7 +156,6 @@ export default function StudentApp() {
             setAgentOnline(!!fresh.agent_online);
           }
         }).catch(() => {});
-        voiceAnnouncer.speak('Your submission has been returned by the invigilator. You may continue writing.', true);
         break;
       }
       case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); break;
@@ -158,7 +163,6 @@ export default function StudentApp() {
         try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch {}
         setRevoked(msg.message || 'Emergency evacuation ordered by invigilator. Workstation restrictions have been released; your code is safely saved on the server.');
         tokens.setStudent(null);
-        voiceAnnouncer.speak('Emergency workstation evacuation ordered. Your code is safely saved on the server.', true);
         break;
       }
       case 'session_revoked': setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;

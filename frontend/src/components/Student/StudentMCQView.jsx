@@ -7,7 +7,6 @@ import {
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import LockdownOverlay from './LockdownOverlay';
-import WebcamCapture from './WebcamCapture';
 import useProctoring from '../../hooks/useProctoring';
 import { studentApi, tokens } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
@@ -802,6 +801,63 @@ export default function StudentMCQView({
         </div>
       )}
 
+      {/* Live Warning / Proctor Message Modal Dialog Overlay */}
+      {activeWarning && (
+        <div className="ovl ovl-red" style={{ zIndex: 10000 }}>
+          <div className="ovl-card" style={{ borderColor: '#ef4444', maxWidth: 540, background: '#1c1917', textAlign: 'center', padding: '24px 28px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+              <ExamLogo size={46} showText={true} />
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', marginTop: 4 }}>
+                {state.slot?.institution_name || 'Universal AI University'}
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#93c5fd' }}>
+                {state.slot?.exam_title || state.slot?.exam_lab_id || 'Online Examination System'}
+              </div>
+            </div>
+            <ShieldAlert size={50} color="#f87171" style={{ margin: '8px auto' }} />
+            <h2 style={{ color: '#fef2f2', fontSize: 20, fontWeight: 800, margin: '6px 0' }}>
+              {activeWarning.is_warning ? 'OFFICIAL PROCTOR WARNING' : 'PROCTOR NOTIFICATION'}
+            </h2>
+            <div style={{
+              background: 'rgba(239, 68, 68, 0.15)',
+              border: '1px solid rgba(239, 68, 68, 0.4)',
+              borderRadius: 8,
+              padding: '14px 18px',
+              margin: '14px 0',
+              color: '#fee2e2',
+              fontSize: 15,
+              lineHeight: 1.5,
+              textAlign: 'left',
+            }}>
+              <div style={{ fontSize: 12, color: '#fca5a5', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>
+                Message from {activeWarning.sender || 'Invigilator'}
+              </div>
+              <div style={{ fontWeight: 600, color: '#ffffff' }}>{activeWarning.message}</div>
+            </div>
+            <p style={{ color: '#fca5a5', fontSize: 13, marginBottom: 18 }}>
+              Please review the notice above. Adhere strictly to invigilation guidelines during the examination.
+            </p>
+            <button
+              className="stu-btn stu-btn-danger"
+              style={{
+                width: '100%',
+                padding: '13px 18px',
+                fontSize: 15,
+                fontWeight: 700,
+                background: '#dc2626',
+                color: '#ffffff',
+                border: '1px solid #b91c1c',
+                cursor: 'pointer',
+                borderRadius: 8,
+              }}
+              onClick={onDismissWarning}
+            >
+              Continue Examination
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Lockdown overlay for security events & tab switches */}
       <LockdownOverlay
         state={state}
@@ -813,7 +869,6 @@ export default function StudentMCQView({
         onReenterFullscreen={reenterFs}
         onResumeViva={() => {}}
       />
-      <WebcamCapture />
     </div>
   );
 }

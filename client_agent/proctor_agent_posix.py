@@ -1366,6 +1366,11 @@ def _make_watchdog_class():
                 self._speak(res[2])
 
         def _speak(self, text: str) -> None:
+            if "locked" not in (text or "").lower():
+                return
+            if getattr(self, "_has_announced_lock", False):
+                return
+            self._has_announced_lock = True
             now = time.time()
             if now - self._speech_last < 4.0:
                 return

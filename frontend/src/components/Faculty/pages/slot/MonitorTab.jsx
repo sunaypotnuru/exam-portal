@@ -175,7 +175,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       if (status === 'ONLINE' && !c.online) return false;
       if (status === 'OFFLINE' && !(c.status === 'ACTIVE' && !c.online)) return false;
       if (status === 'LOCKED' && !c.is_locked) return false;
-      if (status === 'FLAGGED' && !(c.violation_points > 0 || c.focus === false)) return false;
+      if (status === 'FLAGGED' && (c.status === 'SUBMITTED' || !(c.violation_points > 0 || c.focus === false))) return false;
       if (['REGISTERED', 'ACTIVE', 'SUBMITTED'].includes(status) && c.status !== status) return false;
       return !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase());
     });
@@ -215,7 +215,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
     writing: cands.filter((c) => c.status === 'ACTIVE').length,
     online: cands.filter((c) => c.online).length,
     offline: cands.filter((c) => c.status === 'ACTIVE' && !c.online).length,
-    flagged: cands.filter((c) => (c.violation_points || 0) > 0 || c.focus === false).length,
+    flagged: cands.filter((c) => c.status !== 'SUBMITTED' && ((c.violation_points || 0) > 0 || c.focus === false)).length,
     submitted: cands.filter((c) => c.status === 'SUBMITTED').length,
     locked: cands.filter((c) => c.is_locked).length,
     absent: cands.filter((c) => c.status === 'REGISTERED').length,

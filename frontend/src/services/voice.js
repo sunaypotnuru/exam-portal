@@ -12,6 +12,7 @@ class VoiceAnnouncer {
     this.minIntervalMs = 2500;
     this.voices = [];
     this.isUnlocked = false;
+    this._hasAnnouncedLock = false;
 
     if (this.synth) {
       this.loadVoices();
@@ -135,19 +136,20 @@ class VoiceAnnouncer {
   }
 
   announceExamStart(examTitle) {
-    this.speak(`Exam session initiated for ${examTitle}. Lockdown mode active. Do not switch tabs or exit fullscreen.`, true, 660);
+    // Subtle start chime instead of loud speech in quiet exam room
+    this.playChime(660, 0.3, 'sine');
   }
 
   announceFullscreenExit() {
-    this.speak("Warning! Fullscreen violation detected. Return to fullscreen immediately.", true, 880);
+    this.playChime(880, 0.25, 'triangle');
   }
 
   announceTabSwitch() {
-    this.speak("Warning! Tab switch detected. This incident has been logged to the invigilator.", true, 880);
+    this.playChime(880, 0.25, 'triangle');
   }
 
   announcePasteBlocked() {
-    this.speak("Action blocked! Pasting external code is strictly prohibited.", true, 740);
+    this.playChime(740, 0.2, 'triangle');
   }
 
   announceTenMinutesLeft() {
@@ -155,7 +157,9 @@ class VoiceAnnouncer {
   }
 
   announceQuarantineLock() {
-    this.speak("Your exam session has been locked due to security policy violations. Contact the invigilator.", true, 920);
+    if (this._hasAnnouncedLock) return;
+    this._hasAnnouncedLock = true;
+    this.speak("Your exam is locked. Contact the invigilator.", true, 920);
   }
 }
 

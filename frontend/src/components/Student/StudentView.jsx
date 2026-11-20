@@ -8,7 +8,6 @@ import {
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
 import LockdownOverlay from './LockdownOverlay';
-import WebcamCapture from './WebcamCapture';
 import AssistantModal from './AssistantModal';
 import VisualizerPanel from './VisualizerPanel';
 import ImageViewer from './ImageViewer';
@@ -419,6 +418,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   // final flush when time runs out (server grace window)
   useEffect(() => { if (timeOver) saveAll({ all: true }).catch(() => {}); }, [timeOver]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const handleSave = () => {
+      if (workable) {
+        saveAll().then(() => toast('All changes saved (Ctrl+S)', 'success', 2000)).catch(() => {});
+      }
+    };
+    window.addEventListener('uai-save-code', handleSave);
+    return () => window.removeEventListener('uai-save-code', handleSave);
+  }, [workable, saveAll, toast]);
+
   // local backup of unsaved edits (debounced by 500ms so keystrokes stay 60fps)
   useEffect(() => {
     const d = Object.keys(dirty).filter((p) => dirty[p]);
@@ -485,8 +494,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       const range = sel.isEmpty() ? new monaco.Range(sel.startLineNumber, 1, sel.startLineNumber + 1, 1) : sel;
       editor.executeEdits('uai-cut', [{ range, text: '' }]);
     });
-    editor.addCommand(K | monaco.KeyCode.KeyV, () => {
-      const text = clipRef.current || (typeof window !== 'undefined' ? window.__uai_internal_clip : '') || '';
+    editor.addCommand(K | monaco.KeyCode.KeyV, async () => {
+      let text = clipRef.current || (typeof window !== 'undefined' ? window.__uai_internal_clip : '') || '';
+      if (!text && navigator.clipboard && navigator.clipboard.readText) {
+        try {
+          const sysText = await navigator.clipboard.readText();
+          if (sysText && (sysText === window.__uai_internal_clip || sysText.length < 500)) {
+            text = sysText;
+          }
+        } catch { /* ignore */ }
+      }
       if (!text) return;
       internalEditRef.current = true;
       if (typeof window !== 'undefined') window.__uai_pasting_internal = true;
@@ -1364,44 +1381,64 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
 
-      {/* Live Warning Modal Dialog Overlay */}
+      {/* Live Warning / Proctor Message Modal Dialog Overlay */}
       {activeWarning && (
         <div className="ovl ovl-red" style={{ zIndex: 10000 }}>
-          <div className="ovl-card" style={{ borderColor: '#ef4444', maxWidth: 520, background: '#1c1917' }}>
-            <ShieldAlert size={60} color="#f87171" style={{ margin: '12px auto' }} />
-            <h2 style={{ color: '#fef2f2', fontSize: 22, fontWeight: 800, margin: '8px 0' }}>OFFICIAL PROCTOR WARNING</h2>
+          <div className="ovl-card" style={{ borderColor: '#ef4444', maxWidth: 540, background: '#1c1917', textAlign: 'center', padding: '24px 28px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+              <ExamLogo size={46} showText={true} />
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', marginTop: 4 }}>
+                {state.slot?.institution_name || 'Universal AI University'}
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#93c5fd' }}>
+                {state.slot?.exam_title || state.slot?.exam_lab_id || 'Online Examination System'}
+              </div>
+            </div>
+            <ShieldAlert size={50} color="#f87171" style={{ margin: '8px auto' }} />
+            <h2 style={{ color: '#fef2f2', fontSize: 20, fontWeight: 800, margin: '6px 0' }}>
+              {activeWarning.is_warning ? 'OFFICIAL PROCTOR WARNING' : 'PROCTOR NOTIFICATION'}
+            </h2>
             <div style={{
               background: 'rgba(239, 68, 68, 0.15)',
               border: '1px solid rgba(239, 68, 68, 0.4)',
               borderRadius: 8,
               padding: '14px 18px',
-              margin: '16px 0',
+              margin: '14px 0',
               color: '#fee2e2',
               fontSize: 15,
               lineHeight: 1.5,
               textAlign: 'left',
             }}>
               <div style={{ fontSize: 12, color: '#fca5a5', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>
-                Issued by {activeWarning.sender || 'Invigilator'}
+                Message from {activeWarning.sender || 'Invigilator'}
               </div>
-              <div style={{ fontWeight: 600 }}>{activeWarning.message}</div>
+              <div style={{ fontWeight: 600, color: '#ffffff' }}>{activeWarning.message}</div>
             </div>
-            <p style={{ color: '#fca5a5', fontSize: 13, marginBottom: 16 }}>
-              Continued non-compliance (looking away, talking, presence of multiple individuals, leaving exam window) will result in immediate examination disqualification and workstation quarantine.
+            <p style={{ color: '#fca5a5', fontSize: 13, marginBottom: 18 }}>
+              Please review the notice above. Adhere strictly to invigilation guidelines during the examination.
             </p>
             <button
               className="stu-btn stu-btn-danger"
-              style={{ width: '100%', padding: '12px 16px', fontSize: 14, fontWeight: 700 }}
+              style={{
+                width: '100%',
+                padding: '13px 18px',
+                fontSize: 15,
+                fontWeight: 700,
+                background: '#dc2626',
+                color: '#ffffff',
+                border: '1px solid #b91c1c',
+                cursor: 'pointer',
+                borderRadius: 8,
+              }}
               onClick={onDismissWarning}
             >
-              I Acknowledge and Will Comply
+              Continue Examination
             </button>
           </div>
         </div>
       )}
 
       <LockdownOverlay state={state} isFullscreen={isFullscreen} connected={connected} disconnectedSecs={disconnectedSecs} agentOnline={agentOnline} timeOver={timeOver} onReenterFullscreen={reenterFs} onResumeViva={() => setAssistant('RESUME')} />
-      <WebcamCapture />
       {assistant && <AssistantModal action={assistant} examSummary={examSummary} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
     </div>

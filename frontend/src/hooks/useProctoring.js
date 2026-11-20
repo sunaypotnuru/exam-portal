@@ -195,9 +195,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         return;
       }
 
-      // 9. Document save shortcut (allow in code editor only, suppress browser Save As)
+      // 9. Document save shortcut (allow in code editor, trigger save, suppress browser Save As)
       if (mod(e) && k === 's') {
         e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('uai-save-code'));
         return;
       }
 
@@ -225,39 +227,44 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
     const onCopy = (e) => {
       const isAllowed = !!e.target?.closest?.('.monaco-editor, input, textarea, [data-allow-copy="true"], .term');
-      if (!isAllowed) {
-        e.preventDefault();
-        e.stopPropagation();
-        report('COPY_BLOCKED', 'Copying question paper content is prohibited');
-        blocked('Copying content outside the code editor is disabled.');
+      if (isAllowed) {
+        // Record copied code into internal editor clipboard to allow internal code duplication
+        try {
+          const sel = window.getSelection()?.toString() || '';
+          if (sel) {
+            window.__uai_internal_clip = sel;
+          }
+        } catch { /* ignore */ }
+        return;
       }
+      e.preventDefault();
+      e.stopPropagation();
+      report('COPY_BLOCKED', 'Copying question paper content is prohibited');
+      blocked('Copying content outside the code editor is disabled.');
     };
 
     const onPaste = (e) => {
       // 1. Explicitly permitted areas (e.g. terminal stdin, assistant modal)
       if (e.target?.closest?.('[data-allow-paste="true"]')) return;
 
-      // 2. Monaco editor internal paste command execution
-      if (typeof window !== 'undefined' && window.__uai_pasting_internal) {
-        e.preventDefault();
-        return;
-      }
-
+      const inEditor = !!e.target?.closest?.('.monaco-editor, input, textarea');
       const pastedText = (e.clipboardData && e.clipboardData.getData('text')) || '';
       const internalClip = typeof window !== 'undefined' ? window.__uai_internal_clip : '';
 
-      // 3. Allowed if matches candidate's internal in-editor clipboard
-      if (internalClip && pastedText === internalClip) {
+      // 2. Allow internal duplication within Monaco editor or inputs
+      if (inEditor && internalClip && pastedText.trim() === internalClip.trim()) {
+        return;
+      }
+      if (inEditor && !pastedText) {
         return;
       }
 
-      // 4. Block external paste and detect potential huge external solution bursts
+      // 3. Block external paste and detect potential huge external solution bursts (silent visual alert)
       e.preventDefault();
       e.stopPropagation();
-      voiceAnnouncer.announcePasteBlocked();
       const len = pastedText.length;
 
-      if (len > 80) {
+      if (len > 120) {
         report('CLIPBOARD_BURST', `Detected unauthorized clipboard paste burst of ${len} characters`, { length: len });
         checkStrikes('External code paste burst');
       } else {

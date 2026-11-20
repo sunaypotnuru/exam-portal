@@ -1265,7 +1265,6 @@ def _keyboard_proc(n_code, w_param, l_param):
             if (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) and vk not in (VK["MENU"], VK["LMENU"], VK["RMENU"]):
                 if _agent:
                     _agent.report("KEYBOARD_INJECTION_BLOCKED", f"Synthetic/injected keystroke (VK 0x{vk:02X}) blocked", throttle_s=5)
-                    speak("Automated typing tools are prohibited.")
                 return 1
 
             alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
@@ -1370,9 +1369,9 @@ def _keyboard_proc(n_code, w_param, l_param):
                 pref = "Ctrl+Shift+" if shift else "Ctrl+"
                 blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
             elif ctrl and not alt and vk == ord("S") and _agent and _agent.is_browser_foreground():
-                pass  # the exam IDE's Ctrl+S "Save all" must reach the page (the page itself suppresses the browser Save dialog)
+                pass  # the exam IDE's Ctrl+S "Save all" must reach the page without OS hook interception
             elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
-                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "Dialog shortcut is disabled.")
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "")
             # 7. AltGr-aware Clipboard Cut/Paste Blocking
             elif shift and vk == VK["INSERT"]:
                 blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
@@ -1398,8 +1397,6 @@ def _keyboard_proc(n_code, w_param, l_param):
                     _agent.clear_clipboard()
                 except Exception:
                     pass
-                if blocked[2]:
-                    speak(blocked[2])
                 return 1
 
     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
@@ -1452,6 +1449,7 @@ class Watchdog:
                 pass
         
         # Disable Windows trackpad gestures (three/four finger swipes)
+        self._has_announced_lock: bool = False
         self._touchpad_disabled = False
         if IS_WINDOWS and not os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("UAI_MOCK_ENV"):
             self._touchpad_disabled = disable_touchpad_gestures()
@@ -1527,7 +1525,9 @@ class Watchdog:
                     self.stop()
                     return
                 if cmd == "locked" or resp.get("is_locked") is True:
-                    speak("Your exam is locked. Contact the invigilator.")
+                    if not self._has_announced_lock:
+                        speak("Your exam is locked. Contact the invigilator.")
+                        self._has_announced_lock = True
             except urllib.error.HTTPError as exc:
                 with self._lock:
                     for ev in reversed(batch):
@@ -1855,7 +1855,6 @@ class Watchdog:
                 procs = self._process_snapshot()
                 self._kill_tree(pid.value, procs, image_name=name)
             self.report("BLACKLISTED_WINDOW_DETECTED", f"Terminated window with prohibited title '{title[:60]}' ({name}, PID {pid.value})", throttle_s=10, process=name)
-            speak("Prohibited application detected from window title.")
             self._focus_exam_window()
             return
 
@@ -1874,7 +1873,6 @@ class Watchdog:
             except Exception:
                 pass
             self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated Task Manager '{name}'", throttle_s=15, process=name)
-            speak("Task Manager is prohibited.")
             self._focus_exam_window()
             return
 
@@ -1888,7 +1886,6 @@ class Watchdog:
             except Exception:
                 pass
             self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / shell access intercepted ({cls})", throttle_s=4)
-            speak("Trackpad gesture detected. Return to the exam.")
             self._focus_exam_window()
             return
 
@@ -1896,7 +1893,6 @@ class Watchdog:
         if cls == "#32770" or cls in ("CabinetWClass", "ExploreWClass") or (name == "explorer.exe" and ("CabinetWClass" in cls or "ExploreWClass" in cls)):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             self.report("EXPLORER_ACCESS_BLOCKED", f"Blocked unauthorized File Explorer window / dialog ({cls}): {title[:60]}", throttle_s=4)
-            speak("File Explorer is not permitted.")
             self._focus_exam_window()
             return
 
@@ -1909,7 +1905,6 @@ class Watchdog:
                     procs = self._process_snapshot()
                     self._kill_tree(pid.value, procs, image_name=name)
                 self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile: {title[:60]}", throttle_s=5, process=name)
-                speak("Secondary browser window closed.")
                 self._focus_exam_window()
                 return
 
@@ -1920,10 +1915,8 @@ class Watchdog:
             clean_name = name.replace('.exe', '')
             if success:
                 self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=15, process=name)
-                speak(f"Prohibited application {clean_name} has been closed.")
             else:
                 self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' running in foreground (PID {pid.value})", throttle_s=30, process=name)
-                speak(f"Please close {clean_name} to continue.")
             self._focus_exam_window()
             return
 
@@ -1937,7 +1930,6 @@ class Watchdog:
         except Exception:
             pass
         self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=15, process=name)
-        speak("Return to the examination window.")
         self._focus_exam_window()
 
     def _check_foreground(self) -> None:
@@ -2039,7 +2031,6 @@ class Watchdog:
                 if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
                     if cloaked.value & 0x00000002:  # DWM_CLOAKED_SHELL / Inactive Virtual Desktop
                         self.report("VIRTUAL_DESKTOP_SWITCH_DETECTED", "Candidate navigated to another Virtual Desktop; forcing return", throttle_s=3)
-                        speak("Virtual desktop switching is prohibited.")
                         force_window_foreground(hwnd)
                         break
 
@@ -2122,7 +2113,6 @@ class Watchdog:
                 except Exception:
                     pass
             self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {title[:60]}", throttle_s=5, process="browser-window")
-            speak("Unauthorized browser window closed.")
             if exam_hwnd:
                 force_window_foreground(exam_hwnd)
 
@@ -2160,7 +2150,6 @@ class Watchdog:
                     procs = self._process_snapshot()
                     self._kill_tree(pid.value, procs, image_name=name)
                     self.report("BLACKLISTED_WINDOW_DETECTED", f"Closed prohibited application window: '{title[:60]}' ({name}, PID {pid.value})", throttle_s=10, process=name)
-                    speak("Prohibited application detected from window title.")
             except Exception:
                 pass
             return True
@@ -2306,7 +2295,6 @@ class Watchdog:
         if killed:
             clean_list = ", ".join(sorted(n.replace('.exe', '') for n in killed))
             print(f"[AGENT] Initial pre-exam cleanup terminated: {clean_list}")
-            speak("Initial workstation cleanup complete. Prohibited applications have been closed.")
 
     def _scan_processes(self) -> None:
         kill_task_manager()
@@ -2328,11 +2316,9 @@ class Watchdog:
                 clean_name = name.replace('.exe', '')
                 if success:
                     self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{name}' (PID {pid})", throttle_s=15, process=name)
-                    speak(f"Prohibited application {clean_name} has been closed.")
                 else:
                     prohibited_running.append(name)
                     self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=name)
-                    speak(f"Please close {clean_name} to continue.")
         self._is_sanitized = (len(prohibited_running) == 0)
 
     def watchdog_loop(self) -> None:
@@ -2347,10 +2333,8 @@ class Watchdog:
                     self._ensure_secondary_blankers(c_monitors)
                     if c_monitors > 1:
                         self.report("MULTIPLE_MONITORS_DETECTED", f"{c_monitors} displays connected (secondary screens disabled)", throttle_s=20)
-                        speak("Multiple displays detected. Secondary display is disabled. Disconnect the second screen.")
                     if disp["mirroring_drivers"]:
                         self.report("VIRTUAL_DISPLAY_DETECTED", f"Virtual mirroring driver detected: {', '.join(disp['mirroring_drivers'])}", throttle_s=30)
-                        speak("Virtual display software is prohibited.")
                     if user32.GetSystemMetrics(0x1000):
                         self.report("REMOTE_SESSION_DETECTED", "Running inside a Remote Desktop session", throttle_s=60)
 
@@ -2362,12 +2346,10 @@ class Watchdog:
                     self._check_virtual_cameras()
                     if self._focus_exam_window(only_if_minimised=True):
                         self.report("WINDOW_MINIMIZED", "The exam window was minimised and has been restored", throttle_s=5)
-                        speak("Do not minimise the examination window.")
 
                     drives = self._removable_drives()
                     for d in drives - self._drives:
                         self.report("USB_STORAGE_CONNECTED", f"Removable drive {d} connected", throttle_s=30)
-                        speak("USB storage devices are not allowed.")
                     self._drives = drives
                     self._scan_processes()
             except Exception as exc:
@@ -2412,11 +2394,11 @@ class Watchdog:
 
     @staticmethod
     def volume_step(audio, report) -> bool:
-        """One enforcement pass. True if the volume had to be restored."""
-        level, muted = audio.get()
-        if muted or level < 0.99:
+        """One enforcement pass. Returns True if volume was changed/unmuted."""
+        lvl, muted = audio.get()
+        if muted or lvl < 0.99:
             audio.force_full()
-            report("VOLUME_RESTORED", f"Volume was {'muted' if muted else str(round(level * 100)) + '%'}; set back to 100%")
+            report("VOLUME_RESTORED", f"Workstation audio unmuted and restored to 100% (was {lvl * 100:.0f}%, muted={muted})")
             return True
         return False
 
@@ -2652,7 +2634,6 @@ class Watchdog:
         print(f"  Candidate : {self.roll}    Server: {self.server}")
         print("=" * 78)
         self.report("WATCHDOG_AGENT_ONLINE", f"Agent started on {self.info['hostname']}", throttle_s=0)
-        speak("Exam security agent active.")
 
         # Register cleanup on unhandled termination
         atexit.register(self.stop)

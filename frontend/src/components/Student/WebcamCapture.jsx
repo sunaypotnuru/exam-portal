@@ -79,13 +79,17 @@ export default function WebcamCapture() {
     };
 
     /**
-     * Periodic baseline snapshot upload (every 60 seconds).
+     * Periodic baseline snapshot upload (immediate upon start and every 60 seconds).
      */
+    let hasCapturedBaseline = false;
     const captureBaselineSnapshot = () => {
       if (!alive || !videoRef.current || !canvasRef.current) return;
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      if (video.readyState < 2) return;
+      if (video.readyState < 2) {
+        setTimeout(captureBaselineSnapshot, 500);
+        return;
+      }
 
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
@@ -94,10 +98,16 @@ export default function WebcamCapture() {
       canvas.toBlob(
         (blob) => {
           if (!alive || !blob) return;
-          studentApi.uploadSnapshot(blob).catch(() => {});
+          studentApi.uploadSnapshot(blob)
+            .then(() => {
+              hasCapturedBaseline = true;
+            })
+            .catch((err) => {
+              console.warn('[WebcamProctor] Snapshot upload error:', err?.message || err);
+            });
         },
         'image/jpeg',
-        0.75
+        0.80
       );
     };
 
@@ -368,12 +378,30 @@ export default function WebcamCapture() {
         }
 
         if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.onloadedmetadata = () => {
+          const video = videoRef.current;
+          video.srcObject = stream;
+          const onReady = () => {
             if (!alive) return;
-            videoRef.current.play().catch(() => {});
-            setTimeout(captureBaselineSnapshot, 1200);
+            video.play().catch(() => {});
+            setTimeout(captureBaselineSnapshot, 600);
           };
+          video.onloadedmetadata = onReady;
+          video.oncanplay = onReady;
+          video.play().then(() => {
+            setTimeout(captureBaselineSnapshot, 600);
+          }).catch(() => {});
+
+          // Fallback poll in case onloadedmetadata or canplay was already fired
+          let attempts = 0;
+          const pollReady = () => {
+            if (!alive || hasCapturedBaseline) return;
+            if (video.readyState >= 2) {
+              captureBaselineSnapshot();
+            } else if (attempts++ < 15) {
+              setTimeout(pollReady, 500);
+            }
+          };
+          setTimeout(pollReady, 800);
         }
 
         // Web Audio API Voice Activity Detector

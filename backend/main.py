@@ -1530,6 +1530,21 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     if not agent_limiter.hit(f"{req.slot_id}|{req.roll_number.strip().upper()}"):
         raise HTTPException(429, "Slow down.")
     slot, cand = _agent_ctx(req.slot_id, req.roll_number, req.agent_key)
+    fresh_slot = service.get_slot(slot["id"], use_cache=False) or slot
+    is_slot_ended = bool(fresh_slot and fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"))
+    is_cand_ended = bool(cand and cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED"))
+
+    if not cand or is_slot_ended or is_cand_ended:
+        presence.student_left(slot["id"], cand["roll_number"] if cand else req.roll_number.strip().upper())
+        return {
+            "command": "exit",
+            "status": "COMPLETED",
+            "slot_status": fresh_slot.get("status", "COMPLETED") if fresh_slot else "COMPLETED",
+            "exam_finished": True,
+            "finished": True,
+            "is_locked": False,
+        }
+
     info = {k: (v if isinstance(v, (int, float, bool)) else str(v)[:200]) for k, v in list((req.info or {}).items())[:25]}
     info["ip"] = client_ip(request)
     pres_before = presence.get(slot["id"], cand["roll_number"])
@@ -1552,19 +1567,13 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     if not is_evac and cand and isinstance(cand.get("agent_info"), dict):
         is_evac = bool(cand["agent_info"].get("evacuated", False))
     
-    fresh_slot = service.get_slot(slot["id"], use_cache=False) or slot
-    is_slot_ended = bool(fresh_slot and fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"))
-    is_cand_ended = bool(cand and cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED"))
-
-    if not cand or is_slot_ended or is_cand_ended:
-        command = "exit"
-    elif is_evac:
+    if is_evac:
         command = "evacuate"
     elif cand and cand.get("is_locked"):
         command = "locked"
 
     slot_stat = fresh_slot.get("status", "COMPLETED") if fresh_slot else "COMPLETED"
-    cand_stat = "COMPLETED" if (is_slot_ended or is_cand_ended) else (cand["status"] if cand else "REMOVED")
+    cand_stat = cand["status"] if cand else "REMOVED"
     if is_evac:
         cand_stat = "EVACUATED"
 
@@ -1572,7 +1581,7 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         "command": command,
         "status": cand_stat,
         "slot_status": slot_stat,
-        "exam_finished": is_slot_ended or is_cand_ended,
+        "exam_finished": False,
         "finished": is_slot_ended or is_cand_ended,
         "server_time": utcnow(),
         "evacuated": is_evac,
