@@ -42,8 +42,12 @@ seaborn>=0.13.0
 
 # --- Machine Learning, AI & Computer Vision (B.Tech AI/ML & Core) ---
 scikit-learn>=1.3.0
-tensorflow-cpu>=2.15.0; sys_platform != 'darwin'
-tensorflow>=2.15.0; sys_platform == 'darwin'
+# TensorFlow with GPU support (automatically uses GPU when available, falls back to CPU)
+tensorflow>=2.15.0
+# PyTorch with CUDA support for GPU training
+torch>=2.1.0
+torchvision>=0.16.0
+torchaudio>=2.1.0
 opencv-python-headless>=4.8.0
 pillow>=10.0.0
 networkx>=3.1
