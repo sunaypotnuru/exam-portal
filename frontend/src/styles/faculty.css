@@ -8,7 +8,7 @@
 .warn { color: #c2410c !important; } .crit { color: #b91c1c !important; font-weight: 700; }
 .nowrap { white-space: nowrap; }
 
-/* ---------- login (Faculty Command Center - JellyFish Dark Theme by default) ---------- */
+/* ---------- login (Faculty Command Center - Professional White & Blue Theme) ---------- */
 .f-login,
 body.theme-light .f-login,
 body.theme-dark .f-login,
@@ -16,16 +16,16 @@ body.theme-contrast .f-login {
   height: 100vh;
   display: grid;
   grid-template-columns: 1.1fr 1fr;
-  background: #131421 !important;
-  color: #e2e8f0 !important;
+  background: radial-gradient(900px 500px at 80% 30%, #eff6ff 0%, #f8fafc 100%) !important;
+  color: #0f172a !important;
 }
 
 .f-login-art,
 body.theme-light .f-login-art,
 body.theme-dark .f-login-art,
 body.theme-contrast .f-login-art {
-  background: linear-gradient(150deg, #0d122b 0%, #1e1b4b 50%, #0e2a47 100%) !important;
-  color: #fff !important;
+  background: linear-gradient(150deg, #1e3a8a 0%, #2563eb 55%, #0284c7 100%) !important;
+  color: #ffffff !important;
   padding: 64px;
   display: flex;
   flex-direction: column;
@@ -47,7 +47,7 @@ body.theme-contrast .f-login-art h1 {
 body.theme-light .f-login-art p,
 body.theme-dark .f-login-art p,
 body.theme-contrast .f-login-art p {
-  color: #c7d2fe !important;
+  color: #dbeafe !important;
   max-width: 520px;
   line-height: 1.6;
 }
@@ -59,7 +59,7 @@ body.theme-contrast .f-login-art ul {
   list-style: none;
   display: grid;
   gap: 10px;
-  color: #e0e7ff !important;
+  color: #eff6ff !important;
   font-size: .92rem;
 }
 
@@ -77,37 +77,36 @@ body.theme-contrast .f-login-card {
   align-self: center;
   justify-self: center;
   width: min(440px, 90%);
-  background: rgba(27, 28, 49, 0.95) !important;
-  border: 1px solid #232541 !important;
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
   border-radius: 16px;
   padding: 34px;
-  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.85) !important;
-  backdrop-filter: blur(10px) !important;
-  color: #e2e8f0 !important;
+  box-shadow: 0 25px 50px -15px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(226, 232, 240, 0.8) !important;
+  color: #0f172a !important;
 }
 
 .f-login-card h2,
 body.theme-light .f-login-card h2,
 body.theme-dark .f-login-card h2,
 body.theme-contrast .f-login-card h2 {
-  font-size: 1.5rem;
+  font-size: 1.55rem;
   font-weight: 800;
   margin-bottom: 2px;
-  color: #f8fafc !important;
+  color: #0f172a !important;
 }
 
 .f-login-card .f-muted,
 body.theme-light .f-login-card .f-muted,
 body.theme-dark .f-login-card .f-muted,
 body.theme-contrast .f-login-card .f-muted {
-  color: #94a3b8 !important;
+  color: #64748b !important;
 }
 
 .f-login-card .f-field > span,
 body.theme-light .f-login-card .f-field > span,
 body.theme-dark .f-login-card .f-field > span,
 body.theme-contrast .f-login-card .f-field > span {
-  color: #94a3b8 !important;
+  color: #1e40af !important;
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -120,12 +119,12 @@ body.theme-contrast .f-login-card .f-field > span {
 body.theme-light .f-login-card .f-input-icon input,
 body.theme-dark .f-login-card .f-input-icon input,
 body.theme-contrast .f-login-card .f-input-icon input {
-  background: #18192a !important;
-  border: 1px solid #282a45 !important;
-  color: #f1f5f9 !important;
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #0f172a !important;
   font-size: 0.92rem;
   border-radius: 8px;
-  padding-left: 34px !important;
+  padding: 10px 12px 10px 36px !important;
   outline: none;
   transition: all 0.15s ease;
 }
@@ -134,23 +133,23 @@ body.theme-contrast .f-login-card .f-input-icon input {
 body.theme-light .f-login-card .f-input-icon input::placeholder,
 body.theme-dark .f-login-card .f-input-icon input::placeholder,
 body.theme-contrast .f-login-card .f-input-icon input::placeholder {
-  color: #64748b !important;
+  color: #94a3b8 !important;
 }
 
 .f-login-card .f-input-icon input:focus,
 body.theme-light .f-login-card .f-input-icon input:focus,
 body.theme-dark .f-login-card .f-input-icon input:focus,
 body.theme-contrast .f-login-card .f-input-icon input:focus {
-  background: #131421 !important;
-  border-color: #3b82f6 !important;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3) !important;
+  background: #ffffff !important;
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2) !important;
 }
 
 .f-login-card .f-input-icon svg,
 body.theme-light .f-login-card .f-input-icon svg,
 body.theme-dark .f-login-card .f-input-icon svg,
 body.theme-contrast .f-login-card .f-input-icon svg {
-  color: #38bdf8 !important;
+  color: #2563eb !important;
 }
 
 .f-login-card .f-btn-primary,
@@ -158,10 +157,10 @@ body.theme-light .f-login-card .f-btn-primary,
 body.theme-dark .f-login-card .f-btn-primary,
 body.theme-contrast .f-login-card .f-btn-primary {
   background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
-  color: #fff !important;
+  color: #ffffff !important;
   border: none !important;
-  font-weight: 600;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4) !important;
+  font-weight: 700;
+  box-shadow: 0 6px 20px -4px rgba(37, 99, 235, 0.45) !important;
 }
 
 .f-login-card .f-btn-primary:hover:not(:disabled),
@@ -172,8 +171,8 @@ body.theme-contrast .f-login-card .f-btn-primary:hover:not(:disabled) {
 }
 
 .f-input-icon { position: relative; display: flex; align-items: center; }
-.f-input-icon svg { position: absolute; left: 11px; color: #94a3b8; }
-.f-input-icon input { padding-left: 34px !important; }
+.f-input-icon svg { position: absolute; left: 11px; color: #2563eb; }
+.f-input-icon input { padding-left: 36px !important; }
 
 /* ---------- shell & sidebar ---------- */
 .f-shell { display: flex; height: 100vh; }
