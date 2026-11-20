@@ -3757,6 +3757,11 @@ async def _startup():
 if (REACT_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(REACT_DIST_DIR / "assets")), name="assets")
 
+# Mount vendor directory for offline React bundle and other static assets
+_vendor_dir = PROJECT_ROOT / "frontend" / "public" / "vendor"
+if _vendor_dir.exists():
+    app.mount("/vendor", StaticFiles(directory=str(_vendor_dir)), name="vendor")
+
 
 @app.get("/{full_path:path}", include_in_schema=False)
 def spa(full_path: str):
