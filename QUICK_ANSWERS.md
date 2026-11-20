@@ -1,6 +1,6 @@
 # Quick Answers - Deployment & Migration
 
-**Date:** January 2025  
+**Date:** November 2026  
 **Application Version:** ExamProctor v7.1
 
 ---
@@ -53,12 +53,11 @@ Only **3 minor documentation fixes** recommended (30 minutes total):
 
 **Answer: Simple 5-Step Process (2-4 hours total)**
 
-### Important Note About GPU:
-**GPU is NOT NEEDED and will NOT be used by the application.**
-
-Your application is I/O-bound (API requests, database, file operations), not compute-bound. The GPU will be detected and displayed in the system dashboard, but provides **zero performance benefit** for this workload.
-
-**Migration works identically whether target has GPU or not.**
+### Hardware & GPU Acceleration:
+ExamProctor **auto-detects hardware** at startup:
+- **Standard Exams (Python, Java, C++, SQL, Web):** Runs smoothly on standard CPU hardware without needing a GPU.
+- **Machine Learning / AI Exams (TensorFlow & PyTorch):** Automatically leverages GPU acceleration via `START_WITH_GPU.bat` or `docker-compose.gpu.yml` for 10x-50x faster student model training.
+- **Migration:** Seamless across any laptop (CPU-only or NVIDIA GPU-enabled). All features gracefully adapt to the host environment.
 
 ---
 

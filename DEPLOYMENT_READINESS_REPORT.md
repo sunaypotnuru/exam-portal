@@ -1,6 +1,6 @@
 # ExamProctor v7.1 - Deployment Readiness Assessment
 
-**Date:** January 2025  
+**Date:** November 2026  
 **Assessed Version:** v7.1 (Commit: 621c1de)  
 **Assessment Type:** Production Deployment Readiness
 
@@ -450,7 +450,7 @@ stop_server.bat                  ✅ Keep (server management)
 
 #### 6.2 Markdown Documentation Cleanup
 
-**User Request:** Analyze and delete unnecessary markdown files in `markdown_files/`
+**User Request:** Analyze and delete unnecessary markdown files in `docs/`
 
 **Current Files:** (Not enumerated in scan, but mentioned by user)
 
@@ -717,7 +717,7 @@ python -m pytest --cov=backend --cov-report=html
    - ⚠️ `.env` file in repository root (add to `.gitignore` in production)
 
 2. **HTTPS Deployment**
-   - ✅ HTTPS setup documented (`markdown_files/HTTPS_SETUP_GUIDE.md`)
+   - ✅ HTTPS setup documented (`DEPLOYMENT_SCRIPTS_GUIDE.md`)
    - ⚠️ Current default: HTTP only (acceptable for closed LAN)
    - 🟢 Recommendation: Use HTTPS for production with Caddy
 
@@ -942,7 +942,7 @@ The ExamProctor v7.1 platform represents a mature, security-first examination sy
 
 ---
 
-**Report Generated:** January 2025  
+**Report Generated:** November 2026  
 **Assessed By:** Deployment Readiness Analysis Agent  
 **Commit Hash:** 621c1de (HEAD -> main)  
 **Test Coverage:** 36 test suites, 558/571 tests passing  

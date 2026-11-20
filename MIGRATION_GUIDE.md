@@ -1900,7 +1900,7 @@ If in the future you implement GPU features (face detection, AI grading, etc.):
 
 4. **Review documentation**:
    ```batch
-   cd C:\PROJECTS\Online_Exam_Deployment\markdown_files
+   cd C:\PROJECTS\Online_Exam_Deployment\docs
    dir *.md
    ```
 

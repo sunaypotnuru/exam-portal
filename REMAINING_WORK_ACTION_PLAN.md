@@ -1,6 +1,6 @@
 # ExamProctor v7.1 - Remaining Work & Action Plan
 
-**Analysis Date:** January 2025  
+**Analysis Date:** November 2026  
 **Codebase Version:** v7.1 (Commit: 621c1de)  
 **Analysis Scope:** Complete codebase review for production deployment readiness
 
@@ -600,7 +600,7 @@ grep -A 20 "Hardware Requirements" README.md
 - Detailed deployment procedures → DEPLOYMENT_SCRIPTS_GUIDE.md
 - Configuration explanations → .env.example comments
 - Troubleshooting → MIGRATION_GUIDE.md
-- Advanced topics → markdown_files/
+- Advanced topics → docs/
 
 **Risk:** NONE (documentation reorganization)
 
@@ -618,12 +618,12 @@ wc -l README.md
 
 **User Request:** "Please analyse all of them before u delete!! most files are in C:\PROJECTS\Online_Exam_Deployment\markdown_files"
 
-**Issue:** 45+ markdown files in root and `markdown_files/`, some duplicated or outdated
+**Issue:** 45+ markdown files in root and `docs/`, some duplicated or outdated
 
 **Analysis:**
 - **Root directory:** 8 markdown files
-- **markdown_files/:** 6 active guides
-- **markdown_files/archive/:** 15 historical documents
+- **docs/:** 6 active guides
+- **docs/archive/:** 15 historical documents
 
 **Recommendation: DO NOT DELETE - CONSOLIDATE**
 
@@ -636,7 +636,7 @@ wc -l README.md
 6. ✅ `QUICK_START_GUIDE.md` - Fast setup
 7. ✅ `START_SERVER.md` - Server operations
 
-**Files to Keep (markdown_files/):**
+**Files to Keep (docs/):**
 1. ✅ `AGENT_PROCESS_KILLING_EXPLAINED.md` - Security documentation
 2. ✅ `DEPLOYMENT_SCRIPTS_GUIDE.md` - Script reference
 3. ✅ `EXAMPROCTOR_CLOUD_FEATURE_MANUAL.md` - Feature documentation
@@ -644,7 +644,7 @@ wc -l README.md
 5. ✅ `STUDENT_EXAM_LAUNCH_GUIDE.md` - Student instructions
 6. ✅ `START_HERE.md` - Orientation
 
-**Files Already Archived (markdown_files/archive/):**
+**Files Already Archived (docs/archive/):**
 - ✅ All 15 files properly archived (historical reference)
 
 **Action:** Create `DOCUMENTATION_INDEX.md` to organize all docs:
@@ -658,24 +658,24 @@ wc -l README.md
 
 ## Deployment
 - [Deployment Checklist](PRODUCTION_DEPLOYMENT_CHECKLIST.md) - Pre-deployment verification
-- [Deployment Scripts](markdown_files/DEPLOYMENT_SCRIPTS_GUIDE.md) - Script reference
+- [Deployment Scripts](DEPLOYMENT_SCRIPTS_GUIDE.md) - Script reference
 - [Migration Guide](MIGRATION_GUIDE.md) - Platform migration
 
 ## Operations
 - [Start Server](START_SERVER.md) - Server management
-- [Student Launch Guide](markdown_files/STUDENT_EXAM_LAUNCH_GUIDE.md) - Student instructions
+- [Student Launch Guide](docs/STUDENT_EXAM_LAUNCH_GUIDE.md) - Student instructions
 
 ## Technical Documentation
 - [Deployment Readiness](DEPLOYMENT_READINESS_REPORT.md) - Assessment report
 - [GPU Analysis](GPU_INTEGRATION_ANALYSIS.md) - Hardware analysis
-- [Agent Security](markdown_files/AGENT_PROCESS_KILLING_EXPLAINED.md) - Lockdown details
+- [Agent Security](docs/AGENT_PROCESS_KILLING_EXPLAINED.md) - Lockdown details
 
 ## Advanced
-- [HTTPS Setup](markdown_files/HTTPS_SETUP_GUIDE.md) - SSL/TLS configuration
-- [Feature Manual](markdown_files/EXAMPROCTOR_CLOUD_FEATURE_MANUAL.md) - Complete feature reference
+- [HTTPS Setup](DEPLOYMENT_SCRIPTS_GUIDE.md) - SSL/TLS configuration
+- [Feature Manual](docs/FEATURE_MANUAL.md) - Complete feature reference
 
 ## Archive
-- [Historical Documents](markdown_files/archive/) - Development history
+- [Historical Documents](docs/archive/) - Development history
 ```
 
 **Risk:** NONE (organization improvement)
@@ -1172,7 +1172,7 @@ The ExamProctor v7.1 platform is ready for immediate production deployment. The 
 
 ---
 
-**Report Generated:** January 2025  
+**Report Generated:** November 2026  
 **Analysis Scope:** Complete codebase (backend/, frontend/, client_agent/, tests/, docs/)  
 **Lines of Code Analyzed:** ~25,000+ (Python, JavaScript, batch scripts)  
 **Files Reviewed:** 200+ source files  

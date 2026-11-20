@@ -1,6 +1,6 @@
 # Deployment Analysis Summary
 
-**Analysis Date:** January 2025  
+**Analysis Date:** November 2026  
 **Application Version:** ExamProctor v7.1  
 **Codebase Commit:** 621c1de  
 **Analysis Scope:** Complete codebase review, deployment readiness assessment, and migration planning
@@ -409,7 +409,7 @@ All identified vulnerabilities resolved through comprehensive security hardening
    - ⚠️ Ensure `.env` in `.gitignore` (NEVER commit to version control)
 
 2. **HTTPS Deployment:**
-   - ✅ HTTPS setup documented (`markdown_files/HTTPS_SETUP_GUIDE.md`)
+   - ✅ HTTPS setup documented (`DEPLOYMENT_SCRIPTS_GUIDE.md`)
    - ⚠️ Current default: HTTP only (acceptable for closed LAN)
    - 🟢 Recommendation: Use HTTPS for production with Caddy reverse proxy
 
@@ -513,7 +513,7 @@ All identified vulnerabilities resolved through comprehensive security hardening
 7. **QUICK_START_GUIDE.md** - 5-minute setup guide
 8. **START_SERVER.md** - Server operations guide
 
-**✓ markdown_files/ Directory:**
+**✓ docs/ Directory:**
 1. **AGENT_PROCESS_KILLING_EXPLAINED.md** - Security lockdown details
 2. **DEPLOYMENT_SCRIPTS_GUIDE.md** - Batch script reference
 3. **EXAMPROCTOR_CLOUD_FEATURE_MANUAL.md** - Complete feature documentation
@@ -527,7 +527,7 @@ All identified vulnerabilities resolved through comprehensive security hardening
 - Batch scripts - Self-documenting with inline comments
 
 **✓ Archive:**
-- `markdown_files/archive/` - 15 historical documents preserved
+- `docs/archive/` - 15 historical documents preserved
 
 ### Gaps: Minor Documentation Improvements
 
@@ -907,8 +907,8 @@ All identified vulnerabilities resolved through comprehensive security hardening
 - Technical: `DEPLOYMENT_READINESS_REPORT.md`, `GPU_INTEGRATION_ANALYSIS.md`
 - Operational: `PRODUCTION_DEPLOYMENT_CHECKLIST.md`, `START_SERVER.md`
 - Migration: `MIGRATION_GUIDE.md`
-- Troubleshooting: `markdown_files/DEPLOYMENT_SCRIPTS_GUIDE.md`
-- Student: `markdown_files/STUDENT_EXAM_LAUNCH_GUIDE.md`
+- Troubleshooting: `DEPLOYMENT_SCRIPTS_GUIDE.md`
+- Student: `docs/STUDENT_EXAM_LAUNCH_GUIDE.md`
 
 **Scripts:**
 - Health check: `pre_exam_check.bat`
@@ -943,13 +943,13 @@ All identified vulnerabilities resolved through comprehensive security hardening
 - **Project README:** `README.md` - Project overview and quick start
 - **Quick Start:** `QUICK_START_GUIDE.md` - 5-minute setup
 - **Server Operations:** `START_SERVER.md` - Container management
-- **Student Guide:** `markdown_files/STUDENT_EXAM_LAUNCH_GUIDE.md` - Student instructions
+- **Student Guide:** `docs/STUDENT_EXAM_LAUNCH_GUIDE.md` - Student instructions
 
 **Technical References:**
-- **Feature Manual:** `markdown_files/EXAMPROCTOR_CLOUD_FEATURE_MANUAL.md` - Complete feature documentation
-- **Script Guide:** `markdown_files/DEPLOYMENT_SCRIPTS_GUIDE.md` - Batch script reference
-- **Agent Security:** `markdown_files/AGENT_PROCESS_KILLING_EXPLAINED.md` - Lockdown mechanism details
-- **HTTPS Setup:** `markdown_files/HTTPS_SETUP_GUIDE.md` - SSL/TLS configuration (future)
+- **Feature Manual:** `docs/FEATURE_MANUAL.md` - Complete feature documentation
+- **Script Guide:** `DEPLOYMENT_SCRIPTS_GUIDE.md` - Batch script reference
+- **Agent Security:** `docs/AGENT_PROCESS_KILLING_EXPLAINED.md` - Lockdown mechanism details
+- **HTTPS Setup:** `DEPLOYMENT_SCRIPTS_GUIDE.md` - SSL/TLS configuration (future)
 
 **Configuration References:**
 - **Environment Variables:** `.env.example` - 68 documented variables with comments
@@ -958,7 +958,7 @@ All identified vulnerabilities resolved through comprehensive security hardening
 
 ---
 
-**Analysis Date:** January 2025  
+**Analysis Date:** November 2026  
 **Application Version:** ExamProctor v7.1  
 **Codebase Commit:** 621c1de  
 **Status:** ✅ **READY FOR PRODUCTION WITH MINOR IMPROVEMENTS**

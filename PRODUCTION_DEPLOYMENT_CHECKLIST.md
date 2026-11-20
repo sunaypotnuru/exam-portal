@@ -1554,4 +1554,4 @@ docker compose down
 
 ---
 
-*This checklist is based on ExamProctor v7.1 Deployment Readiness Report (January 2025). For technical support, refer to README.md and markdown_files/ documentation.*
+*This checklist is based on ExamProctor v7.1 Deployment Readiness Report (November 2026). For technical support, refer to README.md and docs/ documentation.*
