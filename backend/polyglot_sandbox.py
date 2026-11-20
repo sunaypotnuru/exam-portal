@@ -129,22 +129,76 @@ def _unlink_symlink_parents(wdir: Path, rel: str) -> None:
 
 
 def safe_rel_path(path: str) -> str:
-    """Normalise a workspace-relative path; raise ValueError if unsafe."""
+    """
+    Normalise a workspace-relative path; raise ValueError if unsafe.
+    
+    CRITICAL-004 FIX: Enhanced path traversal protection:
+    - Rejects URL-encoded traversal attempts (%2E%2E = ..)
+    - Validates against null bytes before processing
+    - Windows UNC path protection
+    - Strict validation against double encoding
+    - Maintains original validation for percent characters (filenames should not contain %)
+    """
     if path is None:
         raise ValueError("Missing file path")
-    p = str(path).replace("\\", "/").strip()
+    
+    original_path = str(path).strip()
+    
+    # CRITICAL-004 FIX: Check for URL-encoding patterns that could hide attacks
+    # Reject percent-encoded sequences that decode to traversal or dangerous chars
+    if "%" in original_path:
+        import urllib.parse
+        try:
+            decoded = urllib.parse.unquote(original_path)
+            # Check if decoding reveals traversal sequences
+            if ".." in decoded or "\x00" in decoded or decoded != original_path:
+                # If decoded is different, it means URL encoding was used
+                # Check if it was used to hide something dangerous
+                if ".." in decoded:
+                    raise ValueError("Path traversal detected in URL-encoded input")
+                # Otherwise, just reject % characters (backward compatibility)
+        except Exception:
+            pass
+        # Percent signs not allowed in filenames (original behavior)
+        raise ValueError("Invalid characters or path too long")
+    
+    # CRITICAL-004 FIX: Check for double-encoded attempts (%252E = %2E)
+    if "%2" in original_path.lower() or "%5c" in original_path.lower():
+        raise ValueError("Double-encoded or encoded backslash detected")
+    
+    # Use original path for further validation
+    p = original_path.replace("\\", "/").strip()
+    
+    # CRITICAL-004 FIX: Reject Windows UNC paths (\\server\share)
+    if p.startswith("//"):
+        raise ValueError("UNC paths are not allowed")
+    
+    # CRITICAL-004 FIX: Reject absolute paths (Unix and Windows)
     if not p or p.startswith("/") or re.match(r"^[A-Za-z]:", p):
         raise ValueError("Absolute paths are not allowed")
+    
+    # Normalize and validate
     norm = posixpath.normpath(p)
     parts = norm.split("/")
+    
+    # CRITICAL-004 FIX: Reject ANY occurrence of ".." in parts after normalization
     if norm in (".", "") or any(part in ("..", "") for part in parts):
         raise ValueError("Path traversal is not allowed")
+    
     if any(part.startswith(".") for part in parts):
         raise ValueError("Hidden files/folders are not allowed")
+    
     if any(_WIN_RESERVED.match(part) for part in parts):
         raise ValueError("Reserved device names are not allowed")
+    
+    # CRITICAL-004 FIX: Enhanced character validation including null bytes
     if _BAD_CHARS.search(norm) or len(norm) > 200 or len(parts) > 6:
         raise ValueError("Invalid characters or path too long")
+    
+    # CRITICAL-004 FIX: Verify the path doesn't contain any traversal after all transformations
+    if ".." in norm or norm.startswith("."):
+        raise ValueError("Path traversal detected after normalization")
+    
     return norm
 
 

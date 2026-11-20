@@ -441,15 +441,45 @@ super_admin_auth = super_admin
 
 
 def _assert_slot_access(slot: Dict[str, Any], user: Dict[str, Any]) -> None:
+    """
+    CRITICAL-002 FIX: Verify user has permission to access/modify exam slot.
+    
+    Access Rules:
+    - SUPER_ADMIN: Full access to all slots
+    - FACULTY: Can only access slots they created (created_by) or where they are faculty_email
+    - INVIGILATOR: Can only access slots where they are in assigned_invigilators list
+    
+    Raises:
+        HTTPException(403): If user doesn't have access to this slot
+    """
     role = str(user.get("role") or "").strip()
+    email = str(user.get("email") or "").strip().lower()
+    
+    # SUPER_ADMIN has unrestricted access
     if role == "SUPER_ADMIN":
         return
+    
+    # INVIGILATOR: Must be in assigned_invigilators list
     if role == "INVIGILATOR":
-        email = str(user.get("email") or "").strip().lower()
         invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])]
         if email not in invigs:
-            raise HTTPException(403, "Invigilators can only access and monitor slots where they are listed in assigned_invigilators.")
+            raise HTTPException(403, "Invigilators can only access slots where they are assigned.")
         return
+    
+    # FACULTY: Must be the creator or faculty_email for this slot
+    if role == "FACULTY" or role == "FACULTY_EDITOR":
+        created_by = str(slot.get("created_by") or "").strip().lower()
+        faculty_email = str(slot.get("faculty_email") or "").strip().lower()
+        
+        # Allow access if user created the slot OR is the faculty_email
+        if email == created_by or email == faculty_email:
+            return
+        
+        # CRITICAL-002 FIX: Deny access - faculty trying to modify another faculty's slot
+        raise HTTPException(403, f"You do not have permission to access this exam slot. Only the creator or assigned faculty can modify it.")
+    
+    # Default: deny access for unknown roles
+    raise HTTPException(403, "Insufficient permissions to access this exam slot.")
 
 
 def kiosk_auth(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -857,9 +887,9 @@ def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
     
     for f in req.files:
         if not f.is_directory:
-            # HIGH-001: Validate file upload for security
+            # HIGH-001: Validate file upload for security (use configured MAX_FILE_SIZE_KB)
             try:
-                validate_upload_file(f.file_path, f.file_content, MAX_FILE_SIZE_KB)
+                validate_upload_file(f.file_path, f.file_content, max_size_kb=MAX_FILE_SIZE_KB)
             except ValueError as exc:
                 logger.warning(f"File upload validation failed for {ctx.cand['roll_number']}: {exc}")
                 raise HTTPException(400, str(exc))
