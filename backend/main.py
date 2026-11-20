@@ -2107,10 +2107,10 @@ def delete_slot(slot_id: str, user=Depends(faculty_editor)):
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates")
-def slot_candidates(slot_id: str, user=Depends(faculty_auth)):
+def slot_candidates(slot_id: str, sort: str = "roll", user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"candidates": service.candidate_summaries(slot["id"])}
+    return {"candidates": service.candidate_summaries(slot["id"], sort_by=sort)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates")

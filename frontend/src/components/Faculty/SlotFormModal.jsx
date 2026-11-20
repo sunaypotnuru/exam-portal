@@ -60,7 +60,38 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     scheduled_start: slot?.scheduled_start ? slot.scheduled_start.slice(0, 16) : '',
     auto_enroll: false,
   }));
-  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v && v.target ? (v.target.type === 'number' ? Number(v.target.value) : v.target.value) : v }));
+  const set = (k) => (v) => {
+    if (v && v.target) {
+      let val = v.target.value;
+      if (v.target.type === 'number') {
+        if (val === '') {
+          setF((x) => ({ ...x, [k]: '' }));
+          return;
+        }
+        val = val.replace(/^0+(?=\d)/, '');
+        const num = Number(val);
+        setF((x) => ({ ...x, [k]: isNaN(num) ? val : num }));
+        return;
+      }
+      setF((x) => ({ ...x, [k]: val }));
+    } else {
+      setF((x) => ({ ...x, [k]: v }));
+    }
+  };
+
+  const handleNumBlur = (k, fallback, min, max) => () => {
+    setF((x) => {
+      let val = x[k];
+      if (val === '' || val === null || isNaN(Number(val))) {
+        val = fallback;
+      } else {
+        val = Number(val);
+        if (min !== undefined && val < min) val = min;
+        if (max !== undefined && val > max) val = max;
+      }
+      return { ...x, [k]: val };
+    });
+  };
 
   useEffect(() => {
     facultyApi.subjects().then((r) => setSubjects(r.subjects || [])).catch(() => {});
@@ -102,7 +133,15 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
         const d = new Date(f.scheduled_start);
         if (!isNaN(d.getTime())) schedStart = d.toISOString();
       }
-      const body = { ...f, scheduled_start: schedStart };
+      const body = {
+        ...f,
+        duration_mins: Number(f.duration_mins) || (f.exam_type === 'MCQ' ? 60 : 180),
+        num_sets: Number(f.num_sets) || 4,
+        late_entry_mins: Number(f.late_entry_mins) || 0,
+        max_violations: Number(f.max_violations) || 10,
+        negative_factor: Number(f.negative_factor) ?? 0.25,
+        scheduled_start: schedStart,
+      };
       let res;
       if (editing) {
         delete body.exam_lab_id; delete body.auto_enroll;
@@ -213,9 +252,9 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
         <div className="f-section-title">Timing & papers</div>
         <div className="f-grid4">
-          <Field label="Duration (minutes)"><input type="number" min={5} max={1440} value={f.duration_mins} onChange={set('duration_mins')} disabled={live} /></Field>
-          <Field label="Question sets"><input type="number" min={1} max={8} value={f.num_sets} onChange={set('num_sets')} disabled={live} /></Field>
-          <Field label="Late entry window (min)" hint="0 = no limit"><input type="number" min={0} value={f.late_entry_mins} onChange={set('late_entry_mins')} /></Field>
+          <Field label="Duration (minutes)"><input type="number" min={5} max={1440} value={f.duration_mins} onChange={set('duration_mins')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('duration_mins', f.exam_type === 'MCQ' ? 60 : 180, 5, 1440)} disabled={live} /></Field>
+          <Field label="Question sets"><input type="number" min={1} max={8} value={f.num_sets} onChange={set('num_sets')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('num_sets', 4, 1, 8)} disabled={live} /></Field>
+          <Field label="Late entry window (min)" hint="0 = no limit"><input type="number" min={0} value={f.late_entry_mins} onChange={set('late_entry_mins')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('late_entry_mins', 0, 0, 720)} /></Field>
           <Field label="Scheduled start (optional)"><input type="datetime-local" value={f.scheduled_start} onChange={set('scheduled_start')} disabled={live} /></Field>
         </div>
 
@@ -228,7 +267,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
               <Toggle checked={f.negative_marking} onChange={set('negative_marking')} label="Enable Negative Marking" hint="Penalize incorrect attempts according to the deduction factor." />
               {f.negative_marking && (
                 <Field label="Negative Deduction Factor" hint="e.g. 0.25 = deduct 1/4 of question points for wrong answers">
-                  <input type="number" step="0.05" min={0} max={1} value={f.negative_factor} onChange={set('negative_factor')} />
+                  <input type="number" step="0.05" min={0} max={1} value={f.negative_factor} onChange={set('negative_factor')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('negative_factor', 0.25, 0, 1)} />
                 </Field>
               )}
             </div>
@@ -281,7 +320,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
                   <option value="mysql">MySQL (MariaDB 11 LTS)</option><option value="postgresql">PostgreSQL 16</option><option value="sqlite">SQLite 3</option>
                 </select>
               </Field>
-              <Field label="Auto-lock threshold (violation points)"><input type="number" min={1} max={1000} value={f.max_violations} onChange={set('max_violations')} /></Field>
+              <Field label="Auto-lock threshold (violation points)"><input type="number" min={1} max={1000} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} /></Field>
             </div>
           </>
         )}

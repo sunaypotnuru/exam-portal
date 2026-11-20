@@ -1131,7 +1131,7 @@ class ExamService:
             },
         }
 
-    def candidate_summaries(self, slot_id: str) -> List[Dict[str, Any]]:
+    def candidate_summaries(self, slot_id: str, sort_by: str = "roll") -> List[Dict[str, Any]]:
         clean_sid = str(slot_id).strip()
         now_ts = time.time()
         cached = self._summary_cache.get(clean_sid)
@@ -1183,6 +1183,38 @@ class ExamService:
             r["risk_score"] = risk["score"]
             r["risk_level"] = risk["level"]
             r["risk_breakdown"] = risk["breakdown"]
+
+        if sort_by == "priority":
+            # Sort dynamically by operational faculty priority:
+            # Tier 0: LOCKED / BLOCKED candidates (highest priority for invigilators to unblock/investigate)
+            # Tier 1: Active candidates with violations/anomalies (points > 0 or high risk)
+            # Tier 2: Active online candidates writing the exam
+            # Tier 3: Registered candidates who haven't started yet
+            # Tier 4: Submitted / completed candidates (at the bottom)
+            def _candidate_priority_key(c: Dict[str, Any]):
+                is_locked = bool(c.get("is_locked") or c.get("status") in ("LOCKED", "BLOCKED"))
+                status = (c.get("status") or "").upper()
+                v_points = int(c.get("violation_points") or 0)
+                risk_score = int(c.get("risk_score") or 0)
+                is_online = bool(c.get("online") or c.get("agent_online"))
+
+                if is_locked:
+                    tier = 0
+                elif status == "ACTIVE" and (v_points > 0 or risk_score >= 50):
+                    tier = 1
+                elif status == "ACTIVE" or (status != "SUBMITTED" and is_online):
+                    tier = 2
+                elif status == "REGISTERED":
+                    tier = 3
+                else:
+                    tier = 4
+
+                return (tier, -v_points, -risk_score, str(c.get("roll_number") or ""))
+
+            rows.sort(key=_candidate_priority_key)
+        else:
+            rows.sort(key=lambda c: str(c.get("roll_number") or ""))
+
         return rows
 
     def calculate_risk_score(self, slot_id: str, roll: str) -> Dict[str, Any]:

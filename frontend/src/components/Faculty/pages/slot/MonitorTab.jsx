@@ -179,7 +179,35 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       if (['REGISTERED', 'ACTIVE', 'SUBMITTED'].includes(status) && c.status !== status) return false;
       return !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase());
     });
-    return f.sort((a, b) => (sort === 'risk' ? riskScore(b) - riskScore(a) || a.roll_number.localeCompare(b.roll_number) : sort === 'time' ? (a.timing?.remaining_seconds ?? 1e9) - (b.timing?.remaining_seconds ?? 1e9) : a.roll_number.localeCompare(b.roll_number)));
+    return f.sort((a, b) => {
+      // 1. Blocked/Locked candidates ALWAYS float to the very top for immediate invigilator action
+      const aLocked = !!(a.is_locked || a.status === 'LOCKED' || a.status === 'BLOCKED');
+      const bLocked = !!(b.is_locked || b.status === 'LOCKED' || b.status === 'BLOCKED');
+      if (aLocked !== bLocked) return aLocked ? -1 : 1;
+
+      // 2. Sort mode handling
+      if (sort === 'risk') {
+        const rDiff = riskScore(b) - riskScore(a);
+        if (rDiff !== 0) return rDiff;
+        const vDiff = (b.violation_points || 0) - (a.violation_points || 0);
+        if (vDiff !== 0) return vDiff;
+      } else if (sort === 'time') {
+        const tDiff = (a.timing?.remaining_seconds ?? 1e9) - (b.timing?.remaining_seconds ?? 1e9);
+        if (tDiff !== 0) return tDiff;
+      }
+
+      // 3. Active writing candidates appear before unstarted/submitted
+      const aActive = a.status === 'ACTIVE' || a.online;
+      const bActive = b.status === 'ACTIVE' || b.online;
+      if (aActive !== bActive) return aActive ? -1 : 1;
+
+      // 4. Completed/submitted candidates appear at the very bottom
+      const aDone = a.status === 'SUBMITTED';
+      const bDone = b.status === 'SUBMITTED';
+      if (aDone !== bDone) return aDone ? 1 : -1;
+
+      return a.roll_number.localeCompare(b.roll_number);
+    });
   }, [cands, q, status, set, sort]);
 
   const counts = {

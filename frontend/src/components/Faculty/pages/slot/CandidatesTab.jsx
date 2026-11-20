@@ -30,6 +30,28 @@ export default function CandidatesTab({ slot, editor, user }) {
     if (statusFilter === 'PRESENT') return isPresent;
     if (statusFilter === 'ABSENT') return !isPresent;
     return c.status === statusFilter;
+  }).sort((a, b) => {
+    // 1. Blocked/Locked candidates ALWAYS float to the very top for immediate invigilator action
+    const aLocked = !!(a.is_locked || a.status === 'LOCKED' || a.status === 'BLOCKED');
+    const bLocked = !!(b.is_locked || b.status === 'LOCKED' || b.status === 'BLOCKED');
+    if (aLocked !== bLocked) return aLocked ? -1 : 1;
+
+    // 2. High risk / violations
+    const aRisk = (a.violation_points || 0) > 0 || (a.risk_score || 0) >= 50;
+    const bRisk = (b.violation_points || 0) > 0 || (b.risk_score || 0) >= 50;
+    if (aRisk !== bRisk) return aRisk ? -1 : 1;
+
+    // 3. Active writing candidates appear before unstarted/submitted
+    const aActive = a.status === 'ACTIVE' || a.online;
+    const bActive = b.status === 'ACTIVE' || b.online;
+    if (aActive !== bActive) return aActive ? -1 : 1;
+
+    // 4. Completed/submitted candidates appear at the bottom
+    const aDone = a.status === 'SUBMITTED';
+    const bDone = b.status === 'SUBMITTED';
+    if (aDone !== bDone) return aDone ? 1 : -1;
+
+    return a.roll_number.localeCompare(b.roll_number);
   });
   const codes = (slot.set_codes && slot.set_codes.length) ? slot.set_codes : Array.from({ length: slot.num_sets || 1 }, (_, i) => `SET_${String.fromCharCode(65 + i)}`);
   const locked = slot.status === 'COMPLETED';
