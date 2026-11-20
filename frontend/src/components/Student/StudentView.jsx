@@ -4,6 +4,7 @@ import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
   HelpCircle, Sparkles, Sun, Moon, Contrast, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2, Code2,
+  Folder, FolderPlus, FolderOpen,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
@@ -106,6 +107,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [toasts, setToasts] = useState([]);
   const [running, setRunning] = useState(false);
   const [newName, setNewName] = useState(null);
+  const [newFolderName, setNewFolderName] = useState(null);
+  const [customFolders, setCustomFolders] = useState(() => new Set());
+  const [collapsedFolders, setCollapsedFolders] = useState(() => new Set());
   const [renaming, setRenaming] = useState(null);
   const [disconnectedSecs, setDisconnectedSecs] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -313,6 +317,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           studentApi.artifacts().catch(() => ({ artifacts: [] })),
         ]);
         if (!alive) return;
+        const loadedFolders = new Set(
+          (fres.files || []).filter((f) => f.is_directory).map((f) => f.file_path)
+        );
+        setCustomFolders(loadedFolders);
         const map = {};
         fres.files.filter((f) => !f.is_directory).forEach((f) => {
           map[f.file_path] = f.file_content || '';
@@ -665,6 +673,217 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     } catch (e) { toast(e.message, 'error'); }
   };
 
+  const validFolderName = (name) => {
+    const n = (name || '').trim().replace(/\\/g, '/');
+    if (!n || n.startsWith('/') || n.endsWith('/') || n.includes('..') || n.split('/').some((s) => s.startsWith('.') || !s)) return 'Invalid folder name.';
+    if (!/^[\w\-./ ]+$/.test(n)) return 'Use letters, digits, - _ / only.';
+    return null;
+  };
+
+  const createFolder = async (folderPath) => {
+    const target = (folderPath || newFolderName || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    const err = validFolderName(target);
+    if (err) { toast(err, 'error'); return; }
+    setCustomFolders((prev) => new Set([...prev, target]));
+    setNewFolderName(null);
+    try {
+      await studentApi.save([{ file_path: target, file_content: '', is_directory: true }]);
+      toast(`Folder "${target}" created`, 'success');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const deleteFolder = async (folderPath) => {
+    if (!window.confirm(`Delete folder "${folderPath}" and all files inside it? This cannot be undone.`)) return;
+    try {
+      await studentApi.remove(folderPath);
+      const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
+      setFiles((prev) => prev.filter((f) => !f.file_path.startsWith(prefix) && f.file_path !== folderPath));
+      setContents((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (k.startsWith(prefix) || k === folderPath) delete next[k];
+        });
+        return next;
+      });
+      setDirty((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (k.startsWith(prefix) || k === folderPath) delete next[k];
+        });
+        return next;
+      });
+      setTabs((prev) => prev.filter((p) => !p.startsWith(prefix) && p !== folderPath));
+      setCustomFolders((prev) => {
+        const next = new Set(prev);
+        next.delete(folderPath);
+        for (const f of next) {
+          if (f.startsWith(prefix)) next.delete(f);
+        }
+        return next;
+      });
+      toast(`Folder "${folderPath}" deleted`, 'info');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const toggleFolder = (folderPath) => {
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderPath)) next.delete(folderPath);
+      else next.add(folderPath);
+      return next;
+    });
+  };
+
+  const allFolderPaths = useMemo(() => {
+    const set = new Set(customFolders);
+    files.forEach((f) => {
+      const parts = f.file_path.split('/');
+      if (parts.length > 1) {
+        let cur = '';
+        for (let i = 0; i < parts.length - 1; i++) {
+          cur = cur ? `${cur}/${parts[i]}` : parts[i];
+          set.add(cur);
+        }
+      }
+    });
+    return set;
+  }, [files, customFolders]);
+
+  const fileTree = useMemo(() => {
+    const root = { name: '', path: '', isDir: true, children: {}, files: [] };
+    allFolderPaths.forEach((fPath) => {
+      const parts = fPath.split('/');
+      let cur = root;
+      let curPath = '';
+      parts.forEach((part) => {
+        curPath = curPath ? `${curPath}/${part}` : part;
+        if (!cur.children[part]) {
+          cur.children[part] = { name: part, path: curPath, isDir: true, children: {}, files: [] };
+        }
+        cur = cur.children[part];
+      });
+    });
+
+    files.forEach((file) => {
+      const parts = file.file_path.split('/');
+      if (parts.length === 1) {
+        root.files.push(file);
+      } else {
+        const dirParts = parts.slice(0, -1);
+        let cur = root;
+        let curPath = '';
+        dirParts.forEach((part) => {
+          curPath = curPath ? `${curPath}/${part}` : part;
+          if (!cur.children[part]) {
+            cur.children[part] = { name: part, path: curPath, isDir: true, children: {}, files: [] };
+          }
+          cur = cur.children[part];
+        });
+        cur.files.push(file);
+      }
+    });
+
+    return root;
+  }, [files, allFolderPaths]);
+
+  const renderTree = (node, level = 0) => {
+    const subfolderKeys = Object.keys(node.children).sort();
+    const sortedFiles = [...node.files].sort((a, b) => a.file_path.localeCompare(b.file_path));
+
+    return (
+      <React.Fragment key={node.path || 'root'}>
+        {subfolderKeys.map((key) => {
+          const childNode = node.children[key];
+          const isCollapsed = collapsedFolders.has(childNode.path);
+          return (
+            <div key={childNode.path}>
+              <div
+                className="file-row folder-row"
+                style={{ paddingLeft: `${8 + level * 14}px`, userSelect: 'none' }}
+                onClick={() => toggleFolder(childNode.path)}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', marginRight: 4, color: 'var(--muted, #9ca3af)' }}>
+                  {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                </span>
+                {isCollapsed ? <Folder size={14} color="#60a5fa" /> : <FolderOpen size={14} color="#93c5fd" />}
+                <span className="mono" style={{ fontWeight: 600, fontSize: '.84rem' }}>
+                  {childNode.name}
+                </span>
+                {workable && (
+                  <span className="file-actions">
+                    <button
+                      title="New file in this folder"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setNewName(`${childNode.path}/`);
+                        if (collapsedFolders.has(childNode.path)) toggleFolder(childNode.path);
+                      }}
+                    >
+                      <FilePlus size={12} />
+                    </button>
+                    <button
+                      title="Delete folder"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteFolder(childNode.path);
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </span>
+                )}
+              </div>
+              {!isCollapsed && renderTree(childNode, level + 1)}
+            </div>
+          );
+        })}
+
+        {sortedFiles.map((f) => {
+          const p = f.file_path;
+          const basename = p.split('/').pop();
+          if (renaming?.from === p) {
+            return (
+              <div key={p} className="side-input" style={{ paddingLeft: `${8 + level * 14}px` }}>
+                <input
+                  autoFocus
+                  value={renaming.to}
+                  onChange={(e) => setRenaming({ from: p, to: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') renameFile();
+                    if (e.key === 'Escape') setRenaming(null);
+                  }}
+                />
+                <button onClick={renameFile}>OK</button>
+              </div>
+            );
+          }
+          return (
+            <div
+              key={p}
+              className={`file-row ${activeFile === p ? 'on' : ''}`}
+              style={{ paddingLeft: `${8 + (level > 0 ? (level * 14 + 18) : 4)}px` }}
+              onClick={() => openFile(p)}
+            >
+              {readOnly.includes(p) ? <Lock size={13} /> : isPdf(p) ? <FileText size={14} color="#ef4444" /> : isDoc(p) ? <FileText size={14} color="#3b82f6" /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} />}
+              <span className="mono" title={p}>{level > 0 ? basename : p}</span>
+              {dirty[p] && <i className="dirty-dot" />}
+              {!readOnly.includes(p) && workable && (
+                <span className="file-actions">
+                  <button title="Rename" onClick={(e) => { e.stopPropagation(); setRenaming({ from: p, to: p }); }}><Pencil size={12} /></button>
+                  <button title="Delete" onClick={(e) => { e.stopPropagation(); deleteFile(p); }}><Trash2 size={12} /></button>
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </React.Fragment>
+    );
+  };
+
   // ---- actions ---------------------------------------------------------------------------
   const runTests = async (id) => {
     await saveAll();
@@ -914,9 +1133,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <Globe size={13} /> {activeFile === PREVIEW_TAB ? 'Code' : 'Preview'}
             </button>
           )}
-          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'jellyfish' : 'light'))} title={`Current: ${theme === 'dark' ? 'Antigravity Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}>
+          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'jellyfish' : 'light'))} title={`Current: ${theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}>
             {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
-            {' '}{theme === 'dark' ? 'Antigravity' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
+            {' '}{theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
           </button>
           <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isBinary(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={reenterFs} title="Fullscreen"><Maximize2 size={14} /></button>
@@ -971,30 +1190,50 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             <div className="side-scroll">
               <div className="side-title-row">
                 <span>WORKSPACE</span>
-                {state.slot?.allow_file_create !== false && <button className="icon-btn" title="New file" onClick={() => setNewName('')} disabled={!workable}><FilePlus size={15} /></button>}
+                {state.slot?.allow_file_create !== false && (
+                  <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                    <button className="icon-btn" title="New file" onClick={() => setNewName('')} disabled={!workable}>
+                      <FilePlus size={15} />
+                    </button>
+                    <button className="icon-btn" title="New folder" onClick={() => setNewFolderName('')} disabled={!workable}>
+                      <FolderPlus size={15} />
+                    </button>
+                  </div>
+                )}
               </div>
               {newName !== null && (
-                <div className="side-input"><input autoFocus placeholder="name.ext" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createFile(); if (e.key === 'Escape') setNewName(null); }} /><button onClick={createFile}>Add</button></div>
+                <div className="side-input">
+                  <input
+                    autoFocus
+                    placeholder="name.ext or path/name.ext"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') createFile();
+                      if (e.key === 'Escape') setNewName(null);
+                    }}
+                  />
+                  <button onClick={createFile}>Add</button>
+                  <button onClick={() => setNewName(null)}>Cancel</button>
+                </div>
               )}
-              {files.map((f) => {
-                const p = f.file_path;
-                if (renaming?.from === p) {
-                  return <div key={p} className="side-input"><input autoFocus value={renaming.to} onChange={(e) => setRenaming({ from: p, to: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') renameFile(); if (e.key === 'Escape') setRenaming(null); }} /><button onClick={renameFile}>OK</button></div>;
-                }
-                return (
-                  <div key={p} className={`file-row ${activeFile === p ? 'on' : ''}`} onClick={() => openFile(p)}>
-                    {readOnly.includes(p) ? <Lock size={13} /> : isPdf(p) ? <FileText size={14} color="#ef4444" /> : isDoc(p) ? <FileText size={14} color="#3b82f6" /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} />}
-                    <span className="mono">{p}</span>
-                    {dirty[p] && <i className="dirty-dot" />}
-                    {!readOnly.includes(p) && workable && (
-                      <span className="file-actions">
-                        <button title="Rename" onClick={(e) => { e.stopPropagation(); setRenaming({ from: p, to: p }); }}><Pencil size={12} /></button>
-                        <button title="Delete" onClick={(e) => { e.stopPropagation(); deleteFile(p); }}><Trash2 size={12} /></button>
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
+              {newFolderName !== null && (
+                <div className="side-input">
+                  <input
+                    autoFocus
+                    placeholder="folder_name"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') createFolder();
+                      if (e.key === 'Escape') setNewFolderName(null);
+                    }}
+                  />
+                  <button onClick={() => createFolder()}>Add</button>
+                  <button onClick={() => setNewFolderName(null)}>Cancel</button>
+                </div>
+              )}
+              {renderTree(fileTree, 0)}
               <div className="side-hint">{MOD}+Enter run · {MOD}+S save · {MOD}+C / {MOD}+V work inside the editor only.</div>
             </div>
           )}

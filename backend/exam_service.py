@@ -104,11 +104,11 @@ def set_codes(n: int) -> List[str]:
 # =============================================================================
 EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     # --- browser ---
-    "FULLSCREEN_EXIT": ("HIGH", 2, "Exited fullscreen"),
+    "FULLSCREEN_EXIT": ("INFO", 0, "Exited fullscreen (mandatory prompt active)"),
     "TAB_SWITCH": ("HIGH", 2, "Switched tab / minimised window"),
     "WINDOW_BLUR": ("MEDIUM", 1, "Exam window lost focus"),
-    "TAB_SWITCH_ATTEMPT": ("LOW", 1, "Blocked browser shortcut"),
-    "WINDOWS_KEY_ATTEMPT": ("LOW", 1, "Windows/Meta key pressed"),
+    "TAB_SWITCH_ATTEMPT": ("INFO", 0, "Blocked browser shortcut"),
+    "WINDOWS_KEY_ATTEMPT": ("INFO", 0, "Windows/Meta key pressed"),
     "CONTEXT_MENU": ("LOW", 0, "Right-click context menu blocked"),
     "DEVTOOLS_ATTEMPT": ("HIGH", 2, "Tried to open developer tools"),
     "DEVTOOLS_OPEN": ("CRITICAL", 4, "Developer tools detected open"),
@@ -153,7 +153,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "BROWSER_TAMPER_ATTEMPT": ("INFO", 0, "Secondary browser instance closed"),
     "TASKBAR_ACCESS_BLOCKED": ("INFO", 0, "Taskbar or Start menu access redirected"),
     "MULTIPLE_MONITORS_DETECTED": ("CRITICAL", 4, "Multiple displays detected (agent)"),
-    "KEYBOARD_TRAP_BLOCKED": ("LOW", 1, "Blocked system shortcut"),
+    "KEYBOARD_TRAP_BLOCKED": ("INFO", 0, "Blocked system shortcut"),
     "SCREENSHOT_ATTEMPT_BLOCKED": ("HIGH", 2, "Screenshot attempt blocked"),
     "CLIPBOARD_PASTE_BLOCKED": ("MEDIUM", 1, "Clipboard paste blocked (OS)"),
     "FOREGROUND_APP_CHANGED": ("HIGH", 2, "Another application came to the foreground"),

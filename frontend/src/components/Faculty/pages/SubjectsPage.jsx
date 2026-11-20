@@ -4,7 +4,7 @@ import { Empty, Field } from '../common';
 import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 
-export default function SubjectsPage({ user }) {
+export default function SubjectsPage({ user, embedded = false }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.subjects(), []);
   const [f, setF] = useState({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
@@ -51,14 +51,8 @@ export default function SubjectsPage({ user }) {
     }
   };
 
-  return (
-    <div className="f-page">
-      <div className="f-page-head">
-        <div>
-          <h1>Laboratory Subjects</h1>
-          <p>Subjects offered for lab examinations. Picked when creating an exam slot.</p>
-        </div>
-      </div>
+  const body = (
+    <>
       <div className="f-toolbar" style={{ marginBottom: 16 }}>
         <div className="f-search">
           <Search size={15} />
@@ -128,6 +122,20 @@ export default function SubjectsPage({ user }) {
           </form>
         )}
       </div>
+    </>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <div className="f-page">
+      <div className="f-page-head">
+        <div>
+          <h1>Laboratory Subjects</h1>
+          <p>Subjects offered for lab examinations. Picked when creating an exam slot.</p>
+        </div>
+      </div>
+      {body}
     </div>
   );
 }

@@ -105,16 +105,27 @@ function LiveAlerts() {
     }
     if (m.event !== 'telemetry' || !m.telemetry) return;
     const t = m.telemetry;
-    if (['HIGH', 'CRITICAL'].includes(t.severity)) {
-      toast(`${t.severity}: ${t.roll_number} ${t.student_name ? `(${t.student_name}) ` : ''}— ${t.details?.label || t.event_type}`, t.severity === 'CRITICAL' ? 'error' : 'warn', 7000);
+    if (['MEDIUM', 'HIGH', 'CRITICAL'].includes(t.severity)) {
+      toast(`${t.severity}: ${t.roll_number} ${t.student_name ? `(${t.student_name}) ` : ''}— ${t.details?.label || t.event_type}`, t.severity === 'CRITICAL' ? 'error' : t.severity === 'HIGH' ? 'warn' : 'info', 6000);
       let sound = true;
       try { sound = localStorage.getItem('uai_alert_sound') !== 'off'; } catch { /* ignore */ }
-      if (sound && t.severity === 'CRITICAL') {
+      if (sound) {
         try {
-          const ctx = new (window.AudioContext || window.webkitAudioContext)();
-          const o = ctx.createOscillator(); const g = ctx.createGain();
-          o.frequency.value = 880; o.type = 'square'; g.gain.value = 0.05;
-          o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.18);
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (AudioContextClass) {
+            const ctx = new AudioContextClass();
+            if (ctx.state === 'suspended') ctx.resume();
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(t.severity === 'CRITICAL' ? 880 : t.severity === 'HIGH' ? 760 : 640, ctx.currentTime);
+            g.gain.setValueAtTime(0.07, ctx.currentTime);
+            g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+            o.connect(g);
+            g.connect(ctx.destination);
+            o.start();
+            o.stop(ctx.currentTime + 0.15);
+          }
         } catch { /* ignore */ }
       }
     }
@@ -151,7 +162,7 @@ function Shell({ user, setUser, onLogout }) {
   } else if (page === 'students') {
     content = isInvigilator ? <SlotsPage go={go} user={user} /> : <StudentsPage user={user} />;
   } else if (page === 'subjects') {
-    content = isInvigilator ? <SlotsPage go={go} user={user} /> : <SubjectsPage user={user} />;
+    content = <SettingsPage section="subjects" go={go} user={user} setUser={setUser} onLogout={onLogout} />;
   } else if (page === 'audit') {
     content = isSuperAdmin ? <AuditPage /> : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'settings') {

@@ -68,8 +68,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
       if (!fs) {
         voiceAnnouncer.announceFullscreenExit();
-        report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode');
-        checkStrikes('Left fullscreen');
+        report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
       }
     };
 

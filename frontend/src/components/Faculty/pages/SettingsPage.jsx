@@ -1,18 +1,68 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2, XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive } from 'lucide-react';
+import {
+  User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2,
+  XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive, BookMarked, Zap, Briefcase, Building2
+} from 'lucide-react';
 import { Empty, Field, Toggle } from '../common';
 import { useAsync, useToast, fmtDateTime } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import ExamLogo from '../../Common/ExamLogo';
 import { useBranding } from '../../../hooks/useBranding';
+import SubjectsPage from './SubjectsPage';
+
+const PREFIX_OPTIONS = ['Dr.', 'Prof.', 'Assoc. Prof.', 'Asst. Prof.', 'Mr.', 'Ms.', 'Mrs.'];
+
+const DEFAULT_DESIGNATIONS = [
+  'Professor',
+  'Associate Professor',
+  'Assistant Professor',
+  'Dean',
+  'Head of Department (HOD)',
+  'Lecturer',
+  'Visiting Faculty',
+  'Lab Assistant',
+  'Invigilator',
+];
+
+const DEFAULT_DEPARTMENTS = [
+  'Computer Science & AI',
+  'Data Science & Analytics',
+  'Information Technology',
+  'Cybersecurity & Networks',
+  'Software Engineering',
+  'Electronics & Computing',
+];
+
+export function getStoredDesignations() {
+  try {
+    const raw = localStorage.getItem('uai_faculty_designations');
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) return arr;
+    }
+  } catch { /* ignore */ }
+  return DEFAULT_DESIGNATIONS;
+}
+
+export function getStoredDepartments() {
+  try {
+    const raw = localStorage.getItem('uai_faculty_departments');
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) return arr;
+    }
+  } catch { /* ignore */ }
+  return DEFAULT_DEPARTMENTS;
+}
 
 const SECTIONS = [
   ['profile', User, 'Profile'],
   ['security', KeyRound, 'Password'],
   ['branding', Palette, 'Branding & Logo'],
   ['notifications', Bell, 'Alerts'],
-  ['academic_years', GraduationCap, 'Academic Cohorts'],
-  ['access', Users, 'Faculty access'],
+  ['academic_structure', GraduationCap, 'Academic & Faculty Structure'],
+  ['subjects', BookMarked, 'Course Subjects'],
+  ['access', Users, 'Faculty & Invigilators'],
   ['verify', FileCheck2, 'Verify evidence'],
   ['system', Server, 'System health'],
 ];
@@ -20,21 +70,43 @@ const SECTIONS = [
 function Profile({ user, onLogout }) {
   const toast = useToast();
   const [editing, setEditing] = useState(false);
+  const designations = getStoredDesignations();
+  const departments = getStoredDepartments();
+
+  const parseNamePrefix = (name = '') => {
+    for (const p of PREFIX_OPTIONS) {
+      if (name.startsWith(p + ' ')) {
+        return { prefix: p, clean: name.slice(p.length + 1) };
+      }
+    }
+    return { prefix: 'Dr.', clean: name };
+  };
+
+  const parsed = parseNamePrefix(user?.full_name || '');
+  const [prefix, setPrefix] = useState(user?.title_prefix || parsed.prefix);
   const [form, setForm] = useState({
-    full_name: user?.full_name || '',
-    department: user?.department || '',
+    full_name: parsed.clean,
+    designation: user?.designation || 'Assistant Professor',
+    department: user?.department || 'Computer Science & AI',
   });
   const [busy, setBusy] = useState(false);
 
   const handleUpdate = async (e) => {
     e.preventDefault();
     setBusy(true);
+    const combinedName = `${prefix} ${form.full_name.trim()}`;
     try {
-      await facultyApi.updateProfile(form);
+      await facultyApi.updateProfile({
+        ...form,
+        full_name: combinedName,
+        title_prefix: prefix,
+      });
       toast('Profile updated successfully', 'success');
       setEditing(false);
       if (user) {
-        user.full_name = form.full_name;
+        user.full_name = combinedName;
+        user.title_prefix = prefix;
+        user.designation = form.designation;
         user.department = form.department;
       }
     } catch (err) {
@@ -54,11 +126,26 @@ function Profile({ user, onLogout }) {
       </div>
       {editing ? (
         <form onSubmit={handleUpdate}>
-          <Field label="Full Name">
-            <input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
+          <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
+            <Field label="Title / Prefix">
+              <select value={prefix} onChange={(e) => setPrefix(e.target.value)}>
+                {PREFIX_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </Field>
+            <Field label="Full Name">
+              <input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} placeholder="e.g. A. K. Sharma" />
+            </Field>
+          </div>
+          <Field label="Academic Designation">
+            <select value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })}>
+              {designations.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
           </Field>
           <Field label="Department">
-            <input value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
+            <input value={form.department} list="department-list" onChange={(e) => setForm({ ...form, department: e.target.value })} />
+            <datalist id="department-list">
+              {departments.map((d) => <option key={d} value={d} />)}
+            </datalist>
           </Field>
           <div style={{ marginTop: 12 }}>
             <button className="f-btn f-btn-primary" disabled={busy}>
@@ -69,7 +156,9 @@ function Profile({ user, onLogout }) {
       ) : (
         <div className="f-kv-grid">
           <div><span>Name</span><b>{user?.full_name || '—'}</b></div><div><span>Email</span><b>{user?.email || '—'}</b></div>
-          <div><span>Role</span><b>{(user?.role || 'FACULTY').replace('_', ' ')}</b></div><div><span>Department</span><b>{user?.department || '—'}</b></div>
+          <div><span>Designation</span><b>{user?.designation || 'Faculty'}</b></div>
+          <div><span>Department</span><b>{user?.department || '—'}</b></div>
+          <div><span>Role</span><b>{(user?.role || 'FACULTY').replace('_', ' ')}</b></div>
         </div>
       )}
       <button className="f-btn f-btn-ghost-danger" style={{ marginTop: 16 }} onClick={onLogout}><LogOut size={15} /> Sign out of this device</button>
@@ -273,8 +362,8 @@ function Notifications() {
   return (
     <section className="f-card" style={{ maxWidth: 620 }}>
       <div className="f-card-head"><h3>Real-time alerts</h3></div>
-      <p className="f-muted" style={{ marginBottom: 12 }}>HIGH and CRITICAL anomalies always pop up as notifications on every page of the portal.</p>
-      <Toggle checked={sound} onChange={(v) => { setSound(v); try { localStorage.setItem('uai_alert_sound', v ? 'on' : 'off'); } catch { /* ignore */ } }} label="Play a beep for CRITICAL anomalies" hint="Useful when the monitor is open on the invigilator desk." />
+      <p className="f-muted" style={{ marginBottom: 12 }}>Proctoring anomalies pop up in real time on every page of the portal.</p>
+      <Toggle checked={sound} onChange={(v) => { setSound(v); try { localStorage.setItem('uai_alert_sound', v ? 'on' : 'off'); } catch { /* ignore */ } }} label="Play a gentle beep for anomalies" hint="Emits a brief audio chime on the invigilator computer so you are notified immediately." />
     </section>
   );
 }
@@ -282,9 +371,35 @@ function Notifications() {
 function Access({ user }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.users(), []);
-  const [f, setF] = useState({ email: '', full_name: '', password: '', role: 'FACULTY', department: 'Computer Science & AI' });
+  const designations = getStoredDesignations();
+  const departments = getStoredDepartments();
+  const [prefix, setPrefix] = useState('Dr.');
+  const [f, setF] = useState({
+    email: '',
+    full_name: '',
+    password: '',
+    role: 'FACULTY',
+    designation: 'Assistant Professor',
+    department: 'Computer Science & AI',
+  });
   const admin = user?.role === 'SUPER_ADMIN';
-  const add = async (e) => { e.preventDefault(); try { setData(await facultyApi.addUser(f)); toast('Access granted', 'success'); setF({ ...f, email: '', full_name: '', password: '' }); } catch (ex) { toast(ex.message, 'error'); } };
+
+  const add = async (e) => {
+    e.preventDefault();
+    const cleanName = f.full_name.trim();
+    const formattedName = cleanName.startsWith(prefix) ? cleanName : `${prefix} ${cleanName}`;
+    try {
+      setData(await facultyApi.addUser({
+        ...f,
+        full_name: formattedName,
+        title_prefix: prefix,
+      }));
+      toast(`Access granted to ${formattedName}`, 'success');
+      setF({ ...f, email: '', full_name: '', password: '' });
+    } catch (ex) {
+      toast(ex.message, 'error');
+    }
+  };
   const toggle = async (u) => { try { setData(await facultyApi.setUserActive(u.email, !u.is_active)); } catch (e) { toast(e.message, 'error'); } };
   const del = async (u) => { if (!window.confirm(`Revoke access for ${u.email}?`)) return; try { setData(await facultyApi.deleteUser(u.email)); } catch (e) { toast(e.message, 'error'); } };
   const resetUserPw = async (u) => {
@@ -308,10 +423,13 @@ function Access({ user }) {
         <div className="f-card-head"><h3>Faculty & invigilator accounts</h3></div>
         {(data?.users || []).length === 0 ? <Empty /> : (
           <table className="f-table">
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last login</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Designation / Dept</th><th>Status</th><th /></tr></thead>
             <tbody>{(data?.users || []).map((u) => (
               <tr key={u.email}>
-                <td><b>{u.full_name}</b></td><td>{u.email}</td><td><span className="f-tag">{u.role}</span></td><td className="nowrap">{fmtDateTime(u.last_login_at)}</td>
+                <td><b>{u.full_name}</b></td>
+                <td>{u.email}</td>
+                <td><span className="f-tag">{u.role}</span></td>
+                <td><span style={{ fontSize: '.82rem' }}>{u.designation || 'Faculty'} · {u.department || 'General'}</span></td>
                 <td>{u.is_active ? <span className="badge badge-launched">active</span> : <span className="badge badge-locked">disabled</span>}</td>
                 <td className="nowrap">{admin && u.email !== user?.email && (
                   <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
@@ -328,9 +446,28 @@ function Access({ user }) {
       {admin ? (
         <form className="f-card" onSubmit={add}>
           <div className="f-card-head"><h3><Plus size={16} /> Grant access</h3></div>
-          <Field label="Email"><input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-          <Field label="Full name"><input required value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
-          <Field label="Temporary password" hint="Min 8 characters; ask them to change it."><input required minLength={8} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          <Field label="Email address"><input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="faculty@institution.edu" /></Field>
+          <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
+            <Field label="Prefix">
+              <select value={prefix} onChange={(e) => setPrefix(e.target.value)}>
+                {PREFIX_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </Field>
+            <Field label="Full name">
+              <input required value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} placeholder="e.g. Ramesh Sharma" />
+            </Field>
+          </div>
+          <Field label="Academic Designation">
+            <select value={f.designation} onChange={(e) => setF({ ...f, designation: e.target.value })}>
+              {designations.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </Field>
+          <Field label="Department">
+            <input list="access-dept-list" value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} placeholder="e.g. Computer Science & AI" />
+            <datalist id="access-dept-list">
+              {departments.map((d) => <option key={d} value={d} />)}
+            </datalist>
+          </Field>
           <Field label="Role">
             <select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
               <option value="FACULTY">Faculty — full exam management</option>
@@ -338,7 +475,9 @@ function Access({ user }) {
               <option value="SUPER_ADMIN">Super admin — also manages accounts</option>
             </select>
           </Field>
-          <Field label="Department"><input value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} /></Field>
+          <Field label="Temporary password" hint="Min 8 characters; ask them to change it on first login.">
+            <input required minLength={8} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+          </Field>
           <button className="f-btn f-btn-primary f-btn-block">Grant access</button>
         </form>
       ) : <section className="f-card"><p className="f-muted">Only the Super Administrator can manage accounts.</p></section>}
@@ -364,14 +503,25 @@ function Verify() {
   );
 }
 
-function AcademicYearsSection({ user }) {
+function AcademicStructureSection({ user }) {
   const toast = useToast();
+  const [subTab, setSubTab] = useState('cohorts'); // 'cohorts' | 'designations' | 'departments'
+
+  // Cohorts state
   const [years, setYears] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [newYearName, setNewYearName] = useState('');
   const [editingIdx, setEditingIdx] = useState(null);
   const [editVal, setEditVal] = useState('');
+
+  // Designations state
+  const [designations, setDesignations] = useState(getStoredDesignations);
+  const [newDesignation, setNewDesignation] = useState('');
+
+  // Departments state
+  const [departments, setDepartments] = useState(getStoredDepartments);
+  const [newDepartment, setNewDepartment] = useState('');
 
   const load = () => {
     setLoading(true);
@@ -403,7 +553,7 @@ function AcademicYearsSection({ user }) {
     }
   };
 
-  const handleAdd = (e) => {
+  const handleAddYear = (e) => {
     e.preventDefault();
     const clean = newYearName.trim();
     if (!clean) return;
@@ -416,7 +566,7 @@ function AcademicYearsSection({ user }) {
     setNewYearName('');
   };
 
-  const handleDelete = (idx) => {
+  const handleDeleteYear = (idx) => {
     if (years.length <= 1) {
       toast('You must keep at least one cohort.', 'error');
       return;
@@ -445,91 +595,321 @@ function AcademicYearsSection({ user }) {
     saveYears(['1st Year', '2nd Year', '3rd Year', '4th Year']);
   };
 
+  // Designation handlers
+  const handleAddDesignation = (e) => {
+    e.preventDefault();
+    const clean = newDesignation.trim();
+    if (!clean) return;
+    if (designations.some((d) => d.toLowerCase() === clean.toLowerCase())) {
+      toast(`Designation "${clean}" already exists.`, 'warn');
+      return;
+    }
+    const updated = [...designations, clean];
+    setDesignations(updated);
+    localStorage.setItem('uai_faculty_designations', JSON.stringify(updated));
+    setNewDesignation('');
+    toast('Designation added', 'success');
+  };
+
+  const handleDeleteDesignation = (idx) => {
+    if (designations.length <= 1) {
+      toast('You must keep at least one designation.', 'error');
+      return;
+    }
+    const updated = designations.filter((_, i) => i !== idx);
+    setDesignations(updated);
+    localStorage.setItem('uai_faculty_designations', JSON.stringify(updated));
+    toast('Designation removed', 'info');
+  };
+
+  const handleResetDesignations = () => {
+    if (!window.confirm('Reset faculty designations to default list?')) return;
+    setDesignations(DEFAULT_DESIGNATIONS);
+    localStorage.setItem('uai_faculty_designations', JSON.stringify(DEFAULT_DESIGNATIONS));
+    toast('Designations reset to defaults', 'success');
+  };
+
+  // Department handlers
+  const handleAddDepartment = (e) => {
+    e.preventDefault();
+    const clean = newDepartment.trim();
+    if (!clean) return;
+    if (departments.some((d) => d.toLowerCase() === clean.toLowerCase())) {
+      toast(`Department "${clean}" already exists.`, 'warn');
+      return;
+    }
+    const updated = [...departments, clean];
+    setDepartments(updated);
+    localStorage.setItem('uai_faculty_departments', JSON.stringify(updated));
+    setNewDepartment('');
+    toast('Department added', 'success');
+  };
+
+  const handleDeleteDepartment = (idx) => {
+    if (departments.length <= 1) {
+      toast('You must keep at least one department.', 'error');
+      return;
+    }
+    const updated = departments.filter((_, i) => i !== idx);
+    setDepartments(updated);
+    localStorage.setItem('uai_faculty_departments', JSON.stringify(updated));
+    toast('Department removed', 'info');
+  };
+
+  const handleResetDepartments = () => {
+    if (!window.confirm('Reset departments to default list?')) return;
+    setDepartments(DEFAULT_DEPARTMENTS);
+    localStorage.setItem('uai_faculty_departments', JSON.stringify(DEFAULT_DEPARTMENTS));
+    toast('Departments reset to defaults', 'success');
+  };
+
   if (loading) return <div className="f-center-pad"><div className="spinner" /></div>;
 
   return (
-    <div className="f-two-col wide-left">
-      <section className="f-card">
-        <div className="f-card-head">
-          <div>
-            <h3>Academic Cohorts / Years</h3>
-            <p className="f-muted" style={{ margin: 0, fontSize: '.8rem' }}>
-              Configure degree duration or school classes (e.g. 4-year B.Tech, 3-year BBA, 11th/12th Grade).
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Sub-tabs */}
+      <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid var(--border, #374151)', paddingBottom: 10 }}>
+        <button
+          className={`f-btn sm ${subTab === 'cohorts' ? 'f-btn-primary' : 'f-btn-ghost'}`}
+          onClick={() => setSubTab('cohorts')}
+        >
+          <GraduationCap size={15} /> Academic Cohorts / Years
+        </button>
+        <button
+          className={`f-btn sm ${subTab === 'designations' ? 'f-btn-primary' : 'f-btn-ghost'}`}
+          onClick={() => setSubTab('designations')}
+        >
+          <Briefcase size={15} /> Faculty Designations
+        </button>
+        <button
+          className={`f-btn sm ${subTab === 'departments' ? 'f-btn-primary' : 'f-btn-ghost'}`}
+          onClick={() => setSubTab('departments')}
+        >
+          <Building2 size={15} /> Academic Departments
+        </button>
+      </div>
+
+      {subTab === 'cohorts' && (
+        <div className="f-two-col wide-left">
+          <section className="f-card">
+            <div className="f-card-head">
+              <div>
+                <h3>Academic Cohorts / Years</h3>
+                <p className="f-muted" style={{ margin: 0, fontSize: '.8rem' }}>
+                  Configure degree duration or school classes (e.g. 4-year B.Tech, 3-year BBA, 11th/12th Grade).
+                </p>
+              </div>
+              <button className="f-btn sm f-btn-ghost" onClick={handleResetDefaults} disabled={busy}>
+                <RotateCcw size={13} /> Reset 4-Years
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+              {years.map((y, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '10px 14px',
+                    background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
+                    border: '1px solid var(--border, #374151)',
+                    borderRadius: 8,
+                  }}
+                >
+                  {editingIdx === idx ? (
+                    <div style={{ display: 'flex', gap: 8, flex: 1, marginRight: 10 }}>
+                      <input
+                        value={editVal}
+                        onChange={(e) => setEditVal(e.target.value)}
+                        style={{ flex: 1 }}
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') submitEdit(idx);
+                          if (e.key === 'Escape') setEditingIdx(null);
+                        }}
+                      />
+                      <button className="f-btn sm f-btn-primary" onClick={() => submitEdit(idx)} disabled={busy}>Save</button>
+                      <button className="f-btn sm" onClick={() => setEditingIdx(null)}>Cancel</button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span className="mono" style={{ color: 'var(--muted, #9ca3af)', fontSize: '.8rem' }}>#{idx + 1}</span>
+                      <span style={{ fontWeight: 600, fontSize: '.92rem' }}>{y}</span>
+                    </div>
+                  )}
+
+                  {editingIdx !== idx && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="f-btn sm" onClick={() => startEdit(idx)} disabled={busy}>Rename</button>
+                      <button className="f-icon-btn danger" onClick={() => handleDeleteYear(idx)} disabled={busy || years.length <= 1} title="Remove cohort">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <form className="f-card" onSubmit={handleAddYear}>
+            <div className="f-card-head">
+              <h3><Plus size={16} /> Add Cohort Year</h3>
+            </div>
+            <p className="f-muted" style={{ fontSize: '.8rem' }}>
+              Add custom cohort names for specific degrees or schools (e.g. "MCA 1st Year", "11th Grade", "12th Grade").
             </p>
-          </div>
-          <button className="f-btn sm f-btn-ghost" onClick={handleResetDefaults} disabled={busy}>
-            <RotateCcw size={13} /> Reset 4-Years
-          </button>
+            <Field label="Cohort Name">
+              <input
+                required
+                placeholder="e.g. 11th Grade or 3-Year BBA"
+                value={newYearName}
+                onChange={(e) => setNewYearName(e.target.value)}
+              />
+            </Field>
+            <button className="f-btn f-btn-primary f-btn-block" disabled={busy || !newYearName.trim()}>
+              {busy ? 'Saving…' : 'Add Cohort'}
+            </button>
+          </form>
         </div>
+      )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
-          {years.map((y, idx) => (
-            <div
-              key={idx}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 14px',
-                background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
-                border: '1px solid var(--border, #374151)',
-                borderRadius: 8,
-              }}
-            >
-              {editingIdx === idx ? (
-                <div style={{ display: 'flex', gap: 8, flex: 1, marginRight: 10 }}>
-                  <input
-                    value={editVal}
-                    onChange={(e) => setEditVal(e.target.value)}
-                    style={{ flex: 1 }}
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') submitEdit(idx);
-                      if (e.key === 'Escape') setEditingIdx(null);
-                    }}
-                  />
-                  <button className="f-btn sm f-btn-primary" onClick={() => submitEdit(idx)} disabled={busy}>Save</button>
-                  <button className="f-btn sm" onClick={() => setEditingIdx(null)}>Cancel</button>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span className="mono" style={{ color: 'var(--muted, #9ca3af)', fontSize: '.8rem' }}>#{idx + 1}</span>
-                  <span style={{ fontWeight: 600, fontSize: '.92rem' }}>{y}</span>
-                </div>
-              )}
+      {subTab === 'designations' && (
+        <div className="f-two-col wide-left">
+          <section className="f-card">
+            <div className="f-card-head">
+              <div>
+                <h3>Faculty Designations</h3>
+                <p className="f-muted" style={{ margin: 0, fontSize: '.8rem' }}>
+                  Designations selectable when granting access or updating faculty/invigilator profiles.
+                </p>
+              </div>
+              <button className="f-btn sm f-btn-ghost" onClick={handleResetDesignations}>
+                <RotateCcw size={13} /> Reset Defaults
+              </button>
+            </div>
 
-              {editingIdx !== idx && (
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button className="f-btn sm" onClick={() => startEdit(idx)} disabled={busy}>Rename</button>
-                  <button className="f-icon-btn danger" onClick={() => handleDelete(idx)} disabled={busy || years.length <= 1} title="Remove cohort">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+              {designations.map((d, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '10px 14px',
+                    background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
+                    border: '1px solid var(--border, #374151)',
+                    borderRadius: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Briefcase size={14} color="#60a5fa" />
+                    <span style={{ fontWeight: 600, fontSize: '.92rem' }}>{d}</span>
+                  </div>
+                  <button
+                    className="f-icon-btn danger"
+                    onClick={() => handleDeleteDesignation(idx)}
+                    disabled={designations.length <= 1}
+                    title="Remove designation"
+                  >
                     <Trash2 size={14} />
                   </button>
                 </div>
-              )}
+              ))}
             </div>
-          ))}
-        </div>
-      </section>
+          </section>
 
-      <form className="f-card" onSubmit={handleAdd}>
-        <div className="f-card-head">
-          <h3><Plus size={16} /> Add Cohort Year</h3>
+          <form className="f-card" onSubmit={handleAddDesignation}>
+            <div className="f-card-head">
+              <h3><Plus size={16} /> Add Designation</h3>
+            </div>
+            <p className="f-muted" style={{ fontSize: '.8rem' }}>
+              Add academic titles such as "Associate Dean", "Senior Lecturer", or "Adjunct Professor".
+            </p>
+            <Field label="Designation Title">
+              <input
+                required
+                placeholder="e.g. Associate Dean"
+                value={newDesignation}
+                onChange={(e) => setNewDesignation(e.target.value)}
+              />
+            </Field>
+            <button className="f-btn f-btn-primary f-btn-block" disabled={!newDesignation.trim()}>
+              Add Designation
+            </button>
+          </form>
         </div>
-        <p className="f-muted" style={{ fontSize: '.8rem' }}>
-          Add custom cohort names for specific degrees or schools (e.g. "MCA 1st Year", "11th Grade", "12th Grade").
-        </p>
-        <Field label="Cohort Name">
-          <input
-            required
-            placeholder="e.g. 11th Grade or 3-Year BBA"
-            value={newYearName}
-            onChange={(e) => setNewYearName(e.target.value)}
-          />
-        </Field>
-        <button className="f-btn f-btn-primary f-btn-block" disabled={busy || !newYearName.trim()}>
-          {busy ? 'Saving…' : 'Add Cohort'}
-        </button>
-      </form>
+      )}
+
+      {subTab === 'departments' && (
+        <div className="f-two-col wide-left">
+          <section className="f-card">
+            <div className="f-card-head">
+              <div>
+                <h3>Academic Departments</h3>
+                <p className="f-muted" style={{ margin: 0, fontSize: '.8rem' }}>
+                  Departments offering examinations and lab courses across the institution.
+                </p>
+              </div>
+              <button className="f-btn sm f-btn-ghost" onClick={handleResetDepartments}>
+                <RotateCcw size={13} /> Reset Defaults
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+              {departments.map((dept, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '10px 14px',
+                    background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
+                    border: '1px solid var(--border, #374151)',
+                    borderRadius: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Building2 size={14} color="#34d399" />
+                    <span style={{ fontWeight: 600, fontSize: '.92rem' }}>{dept}</span>
+                  </div>
+                  <button
+                    className="f-icon-btn danger"
+                    onClick={() => handleDeleteDepartment(idx)}
+                    disabled={departments.length <= 1}
+                    title="Remove department"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <form className="f-card" onSubmit={handleAddDepartment}>
+            <div className="f-card-head">
+              <h3><Plus size={16} /> Add Department</h3>
+            </div>
+            <p className="f-muted" style={{ fontSize: '.8rem' }}>
+              Add branches or schools (e.g. "Mechanical Engineering", "Biotechnology & Bioinformatics").
+            </p>
+            <Field label="Department Name">
+              <input
+                required
+                placeholder="e.g. Mechanical Engineering"
+                value={newDepartment}
+                onChange={(e) => setNewDepartment(e.target.value)}
+              />
+            </Field>
+            <button className="f-btn f-btn-primary f-btn-block" disabled={!newDepartment.trim()}>
+              Add Department
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
@@ -546,7 +926,7 @@ function System() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Real-time Hardware & Performance Gauges */}
-      <div className="f-grid3">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
         <div className="f-card" style={{ padding: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <span style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -610,6 +990,33 @@ function System() {
           </div>
           <div style={{ fontSize: '.75rem', color: 'var(--muted, #9ca3af)', marginTop: 6 }}>
             {disk.used_gb != null && disk.total_gb != null ? `${disk.used_gb} GB used of ${disk.total_gb} GB` : 'Workspace storage'}
+            <span style={{ display: 'block', fontSize: '.7rem', color: 'var(--muted, #9ca3af)', marginTop: 2 }}>
+              {disk.label || 'Host Storage (Docker Volume)'}
+            </span>
+          </div>
+        </div>
+
+        <div className="f-card" style={{ padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Zap size={15} color={m.gpu?.available ? '#10b981' : '#6b7280'} /> Hardware GPU
+            </span>
+            <span style={{ fontWeight: 700, fontSize: '.9rem', color: m.gpu?.available ? '#10b981' : 'var(--muted, #9ca3af)' }}>
+              {m.gpu?.available ? 'ACTIVE' : 'CPU ONLY'}
+            </span>
+          </div>
+          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+            <div
+              style={{
+                width: m.gpu?.available ? '100%' : '15%',
+                height: '100%',
+                background: m.gpu?.available ? '#10b981' : '#6b7280',
+                transition: 'width 0.3s ease',
+              }}
+            />
+          </div>
+          <div style={{ fontSize: '.75rem', color: 'var(--muted, #9ca3af)', marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={m.gpu?.name || m.gpu?.detail || 'Integrated / CPU host'}>
+            {m.gpu?.available ? (m.gpu.name || 'CUDA Acceleration Active') : (m.gpu?.detail || 'No dedicated GPU / CPU execution')}
           </div>
         </div>
       </div>
@@ -680,7 +1087,8 @@ export default function SettingsPage({ section, go, user, onLogout }) {
         {activeSection === 'security' && <Security onLogout={onLogout} />}
         {activeSection === 'branding' && <BrandingSection user={user} />}
         {activeSection === 'notifications' && <Notifications />}
-        {activeSection === 'academic_years' && <AcademicYearsSection user={user} />}
+        {(activeSection === 'academic_structure' || activeSection === 'academic_years') && <AcademicStructureSection user={user} />}
+        {activeSection === 'subjects' && <SubjectsPage user={user} embedded={true} />}
         {activeSection === 'access' && <Access user={user} />}
         {activeSection === 'verify' && <Verify />}
         {activeSection === 'system' && <System />}

@@ -335,11 +335,11 @@ export default function StudentMCQView({
             type="button"
             className="stu-btn stu-btn-ghost sm"
             onClick={cycleTheme}
-            title={`Current: ${theme === 'dark' ? 'Antigravity Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}
+            title={`Current: ${theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}
             style={{ fontSize: '0.74rem', padding: '4px 8px' }}
           >
             {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
-            {' '}{theme === 'dark' ? 'Antigravity' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
+            {' '}{theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
           </button>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontWeight: 600, fontSize: '.88rem', color: mcqColors.text }}>{state.full_name}</div>

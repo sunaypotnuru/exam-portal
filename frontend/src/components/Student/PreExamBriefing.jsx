@@ -130,11 +130,11 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
               type="button"
               className="stu-btn stu-btn-ghost sm"
               onClick={cycleTheme}
-              title={`Current theme: ${theme === 'dark' ? 'Antigravity Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to toggle.`}
+              title={`Current theme: ${theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to toggle.`}
               style={{ fontSize: '0.74rem', padding: '4px 8px' }}
             >
               {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
-              {' '}{theme === 'dark' ? 'Antigravity' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
+              {' '}{theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
             </button>
             <span className="stu-chip"><Shield size={14} /> LOCKDOWN PORTAL</span>
           </div>

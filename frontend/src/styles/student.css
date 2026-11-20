@@ -175,6 +175,8 @@ body.theme-contrast .stu-login-bg .stu-btn-primary:hover:not(:disabled) {
 .icon-btn { background: transparent; border: none; color: #0284c7; padding: 3px; border-radius: 4px; display: inline-flex; } .icon-btn:hover { background: #e2e8f0; }
 .file-row { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: #475569; font-size: .84rem; }
 .file-row:hover { background: #f1f5f9; } .file-row.on { background: #e0f2fe; color: #0369a1; font-weight: 600; }
+.folder-row { font-weight: 600; }
+.folder-row:hover { background: #e0f2fe22; }
 .file-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-actions { display: none; gap: 2px; } .file-row:hover .file-actions { display: inline-flex; }
 .file-actions button { background: transparent; border: none; color: #64748b; padding: 2px; border-radius: 3px; } .file-actions button:hover { color: #0f172a; background: #e2e8f0; }

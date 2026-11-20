@@ -9,7 +9,6 @@ const NAV = [
   ['slots', CalendarClock, 'Exam Slots'],
   ['anomalies', Radar, 'Live Anomalies'],
   ['students', Users, 'Student Directory'],
-  ['subjects', BookMarked, 'Subjects'],
   ['audit', ScrollText, 'Audit Log'],
 ];
 
@@ -71,7 +70,6 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
         ['slots', CalendarClock, 'My Exam Slots'],
         ['anomalies', Radar, 'Live Anomalies'],
         ['students', Users, 'Student Directory'],
-        ['subjects', BookMarked, 'Subjects'],
       ]
     : NAV;
 

@@ -1940,6 +1940,91 @@ def faculty_dashboard(user=Depends(faculty_auth)):
     return service.dashboard(user=user)
 
 
+def _detect_gpu() -> Dict[str, Any]:
+    gpu_info = {
+        "available": False,
+        "name": "No dedicated hardware GPU detected (CPU mode active)",
+        "count": 0,
+        "memory_total_mb": 0,
+        "memory_used_mb": 0,
+        "utilization_percent": 0,
+        "driver_version": "N/A",
+    }
+    # 1. Try PyTorch CUDA if installed
+    try:
+        import torch
+        if torch.cuda.is_available():
+            count = torch.cuda.device_count()
+            name = torch.cuda.get_device_name(0)
+            mem_total = round(torch.cuda.get_device_properties(0).total_memory / (1024 * 1024))
+            mem_allocated = round(torch.cuda.memory_allocated(0) / (1024 * 1024))
+            return {
+                "available": True,
+                "name": name,
+                "count": count,
+                "memory_total_mb": mem_total,
+                "memory_used_mb": mem_allocated,
+                "utilization_percent": round((mem_allocated / mem_total) * 100, 1) if mem_total else 0,
+                "driver_version": torch.version.cuda or "CUDA Active",
+            }
+    except Exception:
+        pass
+
+    # 2. Try nvidia-smi command
+    nvsmi = shutil.which("nvidia-smi")
+    if nvsmi:
+        try:
+            cmd = [nvsmi, "--query-gpu=name,memory.total,memory.used,driver_version,utilization.gpu", "--format=csv,noheader,nounits"]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2.5)
+            if res.returncode == 0 and res.stdout.strip():
+                lines = [l.strip() for l in res.stdout.strip().splitlines() if l.strip()]
+                if lines:
+                    parts = [p.strip() for p in lines[0].split(",")]
+                    if len(parts) >= 4:
+                        name = parts[0]
+                        total_mb = int(parts[1]) if parts[1].isdigit() else 0
+                        used_mb = int(parts[2]) if parts[2].isdigit() else 0
+                        drv = parts[3]
+                        util = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else (round((used_mb / total_mb) * 100) if total_mb else 0)
+                        return {
+                            "available": True,
+                            "name": name,
+                            "count": len(lines),
+                            "memory_total_mb": total_mb,
+                            "memory_used_mb": used_mb,
+                            "utilization_percent": util,
+                            "driver_version": drv,
+                        }
+        except Exception:
+            pass
+
+    # 3. Fallback on Windows: query display adapter
+    if os.name == "nt":
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2.5
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                adapters = [a.strip() for a in res.stdout.strip().splitlines() if a.strip()]
+                dedicated = [a for a in adapters if any(k in a.lower() for k in ("nvidia", "geforce", "rtx", "quadro", "radeon rx", "arc a"))]
+                chosen = dedicated[0] if dedicated else adapters[0]
+                is_dedicated = bool(dedicated)
+                return {
+                    "available": is_dedicated,
+                    "name": chosen,
+                    "count": len(adapters),
+                    "memory_total_mb": 0,
+                    "memory_used_mb": 0,
+                    "utilization_percent": 0,
+                    "driver_version": "DirectX / WMI",
+                }
+        except Exception:
+            pass
+
+    return gpu_info
+
+
 @app.get("/api/faculty/system")
 def faculty_system(user=Depends(faculty_auth)):
     engines = {}
@@ -1970,7 +2055,9 @@ def faculty_system(user=Depends(faculty_auth)):
                 "used_gb": round(disk.used / (1024 * 1024 * 1024), 1) if disk else 0,
                 "free_gb": round(disk.free / (1024 * 1024 * 1024), 1) if disk else 0,
                 "percent": disk.percent if disk else 0,
+                "label": "Host Storage (Docker Volume)",
             },
+            "gpu": _detect_gpu(),
         }
     except Exception as exc:
         sys_metrics = {"error": str(exc)}
