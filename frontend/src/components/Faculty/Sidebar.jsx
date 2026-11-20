@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { LayoutDashboard, CalendarClock, Radar, Users, BookMarked, ScrollText, Settings, LogOut, Wifi, WifiOff } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { LayoutDashboard, CalendarClock, Radar, Users, ScrollText, Settings, LogOut, Wifi, WifiOff } from 'lucide-react';
 import examLogo from '../../assets/exam_logo.png';
 import { useLive } from '../../hooks/useFacultySocket';
 import { useBranding } from '../../hooks/useBranding';
@@ -29,35 +29,25 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => {
-    if (page === 'anomalies') {
-      const maxFeedTime = feed.reduce((acc, t) => {
-        const time = t.timestamp ? new Date(t.timestamp).getTime() : 0;
-        return time > acc ? time : acc;
-      }, 0);
-      const t = Math.max(Date.now(), maxFeedTime);
-      setLastSeenAnomalyTime(t);
-      try {
-        localStorage.setItem('uai_last_seen_anomalies', String(t));
-      } catch {
-        /* ignore */
-      }
-    }
-  }, [page, feed]);
-
-  const markAnomaliesSeen = () => {
+  const markAnomaliesSeen = useCallback(() => {
     const maxFeedTime = feed.reduce((acc, t) => {
       const time = t.timestamp ? new Date(t.timestamp).getTime() : 0;
       return time > acc ? time : acc;
     }, 0);
     const t = Math.max(Date.now(), maxFeedTime);
-    setLastSeenAnomalyTime(t);
+    setLastSeenAnomalyTime((prev) => (t > prev ? t : prev));
     try {
       localStorage.setItem('uai_last_seen_anomalies', String(t));
     } catch {
       /* ignore */
     }
-  };
+  }, [feed]);
+
+  useEffect(() => {
+    if (page === 'anomalies') {
+      markAnomaliesSeen();
+    }
+  }, [page, markAnomaliesSeen]);
 
   const navItems = user?.role === 'INVIGILATOR'
     ? [

@@ -146,7 +146,6 @@ export default function WebcamCapture() {
       }
 
       const data = imgData.data;
-      const totalPixels = width * height;
       let totalLuma = 0;
       let totalLumaSq = 0;
       let skinPixels = 0;

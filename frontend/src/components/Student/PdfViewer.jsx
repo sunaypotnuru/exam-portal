@@ -1,8 +1,8 @@
 import React, { useState, useRef } from 'react';
-import { FileText, Download, Maximize2, Minimize2, RefreshCw, ExternalLink, Shield } from 'lucide-react';
+import { FileText, Download, Maximize2, Minimize2, RefreshCw, Shield } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
-export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
+export default function PdfViewer({ filePath, _fileInfo, theme = 'light' }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const containerRef = useRef(null);

@@ -139,7 +139,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
         num_sets: Number(f.num_sets) || 4,
         late_entry_mins: Number(f.late_entry_mins) || 0,
         max_violations: Number(f.max_violations) || 10,
-        negative_factor: Number(f.negative_factor) ?? 0.25,
+        negative_factor: isNaN(Number(f.negative_factor)) ? 0.25 : Number(f.negative_factor),
         scheduled_start: schedStart,
       };
       let res;

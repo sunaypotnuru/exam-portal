@@ -7,23 +7,42 @@ import { facultyApi, downloadUrl } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
 export default function ResultsTab({ slot, editor, user }) {
-  if (user?.role === 'INVIGILATOR' || !editor) {
-    return (
-      <div className="f-alert" style={{ margin: '20px 0' }}>
-        Access Restricted: Evaluation and grading are reserved for Faculty.
-      </div>
-    );
-  }
-
+  const isRestricted = user?.role === 'INVIGILATOR' || !editor;
   const toast = useToast();
-  const { data, reload } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
-  const subs = useAsync(() => facultyApi.submissions(slot.id), [slot.id]);
+  const { data, reload } = useAsync(() => (isRestricted ? Promise.resolve({ candidates: [] }) : facultyApi.candidates(slot.id)), [slot.id, isRestricted]);
+  const subs = useAsync(() => (isRestricted ? Promise.resolve({ submissions: [] }) : facultyApi.submissions(slot.id)), [slot.id, isRestricted]);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(null);
   const [marks, setMarks] = useState({});
   const [verify, setVerify] = useState(null);
   const [q, setQ] = useState('');
   const [evaluatingRoll, setEvaluatingRoll] = useState(null);
+  const fileRef = useRef(null);
+  const subMap = useMemo(() => Object.fromEntries((subs.data?.submissions || []).map((s) => [s.roll_number, s])), [subs.data]);
+  const rows = (data?.candidates || []).filter((c) => !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase()));
+  const submitted = rows.filter((c) => c.status === 'SUBMITTED').length;
+
+  useLiveEvent((m) => {
+    if (isRestricted || m.slot_id !== slot.id) return;
+    if (['submission', 'submission_removed', 'evaluation', 'candidate_changed'].includes(m.event)) {
+      reload();
+      subs.reload();
+    } else if (m.event === 'evaluate_progress') {
+      toast(`Evaluation in progress: ${m.done}/${m.total}`, 'info', 2000);
+    } else if (m.event === 'evaluate_completed') {
+      toast('Evaluation complete for all submissions.', 'success');
+      reload();
+      subs.reload();
+    }
+  }, [slot.id, isRestricted]);
+
+  if (isRestricted) {
+    return (
+      <div className="f-alert" style={{ margin: '20px 0' }}>
+        Access Restricted: Evaluation and grading are reserved for Faculty.
+      </div>
+    );
+  }
 
   const regradeSingle = async (roll) => {
     setEvaluatingRoll(roll);
@@ -38,24 +57,6 @@ export default function ResultsTab({ slot, editor, user }) {
       setEvaluatingRoll(null);
     }
   };
-  const fileRef = useRef(null);
-  const subMap = useMemo(() => Object.fromEntries((subs.data?.submissions || []).map((s) => [s.roll_number, s])), [subs.data]);
-  const rows = (data?.candidates || []).filter((c) => !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase()));
-  const submitted = rows.filter((c) => c.status === 'SUBMITTED').length;
-
-  useLiveEvent((m) => {
-    if (m.slot_id !== slot.id) return;
-    if (['submission', 'submission_removed', 'evaluation', 'candidate_changed'].includes(m.event)) {
-      reload();
-      subs.reload();
-    } else if (m.event === 'evaluate_progress') {
-      toast(`Evaluation in progress: ${m.done}/${m.total}`, 'info', 2000);
-    } else if (m.event === 'evaluate_completed') {
-      toast('Evaluation complete for all submissions.', 'success');
-      reload();
-      subs.reload();
-    }
-  }, [slot.id]);
 
   const evaluateAll = async () => {
     setBusy(true);

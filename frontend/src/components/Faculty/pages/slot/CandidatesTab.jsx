@@ -31,22 +31,26 @@ export default function CandidatesTab({ slot, editor, user }) {
     if (statusFilter === 'ABSENT') return !isPresent;
     return c.status === statusFilter;
   }).sort((a, b) => {
-    // 1. Blocked/Locked candidates ALWAYS float to the very top for immediate invigilator action
-    const aLocked = !!(a.is_locked || a.status === 'LOCKED' || a.status === 'BLOCKED');
-    const bLocked = !!(b.is_locked || b.status === 'LOCKED' || b.status === 'BLOCKED');
+    // 1. Blocked/Locked/Evacuated candidates float to the very top for immediate invigilator intervention
+    const aLocked = !!(a.is_locked || a.status === 'LOCKED' || a.status === 'BLOCKED' || a.is_evacuated);
+    const bLocked = !!(b.is_locked || b.status === 'LOCKED' || b.status === 'BLOCKED' || b.is_evacuated);
     if (aLocked !== bLocked) return aLocked ? -1 : 1;
 
-    // 2. High risk / violations
-    const aRisk = (a.violation_points || 0) > 0 || (a.risk_score || 0) >= 50;
-    const bRisk = (b.violation_points || 0) > 0 || (b.risk_score || 0) >= 50;
-    if (aRisk !== bRisk) return aRisk ? -1 : 1;
+    // 2. Candidates with anomalies or violation points appear next
+    const aAnomaly = (a.violation_points || 0) > 0 || (a.risk_score || 0) >= 50 || (a.critical_violations || 0) > 0 || a.focus === false;
+    const bAnomaly = (b.violation_points || 0) > 0 || (b.risk_score || 0) >= 50 || (b.critical_violations || 0) > 0 || b.focus === false;
+    if (aAnomaly !== bAnomaly) return aAnomaly ? -1 : 1;
+    if (aAnomaly && bAnomaly) {
+      const vDiff = (b.violation_points || 0) - (a.violation_points || 0);
+      if (vDiff !== 0) return vDiff;
+    }
 
-    // 3. Active writing candidates appear before unstarted/submitted
-    const aActive = a.status === 'ACTIVE' || a.online;
-    const bActive = b.status === 'ACTIVE' || b.online;
-    if (aActive !== bActive) return aActive ? -1 : 1;
+    // 3. Active writing candidates appear before completed or unstarted candidates
+    const aWriting = (a.status === 'ACTIVE' || a.online || a.is_paused) && a.status !== 'SUBMITTED';
+    const bWriting = (b.status === 'ACTIVE' || b.online || b.is_paused) && b.status !== 'SUBMITTED';
+    if (aWriting !== bWriting) return aWriting ? -1 : 1;
 
-    // 4. Completed/submitted candidates appear at the bottom
+    // 4. Completed or unstarted candidates appear last; unstarted before completed
     const aDone = a.status === 'SUBMITTED';
     const bDone = b.status === 'SUBMITTED';
     if (aDone !== bDone) return aDone ? 1 : -1;
@@ -58,7 +62,7 @@ export default function CandidatesTab({ slot, editor, user }) {
   const refresh = useDebounced(reload, 1200);
 
   useLiveEvent((m) => {
-    if (m.slot_id === slot.id && ['candidate_changed', 'submission', 'submission_removed', 'presence'].includes(m.event)) {
+    if (m.slot_id === slot.id && ['candidate_changed', 'submission', 'submission_removed', 'presence', 'telemetry', 'slot_changed', 'lock', 'unlock', 'pause', 'resume'].includes(m.event)) {
       refresh();
     }
   }, [slot.id]);

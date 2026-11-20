@@ -108,7 +108,8 @@ BLACKLIST_PROCESSES = {
     "anydesk.exe", "anydesk.service.exe", "teamviewer.exe", "teamviewer_service.exe", "teamviewermeeting.exe", "tv_w32.exe", "tv_x64.exe", "tvnserver.exe", "winvnc.exe", "rustdesk.exe",
     "parsec.exe", "ammyy.exe", "ammyy_admin.exe", "logmein.exe", "mstsc.exe", "vncviewer.exe", "ultraviewer.exe",
     "ultraviewer_desktop.exe", "supremo.exe", "tightvnc.exe", "realvnc.exe", "splashtop.exe", "srstreamer.exe",
-    "dwagent.exe", "jumpdesktop.exe", "chrome_remote_desktop_host.exe", "remoting_host.exe", "quickassist.exe",
+    "dwagent.exe", "jumpdesktop.exe", "chrome_remote_desktop_host.exe", "remoting_host.exe", "remoting-me2me-host.exe", "remoting_me2me_host.exe", "quickassist.exe",
+    "vncserver.exe", "tigervnc.exe", "tigervncserver.exe", "ultravnc.exe", "uvnc.exe",
     # screen recording / capture
     "obs64.exe", "obs32.exe", "obs.exe", "camtasia.exe", "bandicam.exe", "streamlabs obs.exe", "streamlabs-obs.exe", "streamlabs desktop.exe", "xsplit.core.exe",
     "fraps.exe", "sharex.exe", "lightshot.exe", "greenshot.exe", "snagit32.exe", "snagiteditor.exe", "loom.exe",
@@ -304,6 +305,10 @@ BLACKLIST_NAME_PATTERNS = [
     r"cpthost",
     r"bcastdvr",
     r"gamebar",
+    r"remoting[_-]me2me",
+    r"tigervnc",
+    r"ultravnc",
+    r"\bvncserver\b",
 ]
 
 _COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]

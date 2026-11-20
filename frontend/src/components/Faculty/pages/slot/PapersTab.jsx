@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload } from 'lucide-react';
+import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText } from 'lucide-react';
 import { SetBadge, Field, Empty } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';

@@ -13,10 +13,13 @@ import json
 import plistlib
 import sys
 from pathlib import Path
+from unittest.mock import patch, MagicMock
 
 import pytest
 
 CLIENT_AGENT_DIR = Path(__file__).resolve().parent.parent / "client_agent"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(CLIENT_AGENT_DIR))
 
 import proctor_agent_posix as px  # noqa: E402
@@ -596,4 +599,107 @@ def test_posix_regex_pattern_blacklist_matching():
     assert px.is_blacklisted_posix("wireshark")
     assert px.is_blacklisted_posix("tcpview")
     assert px.is_blacklisted_posix("auto-clicker")
+
+
+# -----------------------------------------------------------------------------
+# Cross-Platform Proctoring Agent Auditor additions
+# -----------------------------------------------------------------------------
+def test_remote_access_tools_detection_posix():
+    """Verify all required remote access tools and background daemons are detected."""
+    remote_tools = [
+        ("anydesk", "/usr/bin/anydesk"),
+        ("teamviewer", "/opt/teamviewer/tv_bin/teamviewerd"),
+        ("chrome-remote-desktop-host", "/opt/google/chrome-remote-desktop/chrome-remote-desktop-host"),
+        ("remoting-me2me-host", "/opt/google/chrome-remote-desktop/remoting-me2me-host"),
+        ("vncviewer", "/usr/bin/vncviewer"),
+        ("vncserver", "/usr/bin/vncserver"),
+        ("tigervncserver", "/usr/bin/tigervncserver"),
+        ("x11vnc", "/usr/bin/x11vnc"),
+        ("xrdp", "/usr/sbin/xrdp"),
+        ("freerdp", "/usr/bin/freerdp"),
+        ("wlfreerdp", "/usr/bin/wlfreerdp"),
+        ("discord", "/usr/bin/discord"),
+        ("telegram", "/usr/bin/telegram-desktop"),
+    ]
+    for name, path in remote_tools:
+        assert px.is_blacklisted_posix(name, path), f"Failed to detect {name} at {path}"
+
+
+def test_mac_event_tap_close_safety():
+    """Verify MacEventTap has a safe close method that clears ok, disables tap, and stops CFRunLoop."""
+    tap = px.MacEventTap(on_block=lambda r: None, is_browser_fg=lambda: True)
+    tap.ok = True
+    tap._tap = 12345
+    tap._loop = 67890
+    mock_cf = type("MockCF", (), {"CFRunLoopStop": lambda s, l: None})()
+    tap._cf = mock_cf
+
+    with patch("ctypes.CDLL") as mock_cdll:
+        mock_lib = mock_cdll.return_value
+        tap.close()
+        assert tap.ok is False
+        assert tap._tap is None
+        mock_lib.CGEventTapEnable.assert_called_once_with(12345, False)
+
+
+def test_zero_audio_disruption_posix():
+    """Verify background application terminations and warnings do not spam audio; only lock announces."""
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+
+    with patch.object(px, "IS_MAC", True):
+        with patch("threading.Thread") as mock_thread:
+            # Background termination warnings should be silently suppressed
+            wd._speak("Prohibited application closed.")
+            wd._speak("Multiple displays detected.")
+            wd._speak("Trackpad gesture detected.")
+            assert not mock_thread.called, "Non-lock messages must not trigger audio"
+
+            # Lock announcement should be permitted exactly once
+            wd._speak("Your exam is locked. Contact the invigilator.")
+            assert mock_thread.called, "Lock alert must trigger speech thread"
+
+            # Subsequent duplicate lock announcement should be suppressed
+            mock_thread.reset_mock()
+            wd._speak("Your exam is locked. Contact the invigilator.")
+            assert not mock_thread.called, "Duplicate lock announcements must be suppressed"
+
+
+def test_agent_package_modules_and_factory():
+    """Verify the agent package and cross_platform_agent module work correctly."""
+    import agent
+    import agent.cross_platform_agent as cpa
+    import agent.agent_windows as aw
+    import agent.agent_linux as al
+    import agent.agent_macos as am
+
+    assert cpa.get_current_os() in ("windows", "linux", "macos")
+
+    # Blacklist check via universal interface
+    assert cpa.is_blacklisted("anydesk")
+    assert cpa.is_blacklisted("teamviewer")
+    assert cpa.is_blacklisted("vncserver")
+    assert cpa.is_blacklisted("remoting-me2me-host")
+    assert cpa.is_blacklisted("discord")
+    assert cpa.is_blacklisted("telegram")
+
+    # HMAC key generation and verification
+    secret = b"test-secret-key-1234567890"
+    key = cpa.compute_agent_key("slot-99", "ROLL-123", secret)
+    assert isinstance(key, str)
+    assert len(key) == 32
+    assert cpa.verify_agent_key("slot-99", "ROLL-123", key, secret)
+    assert not cpa.verify_agent_key("slot-99", "ROLL-123", "wrong-key", secret)
+    assert not cpa.verify_agent_key("slot-99", "OTHER-ROLL", key, secret)
+
+    # Monitor count returns positive integer
+    assert cpa.count_connected_monitors() >= 1
+
+    # Universal factory produces watchdog
+    inst = cpa.get_proctor_agent("http://localhost:8000", "slot1", "ROLL1", key)
+    assert hasattr(inst, "start")
+    assert hasattr(inst, "stop")
+    assert hasattr(inst, "report")
+    assert hasattr(inst, "heartbeat_loop")
+
 

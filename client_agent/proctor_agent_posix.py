@@ -122,6 +122,8 @@ BLACKLIST_POSIX = {
     "anydesk", "teamviewer", "teamviewerd", "tvnserver", "rustdesk", "parsec", "remmina", "vncviewer",
     "x11vnc", "xtightvncviewer", "krfb", "vino-server", "xrdp", "nomachine", "nxplayer", "ultraviewer",
     "todesk", "sunloginclient", "hoptodesk", "rdesktop", "xfreerdp", "chrome-remote-desktop-host",
+    "remoting-me2me-host", "remoting_me2me_host", "remoting_host", "vncserver", "tigervncserver",
+    "tightvncserver", "uvnc", "ultravnc", "freerdp", "wlfreerdp",
     "screensharing", "screen sharing", "microsoft remote desktop", "jump desktop",
     # additional remote-control tools
     "awesun", "getscreen", "splashtop", "supremo", "logmein", "gotomypc",
@@ -479,6 +481,12 @@ BLACKLIST_NAME_PATTERNS = [
     r"cpthost",
     r"bcastdvr",
     r"gamebar",
+    r"remoting[_-]me2me",
+    r"tigervnc",
+    r"ultravnc",
+    r"\bvncserver\b",
+    r"\bfreerdp\b",
+    r"\bwlfreerdp\b",
 ]
 
 _COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
@@ -851,6 +859,12 @@ def kill_tree(root_pid: int, procs: List[Tuple[int, int, str, str]]) -> bool:
             pass
         except (PermissionError, OSError):
             pass
+    if IS_MAC:
+        for pid in reversed(order):
+            try:
+                _run(["pkill", "-9", "-P", str(pid)], timeout=1)
+            except Exception:
+                pass
     return any_killed
 
 
@@ -1124,17 +1138,34 @@ class MacEventTap:
             return "CGEventTapCreate failed - grant Accessibility (and Input Monitoring) permission to Terminal/Python in System Settings > Privacy & Security"
         source = cf.CFMachPortCreateRunLoopSource(None, self._tap, 0)
         loop = cf.CFRunLoopGetCurrent()
+        self._loop = loop
         cf.CFRunLoopAddSource(loop, source, modes)
         cg.CGEventTapEnable(self._tap, True)
         self.ok = True
         if on_ready:
             on_ready()
         default_mode = ctypes.c_void_p.in_dll(cf, "kCFRunLoopDefaultMode")
-        while running():
-            cf.CFRunLoopRunInMode(default_mode, 0.5, False)
-        cg.CGEventTapEnable(self._tap, False)
-        self.ok = False
+        try:
+            while running():
+                cf.CFRunLoopRunInMode(default_mode, 0.5, False)
+        finally:
+            self.close()
         return ""
+
+    def close(self) -> None:
+        self.ok = False
+        if self._tap:
+            try:
+                cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+                cg.CGEventTapEnable(self._tap, False)
+            except Exception:
+                pass
+            self._tap = None
+        if self._cf and self._loop:
+            try:
+                self._cf.CFRunLoopStop(self._loop)
+            except Exception:
+                pass
 
 
 # =============================================================================
@@ -1799,9 +1830,10 @@ def _make_watchdog_class():
             super().start()
 
         def stop(self) -> None:
-            super().stop()
             if self._guard:
                 self._guard.close()
+            if getattr(self, "_tap", None):
+                self._tap.close()
             if self._pos_vol is not None:
                 try:
                     self._pos_audio.set(*self._pos_vol)
@@ -1809,6 +1841,7 @@ def _make_watchdog_class():
                     pass
                 self._pos_vol = None
             self._dock_restore()
+            super().stop()
 
     return PosixWatchdog
 

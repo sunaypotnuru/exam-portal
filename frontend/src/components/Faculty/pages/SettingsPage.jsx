@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2,
   XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive, BookMarked, Zap, Briefcase, Building2
 } from 'lucide-react';
 import { Empty, Field, Toggle } from '../common';
-import { useAsync, useToast, fmtDateTime } from '../facultyUtils';
+import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import ExamLogo from '../../Common/ExamLogo';
 import { useBranding } from '../../../hooks/useBranding';
@@ -33,7 +33,7 @@ const DEFAULT_DEPARTMENTS = [
   'Electronics & Computing',
 ];
 
-export function getStoredDesignations() {
+function getStoredDesignations() {
   try {
     const raw = localStorage.getItem('uai_faculty_designations');
     if (raw) {
@@ -44,7 +44,7 @@ export function getStoredDesignations() {
   return DEFAULT_DESIGNATIONS;
 }
 
-export function getStoredDepartments() {
+function getStoredDepartments() {
   try {
     const raw = localStorage.getItem('uai_faculty_departments');
     if (raw) {
@@ -67,7 +67,7 @@ const SECTIONS = [
   ['system', Server, 'System health'],
 ];
 
-function Profile({ user, onLogout }) {
+function Profile({ user, setUser, onLogout }) {
   const toast = useToast();
   const [editing, setEditing] = useState(false);
   const designations = getStoredDesignations();
@@ -103,11 +103,14 @@ function Profile({ user, onLogout }) {
       });
       toast('Profile updated successfully', 'success');
       setEditing(false);
-      if (user) {
-        user.full_name = combinedName;
-        user.title_prefix = prefix;
-        user.designation = form.designation;
-        user.department = form.department;
+      if (setUser) {
+        setUser((prev) => (prev ? {
+          ...prev,
+          full_name: combinedName,
+          title_prefix: prefix,
+          designation: form.designation,
+          department: form.department,
+        } : prev));
       }
     } catch (err) {
       toast(err.message, 'error');
@@ -503,7 +506,7 @@ function Verify() {
   );
 }
 
-function AcademicStructureSection({ user }) {
+function AcademicStructureSection() {
   const toast = useToast();
   const [subTab, setSubTab] = useState('cohorts'); // 'cohorts' | 'designations' | 'departments'
 
@@ -523,17 +526,16 @@ function AcademicStructureSection({ user }) {
   const [departments, setDepartments] = useState(getStoredDepartments);
   const [newDepartment, setNewDepartment] = useState('');
 
-  const load = () => {
-    setLoading(true);
+  const load = useCallback(() => {
     facultyApi.academicYears()
       .then((r) => setYears(r.years || ['1st Year', '2nd Year', '3rd Year', '4th Year']))
       .catch((e) => toast(e.message, 'error'))
       .finally(() => setLoading(false));
-  };
+  }, [toast]);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const saveYears = async (updated) => {
     if (!updated.length) {
@@ -1060,7 +1062,7 @@ function System() {
   );
 }
 
-export default function SettingsPage({ section, go, user, onLogout }) {
+export default function SettingsPage({ section, go, user, setUser, onLogout }) {
   const isInvigilator = user?.role === 'INVIGILATOR';
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
@@ -1083,11 +1085,11 @@ export default function SettingsPage({ section, go, user, onLogout }) {
       </div>
       <div className="f-tabs">{sections.map(([k, Icon, l]) => <button key={k} className={activeSection === k ? 'on' : ''} onClick={() => go('settings', k)}><Icon size={15} /> {l}</button>)}</div>
       <div className="f-tab-body">
-        {activeSection === 'profile' && <Profile user={user} onLogout={onLogout} />}
+        {activeSection === 'profile' && <Profile user={user} setUser={setUser} onLogout={onLogout} />}
         {activeSection === 'security' && <Security onLogout={onLogout} />}
         {activeSection === 'branding' && <BrandingSection user={user} />}
         {activeSection === 'notifications' && <Notifications />}
-        {(activeSection === 'academic_structure' || activeSection === 'academic_years') && <AcademicStructureSection user={user} />}
+        {(activeSection === 'academic_structure' || activeSection === 'academic_years') && <AcademicStructureSection />}
         {activeSection === 'subjects' && <SubjectsPage user={user} embedded={true} />}
         {activeSection === 'access' && <Access user={user} />}
         {activeSection === 'verify' && <Verify />}

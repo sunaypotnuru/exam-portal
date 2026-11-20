@@ -3,7 +3,7 @@ import Editor from '@monaco-editor/react';
 import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
-  HelpCircle, Sparkles, Sun, Moon, Contrast, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2, Code2,
+  HelpCircle, Sparkles, Sun, Moon, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2,
   Folder, FolderPlus, FolderOpen,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
@@ -564,7 +564,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   }, []);
 
   // ---- file operations -------------------------------------------------------------------
-  const allowed = state.slot?.allowed_languages || [];
+  const allowed = useMemo(() => state.slot?.allowed_languages || [], [state.slot?.allowed_languages]);
   const openFile = (p) => { setActiveFile(p); setTabs((t) => (t.includes(p) ? t : [...t, p])); };
   const closeTab = (p, e) => {
     if (e && e.stopPropagation) e.stopPropagation();
@@ -869,7 +869,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               onClick={() => openFile(p)}
             >
               {readOnly.includes(p) ? <Lock size={13} /> : isPdf(p) ? <FileText size={14} color="#ef4444" /> : isDoc(p) ? <FileText size={14} color="#3b82f6" /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} />}
-              <span className="mono" title={p}>{level > 0 ? basename : p}</span>
+              <span className="mono" title={p}>{basename}</span>
               {dirty[p] && <i className="dirty-dot" />}
               {!readOnly.includes(p) && workable && (
                 <span className="file-actions">
@@ -944,10 +944,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   }, [questions.length, activeQuestionIdx]);
 
   useEffect(() => {
-    if (questions.length > 0 && !questionStatus[activeQuestionIdx]) {
-      setQuestionStatus((s) => ({ ...s, [activeQuestionIdx]: 'visited' }));
+    if (questions.length > 0) {
+      setQuestionStatus((s) => (s[activeQuestionIdx] ? s : { ...s, [activeQuestionIdx]: 'visited' }));
     }
-  }, [activeQuestionIdx, questions.length, questionStatus]);
+  }, [activeQuestionIdx, questions.length]);
 
   const availableLanguages = useMemo(() => {
     if (allowed && allowed.length > 0) {
@@ -1452,15 +1452,27 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 );
               }
               return (
-                <div key={t} className={`ide-tab ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)}>
+                <div key={t} className={`ide-tab ${activeFile === t ? 'on' : ''}`} onClick={() => setActiveFile(t)} title={t}>
                   {isPdf(t) ? <FileText size={13} color="#ef4444" /> : isDoc(t) ? <FileText size={13} color="#3b82f6" /> : isImage(t) ? <ImageIcon size={13} color="#38bdf8" /> : <FileCode size={13} />}
-                  <span>{t}</span>
+                  <span>{t.split('/').pop()}</span>
                   {dirty[t] && <i className="dirty-dot" />}
                   <button onClick={(e) => closeTab(t, e)}><X size={12} /></button>
                 </div>
               );
             })}
           </div>
+          {activeFile && activeFile !== PREVIEW_TAB && (
+            <div className="ide-breadcrumbs">
+              {activeFile.split('/').map((segment, idx, arr) => (
+                <React.Fragment key={idx}>
+                  {idx > 0 && <span className="breadcrumb-separator">/</span>}
+                  <span className={`breadcrumb-item ${idx === arr.length - 1 ? 'active' : ''}`}>
+                    {segment}
+                  </span>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
           <div className="ide-editor-row">
             {activeFile === PREVIEW_TAB ? (
               <div style={{ width: '100%', height: '100%', display: 'flex' }}>

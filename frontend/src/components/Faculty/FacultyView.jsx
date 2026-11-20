@@ -8,7 +8,6 @@ import SlotsPage from './pages/SlotsPage';
 import SlotDetailPage from './pages/SlotDetailPage';
 import AnomaliesPage from './pages/AnomaliesPage';
 import StudentsPage from './pages/StudentsPage';
-import SubjectsPage from './pages/SubjectsPage';
 import AuditPage from './pages/AuditPage';
 import SettingsPage from './pages/SettingsPage';
 import { ToastProvider } from './ToastContext';

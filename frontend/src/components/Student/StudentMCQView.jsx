@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Clock, ShieldAlert, CheckCircle, HelpCircle, Bookmark, ArrowLeft, ArrowRight,
-  RotateCcw, AlertTriangle, Send, CheckCircle2, ChevronRight, Hash, Eye, Sparkles,
-  Sun, Moon, Contrast
+  Clock, ShieldAlert, Bookmark, ArrowLeft, ArrowRight,
+  RotateCcw, Send, CheckCircle2, Sparkles,
+  Sun, Moon
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import LockdownOverlay from './LockdownOverlay';
 import useProctoring from '../../hooks/useProctoring';
-import { studentApi, tokens } from '../../services/api';
+import { studentApi } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
 
@@ -28,8 +28,8 @@ export default function StudentMCQView({
   setState,
   connected,
   agentOnline,
-  messages,
-  setMessages,
+  messages: _messages,
+  setMessages: _setMessages,
   activeWarning,
   onDismissWarning,
   onSubmitted,
@@ -70,7 +70,7 @@ export default function StudentMCQView({
   };
 
   // Timer calculations anchored to server tick
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const anchor = state.timing?.localAnchor || now;
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 500);
@@ -83,7 +83,6 @@ export default function StudentMCQView({
   // Load candidate paper with deterministic jumbling
   const loadPaper = useCallback(async () => {
     try {
-      setLoading(true);
       const res = await studentApi.mcqQuestions();
       setPaper(res);
       setQuestions(res.questions || []);
@@ -153,56 +152,81 @@ export default function StudentMCQView({
   const currentResp = currentQ ? (responses[currentQ.id] || {}) : {};
 
   // Answer selection handler
-  const handleSelectOption = async (optionId) => {
+  const handleSelectOption = useCallback(async (optionId) => {
     if (!currentQ || state.is_locked || timeOver) return;
-    const nextResp = {
-      ...currentResp,
-      selected: optionId,
-      updated_at: new Date().toISOString(),
-    };
-    setResponses((prev) => ({ ...prev, [currentQ.id]: nextResp }));
+    const nowIso = new Date().toISOString();
+    let isMarked = false;
+    setResponses((prev) => {
+      const cur = prev[currentQ.id] || {};
+      isMarked = !!cur.marked_review;
+      return {
+        ...prev,
+        [currentQ.id]: {
+          ...cur,
+          selected: optionId,
+          updated_at: nowIso,
+        },
+      };
+    });
 
     try {
-      await studentApi.mcqResponse(currentQ.id, optionId, !!currentResp.marked_review);
+      await studentApi.mcqResponse(currentQ.id, optionId, isMarked);
     } catch (err) {
       console.error('Failed to auto-save MCQ response:', err);
     }
-  };
+  }, [currentQ, state.is_locked, timeOver]);
 
   // Toggle Mark for Review
-  const handleToggleReview = async () => {
+  const handleToggleReview = useCallback(async () => {
     if (!currentQ || state.is_locked || timeOver) return;
-    const nextReview = !currentResp.marked_review;
-    const nextResp = {
-      ...currentResp,
-      marked_review: nextReview,
-      updated_at: new Date().toISOString(),
-    };
-    setResponses((prev) => ({ ...prev, [currentQ.id]: nextResp }));
+    const nowIso = new Date().toISOString();
+    let selectedVal = null;
+    let nextReview = false;
+    setResponses((prev) => {
+      const cur = prev[currentQ.id] || {};
+      nextReview = !cur.marked_review;
+      selectedVal = cur.selected || null;
+      return {
+        ...prev,
+        [currentQ.id]: {
+          ...cur,
+          marked_review: nextReview,
+          updated_at: nowIso,
+        },
+      };
+    });
 
     try {
-      await studentApi.mcqResponse(currentQ.id, currentResp.selected || null, nextReview);
+      await studentApi.mcqResponse(currentQ.id, selectedVal, nextReview);
     } catch (err) {
       console.error('Failed to save review status:', err);
     }
-  };
+  }, [currentQ, state.is_locked, timeOver]);
 
   // Clear current response
-  const handleClearResponse = async () => {
+  const handleClearResponse = useCallback(async () => {
     if (!currentQ || state.is_locked || timeOver) return;
-    const nextResp = {
-      ...currentResp,
-      selected: null,
-      updated_at: new Date().toISOString(),
-    };
-    setResponses((prev) => ({ ...prev, [currentQ.id]: nextResp }));
+    const nowIso = new Date().toISOString();
+    let isMarked = false;
+    setResponses((prev) => {
+      const cur = prev[currentQ.id] || {};
+      isMarked = !!cur.marked_review;
+      return {
+        ...prev,
+        [currentQ.id]: {
+          ...cur,
+          selected: null,
+          updated_at: nowIso,
+        },
+      };
+    });
 
     try {
-      await studentApi.mcqResponse(currentQ.id, null, !!currentResp.marked_review);
+      await studentApi.mcqResponse(currentQ.id, null, isMarked);
     } catch (err) {
       console.error('Failed to clear response:', err);
     }
-  };
+  }, [currentQ, state.is_locked, timeOver]);
 
   // Submission handler
   const handleSubmitConfirm = async (e) => {

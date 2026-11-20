@@ -135,7 +135,7 @@ class VoiceAnnouncer {
     }
   }
 
-  announceExamStart(examTitle) {
+  announceExamStart(_examTitle) {
     // Subtle start chime instead of loud speech in quiet exam room
     this.playChime(660, 0.3, 'sine');
   }

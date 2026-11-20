@@ -14,7 +14,7 @@ function requestFullscreen() {
 }
 
 export default function StudentLoginModal({ onLoginSuccess }) {
-  const { branding } = useBranding();
+  useBranding();
   const params = new URLSearchParams(window.location.search);
   const [examLabId, setExamLabId] = useState(params.get('lab') || params.get('exam_lab_id') || '');
   const [entryPassword, setEntryPassword] = useState('');

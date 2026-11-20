@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Key, AlertTriangle, CheckCircle, HelpCircle, Bookmark } from 'lucide-react';
+import { Key, AlertTriangle } from 'lucide-react';
 
 const COPY = {
   PAUSE: ['Pause for viva voce', 'The lab assistant enters the slot’s VIVA password to pause this workstation. The exam timer stops while paused.', 'Pause exam'],

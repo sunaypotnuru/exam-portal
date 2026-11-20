@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   CheckCircle, Clock, Lock, Play, Shield, ShieldAlert, Wifi, WifiOff, LogOut,
-  ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2, Sun, Moon, Contrast, Sparkles,
+  ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2, Sun, Moon, Sparkles,
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
@@ -46,7 +46,7 @@ const RULES = [
 ];
 
 export default function PreExamBriefing({ state, agentOnline, agentSanitized = true, connected, onStarted, onLogout }) {
-  const { branding } = useBranding();
+  useBranding();
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(null); // 'zip' | 'bat' | null
   const [showInstructions, setShowInstructions] = useState(true);

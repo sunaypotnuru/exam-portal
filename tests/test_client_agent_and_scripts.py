@@ -231,6 +231,10 @@ def test_blacklist_coverage():
     assert "anydesk.exe" in BLACKLIST_PROCESSES
     assert "anydesk.service.exe" in BLACKLIST_PROCESSES
     assert "rustdesk.exe" in BLACKLIST_PROCESSES
+    assert "remoting-me2me-host.exe" in BLACKLIST_PROCESSES
+    assert "vncserver.exe" in BLACKLIST_PROCESSES
+    assert "tigervnc.exe" in BLACKLIST_PROCESSES
+    assert "ultravnc.exe" in BLACKLIST_PROCESSES
 
     # Chat & Communication
     assert "discord.exe" in BLACKLIST_PROCESSES
@@ -315,6 +319,9 @@ def test_blacklist_regex_patterns():
     assert is_blacklisted_process("spacedesk-server.exe")
     assert is_blacklisted_process("DuetDisplay.exe")
     assert is_blacklisted_process("ProcessHacker3.exe")
+    assert is_blacklisted_process("remoting-me2me-host.exe")
+    assert is_blacklisted_process("tigervnc-server.exe")
+    assert is_blacklisted_process("vncserver.exe")
 
     # Edge is blacklisted to force Chrome as the sole exam browser
     assert is_blacklisted_process("msedge.exe")

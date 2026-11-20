@@ -2,7 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } f
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Play, Square, Trash2, Terminal as TerminalIcon, Copy, Check, Loader2 } from 'lucide-react';
+import { Play, Square, Trash2, Terminal as TerminalIcon, Copy, Check } from 'lucide-react';
 import { tokens, wsUrl, studentApi } from '../../services/api';
 
 const XTERM_THEMES = {
@@ -99,7 +99,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   useEffect(() => {
     themeRef.current = theme;
     if (termRef.current) {
-      termRef.current.options.theme = XTERM_THEMES[theme] || XTERM_THEMES.light;
+      termRef.current.options.theme = XTERM_THEMES[theme] || (theme === 'jellyfish' ? XTERM_THEMES.dark : XTERM_THEMES.light);
     }
   }, [theme]);
 
@@ -133,7 +133,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       convertEol: true, // Prevents staircase effect on batch/pipe mode output
       scrollback: 5000,
       fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-      theme: XTERM_THEMES[themeRef.current] || XTERM_THEMES.light,
+      theme: XTERM_THEMES[themeRef.current] || (themeRef.current === 'jellyfish' ? XTERM_THEMES.dark : XTERM_THEMES.light),
     });
 
     const fit = new FitAddon();

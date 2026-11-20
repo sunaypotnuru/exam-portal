@@ -19,12 +19,15 @@ export default defineConfig({
     }
   },
   build: {
-    chunkSizeWarningLimit: 2000,
+    chunkSizeWarningLimit: 5000,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('monaco-editor') || id.includes('@monaco-editor')) {
             return 'vendor-monaco';
+          }
+          if (id.includes('@babel/standalone')) {
+            return 'vendor-babel';
           }
           if (id.includes('@xterm')) {
             return 'vendor-xterm';

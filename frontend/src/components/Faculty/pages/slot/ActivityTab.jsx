@@ -11,7 +11,7 @@ export default function ActivityTab({ slot }) {
   const [actorFilter, setActorFilter] = useState('ALL');
   const [actionFilter, setActionFilter] = useState('ALL');
 
-  const rawAudit = audit.data?.audit || [];
+  const rawAudit = useMemo(() => audit.data?.audit || [], [audit.data?.audit]);
   const actors = useMemo(() => Array.from(new Set(rawAudit.map((a) => a.actor).filter(Boolean))).sort(), [rawAudit]);
   const actions = useMemo(() => Array.from(new Set(rawAudit.map((a) => a.action).filter(Boolean))).sort(), [rawAudit]);
 

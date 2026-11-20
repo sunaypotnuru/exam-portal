@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { BarChart2, Globe, FileText, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2, Play } from 'lucide-react';
+import { BarChart2, Globe, FileText, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2 } from 'lucide-react';
 import { studentApi } from '../../services/api';
 import { bundle } from '../../services/webviewUtils';
 

@@ -26,6 +26,8 @@ import logging
 import os
 import re
 import secrets
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
