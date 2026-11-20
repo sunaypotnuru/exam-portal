@@ -22,12 +22,15 @@ blocked by network I/O.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -1033,19 +1036,19 @@ def _create_backend():
         try:
             backend = SupabaseBackend(SUPABASE_REST_URL, SUPABASE_KEY)
             backend.ping()
-            print(f"[DATABASE] Connected to Supabase: {SUPABASE_URL}")
+            logger.info(f"Connected to Supabase: {SUPABASE_URL}")
             return backend
         except Exception as exc:
             if choice == "supabase":
                 raise RuntimeError(
                     f"DB_BACKEND=supabase but Supabase is unavailable: {exc}"
                 ) from exc
-            print(
-                f"[DATABASE WARNING] Supabase unavailable ({exc}). "
+            logger.warning(
+                f"Supabase unavailable ({exc}). "
                 f"Running on local SQLite store {SQLITE_PATH}"
             )
     backend = SQLiteBackend(str(SQLITE_PATH))
-    print(f"[DATABASE] Using local SQLite store: {SQLITE_PATH}")
+    logger.info(f"Using local SQLite store: {SQLITE_PATH}")
     return backend
 
 

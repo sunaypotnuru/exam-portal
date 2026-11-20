@@ -16,6 +16,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -25,6 +26,8 @@ from collections import defaultdict, deque
 from typing import Any, Dict, Optional, Tuple
 
 from config import APP_SECRET_KEY
+
+logger = logging.getLogger(__name__)
 
 try:
     _PBKDF2_ITERATIONS = int(os.environ.get("PBKDF2_ITERATIONS", "120000"))
@@ -274,7 +277,7 @@ def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
         # CRITICAL-007 FIX: Reject empty signatures
         if not raw or not sig:
             # Log potential attack attempt
-            print(f"[SECURITY] Token validation failed: empty signature or payload")
+            logger.warning("Token validation failed: empty signature or payload")
             return None
         
         # CRITICAL-007 FIX: Verify HMAC signature with constant-time comparison
@@ -290,7 +293,7 @@ def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
         # CRITICAL-007 FIX: Explicit algorithm validation (defense in depth)
         # Our tokens use HMAC-SHA256 internally; reject if "alg" field exists and is wrong
         if "alg" in body and body["alg"] != "HS256":
-            print(f"[SECURITY] Token rejected: invalid algorithm {body.get('alg')}")
+            logger.warning(f"Token rejected: invalid algorithm {body.get('alg')}")
             return None
         
         # Validate kind and expiration
@@ -304,7 +307,7 @@ def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
         return body
     except (json.JSONDecodeError, UnicodeDecodeError, UnicodeEncodeError) as e:
         # CRITICAL-007 FIX: Log specific encoding/parsing errors (potential attacks)
-        print(f"[SECURITY] Token validation failed: {type(e).__name__}")
+        logger.warning(f"Token validation failed: {type(e).__name__}")
         return None
     except (ValueError, TypeError, AttributeError) as e:
         # Expected errors from malformed tokens

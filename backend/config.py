@@ -9,7 +9,10 @@ No secrets are hard-coded here.
 """
 
 import os
+import logging
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
@@ -37,7 +40,7 @@ def _load_dotenv(path: Path) -> None:
             if key and key not in os.environ:
                 os.environ[key] = val
     except Exception as exc:  # pragma: no cover
-        print(f"[CONFIG WARNING] could not read {path}: {exc}")
+        logger.warning(f"Could not read {path}: {exc}")
 
 
 # Note on priority: PROJECT_ROOT/.env is loaded first. BASE_DIR/.env is loaded
@@ -62,7 +65,7 @@ def env_str(name: str, default: str = "") -> str:
             try:
                 return p.read_text(encoding="utf-8").strip()
             except Exception as exc:
-                print(f"[CONFIG WARNING] Could not read secret file {p} for {name}: {exc}")
+                logger.warning(f"Could not read secret file {p} for {name}: {exc}")
 
     if val is not None:
         return val.strip()
@@ -116,7 +119,7 @@ if not _hmac_secret:
             _hmac_file.write_text(_hmac_secret)
             if hasattr(os, "chmod") and os.name != "nt":
                 os.chmod(_hmac_file, 0o600)
-            print(f"[SECURITY] Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)")
+            logger.info(f"Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)")
         except Exception:
             pass
 HMAC_SECRET_KEY = _hmac_secret.encode("utf-8")
@@ -135,7 +138,7 @@ if not _app_secret:
             _secret_file.write_text(_app_secret)
             if hasattr(os, "chmod") and os.name != "nt":
                 os.chmod(_secret_file, 0o600)
-            print(f"[SECURITY] Generated new persistent APP secret in {_secret_file} (stored securely; do not share)")
+            logger.info(f"Generated new persistent APP secret in {_secret_file} (stored securely; do not share)")
         except Exception:
             pass
 APP_SECRET_KEY = _app_secret.encode("utf-8")
@@ -160,8 +163,8 @@ if not SUPER_ADMIN_PASSWORD:
             os.chmod(_admin_pw_file, 0o600)
         except Exception:
             pass
-    print(f"[SECURITY] Initial admin password generated and stored in {_admin_pw_file}")
-    print("[SECURITY] Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production.")
+    logger.info(f"Initial admin password generated and stored in {_admin_pw_file}")
+    logger.info("Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production.")
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 

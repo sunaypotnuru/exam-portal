@@ -298,7 +298,7 @@ async def _conflict_error(_: Request, exc: ConflictError):
 
 @app.exception_handler(DatabaseError)
 async def _db_error(_: Request, exc: DatabaseError):
-    print(f"[DATABASE ERROR] {_sanitize_log_message(exc)}")
+    logger.error(f"Database error: {_sanitize_log_message(exc)}")
     return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable. Your work is safe in the editor — retrying automatically."})
 
 
@@ -306,7 +306,7 @@ async def _db_error(_: Request, exc: DatabaseError):
 async def _unhandled_error(_: Request, exc: Exception):
     if isinstance(exc, (HTTPException, StarletteHTTPException, RequestValidationError)):
         raise exc
-    print(f"[UNHANDLED SERVER ERROR] {type(exc).__name__}: {_sanitize_log_message(exc)}")
+    logger.error(f"Unhandled server error - {type(exc).__name__}: {_sanitize_log_message(exc)}")
     return JSONResponse(status_code=500, content={"detail": "An internal server error occurred."})
 
 
@@ -3633,7 +3633,7 @@ async def _monitor_loop():
                 if time.time() - last_deadline_scan > 10:
                     last_deadline_scan = time.time()
             except Exception as exc:
-                print(f"[MONITOR WARNING] {_sanitize_log_message(exc)}")
+                logger.warning(f"Monitor warning: {_sanitize_log_message(exc)}")
             await asyncio.sleep(3)
     except asyncio.CancelledError:
         pass
@@ -3645,7 +3645,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         try:
             _sweep_jobs()
         except Exception as exc:
-            print(f"[SWEEP WARNING] {_sanitize_log_message(exc)}")
+            logger.warning(f"Sweep warning: {_sanitize_log_message(exc)}")
     boot_grace = time.time() - BOOT_TIME < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
     live_slots = {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})} if scan_deadlines else None
     for key in list(presence.keys()):
@@ -3702,7 +3702,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                         try:
                             fut.result()
                         except Exception as exc:
-                            print(f"[AUTO-SUBMIT WARNING] {rn}: {_sanitize_log_message(exc)}")
+                            logger.warning(f"Auto-submit warning for {rn}: {_sanitize_log_message(exc)}")
             for cand in active_cands:
                 key = (sid, cand["roll_number"])
                 started = parse_ts(cand.get("start_time"))
@@ -3738,10 +3738,10 @@ async def _startup():
         try:
             await asyncio.to_thread(sandbox.warmup_compilers)
         except Exception as exc:
-            print(f"[COMPILER WARMUP WARNING] {_sanitize_log_message(exc)}")
+            logger.warning(f"Compiler warmup warning: {_sanitize_log_message(exc)}")
 
     _background_tasks.append(asyncio.create_task(_safe_warmup()))
-    print(f"[UAI EXAMS] v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
+    logger.info(f"UAI Exams v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
 
 
 # =============================================================================

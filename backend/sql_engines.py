@@ -18,6 +18,7 @@ a dump of every candidate database as evidence.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import shutil
@@ -26,6 +27,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 from config import (
     MYSQL_HOST,
@@ -405,7 +408,7 @@ class SqlEngines:
         
         # CRITICAL-001 FIX: Validate identifiers
         if not _validate_identifier(db_name) or not _validate_identifier(user):
-            print(f"[SQL] Warning: Invalid identifiers for {roll}, skipping cleanup")
+            logger.warning(f"Invalid identifiers for {roll}, skipping cleanup")
             return
         
         for dialect in ("mysql", "postgresql"):
@@ -430,7 +433,7 @@ class SqlEngines:
                     finally:
                         conn.close()
             except Exception as exc:
-                print(f"[SQL] cleanup warning for {roll}: {exc}")
+                logger.warning(f"Cleanup warning for {roll}: {exc}")
 
     # ------------------------------------------------------------------ execution context
     def context(self, dialect: str, slot_id: str, roll: str, wdir: Path) -> Dict[str, Any]:
@@ -522,7 +525,7 @@ class SqlEngines:
                     return f.read_bytes()
                 return None
         except Exception as exc:
-            print(f"[SQL] dump failed for {roll}: {exc}")
+            logger.warning(f"Dump failed for {roll}: {exc}")
         return None
 
 
