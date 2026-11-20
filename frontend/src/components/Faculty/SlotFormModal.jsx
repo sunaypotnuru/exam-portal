@@ -4,11 +4,16 @@ import { Modal, Field, Toggle } from './common';
 import { YEARS, LANGUAGE_OPTIONS, useToast } from './facultyUtils';
 import { facultyApi } from '../../services/api';
 
-// MEDIUM-002 FIX: Use Web Crypto API for cryptographically secure password generation
+// Secure password generation with fallback for insecure/non-crypto environments
 const randomPw = (prefix) => {
-  const array = new Uint8Array(8);
-  crypto.getRandomValues(array);
-  return prefix + Array.from(array, b => b.toString(36).padStart(2, '0')).join('').slice(0, 8);
+  try {
+    if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
+      const array = new Uint8Array(8);
+      window.crypto.getRandomValues(array);
+      return prefix + Array.from(array, b => b.toString(36).padStart(2, '0')).join('').slice(0, 8);
+    }
+  } catch { /* ignore fallback */ }
+  return prefix + Math.random().toString(36).slice(2, 10);
 };
 
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {

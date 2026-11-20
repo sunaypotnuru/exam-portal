@@ -162,8 +162,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   }, [contents, dirty]);
 
   const toast = useCallback((text, kind = 'warn') => {
-    // MEDIUM-002 FIX: Use crypto.randomUUID() for unique IDs (not security-critical but better practice)
-    const id = crypto.randomUUID();
+    let id;
+    try {
+      id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    } catch {
+      id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    }
     setToasts((t) => [...t.slice(-3), { id, text, kind }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
   }, []);

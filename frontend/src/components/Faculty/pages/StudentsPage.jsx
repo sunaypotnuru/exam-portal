@@ -18,7 +18,26 @@ export default function StudentsPage({ user }) {
   const editor = user?.role !== 'INVIGILATOR';
   const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email}`.toLowerCase().includes(q.toLowerCase()));
 
-  const act = async (fn, msg) => { setBusy(true); try { const r = await fn(); toast(typeof msg === 'function' ? msg(r) : msg, 'success', 6000); setDialog(null); setEditingStudent(null); reload(); } catch (e) { toast(e.message, 'error', 7000); } finally { setBusy(false); } };
+  const act = async (fn, msg) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      setDialog(null);
+      setEditingStudent(null);
+      reload();
+      try {
+        toast(typeof msg === 'function' ? msg(r) : msg, 'success', 6000);
+      } catch { /* ignore toast error */ }
+    } catch (e) {
+      try {
+        toast(e.message, 'error', 7000);
+      } catch {
+        alert(e.message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
   const addOne = () => act(() => facultyApi.addStudent({ ...form, year: form.year || (year === 'ALL' ? '1st Year' : year) }), `${form.roll_number} saved`);
   const editOne = () => act(() => facultyApi.addStudent({ ...editingStudent }), `${editingStudent.roll_number} updated`);
   const addBulk = () => {

@@ -14,8 +14,14 @@ export function ToastProvider({ children }) {
   }, []);
 
   const push = useCallback((text, kind = 'info', ttl = 5000) => {
-    // MEDIUM-002 FIX: Use crypto.randomUUID() for unique IDs (not security-critical but better practice)
-    const id = crypto.randomUUID();
+    let id;
+    try {
+      id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    } catch {
+      id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    }
     setItems((x) => [...x.slice(-4), { id, text, kind }]);
     const timer = setTimeout(() => {
       timersRef.current.delete(timer);

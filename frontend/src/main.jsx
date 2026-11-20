@@ -11,6 +11,20 @@ import './index.css';
 import App from './App.jsx';
 import { BrandingProvider } from './context/BrandingContext.jsx';
 
+// Polyfill crypto.randomUUID for insecure HTTP environments (e.g. LAN access http://<IP>:8000)
+if (typeof window !== 'undefined') {
+  if (!window.crypto) {
+    window.crypto = {};
+  }
+  if (typeof window.crypto.randomUUID !== 'function') {
+    window.crypto.randomUUID = function () {
+      return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
+        (+c ^ ((window.crypto?.getRandomValues ? window.crypto.getRandomValues(new Uint8Array(1))[0] : Math.floor(Math.random() * 256)) & (15 >> (+c / 4)))).toString(16)
+      );
+    };
+  }
+}
+
 // Initialize default theme: Daylight White ('light')
 const initialTheme = (typeof window !== 'undefined' && localStorage.getItem('uai_theme')) || 'light';
 if (typeof document !== 'undefined') {
