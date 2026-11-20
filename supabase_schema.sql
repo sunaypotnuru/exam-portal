@@ -366,18 +366,6 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
--- Seed data (subjects) — faculty admin and demo data are seeded by the backend
--- at startup so that passwords are stored as PBKDF2 hashes, never plaintext.
-INSERT INTO public.academic_subjects (id, subject_code, subject_name, department) VALUES
-    ('sub-001', 'CS301', 'Database Management Systems (DBMS) Laboratory', 'Computer Science & AI'),
-    ('sub-002', 'CS201', 'Data Structures & Algorithms Laboratory', 'Computer Science & AI'),
-    ('sub-003', 'CS202', 'Object Oriented Programming with Java Laboratory', 'Computer Science & AI'),
-    ('sub-004', 'CS302', 'Web Technologies & Full-Stack Systems Laboratory', 'Computer Science & AI'),
-    ('sub-005', 'CS303', 'Operating Systems & Linux Shell Laboratory', 'Computer Science & AI'),
-    ('sub-006', 'CS401', 'Machine Learning & Artificial Intelligence Laboratory', 'Computer Science & AI'),
-    ('sub-007', 'CS204', 'Advanced Python Programming Laboratory', 'Computer Science & AI')
-ON CONFLICT (subject_code) DO NOTHING;
-
 -- -----------------------------------------------------------------------------
 -- Idempotent column migrations for existing databases
 -- -----------------------------------------------------------------------------
