@@ -25,7 +25,7 @@ const PREVIEW_TAB = '__preview__';
 
 const MOD = isMac() ? 'Cmd' : 'Ctrl';
 import { voiceAnnouncer } from '../../services/voice';
-import { registerJellyFishTheme, registerAntigravityDarkTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
+import { registerJellyFishTheme, registerObsidianDarkTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
 
 const LANG_BY_EXT = {
   py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript',
@@ -462,7 +462,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   // ---- editor wiring ----------------------------------------------------------------
   const beforeMount = (monaco) => {
     registerJellyFishTheme(monaco);
-    registerAntigravityDarkTheme(monaco);
+    registerObsidianDarkTheme(monaco);
     registerPylanceIntelliSense(monaco);
   };
   const onMount = (editor, monaco) => {
@@ -1496,7 +1496,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                       path={activeFile}
                       language={monacoLang(activeFile)}
                       value={contents[activeFile] ?? ''}
-                      theme={theme === 'dark' ? 'antigravity-dark' : theme === 'jellyfish' ? 'jellyfish' : 'vs'}
+                      theme={theme === 'dark' ? 'obsidian-dark' : theme === 'jellyfish' ? 'jellyfish' : 'vs'}
                       beforeMount={beforeMount}
                       onMount={onMount}
                       onChange={handleChange}

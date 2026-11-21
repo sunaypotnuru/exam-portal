@@ -2,7 +2,7 @@
  * EXAMPROCTOR v7.0 CLOUD — MONACO VS CODE EXTENSIONS & COMPREHENSIVE INTELLISENSE
  * Implements 5 popular VS Code extensions directly inside the browser editor:
  * 1. JellyFish Theme (pawelzborkar.jellyfish)
- * 2. Antigravity Dark Theme (Google Antigravity dark IDE palette)
+ * 2. Obsidian Dark Theme (Modern dark IDE palette)
  * 3. Error Lens (usernamehw.errorlens) - Inline error/warning highlighting
  * 4. Auto Close Tag (formulahendry.auto-close-tag) - Automatic HTML/XML tag closing
  * 5. Universal Polyglot IntelliSense & Auto-Completion:
@@ -63,13 +63,13 @@ export function registerJellyFishTheme(monaco) {
 }
 
 // =============================================================================
-// 1b. Antigravity Dark Theme Definition
+// 1b. Obsidian Dark Theme Definition
 // =============================================================================
-let antigravityThemeRegistered = false;
-export function registerAntigravityDarkTheme(monaco) {
-  if (antigravityThemeRegistered) return;
-  antigravityThemeRegistered = true;
-  monaco.editor.defineTheme('antigravity-dark', {
+let obsidianDarkThemeRegistered = false;
+export function registerObsidianDarkTheme(monaco) {
+  if (obsidianDarkThemeRegistered) return;
+  obsidianDarkThemeRegistered = true;
+  monaco.editor.defineTheme('obsidian-dark', {
     base: 'vs-dark',
     inherit: true,
     rules: [

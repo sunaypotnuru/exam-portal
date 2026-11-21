@@ -96,7 +96,7 @@ BLACKLIST_PROCESSES = {
     "chatgpt.exe", "claude.exe", "copilot.exe", "gemini.exe", "perplexity.exe", "cursor.exe", "windsurf.exe",
     "tabnine.exe", "codeium.exe", "github-copilot.exe", "cody.exe", "supermaven.exe", "continue.exe",
     "ollama.exe", "ollama app.exe", "lmstudio.exe", "lm studio.exe",
-    "jan.exe", "gpt4all.exe", "msty.exe", "antigravity.exe", "kiro.exe", "trae.exe", "zed.exe",
+    "jan.exe", "gpt4all.exe", "msty.exe", "kiro.exe", "trae.exe", "zed.exe",
     # editors / IDEs (the exam IDE is in the browser)
     "code.exe", "code - insiders.exe", "vscodium.exe", "devenv.exe", "idea64.exe", "idea.exe", "pycharm64.exe",
     "pycharm.exe", "clion64.exe", "webstorm64.exe", "datagrip64.exe", "rider64.exe", "eclipse.exe", "netbeans64.exe",
@@ -1805,7 +1805,7 @@ class Watchdog:
         is_mock = hasattr(getattr(user32, "SetWindowPos", None), "call_count")
         for hwnd, _iconic, title, pid in windows:
             pname = self._process_name(pid).lower()
-            if pname in ("antigravity.exe", "code.exe", "cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe"):
+            if pname in ("code.exe", "cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe"):
                 continue
             if self._is_exam_title(title):
                 self._exam_hwnd = hwnd

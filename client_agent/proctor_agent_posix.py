@@ -79,7 +79,7 @@ BLACKLIST_POSIX = {
     # AI assistants, AI-enabled editors, and AI desktop apps (v7.4 — 80+ entries)
     # ---------------------------------------------------------------------------
     "chatgpt", "claude", "cursor", "windsurf", "ollama", "ollama app", "lmstudio", "lm studio", "lm-studio",
-    "gpt4all", "github-copilot", "antigravity", "trae", "zed", "zed-editor", "perplexity", "gemini",
+    "gpt4all", "github-copilot", "trae", "zed", "zed-editor", "perplexity", "gemini",
     "deepseek", "deepseek-coder", "deepseek-chat", "grok", "cluely", "interviewcoder", "interview coder", "interviewai", "boltai", "msty", "kiro",
     "cody", "sourcegraph cody", "supermaven",
     # newer / niche AI tools that appeared after v7.3

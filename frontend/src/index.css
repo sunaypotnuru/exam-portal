@@ -26,7 +26,7 @@ body.theme-light {
 }
 
 body.theme-dark {
-  /* Antigravity Obsidian Dark palette (Exact IDE theme: #060608 bg, #111015 panels, #16151b cards, #26252e borders) */
+  /* Obsidian Dark palette (Modern IDE theme: #060608 bg, #111015 panels, #16151b cards, #26252e borders) */
   --d-bg: #060608;
   --d-panel: #111015;
   --d-panel-2: #16151b;
@@ -58,7 +58,7 @@ body.theme-jellyfish {
   --l-muted: #94a3b8;
 }
 
-/* Antigravity Dark components */
+/* Obsidian Dark components */
 body.theme-dark .f-card,
 body.theme-dark .f-slot-card,
 body.theme-dark .f-slot-header,
