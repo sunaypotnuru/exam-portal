@@ -66,7 +66,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
       if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
       if (!fs) {
-        voiceAnnouncer.speak('Warning: You have exited full screen. Please return to the examination screen immediately.', true);
+        voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);
         report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
       }
     };
@@ -74,7 +74,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onVis = () => {
       if (document.hidden) {
         tabHiddenAt = Date.now();
-        voiceAnnouncer.speak('Warning: You have switched away from the examination window. Please return immediately.', true);
+        voiceAnnouncer.speak("Warning: Please don't try to switch any tab.", true);
         report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)');
         checkStrikes('Tab switched away');
       } else if (tabHiddenAt > 0) {
@@ -90,7 +90,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       blurStartedAt = Date.now();
       blurTimer = setTimeout(() => {
         if (document.hasFocus()) return;
-        voiceAnnouncer.speak('Warning: Examination window lost focus. Please return to the examination screen.', true);
+        voiceAnnouncer.speak("Warning: Please don't try to switch tabs or leave the exam window.", true);
         report('WINDOW_BLUR', 'Exam window lost focus to another application');
         checkStrikes('Window lost focus');
       }, 500);
@@ -173,7 +173,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       if (FUNCTION_KEYS.has(e.key)) {
         e.preventDefault();
         e.stopPropagation();
-        report('KEYBOARD_TRAP', `Function key ${e.key} blocked`);
+        report('FUNCTION_KEY_ATTEMPT', `Function key ${e.key} pressed`);
+        blocked(`Function key ${e.key} is disabled during the exam.`);
         return;
       }
 

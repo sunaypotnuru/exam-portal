@@ -116,6 +116,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "KEYBOARD_INJECTION_BLOCKED": ("INFO", 0, "Keyboard injection suppressed"),
     "KEYBOARD_TRAP": ("INFO", 0, "Blocked key trap"),
     "KEYBOARD_TRAP_BLOCKED": ("INFO", 0, "Blocked system shortcut"),
+    "FUNCTION_KEY_ATTEMPT": ("LOW", 0, "Function key attempt blocked"),
     "SHORTCUT_BLOCKED": ("INFO", 0, "Keyboard shortcut blocked"),
     "BROWSER_SHORTCUT_BLOCKED": ("INFO", 0, "Browser shortcut blocked"),
     "SELECT_ALL_BLOCKED": ("INFO", 0, "Select all blocked"),

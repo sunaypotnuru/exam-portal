@@ -1370,17 +1370,12 @@ def _keyboard_proc(n_code, w_param, l_param):
             # 3. Browser DevTools & Inspection shortcuts
             elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"), ord("M"), ord("K"), ord("E"), ord("P"))) or (ctrl and not alt and vk == ord("U")):
                 blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-            # 4. Browser Help, Search, Fullscreen, and Address bar bypasses
-            elif vk == VK["F1"]:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "F1 (Help) blocked", "Help documentation is disabled.")
-            elif vk == VK["F3"]:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "F3 (Find) blocked", "")
-            elif vk == VK["F6"] or (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
+            # 4. Function keys (F1 - F12) & browser navigation bypasses
+            elif VK["F1"] <= vk <= VK["F12"]:
+                f_num = vk - VK["F1"] + 1
+                blocked = ("FUNCTION_KEY_ATTEMPT", f"Function key F{f_num} pressed (OS)", f"Function key F{f_num} is disabled.")
+            elif (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
-            elif vk == VK["F7"]:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "F7 blocked", "Caret browsing is disabled.")
-            elif vk == VK["F11"]:
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "F11 blocked", "Leaving full screen is not allowed.")
             # 5. Context menu key and Shift+F10
             elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")

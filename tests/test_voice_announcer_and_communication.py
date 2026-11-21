@@ -183,3 +183,14 @@ def test_room_broadcast_announcement(client, fac):
     assert r.status_code == 200
     assert "message" in r.json()
     assert r.json()["message"]["message"] == bcast_msg
+
+
+def test_function_key_attempt_telemetry():
+    """Verifies FUNCTION_KEY_ATTEMPT is registered with LOW severity and 0 points for faculty auditing."""
+    from exam_service import EVENT_RULES
+    assert "FUNCTION_KEY_ATTEMPT" in EVENT_RULES
+    sev, pts, desc = EVENT_RULES["FUNCTION_KEY_ATTEMPT"]
+    assert sev == "LOW"
+    assert pts == 0
+    assert "Function key" in desc
+

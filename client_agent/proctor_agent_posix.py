@@ -571,7 +571,7 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     if ctrl and not cmd and code in (K["UP"], K["DOWN"], K["LEFT"], K["RIGHT"]):
         return (_BLK, "Ctrl+Arrow (Mission Control / Spaces) blocked", "Desktop switching is prohibited.")
     if code in _MAC_FKEYS_BLOCKED:
-        return (_BLK, "Function key blocked", "")
+        return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     # browser navigation / dialogs
     if cmd and code in (K["T"], K["N"]):
         return (_BLK, "Cmd+T/N blocked", "That shortcut is disabled.")
@@ -634,8 +634,8 @@ def linux_key_policy(code: int, ctrl: bool, shift: bool, alt: bool, meta: bool, 
         return (_BLK, desc, "Task Manager is prohibited.")
     if code == K["F12"] or (ctrl and shift and code in (K["I"], K["J"], K["C"])) or (ctrl and not alt and code == K["U"]):
         return ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-    if code in (K["F1"], K["F3"], K["F6"], K["F7"], K["F11"]):
-        return (_BLK, "Function key blocked", "")
+    if code in (K["F1"], K["F2"], K["F3"], K["F4"], K["F5"], K["F6"], K["F7"], K["F8"], K["F9"], K["F10"], K["F11"]):
+        return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     if shift and code == K["F10"]:
         return (_BLK, "Context menu blocked", "Context menu is disabled.")
     if ctrl and code == K["TAB"]:

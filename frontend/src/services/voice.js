@@ -95,7 +95,7 @@ class VoiceAnnouncer {
     if (!text || !String(text).trim()) return;
     const lower = String(text).toLowerCase();
     // Voice announcements are strictly restricted to screen / window switching, lock events, and critical room broadcasts
-    const isAllowedSpeech = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen') || lower.includes('lock') || lower.includes('attention') || lower.includes('announcement') || lower.includes('warning') || lower.includes('broadcast');
+    const isAllowedSpeech = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen') || lower.includes('lock') || lower.includes('attention') || lower.includes('announcement') || lower.includes('warning') || lower.includes('broadcast') || lower.includes('tab');
     if (!isAllowedSpeech) return;
 
     // 1. Play immediate attention chime
