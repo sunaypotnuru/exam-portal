@@ -91,6 +91,56 @@ function FacultyLogin({ onLogin }) {
   );
 }
 
+let _facultyAudioCtx = null;
+function getFacultyAudioCtx() {
+  if (typeof window === 'undefined') return null;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return null;
+  if (!_facultyAudioCtx) {
+    try {
+      _facultyAudioCtx = new AudioContextClass();
+    } catch {
+      return null;
+    }
+  }
+  return _facultyAudioCtx;
+}
+
+if (typeof window !== 'undefined') {
+  const unlockFacultyAudio = () => {
+    const ctx = getFacultyAudioCtx();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    window.removeEventListener('pointerdown', unlockFacultyAudio);
+    window.removeEventListener('keydown', unlockFacultyAudio);
+  };
+  window.addEventListener('pointerdown', unlockFacultyAudio, { passive: true });
+  window.addEventListener('keydown', unlockFacultyAudio, { passive: true });
+}
+
+function playFacultyAnomalyBeep(severity) {
+  let sound = true;
+  try { sound = localStorage.getItem('uai_alert_sound') !== 'off'; } catch { /* ignore */ }
+  if (!sound) return;
+  const ctx = getFacultyAudioCtx();
+  if (!ctx || ctx.state !== 'running') return;
+  try {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(severity === 'CRITICAL' ? 880 : severity === 'HIGH' ? 760 : 640, ctx.currentTime);
+    g.gain.setValueAtTime(0.07, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+    o.connect(g);
+    g.connect(ctx.destination);
+    o.start();
+    o.stop(ctx.currentTime + 0.15);
+  } catch {
+    /* ignore audio device error */
+  }
+}
+
 function LiveAlerts() {
   const toast = useToast();
   useLiveEvent((m) => {
@@ -106,27 +156,7 @@ function LiveAlerts() {
     const t = m.telemetry;
     if (['MEDIUM', 'HIGH', 'CRITICAL'].includes(t.severity)) {
       toast(`${t.severity}: ${t.roll_number} ${t.student_name ? `(${t.student_name}) ` : ''}— ${t.details?.label || t.event_type}`, t.severity === 'CRITICAL' ? 'error' : t.severity === 'HIGH' ? 'warn' : 'info', 6000);
-      let sound = true;
-      try { sound = localStorage.getItem('uai_alert_sound') !== 'off'; } catch { /* ignore */ }
-      if (sound) {
-        try {
-          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-          if (AudioContextClass) {
-            const ctx = new AudioContextClass();
-            if (ctx.state === 'suspended') ctx.resume();
-            const o = ctx.createOscillator();
-            const g = ctx.createGain();
-            o.type = 'sine';
-            o.frequency.setValueAtTime(t.severity === 'CRITICAL' ? 880 : t.severity === 'HIGH' ? 760 : 640, ctx.currentTime);
-            g.gain.setValueAtTime(0.07, ctx.currentTime);
-            g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
-            o.connect(g);
-            g.connect(ctx.destination);
-            o.start();
-            o.stop(ctx.currentTime + 0.15);
-          }
-        } catch { /* ignore */ }
-      }
+      playFacultyAnomalyBeep(t.severity);
     }
   });
   return null;
