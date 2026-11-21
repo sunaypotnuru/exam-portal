@@ -131,6 +131,7 @@ export default function StudentApp() {
           if (prev.some((x) => x.id === msg.id)) return prev;
           return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: true }];
         });
+        voiceAnnouncer.speak(`Attention: Official warning from invigilator: ${msg.message}`, true, 660);
         break;
       }
       case 'message': {
@@ -146,6 +147,7 @@ export default function StudentApp() {
           if (prev.some((x) => x.id === msg.id)) return prev;
           return [...prev, { id: msgPayload.id, message: msg.message, sender: msg.sender, created_at: msgPayload.created_at, fresh: true }];
         });
+        voiceAnnouncer.speak(`Attention all candidates: Announcement from invigilator: ${msg.message}`, true, 660);
         break;
       }
       case 'agent_status':

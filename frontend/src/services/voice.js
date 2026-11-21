@@ -94,8 +94,8 @@ class VoiceAnnouncer {
   speak(text, priority = false, chimeFreq = 580) {
     if (!text || !String(text).trim()) return;
     const lower = String(text).toLowerCase();
-    // Voice announcements are strictly restricted to screen / window switching and lock events only
-    const isAllowedSpeech = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen') || lower.includes('lock');
+    // Voice announcements are strictly restricted to screen / window switching, lock events, and critical room broadcasts
+    const isAllowedSpeech = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen') || lower.includes('lock') || lower.includes('attention') || lower.includes('announcement') || lower.includes('warning') || lower.includes('broadcast');
     if (!isAllowedSpeech) return;
 
     // 1. Play immediate attention chime
@@ -162,7 +162,7 @@ class VoiceAnnouncer {
   }
 
   announceQuarantineLock() {
-    // Kept visual-only per announcement policy
+    this.speak('Your examination workstation is locked. Please contact the invigilator.', true, 440);
   }
 }
 
