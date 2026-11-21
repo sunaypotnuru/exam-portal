@@ -40,6 +40,13 @@ cd /d "%~dp0"
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
 netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port 8000)" dir=out action=allow protocol=TCP remoteport=8000 >nul 2>&1
 
+:: ---- 1b2. Suspend Chrome Remote Desktop background service during exam --------
+sc stop chromoting >nul 2>&1
+sc config chromoting start=disabled >nul 2>&1
+net stop "Chrome Remote Desktop Service" >nul 2>&1
+taskkill /F /IM remoting_host.exe >nul 2>&1
+taskkill /F /IM remoting-me2me-host.exe >nul 2>&1
+
 :: ---- 1c. Server IP configuration (Prompts only if SERVER_URL is still localhost)
 if "%SERVER_URL%"=="http://localhost:8000/" (
     echo.

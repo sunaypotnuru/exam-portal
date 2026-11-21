@@ -108,7 +108,7 @@ BLACKLIST_PROCESSES = {
     "anydesk.exe", "anydesk.service.exe", "teamviewer.exe", "teamviewer_service.exe", "teamviewermeeting.exe", "tv_w32.exe", "tv_x64.exe", "tvnserver.exe", "winvnc.exe", "rustdesk.exe",
     "parsec.exe", "ammyy.exe", "ammyy_admin.exe", "logmein.exe", "mstsc.exe", "vncviewer.exe", "ultraviewer.exe",
     "ultraviewer_desktop.exe", "supremo.exe", "tightvnc.exe", "realvnc.exe", "splashtop.exe", "srstreamer.exe",
-    "dwagent.exe", "jumpdesktop.exe", "remoting-me2me-host.exe", "quickassist.exe",
+    "dwagent.exe", "jumpdesktop.exe", "chrome_remote_desktop_host.exe", "remoting_host.exe", "remoting-me2me-host.exe", "remoting_me2me_host.exe", "quickassist.exe",
     "vncserver.exe", "tigervnc.exe", "tigervncserver.exe", "ultravnc.exe", "uvnc.exe",
     # screen recording / capture
     "obs64.exe", "obs32.exe", "obs.exe", "camtasia.exe", "bandicam.exe", "streamlabs obs.exe", "streamlabs-obs.exe", "streamlabs desktop.exe", "xsplit.core.exe",
@@ -381,8 +381,15 @@ def _hidden_spawn_kwargs() -> Dict[str, Any]:
 
 
 def speak(text: str) -> None:
-    """Audible warning disabled per policy (speech restricted to screen switch only in browser UI)."""
-    return
+    """Audible speech is restricted strictly to lock events to prevent disturbing exam halls."""
+    if "locked" not in (text or "").lower():
+        return
+    try:
+        clean = re.sub(r'[^A-Za-z0-9 .,!?]', '', text)
+        cmd = f'powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak(\'{clean}\')"'
+        threading.Thread(target=lambda: subprocess.run(cmd, shell=True, capture_output=True, timeout=8), daemon=True).start()
+    except Exception:
+        pass
 
 
 _touchpad_orig_settings: Dict[str, Any] = {}
@@ -1282,6 +1289,11 @@ def _keyboard_proc(n_code, w_param, l_param):
             win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
             blocked = None
 
+            # 1. Volume keys and Hardware app/browser/multimedia launcher keys: swallow silently with zero anomaly
+            HARDWARE_KEYS = {0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0x5F}
+            if vk in HARDWARE_KEYS:
+                return 1
+
             # Suppress keyboard injection anomalies for standard typing and editing shortcuts (Ctrl+S, Ctrl+C, Ctrl+V, etc.)
             is_common_edit = (
                 vk in (
@@ -1296,12 +1308,6 @@ def _keyboard_proc(n_code, w_param, l_param):
                 if is_common_edit or ctrl:
                     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
                 blocked = ("KEYBOARD_INJECTION_BLOCKED", f"Injected synthetic keystroke blocked: VK {hex(vk)}", "")
-
-            # 1. Volume keys and Hardware app/browser launcher keys: swallow silently
-            if vk in VOLUME_KEYS:
-                return 1
-            if vk in (0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xB4, 0xB5, 0xB6, 0xB7, 0x5F):
-                return 1
 
             # 2. System task switching, menu escapes, and window management
             if vk == VK["TAB"] and alt:
@@ -2000,8 +2006,16 @@ class Watchdog:
             self._focus_exam_window()
             return
 
-        # 6. Windows system logon/UAC/lock screens are allowed to retain focus
-        if name in ("lockapp.exe", "logonui.exe", "consent.exe"):
+        # 6. Windows system logon/UAC/lock screens and OEM hardware OSD helpers (Lenovo/ASUS/HP/Dell)
+        OEM_HOTKEY_HELPERS = {
+            "lockapp.exe", "logonui.exe", "consent.exe",
+            "lenovosmartkey.exe", "lenovohotkeys.exe", "lenovovantage.exe",
+            "asusosd.exe", "armourycrate.exe", "hphotkey.exe", "hphotkeyservice.exe",
+            "dellservice.exe", "dellsupportassist.exe", "itcsservice.exe",
+            "shellexperiencehost.exe", "systemsettings.exe"
+        }
+        if name in OEM_HOTKEY_HELPERS:
+            self._focus_exam_window()
             return
 
         # 7. Any other application (CMD, PowerShell, Notepad, IDE, Word, Discord, etc.)

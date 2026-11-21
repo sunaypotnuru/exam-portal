@@ -94,9 +94,9 @@ class VoiceAnnouncer {
   speak(text, priority = false, chimeFreq = 580) {
     if (!text || !String(text).trim()) return;
     const lower = String(text).toLowerCase();
-    // Voice announcements are strictly restricted to screen / window switching events only
-    const isScreenSwitch = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen');
-    if (!isScreenSwitch) return;
+    // Voice announcements are strictly restricted to screen / window switching and lock events only
+    const isAllowedSpeech = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen') || lower.includes('lock');
+    if (!isAllowedSpeech) return;
 
     // 1. Play immediate attention chime
     this.playChime(chimeFreq, 0.22, 'triangle');

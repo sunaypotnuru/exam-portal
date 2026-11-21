@@ -121,7 +121,7 @@ BLACKLIST_POSIX = {
     # ---------------------------------------------------------------------------
     "anydesk", "teamviewer", "teamviewerd", "tvnserver", "rustdesk", "parsec", "remmina", "vncviewer",
     "x11vnc", "xtightvncviewer", "krfb", "vino-server", "xrdp", "nomachine", "nxplayer", "ultraviewer",
-    "todesk", "sunloginclient", "hoptodesk", "rdesktop", "xfreerdp", "chrome-remote-desktop-host", "remoting-me2me-host",
+    "todesk", "sunloginclient", "hoptodesk", "rdesktop", "xfreerdp", "chrome-remote-desktop-host", "remoting_host", "remoting-me2me-host",
     "vncserver", "tigervncserver",
     "tightvncserver", "uvnc", "ultravnc", "freerdp", "wlfreerdp",
     "screensharing", "screen sharing", "microsoft remote desktop", "jump desktop",

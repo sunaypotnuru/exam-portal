@@ -162,6 +162,9 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     )
 )
 
+sc config chromoting start=demand >nul 2>&1
+sc start chromoting >nul 2>&1
+
 echo [6/7] Purging temporary exam cache and state files...
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 1200"
 powershell -NoProfile -Command "Remove-Item -LiteralPath '$env:STATE_DIR' -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
