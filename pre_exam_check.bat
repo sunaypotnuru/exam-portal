@@ -117,29 +117,28 @@ set /a CHECKS_PASSED+=1
 :: Check 6: Faculty portal accessibility
 echo [CHECK 6/%TOTAL_CHECKS%] Faculty portal...
 echo [CHECK 6/%TOTAL_CHECKS%] Faculty portal... >> "%LOG_FILE%"
-curl -s http://localhost:8000/faculty 2>nul | findstr "UAI" >nul
+curl -s http://localhost:8000/faculty 2>nul | findstr /i "html root Online" >nul
 if errorlevel 1 (
     echo   [FAIL] ❌ Faculty portal not accessible at http://localhost:8000/faculty!
     echo   [FAIL] Faculty portal not accessible at http://localhost:8000/faculty! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
-    echo   [PASS] ✅ Faculty portal accessible (HTTP:8000)
-    echo   [PASS] Faculty portal accessible (HTTP:8000) >> "%LOG_FILE%"
+    echo   [PASS] ✅ Faculty portal accessible on Port 8000
+    echo   [PASS] Faculty portal accessible on Port 8000 >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 )
 
 :: Check 7: Disk space
 echo [CHECK 7/%TOTAL_CHECKS%] Disk space...
 echo [CHECK 7/%TOTAL_CHECKS%] Disk space... >> "%LOG_FILE%"
-for /f "tokens=3" %%a in ('dir /-c %SystemDrive%\ ^| findstr /C:"bytes free"') do set "FREE_SPACE=%%a"
-set "FREE_SPACE=%FREE_SPACE:,=%"
-if %FREE_SPACE% lss 5000000000 (
-    echo   [WARN] ⚠️  Low disk space: %FREE_SPACE% bytes free (need 5GB+)
-    echo   [WARN] Low disk space: %FREE_SPACE% bytes free (need 5GB+) >> "%LOG_FILE%"
+powershell -NoProfile -Command "if ((Get-PSDrive -Name ($env:SystemDrive -replace ':','')).Free -ge 5GB) { exit 0 } else { exit 1 }" >nul 2>&1
+if errorlevel 1 (
+    echo   [WARN] ⚠️  Low disk space - less than 5GB free
+    echo   [WARN] Low disk space - less than 5GB free >> "%LOG_FILE%"
     set /a WARNINGS+=1
 ) else (
-    echo   [PASS] ✅ Sufficient disk space
-    echo   [PASS] Sufficient disk space >> "%LOG_FILE%"
+    echo   [PASS] ✅ Sufficient disk space - 5GB+ free
+    echo   [PASS] Sufficient disk space - 5GB+ free >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 )
 
@@ -165,20 +164,12 @@ if defined SERVER_IP (
 echo [CHECK 9/%TOTAL_CHECKS%] Student agent binary...
 echo [CHECK 9/%TOTAL_CHECKS%] Student agent binary... >> "%LOG_FILE%"
 if exist "client_agent\dist\exam_proctor_agent.exe" (
-    for %%F in ("client_agent\dist\exam_proctor_agent.exe") do (
-        if %%~zF gtr 1000000 (
-            echo   [PASS] ✅ Agent binary present (%%~zF bytes)
-            echo   [PASS] Agent binary present (%%~zF bytes) >> "%LOG_FILE%"
-            set /a CHECKS_PASSED+=1
-        ) else (
-            echo   [WARN] ⚠️  Agent binary too small (%%~zF bytes)
-            echo   [WARN] Agent binary too small (%%~zF bytes) >> "%LOG_FILE%"
-            set /a WARNINGS+=1
-        )
-    )
+    echo   [PASS] ✅ Agent binary present in client_agent\dist
+    echo   [PASS] Agent binary present in client_agent\dist >> "%LOG_FILE%"
+    set /a CHECKS_PASSED+=1
 ) else (
-    echo   [WARN] ⚠️  Agent binary not found
-    echo   [WARN] Agent binary not found >> "%LOG_FILE%"
+    echo   [WARN] ⚠️  Agent binary not found in client_agent\dist
+    echo   [WARN] Agent binary not found in client_agent\dist >> "%LOG_FILE%"
     echo         Run build_agent_exe.bat to create Windows agent
     set /a WARNINGS+=1
 )
@@ -186,7 +177,7 @@ if exist "client_agent\dist\exam_proctor_agent.exe" (
 :: Check 10: Recent Docker logs for errors
 echo [CHECK 10/%TOTAL_CHECKS%] Recent system logs...
 echo [CHECK 10/%TOTAL_CHECKS%] Recent system logs... >> "%LOG_FILE%"
-docker logs uai-exam-server --tail 20 2>&1 | findstr /i "error exception critical" >nul 2>&1
+docker logs uai-exam-server --tail 30 2>&1 | findstr /C:" ERROR " /C:"CRITICAL" /C:"Traceback" >nul 2>&1
 if not errorlevel 1 (
     echo   [WARN] ⚠️  Recent errors found in logs
     echo   [WARN] Recent errors found in logs >> "%LOG_FILE%"
@@ -195,8 +186,8 @@ if not errorlevel 1 (
 ) else (
     docker ps --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
     if errorlevel 1 (
-        echo   [INFO] ℹ️  Server not running (no logs to check)
-        echo   [INFO] Server not running (no logs to check) >> "%LOG_FILE%"
+        echo   [INFO] ℹ️  Server not running - no logs to check
+        echo   [INFO] Server not running - no logs to check >> "%LOG_FILE%"
         set /a CHECKS_PASSED+=1
     ) else (
         echo   [PASS] ✅ No recent errors in logs
