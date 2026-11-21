@@ -37,6 +37,34 @@ EXCLUDED_EXTENSIONS = {
     ".so",
     ".dylib",
     ".pyd",
+    ".wasm",
+}
+
+BINARY_EXTENSIONS = {
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".ico",
+    ".webp",
+    ".bmp",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".rar",
+    ".exe",
+    ".bin",
+    ".iso",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".class",
+    ".pyc",
+    ".o",
+    ".obj",
+    ".wasm",
 }
 
 
@@ -138,6 +166,7 @@ def package_draft_files(
     for idx, (rel_path, data) in enumerate(file_entries, 1):
         lang = detect_language(rel_path)
         size_bytes = len(data)
+        ext = os.path.splitext(rel_path)[1].lower()
         layer1_lines.append(
             "# ============================================================================="
         )
@@ -147,12 +176,17 @@ def package_draft_files(
         layer1_lines.append(
             "# ============================================================================="
         )
-        try:
-            text_content = data.decode("utf-8", errors="replace")
-        except Exception:
-            text_content = f"# [Binary data omitted from preview: {size_bytes} bytes]"
+        # Binary files must NEVER have raw binary or null bytes emitted into Layer 1 preview
+        is_binary = (b"\x00" in data) or (ext in BINARY_EXTENSIONS)
+        if is_binary:
+            text_content = f"# [Binary file preserved in Layer 2 ZIP archive; omitted from preview: {rel_path} ({size_bytes} bytes)]"
+        else:
+            try:
+                text_content = data.decode("utf-8", errors="replace").replace("\x00", "")
+            except Exception:
+                text_content = f"# [Binary data omitted from preview: {size_bytes} bytes]"
         # Sanitize layer 1 to prevent injection of evidence container boundary markers
-        text_content = text_content.replace('"""', r'\"\"\"')
+        text_content = text_content.replace('"""', r'\"\"\"').replace("\x00", "")
         text_content = re.sub(r'WORKSPACE_ARCHIVE_B64\s*=', 'WORKSPACE_ARCHIVE_B64_PREVIEW =', text_content)
         text_content = re.sub(r'METADATA_JSON\s*=', 'METADATA_JSON_PREVIEW =', text_content)
         text_content = re.sub(r'#\s*INTEGRITY_BLOCK_', '# INTEGRITY_PREVIEW_', text_content)
@@ -160,15 +194,15 @@ def package_draft_files(
         layer1_lines.append(text_content)
         layer1_lines.append("")
 
-    layer1_text = "\n".join(layer1_lines)
+    layer1_text = "\n".join(layer1_lines).replace("\x00", "")
 
     # 4. Build Layer 3: Audit Metadata
     timestamp_str = (
         student_info.get("timestamp") or datetime.now(timezone.utc).isoformat()
     )
     metadata = {
-        "roll_number": student_info.get("roll_number", "UNKNOWN"),
-        "student_name": student_info.get("student_name", "UNKNOWN"),
+        "roll_number": str(student_info.get("roll_number", "UNKNOWN")).replace("\x00", ""),
+        "student_name": str(student_info.get("student_name", "UNKNOWN")).replace("\x00", ""),
         "timestamp": timestamp_str,
         "total_files": total_files,
         "file_list": [rel for rel, _ in file_entries],
@@ -179,8 +213,20 @@ def package_draft_files(
     for key in ("assigned_set", "exam_lab_id", "exam_title", "subject", "faculty_in_charge", "submit_mode",
                 "timing", "violation_points", "login_count", "keystrokes"):
         if key in student_info:
-            metadata[key] = student_info[key]
-    metadata_json = json.dumps(metadata, indent=2)
+            val = student_info[key]
+            metadata[key] = val.replace("\x00", "") if isinstance(val, str) else val
+
+    def _strip_null(val: Any) -> Any:
+        if isinstance(val, str):
+            return val.replace("\x00", "")
+        elif isinstance(val, dict):
+            return {k: _strip_null(v) for k, v in val.items()}
+        elif isinstance(val, list):
+            return [_strip_null(v) for v in val]
+        return val
+
+    metadata = _strip_null(metadata)
+    metadata_json = json.dumps(metadata, indent=2).replace("\x00", "")
 
     # 5. Build Signed Payload (Layers 1, 2, and 3)
     body = f'''# =============================================================================
@@ -207,11 +253,11 @@ METADATA_JSON = """
 {metadata_json}
 """
 '''
-    body = body.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+    body = body.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").rstrip("\n")
     marker_uuid = str(uuid.uuid4())
     signature = hmac.new(key_bytes, body.encode("utf-8"), hashlib.sha256).hexdigest()
 
-    container = body + f"""
+    container = (body + f"""
 # INTEGRITY_BLOCK_{marker_uuid}_START
 # =============================================================================
 # INTEGRITY VERIFICATION (HMAC-SHA256)
@@ -220,7 +266,7 @@ METADATA_JSON = """
 # MARKER: {marker_uuid}
 # =============================================================================
 HMAC_SIGNATURE = "{signature}"
-"""
+""").replace("\x00", "")
 
     # Self-test container validity before returning
     is_valid, _, count = verify_and_unpack(container, secret_key=key_bytes)

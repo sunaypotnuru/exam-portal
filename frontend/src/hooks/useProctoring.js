@@ -56,7 +56,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       strikes += 1;
       if (strikes >= 5) {
         report('LOCKDOWN_THRESHOLD_EXCEEDED', `Proctoring violation limit reached (${strikes} strikes): ${reason}`, { strikes });
-        voiceAnnouncer.speak('Violation threshold exceeded. Workstation locked.', true);
         if (cb.current.onThresholdExceeded) {
           cb.current.onThresholdExceeded(`Violation threshold reached (${strikes} strikes): ${reason}`);
         }
@@ -67,7 +66,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
       if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
       if (!fs) {
-        voiceAnnouncer.announceFullscreenExit();
+        voiceAnnouncer.speak('Warning: You have exited full screen. Please return to the examination screen immediately.', true);
         report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
       }
     };
@@ -75,7 +74,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onVis = () => {
       if (document.hidden) {
         tabHiddenAt = Date.now();
-        voiceAnnouncer.announceTabSwitch();
+        voiceAnnouncer.speak('Warning: You have switched away from the examination window. Please return immediately.', true);
         report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)');
         checkStrikes('Tab switched away');
       } else if (tabHiddenAt > 0) {
@@ -91,9 +90,10 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       blurStartedAt = Date.now();
       blurTimer = setTimeout(() => {
         if (document.hasFocus()) return;
+        voiceAnnouncer.speak('Warning: Examination window lost focus. Please return to the examination screen.', true);
         report('WINDOW_BLUR', 'Exam window lost focus to another application');
         checkStrikes('Window lost focus');
-      }, 400);
+      }, 500);
     };
 
     const onFocus = () => {
@@ -362,7 +362,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       const extended = !!(window.screen && window.screen.isExtended);
       if (extended && !multiMon) {
         report('MULTI_MONITOR', 'Browser reports an active extended (multi-monitor) desktop');
-        voiceAnnouncer.speak('Multiple displays detected. Secondary display is prohibited.', true);
         checkStrikes('Extended desktop / multi-monitor detected');
       }
       multiMon = extended;

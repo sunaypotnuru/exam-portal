@@ -289,7 +289,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     for (const m of [30, 10, 5, 1]) {
       if (mins === m && !announcedRef.current[m] && remaining > 0 && remaining <= m * 60) {
         announcedRef.current[m] = true;
-        voiceAnnouncer.speak(`Attention: ${m} minute${m > 1 ? 's' : ''} remaining.`, true);
         toast(`${m} minute${m > 1 ? 's' : ''} remaining`, 'info');
       }
     }

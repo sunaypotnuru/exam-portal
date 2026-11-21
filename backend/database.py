@@ -149,6 +149,18 @@ def _check_ident(name: str) -> str:
 # =============================================================================
 # Supabase / PostgREST backend
 # =============================================================================
+def _strip_null_bytes(val: Any) -> Any:
+    if isinstance(val, str):
+        return val.replace("\x00", "")
+    elif isinstance(val, dict):
+        return {k: _strip_null_bytes(v) for k, v in val.items()}
+    elif isinstance(val, list):
+        return [_strip_null_bytes(v) for v in val]
+    elif isinstance(val, tuple):
+        return tuple(_strip_null_bytes(v) for v in val)
+    return val
+
+
 def _uniform(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Pads every row in a batch to the same set of keys so batch inserts/upserts have identical shape."""
     keys: List[str] = []
@@ -306,6 +318,8 @@ class SupabaseBackend:
         return params
 
     def _request(self, method: str, path: str, **kw) -> httpx.Response:
+        if "json" in kw and kw["json"] is not None:
+            kw["json"] = _strip_null_bytes(kw["json"])
         last_exc: Optional[Exception] = None
         for attempt in range(4):
             try:

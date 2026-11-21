@@ -93,6 +93,11 @@ class VoiceAnnouncer {
 
   speak(text, priority = false, chimeFreq = 580) {
     if (!text || !String(text).trim()) return;
+    const lower = String(text).toLowerCase();
+    // Voice announcements are strictly restricted to screen / window switching events only
+    const isScreenSwitch = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen');
+    if (!isScreenSwitch) return;
+
     // 1. Play immediate attention chime
     this.playChime(chimeFreq, 0.22, 'triangle');
 
@@ -153,13 +158,11 @@ class VoiceAnnouncer {
   }
 
   announceTenMinutesLeft() {
-    this.speak("Attention candidate: 10 minutes remaining in your examination session.", true, 520);
+    // Kept visual-only per announcement policy
   }
 
   announceQuarantineLock() {
-    if (this._hasAnnouncedLock) return;
-    this._hasAnnouncedLock = true;
-    this.speak("Your exam is locked. Contact the invigilator.", true, 920);
+    // Kept visual-only per announcement policy
   }
 }
 

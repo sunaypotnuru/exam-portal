@@ -381,25 +381,8 @@ def _hidden_spawn_kwargs() -> Dict[str, Any]:
 
 
 def speak(text: str) -> None:
-    """Audible warning via Windows SAPI (throttled, timeout-guarded)."""
-    global _last_speech
-    if not IS_WINDOWS:
-        return
-    with _speech_lock:
-        if time.time() - _last_speech < 10.0:
-            return
-        _last_speech = time.time()
-
-    def worker():
-        safe = text.replace('"', "").replace("'", "")
-        cmd = f"Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Volume=100; $s.Speak('{safe}')"
-        try:
-            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, **_hidden_spawn_kwargs())
-        except Exception:
-            pass
-
-    threading.Thread(target=worker, daemon=True).start()
+    """Audible warning disabled per policy (speech restricted to screen switch only in browser UI)."""
+    return
 
 
 _touchpad_orig_settings: Dict[str, Any] = {}
@@ -1266,17 +1249,26 @@ def _keyboard_proc(n_code, w_param, l_param):
             return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
         if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-            # 0. Block synthetic/injected keystrokes from AutoHotkey, Python scripts, or background automation
-            if (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) and vk not in (VK["MENU"], VK["LMENU"], VK["RMENU"]):
-                if _agent:
-                    _agent.report("KEYBOARD_INJECTION_BLOCKED", f"Synthetic/injected keystroke (VK 0x{vk:02X}) blocked", throttle_s=5)
-                return 1
-
             alt = bool(flags & LLKHF_ALTDOWN) or _down(VK["MENU"])
             ctrl = _down(VK["CONTROL"])
             shift = _down(VK["SHIFT"])
             win = _down(VK["LWIN"]) or _down(VK["RWIN"]) or (vk in (VK["LWIN"], VK["RWIN"]))
             blocked = None
+
+            # Suppress keyboard injection anomalies for standard typing and editing shortcuts (Ctrl+S, Ctrl+C, Ctrl+V, etc.)
+            is_common_edit = (
+                vk in (
+                    ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
+                    ord("c"), ord("v"), ord("s"), ord("a"), ord("z"), ord("x"), ord("y"),
+                )
+                or (0x30 <= vk <= 0x5A)  # 0-9, A-Z
+                or (VK["SPACE"] <= vk <= VK["DOWN"])
+            )
+            if (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) and vk not in (VK["MENU"], VK["LMENU"], VK["RMENU"]):
+                # Never count anomalies or block normal typing or Ctrl+S / Ctrl+C / Ctrl+V
+                if is_common_edit or ctrl:
+                    return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
+                return 1
 
             # 1. Volume keys and Hardware app/browser launcher keys: swallow silently
             if vk in VOLUME_KEYS:
