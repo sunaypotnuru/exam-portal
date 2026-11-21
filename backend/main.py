@@ -258,9 +258,12 @@ async def request_timing_middleware(request: Request, call_next):
 
 
 # Multi-level rate limiting to prevent brute-force attacks (HIGH-002 fix)
-login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)  # Per (IP + roll_number) combination
-ip_limiter = RateLimiter(50, 300)  # Strict per-IP limit: 50 attempts per 5 min (prevents roll number cycling)
-slot_limiter = RateLimiter(200, 300)  # Per-slot limit: 200 attempts per 5 min (prevents distributed attacks)
+LOGIN_RATE_LIMIT = int(os.environ.get("LOGIN_RATE_LIMIT", "10"))  # Per (IP + roll_number) combination
+STU_IP_RATE_LIMIT = int(os.environ.get("STU_IP_RATE_LIMIT", "1500"))  # University LAN/NAT pool limit: 1500 attempts per 5 min (prevents lab-wide lockout)
+SLOT_LOGIN_RATE_LIMIT = int(os.environ.get("SLOT_LOGIN_RATE_LIMIT", "3000"))  # Per-slot limit: 3000 attempts per 5 min (supports large exam cohorts)
+login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)
+ip_limiter = RateLimiter(STU_IP_RATE_LIMIT, 300)
+slot_limiter = RateLimiter(SLOT_LOGIN_RATE_LIMIT, 300)
 agent_limiter = RateLimiter(30, 60)
 # Account lockout after repeated failed attempts
 account_lockout = AccountLockout(max_failures=5, lockout_minutes=15)
@@ -1393,6 +1396,10 @@ def student_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, ali
     return _attachment(content, f"UAI_Exam_Kiosk_{safe_roll}{suffix}.zip", "application/zip")
 
 
+@app.head("/api/kiosk/launcher.bat")
+@app.head("/api/kiosk/launcher.sh")
+@app.head("/api/kiosk/launcher.command")
+@app.head("/api/kiosk/download")
 @app.get("/api/kiosk/launcher.bat")
 @app.get("/api/kiosk/launcher.sh")
 @app.get("/api/kiosk/launcher.command")
@@ -1404,6 +1411,8 @@ def generic_kiosk(request: Request, os_name: Optional[str] = Query(None, alias="
     return _attachment(_kiosk_script(request, target=target), _launcher_filename("", target), "application/octet-stream")
 
 
+@app.head("/api/kiosk/launcher.zip")
+@app.head("/api/kiosk/download.zip")
 @app.get("/api/kiosk/launcher.zip")
 @app.get("/api/kiosk/download.zip")
 def generic_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, alias="os")):
@@ -1412,6 +1421,10 @@ def generic_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, ali
     return _attachment(_kiosk_zip(request, target=target), f"UAI_Exam_Kiosk{suffix}.zip", "application/zip")
 
 
+@app.head("/api/kiosk/restore_workstation.bat")
+@app.head("/api/kiosk/restore")
+@app.head("/unlock.bat")
+@app.head("/api/kiosk/emergency-unlock.bat")
 @app.get("/api/kiosk/restore_workstation.bat")
 @app.get("/api/kiosk/restore")
 @app.get("/unlock.bat")
@@ -1426,6 +1439,8 @@ def kiosk_restore_download():
     raise HTTPException(404, "Emergency unlock script not found on server.")
 
 
+@app.head("/unlock.ps1")
+@app.head("/api/kiosk/unlock.ps1")
 @app.get("/unlock.ps1")
 @app.get("/api/kiosk/unlock.ps1")
 def kiosk_unlock_ps1():
@@ -1453,6 +1468,7 @@ def public_platforms():
     }
 
 
+@app.head("/api/kiosk/agent/{filename}")
 @app.get("/api/kiosk/agent/{filename}")
 def download_agent_file(filename: str):
     if filename not in POSIX_AGENT_FILES:
@@ -1463,6 +1479,7 @@ def download_agent_file(filename: str):
     return FileResponse(str(path), media_type="text/x-python", filename=filename)
 
 
+@app.head("/api/kiosk/proctor_agent.py")
 @app.get("/api/kiosk/proctor_agent.py")
 def download_agent(request: Request):
     ua = request.headers.get("user-agent", "").lower()
@@ -1474,6 +1491,8 @@ def download_agent(request: Request):
     return FileResponse(str(path), media_type="text/x-python", filename="proctor_agent.py")
 
 
+@app.head("/api/kiosk/exam_proctor_agent.exe")
+@app.head("/api/kiosk/uai_proctor_agent.exe")
 @app.get("/api/kiosk/exam_proctor_agent.exe")
 @app.get("/api/kiosk/uai_proctor_agent.exe")
 def download_agent_exe():
@@ -1501,6 +1520,7 @@ def _find_server_ca_cert() -> Optional[Path]:
     return None
 
 
+@app.head("/api/kiosk/server_ca.crt")
 @app.get("/api/kiosk/server_ca.crt")
 def download_server_ca():
     path = _find_server_ca_cert()
