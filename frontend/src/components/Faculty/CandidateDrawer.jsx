@@ -4,6 +4,7 @@ import {
   Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
   Send, Download, FlaskConical, Code2, History, ShieldAlert, ShieldCheck, ShieldOff,
   AlertTriangle, Info, RefreshCw, Undo2, LifeBuoy, Award, CheckCircle, Save, Camera,
+  Play, Terminal, Copy, Check, Loader2, X,
 } from 'lucide-react';
 import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
@@ -34,6 +35,57 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [marks, setMarks] = useState('');
   const [remarks, setRemarks] = useState('');
   const [marksLoaded, setMarksLoaded] = useState(false);
+  const [runningCode, setRunningCode] = useState(false);
+  const [execResult, setExecResult] = useState(null);
+  const [customStdin, setCustomStdin] = useState('');
+  const [showStdinBox, setShowStdinBox] = useState(false);
+  const [showConsole, setShowConsole] = useState(false);
+  const [copiedStdout, setCopiedStdout] = useState(false);
+
+  const handleCompileRun = async (overrideFile = null) => {
+    const targetFile = overrideFile || file || files[0]?.file_path;
+    if (!targetFile) {
+      toast('No file selected to run', 'warning');
+      return;
+    }
+    setRunningCode(true);
+    setShowConsole(true);
+    try {
+      const res = await facultyApi.candRun(slot.id, roll, targetFile, customStdin || '', null);
+      setExecResult(res);
+      if (res.success) {
+        toast(`Execution succeeded (${Number(res.duration || 0).toFixed(2)}s)`, 'success');
+      } else if (res.phase === 'compile' || res.is_compile_error) {
+        toast('Compilation error detected', 'error');
+      } else if (res.timed_out) {
+        toast('Execution timed out (exceeded limit)', 'warning');
+      } else {
+        toast(`Execution finished (Exit code: ${res.exit_code})`, res.exit_code === 0 ? 'success' : 'warning');
+      }
+    } catch (e) {
+      toast(e.message || 'Failed to execute code in sandbox', 'error');
+      setExecResult({
+        success: false,
+        phase: 'run',
+        stderr: e.message || 'Execution request failed',
+        exit_code: -1,
+        stdout: '',
+        duration: 0,
+      });
+    } finally {
+      setRunningCode(false);
+    }
+  };
+
+  const copyConsoleOutput = () => {
+    const textToCopy = [
+      execResult?.stdout ? `--- STDOUT ---\n${execResult.stdout}` : '',
+      execResult?.stderr ? `--- STDERR ---\n${execResult.stderr}` : '',
+    ].filter(Boolean).join('\n\n') || '(no output)';
+    navigator.clipboard.writeText(textToCopy);
+    setCopiedStdout(true);
+    setTimeout(() => setCopiedStdout(false), 2000);
+  };
 
   const syncMarks = React.useCallback((sub) => {
     if (sub && !marksLoaded) {
@@ -342,6 +394,21 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <FlaskConical size={14} /> Evaluate
               </button>
             )}
+
+            {isEditor && (
+              <button
+                className="f-btn sm f-btn-primary"
+                style={{ background: '#0284c7', color: '#fff', borderColor: '#0369a1' }}
+                disabled={runningCode || busy}
+                onClick={() => {
+                  setTab('code');
+                  handleCompileRun();
+                }}
+                title="Compile and run student code in isolated sandbox"
+              >
+                {runningCode ? <Loader2 size={14} className="f-spin" /> : <Play size={14} />} Run / Compile
+              </button>
+            )}
           </div>
         )
       }
@@ -382,12 +449,167 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 )}
               </div>
             )}
-            <Editor height="100%"
-              theme="vs"
-              beforeMount={registerJellyFishTheme}
-              path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
-              value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
-              options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />
+
+            <div className="f-editor-run-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#0284c7' }}>{file || 'No file selected'}</span>
+                <span style={{ fontSize: '.72rem', background: 'var(--d-panel, #e2e8f0)', color: 'var(--d-text, #334155)', padding: '1px 6px', borderRadius: 4 }}>
+                  {lang(file)}
+                </span>
+                {info?.submission ? (
+                  <span style={{ fontSize: '.72rem', background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}>
+                    Sealed Submission
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '.72rem', background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}>
+                    Live Draft
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="f-btn sm"
+                  style={{ padding: '3px 9px', fontSize: '.75rem', background: showStdinBox ? 'var(--d-panel, #e2e8f0)' : 'transparent' }}
+                  onClick={() => setShowStdinBox(!showStdinBox)}
+                  title="Toggle custom stdin input"
+                >
+                  <Terminal size={13} /> {showStdinBox ? 'Hide Stdin' : 'Custom Stdin'}
+                  {customStdin.trim() && <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#0284c7', display: 'inline-block', marginLeft: 4 }} />}
+                </button>
+                {execResult && (
+                  <button
+                    type="button"
+                    className="f-btn sm"
+                    style={{ padding: '3px 9px', fontSize: '.75rem', background: showConsole ? 'var(--d-panel, #e2e8f0)' : 'transparent' }}
+                    onClick={() => setShowConsole(!showConsole)}
+                    title="Toggle execution console output"
+                  >
+                    <Code2 size={13} /> Console
+                    {execResult.success ? (
+                      <span style={{ color: '#16a34a', marginLeft: 4, fontWeight: 700 }}>✓</span>
+                    ) : (
+                      <span style={{ color: '#dc2626', marginLeft: 4, fontWeight: 700 }}>✗</span>
+                    )}
+                  </button>
+                )}
+                {isEditor && (
+                  <button
+                    type="button"
+                    className="f-btn sm f-btn-primary"
+                    style={{ padding: '3px 12px', fontSize: '.78rem', background: '#0284c7', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    disabled={runningCode}
+                    onClick={() => handleCompileRun()}
+                    title="Run / Compile candidate code"
+                  >
+                    {runningCode ? <Loader2 size={13} className="f-spin" /> : <Play size={13} />}
+                    {runningCode ? 'Running...' : 'Run / Compile'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {showStdinBox && (
+              <div style={{ padding: '8px 12px', background: 'var(--d-panel-2, #f8fafc)', borderBottom: '1px solid var(--d-border, #e2e8f0)', display: 'flex', flexDirection: 'column', gap: 4, flexShrink: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '.74rem', color: '#64748b' }}>
+                  <span>Custom Standard Input (stdin) for execution:</span>
+                  {customStdin && (
+                    <button
+                      type="button"
+                      style={{ background: 'none', border: 'none', color: '#0284c7', cursor: 'pointer', fontSize: '.74rem', padding: 0 }}
+                      onClick={() => setCustomStdin('')}
+                    >
+                      Clear input
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={2}
+                  className="f-textarea"
+                  style={{ fontFamily: 'monospace', fontSize: '.8rem', padding: '6px 8px', resize: 'vertical' }}
+                  placeholder="Enter stdin input values (e.g. 5 10 or test lines)..."
+                  value={customStdin}
+                  onChange={(e) => setCustomStdin(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div style={{ flex: 1, minHeight: 180, position: 'relative' }}>
+              <Editor height="100%"
+                theme="vs"
+                beforeMount={registerJellyFishTheme}
+                path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
+                value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
+                options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />
+            </div>
+
+            {showConsole && execResult && (
+              <div className="f-exec-console">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 12px', background: '#1e293b', borderBottom: '1px solid #334155', fontSize: '.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Terminal size={13} color="#38bdf8" />
+                    <span style={{ fontWeight: 600, color: '#f8fafc' }}>Execution Console</span>
+                    <span style={{
+                      padding: '1px 6px',
+                      borderRadius: 4,
+                      fontSize: '.7rem',
+                      fontWeight: 700,
+                      background: execResult.success ? '#064e3b' : '#7f1d1d',
+                      color: execResult.success ? '#a7f3d0' : '#fecaca',
+                      border: `1px solid ${execResult.success ? '#059669' : '#dc2626'}`
+                    }}>
+                      {execResult.success ? 'SUCCESS (Exit 0)' : (execResult.phase === 'compile' || execResult.is_compile_error) ? 'COMPILATION FAILED' : `EXIT CODE ${execResult.exit_code}`}
+                    </span>
+                    <span style={{ color: '#94a3b8', fontSize: '.72rem' }}>
+                      Time: {execResult.duration !== undefined ? `${Number(execResult.duration).toFixed(2)}s` : '—'}
+                    </span>
+                    {execResult.timed_out && (
+                      <span style={{ background: '#78350f', color: '#fde68a', padding: '1px 6px', borderRadius: 4, fontSize: '.7rem', fontWeight: 600 }}>
+                        TIMED OUT
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="f-btn sm"
+                      style={{ padding: '2px 8px', fontSize: '.7rem', background: '#334155', color: '#e2e8f0', borderColor: '#475569' }}
+                      onClick={copyConsoleOutput}
+                      title="Copy console output to clipboard"
+                    >
+                      {copiedStdout ? <Check size={11} color="#4ade80" /> : <Copy size={11} />} {copiedStdout ? 'Copied' : 'Copy'}
+                    </button>
+                    <button
+                      type="button"
+                      style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 2 }}
+                      onClick={() => setShowConsole(false)}
+                      title="Hide console panel"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div style={{ padding: '8px 12px', overflowY: 'auto', flex: 1, fontFamily: 'Consolas, Monaco, "Courier New", monospace', fontSize: '.8rem', lineHeight: '1.4' }}>
+                  {execResult.stdout && (
+                    <div style={{ marginBottom: execResult.stderr ? 8 : 0 }}>
+                      <div style={{ color: '#38bdf8', fontSize: '.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>Output (stdout):</div>
+                      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', color: '#f1f5f9' }}>{execResult.stdout}</pre>
+                    </div>
+                  )}
+                  {execResult.stderr && (
+                    <div style={{ color: '#f87171' }}>
+                      <div style={{ fontSize: '.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2, color: '#fca5a5' }}>
+                        {(execResult.phase === 'compile' || execResult.is_compile_error) ? 'Compiler Diagnostics (stderr):' : 'Error Diagnostics (stderr):'}
+                      </div>
+                      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', color: '#fca5a5' }}>{execResult.stderr}</pre>
+                    </div>
+                  )}
+                  {!execResult.stdout && !execResult.stderr && (
+                    <span style={{ color: '#64748b', fontStyle: 'italic' }}>Program finished with no stdout or stderr output.</span>
+                  )}
+                </div>
+              </div>
+            )}
             {isEditor && (
               <div className="f-grading-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', background: 'var(--d-panel-2, #f1f5f9)', borderTop: '1px solid var(--d-border, #e2e8f0)', color: 'var(--d-text, #0f172a)', fontSize: '.8rem', flexShrink: 0 }}>
                 <Award size={15} color="#0284c7" />
@@ -475,6 +697,30 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                   <div className="f-stat-label">Passed Test Cases</div>
                 </div>
               </div>
+            </div>
+
+            <div style={{ border: '1px solid var(--d-border, #e2e8f0)', borderRadius: 8, padding: '12px 14px', background: 'var(--d-panel-2, #f8fafc)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--d-text, #0f172a)' }}>
+                  <Play size={16} color="#0284c7" /> Run & Verify Code Execution
+                </div>
+                <div style={{ fontSize: '.8rem', color: '#64748b', marginTop: 2 }}>
+                  Execute candidate's {info?.submission ? 'submitted sealed code' : 'current draft code'} ({file || files[0]?.file_path || 'main'}) in the isolated sandbox before finalizing viva marks.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="f-btn f-btn-primary"
+                style={{ background: '#0284c7', borderColor: '#0369a1' }}
+                disabled={runningCode}
+                onClick={() => {
+                  setTab('code');
+                  handleCompileRun();
+                }}
+                title="Switch to code view and compile/run this submission"
+              >
+                {runningCode ? <Loader2 size={14} className="f-spin" /> : <Play size={14} />} Switch to Code & Run
+              </button>
             </div>
 
             {!info?.submission && (

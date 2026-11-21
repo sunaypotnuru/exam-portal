@@ -256,6 +256,7 @@ export const facultyApi = {
   candSnapshotInfo: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot-info`),
   candTelemetry: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/telemetry`),
   evaluate: (id, roll) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/evaluate`),
+  candRun: (id, roll, entry_file, stdin = '', files = null) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/run`, { entry_file, stdin, files }),
   marks: (id, roll, faculty_marks, faculty_remarks) => f('PUT', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/marks`, { faculty_marks, faculty_remarks }),
   shuffle: (id, mode) => f('POST', `/faculty/slots/${enc(id)}/shuffle`, { mode }),
   extendAll: (id, minutes) => f('POST', `/faculty/slots/${enc(id)}/extend`, { minutes }),

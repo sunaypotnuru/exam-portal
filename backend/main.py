@@ -2630,11 +2630,24 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
         raise HTTPException(404, "Candidate not found.")
     p = presence.get(slot["id"], cand["roll_number"])
     sub = repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, limit=1)
+    files = []
+    if sub and sub[0].get("layer2_zip_b64"):
+        try:
+            import zipfile, io, base64
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(sub[0]["layer2_zip_b64"]))) as zf:
+                for info in zf.infolist():
+                    if not info.is_dir() and not info.filename.endswith("/"):
+                        files.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
+        except Exception as exc:
+            logger.warning(f"Failed to unpack submission zip for {roll}: {exc}")
+            files = []
+    if not files:
+        files = service.get_drafts(slot["id"], cand["roll_number"])
     return {
         "candidate": _public_candidate(cand),
         "timing": service.timing(slot, cand),
         "presence": p,
-        "files": service.get_drafts(slot["id"], cand["roll_number"]),
+        "files": files,
         "submission": sub[0] if sub else None,
     }
 
@@ -2671,6 +2684,50 @@ async def cand_evaluate(slot_id: str, roll: str, request: Request):
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     return await service.evaluate_submission(slot_id, roll)
+
+
+@app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/run")
+async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
+    """Faculty dry-run / execution of candidate code in polyglot sandbox for manual verification & viva grading."""
+    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+    slot = await run_in_threadpool(service.require_slot, slot_id)
+    _assert_slot_access(slot, user)
+    cand = await run_in_threadpool(service.get_candidate, slot["id"], roll, True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found in slot.")
+
+    files = [f.model_dump() for f in req.files] if req.files else None
+    if not files:
+        subs = await run_in_threadpool(repo.select, "final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()}, None, 1)
+        if subs and subs[0].get("layer2_zip_b64"):
+            try:
+                import zipfile, io, base64
+                with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
+                    extracted = []
+                    for info in zf.infolist():
+                        if not info.is_dir() and not info.filename.endswith("/"):
+                            extracted.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
+                    if extracted:
+                        files = extracted
+            except Exception as exc:
+                logger.warning(f"Error unpacking submission zip for {roll}: {exc}")
+        if not files:
+            files = await run_in_threadpool(service.get_drafts, slot["id"], roll)
+
+    if not files:
+        raise HTTPException(400, "No code files found for this candidate.")
+
+    entry_file = req.entry_file or files[0]["file_path"]
+    env = await run_in_threadpool(_program_env, slot, cand["roll_number"])
+    return await sandbox.execute(
+        slot["id"],
+        f"FACULTY_{cand['roll_number']}",
+        files,
+        entry_file,
+        req.stdin or "",
+        _sql_factory(slot, cand["roll_number"]),
+        extra_env=env
+    )
 
 
 @app.put("/api/faculty/slots/{slot_id}/candidates/{roll}/marks")

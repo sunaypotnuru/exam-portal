@@ -550,3 +550,25 @@ def test_custom_roll_and_exam_lab_id_prefixes(client):
     assert body["state"]["slot"]["exam_lab_id"] == slot_id_custom
 
 
+def test_faculty_cand_run_code(client, test_slot_and_cand):
+    slot, cand = test_slot_and_cand
+    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tv": 1}, 3600)
+
+    # 1. Start exam and save draft code for candidate
+    cand = service.start_exam(slot, cand)
+    service.save_drafts(slot, cand, [{"file_path": "solution.py", "file_content": "import sys\nname = sys.stdin.read().strip()\nprint(f'Hello {name} from Polyglot Sandbox!')\n"}])
+
+    # 2. Faculty executes draft code with custom stdin
+    res = client.post(
+        f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/run",
+        json={"entry_file": "solution.py", "stdin": "Prof. Evaluator"},
+        headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["success"] is True
+    assert "Hello Prof. Evaluator from Polyglot Sandbox!" in data["stdout"]
+    assert data["exit_code"] == 0
+
+
+
