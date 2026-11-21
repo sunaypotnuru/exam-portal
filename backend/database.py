@@ -739,6 +739,84 @@ class SQLiteBackend:
                 pass
         self._init_schema()
 
+    @staticmethod
+    def _migrate_legacy_columns(cur):
+        try:
+            cur.execute("PRAGMA table_info(candidates)")
+            cols = {r["name"] for r in cur.fetchall()}
+            if cols and "strike_reset_at" not in cols:
+                cur.execute("ALTER TABLE candidates ADD COLUMN strike_reset_at TEXT")
+            if cols and "mcq_responses" not in cols:
+                cur.execute("ALTER TABLE candidates ADD COLUMN mcq_responses TEXT DEFAULT '{}'")
+
+            cur.execute("PRAGMA table_info(exam_slots)")
+            slot_cols = {r["name"] for r in cur.fetchall()}
+            if slot_cols and "allow_code_completion" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1")
+            if slot_cols and "assigned_invigilators" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'")
+            if slot_cols and "exam_type" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN exam_type TEXT DEFAULT 'LAB'")
+            if slot_cols and "allow_viva_pause" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_viva_pause INTEGER DEFAULT 1")
+            if slot_cols and "shuffle_questions" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_questions INTEGER DEFAULT 1")
+            if slot_cols and "shuffle_options" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_options INTEGER DEFAULT 1")
+            if slot_cols and "negative_marking" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_marking INTEGER DEFAULT 0")
+            if slot_cols and "negative_factor" not in slot_cols:
+                cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_factor REAL DEFAULT 0.25")
+
+            cur.execute("PRAGMA table_info(question_sets)")
+            qs_cols = {r["name"] for r in cur.fetchall()}
+            if qs_cols and "questions" not in qs_cols:
+                cur.execute("ALTER TABLE question_sets ADD COLUMN questions TEXT DEFAULT '[]'")
+
+            cur.execute("PRAGMA table_info(final_submissions)")
+            sub_cols = {r["name"] for r in cur.fetchall()}
+            if sub_cols and "faculty_marks" not in sub_cols:
+                cur.execute("ALTER TABLE final_submissions ADD COLUMN faculty_marks REAL")
+            if sub_cols and "faculty_remarks" not in sub_cols:
+                cur.execute("ALTER TABLE final_submissions ADD COLUMN faculty_remarks TEXT DEFAULT ''")
+            if sub_cols and "graded_at" not in sub_cols:
+                cur.execute("ALTER TABLE final_submissions ADD COLUMN graded_at TEXT")
+            if sub_cols and "graded_by" not in sub_cols:
+                cur.execute("ALTER TABLE final_submissions ADD COLUMN graded_by TEXT DEFAULT ''")
+            if sub_cols and "updated_at" not in sub_cols:
+                cur.execute("ALTER TABLE final_submissions ADD COLUMN updated_at TEXT")
+
+            cur.execute("PRAGMA table_info(faculty_users)")
+            fac_cols = {r["name"] for r in cur.fetchall()}
+            if fac_cols and "password_changed_at" not in fac_cols:
+                cur.execute("ALTER TABLE faculty_users ADD COLUMN password_changed_at TEXT")
+            if fac_cols and "updated_at" not in fac_cols:
+                cur.execute("ALTER TABLE faculty_users ADD COLUMN updated_at TEXT")
+
+            cur.execute("PRAGMA table_info(academic_students)")
+            stu_cols = {r["name"] for r in cur.fetchall()}
+            if stu_cols and "last_login_at" not in stu_cols:
+                cur.execute("ALTER TABLE academic_students ADD COLUMN last_login_at TEXT")
+            if stu_cols and "password_changed_at" not in stu_cols:
+                cur.execute("ALTER TABLE academic_students ADD COLUMN password_changed_at TEXT")
+            if stu_cols and "updated_at" not in stu_cols:
+                cur.execute("ALTER TABLE academic_students ADD COLUMN updated_at TEXT")
+
+            cur.execute("PRAGMA table_info(academic_subjects)")
+            subj_cols = {r["name"] for r in cur.fetchall()}
+            if subj_cols and "updated_at" not in subj_cols:
+                cur.execute("ALTER TABLE academic_subjects ADD COLUMN updated_at TEXT")
+
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS system_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+        except Exception:
+            pass
+
     def _init_schema(self):
         schema_file = PROJECT_ROOT / "supabase_schema.sql"
         if not schema_file.exists():
@@ -746,47 +824,10 @@ class SQLiteBackend:
         statements = _pg_schema_to_sqlite(schema_file.read_text(encoding="utf-8"))
         with self._lock:
             cur = self.conn.cursor()
+            self._migrate_legacy_columns(cur)
             for stmt in statements:
                 cur.execute(stmt)
-            # Ensure migration columns exist on legacy databases
-            try:
-                cur.execute("PRAGMA table_info(candidates)")
-                cols = {r["name"] for r in cur.fetchall()}
-                if cols and "strike_reset_at" not in cols:
-                    cur.execute("ALTER TABLE candidates ADD COLUMN strike_reset_at TEXT")
-                cur.execute("PRAGMA table_info(exam_slots)")
-                slot_cols = {r["name"] for r in cur.fetchall()}
-                if slot_cols and "allow_code_completion" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1")
-                if slot_cols and "assigned_invigilators" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'")
-                if slot_cols and "exam_type" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN exam_type TEXT DEFAULT 'LAB'")
-                if slot_cols and "allow_viva_pause" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_viva_pause INTEGER DEFAULT 1")
-                if slot_cols and "shuffle_questions" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_questions INTEGER DEFAULT 1")
-                if slot_cols and "shuffle_options" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_options INTEGER DEFAULT 1")
-                if slot_cols and "negative_marking" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_marking INTEGER DEFAULT 0")
-                if slot_cols and "negative_factor" not in slot_cols:
-                    cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_factor REAL DEFAULT 0.25")
-                if cols and "mcq_responses" not in cols:
-                    cur.execute("ALTER TABLE candidates ADD COLUMN mcq_responses TEXT DEFAULT '{}'")
-                cur.execute("PRAGMA table_info(question_sets)")
-                qs_cols = {r["name"] for r in cur.fetchall()}
-                if qs_cols and "questions" not in qs_cols:
-                    cur.execute("ALTER TABLE question_sets ADD COLUMN questions TEXT DEFAULT '[]'")
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS system_settings (
-                        key TEXT PRIMARY KEY,
-                        value TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    )
-                """)
-            except Exception:
-                pass
+            self._migrate_legacy_columns(cur)
             self.conn.commit()
 
     # ---- type conversion ---------------------------------------------------

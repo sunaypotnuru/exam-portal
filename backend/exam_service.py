@@ -1010,6 +1010,7 @@ class ExamService:
                 "status": "VERIFIED",
                 "evaluation": evaluation,
                 "submitted_at": now,
+                "updated_at": now,
             }
             saved = repo.upsert("final_submissions", row, "slot_id,roll_number")[0]
 
@@ -1462,6 +1463,10 @@ class ExamService:
             for ev, det in events:
                 self.log_event(slot, cand, ev, det, source="SERVER", ip=ip)
             self.audit(cand["roll_number"], "STUDENT", "LOGIN", slot["id"], cand["roll_number"], {"ip": ip}, ip)
+            try:
+                repo.update("academic_students", {"last_login_at": utcnow(), "updated_at": utcnow()}, {"roll_number": cand["roll_number"]})
+            except Exception:
+                pass
             hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
             return slot, cand, session_id
 
@@ -2042,7 +2047,7 @@ class ExamService:
                 "layer1_preview": evidence["layer1_preview"], "layer2_zip_b64": evidence["layer2_zip_b64"],
                 "metadata_json": evidence["metadata_json"], "hmac_signature": evidence["hmac_signature"],
                 "raw_container": evidence["raw_container"], "submit_mode": mode_clean, "submitted_by": submitted_by,
-                "status": "VERIFIED", "evaluation": {}, "submitted_at": utcnow(),
+                "status": "VERIFIED", "evaluation": {}, "submitted_at": utcnow(), "updated_at": utcnow(),
             }
             saved = repo.upsert("final_submissions", row, "slot_id,roll_number")[0]
             if cand.get("is_paused") and cand.get("pause_started_at"):
@@ -2132,7 +2137,7 @@ class ExamService:
 
     def submissions(self, slot_id: str) -> List[Dict[str, Any]]:
         return repo.select("final_submissions", {"slot_id": slot_id}, order=[("submitted_at", True)],
-                           columns="id,slot_id,roll_number,exam_lab_id,student_name,assigned_set,total_files,hmac_signature,submit_mode,submitted_by,status,evaluation,score,max_score,faculty_marks,faculty_remarks,submitted_at")
+                           columns="id,slot_id,roll_number,exam_lab_id,student_name,assigned_set,total_files,hmac_signature,submit_mode,submitted_by,status,evaluation,score,max_score,faculty_marks,faculty_remarks,graded_at,graded_by,submitted_at,updated_at")
 
     def grade_submission(self, slot_id: str, roll: str, marks: Optional[float], remarks: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
@@ -2143,10 +2148,23 @@ class ExamService:
         if marks is not None:
             if math.isnan(marks) or math.isinf(marks) or marks < 0 or marks > 1000:
                 raise ServiceError(400, "Faculty marks must be a valid number between 0 and 1000.")
-        rows = repo.update("final_submissions", {"faculty_marks": marks, "faculty_remarks": (remarks or "")[:2000]}, {"slot_id": slot_id, "roll_number": roll.upper()})
+        now_ts = utcnow()
+        graded_by = (actor.get("email") or "") if actor else ""
+        payload = {
+            "faculty_marks": marks,
+            "faculty_remarks": (remarks or "")[:2000],
+            "graded_at": now_ts if marks is not None else None,
+            "graded_by": graded_by if marks is not None else "",
+            "updated_at": now_ts,
+        }
+        rows = repo.update("final_submissions", payload, {"slot_id": slot_id, "roll_number": roll.upper()})
         if not rows:
             raise ServiceError(404, "Submission not found.")
-        self.audit(actor["email"], actor["role"], "MARKS_ENTERED", slot_id, roll.upper(), {"marks": marks})
+        try:
+            repo.update("candidates", {"updated_at": now_ts}, {"slot_id": slot_id, "roll_number": roll.upper()})
+        except Exception:
+            pass
+        self.audit(actor["email"], actor["role"], "MARKS_ENTERED", slot_id, roll.upper(), {"marks": marks, "graded_at": now_ts if marks is not None else None, "graded_by": graded_by if marks is not None else ""})
         return rows[0]
 
     # ------------------------------------------------------------------ evaluation
@@ -2217,7 +2235,7 @@ class ExamService:
                 files = await _aio.to_thread(self.get_drafts, slot["id"], roll)
             result = await self.run_tests(slot, cand, files, include_hidden=True)
             if subs:
-                await _aio.to_thread(repo.update, "final_submissions", {"evaluation": result, "score": result["score"], "max_score": result["max_score"]}, {"slot_id": slot["id"], "roll_number": roll.upper()})
+                await _aio.to_thread(repo.update, "final_submissions", {"evaluation": result, "score": result["score"], "max_score": result["max_score"], "updated_at": utcnow()}, {"slot_id": slot["id"], "roll_number": roll.upper()})
             hub.publish_faculty("evaluation", slot["id"], roll_number=roll.upper(), score=result["score"], max_score=result["max_score"])
             return result
 

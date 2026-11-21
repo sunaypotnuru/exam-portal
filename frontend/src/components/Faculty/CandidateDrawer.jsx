@@ -681,6 +681,12 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <div>
                   <div className="f-stat-val">{marks !== '' ? marks : (info?.submission?.faculty_marks ?? '—')}</div>
                   <div className="f-stat-label">Assigned Faculty Marks</div>
+                  {info?.submission?.graded_at && (
+                    <div style={{ fontSize: '.72rem', color: '#166534', marginTop: 3 }}>
+                      Graded: {fmtDateTime(info.submission.graded_at)}
+                      {info.submission.graded_by ? ` by ${info.submission.graded_by}` : ''}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="f-stat tone-slate">
@@ -757,7 +763,17 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </label>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ fontSize: '.8rem', color: '#64748b' }}>
+                {info?.submission?.graded_at ? (
+                  <span>
+                    Recorded in database: <strong style={{ color: 'var(--d-text, #0f172a)' }}>{fmtDateTime(info.submission.graded_at)}</strong>
+                    {info?.submission?.graded_by && <> by <strong style={{ color: 'var(--d-text, #0f172a)' }}>{info.submission.graded_by}</strong></>}
+                  </span>
+                ) : (
+                  <span>Marks not yet recorded in database.</span>
+                )}
+              </div>
               <button className="f-btn f-btn-primary" disabled={busy || !info?.submission} onClick={saveMarks}>
                 <Save size={15} /> Save Final Marks & Remarks
               </button>

@@ -19,10 +19,12 @@ The application is fully verified on both the **Linux Docker Server** and **Wind
 | **Critical Blockers** | 0 | **0** | ✅ Clean |
 | **High Priority Tasks** | 0 | **0** | ✅ Complete |
 | **Pending Implementation**| 0 | **0** | ✅ Complete |
-| **Docker Test Suite** | 100% Passing | **569 Passed, 3 Skipped, 0 Failed** | ✅ 100% Pass Rate |
+| **Docker Test Suite** | 100% Passing | **572 Passed, 3 Skipped, 0 Failed** | ✅ 100% Pass Rate |
+| **Audit Timestamps Test**| 100% Passing | **3 Passed, 0 Failed** | ✅ 100% Pass Rate |
 | **Windows Client Tests** | 100% Passing | **31 Passed, 0 Failed** | ✅ 100% Pass Rate |
 | **Backend Security Tests**| 100% Passing | **16 Passed, 0 Failed** | ✅ 100% Pass Rate |
 | **Server Health Check** | Healthy (200 OK) | **`status: ok`, `monitor: healthy`** | ✅ Active on Port 8000 |
+| **Database Audit Trail** | Full Timestamp & Actor Tracking | **`graded_at`, `graded_by`, `password_changed_at`, `last_login_at`** | ✅ Complete |
 | **Code Sanitization** | Neutral Standard Naming | **0 Non-Standard References** | ✅ Fully Sanitized |
 
 ---
@@ -81,13 +83,22 @@ The application is fully verified on both the **Linux Docker Server** and **Wind
 
 ---
 
-### ✅ 4. Faculty Evaluation Suite & Live Candidate Code Execution
+### ✅ 4. Faculty Evaluation Suite, Live Execution & Complete Timestamp Audit
 - **Status:** **Completed & Verified**
 - **Capabilities:**
   - Interactive **Candidate Code Runner** built directly into the faculty evaluation dashboard (`/api/faculty/candidate/run` and `CandidateViewDrawer`).
   - Faculty can select any student submission, inspect code diffs, supply custom test inputs, click **"Run Candidate Code"**, and view real-time stdout/stderr outputs to verify correctness before awarding marks.
   - Multi-set evaluation with automatic grading against public and hidden test cases.
-  - One-click marksheets export (CSV) and full submission bundle packaging (ZIP).
+  - **Comprehensive Evaluation Timestamp Tracking**:
+    - When marks are awarded or adjusted, the database records the exact date and time (`graded_at`), the faculty email who entered the marks (`graded_by`), and update timestamps (`updated_at`) on `final_submissions`.
+    - Both `CandidateDrawer.jsx` and `ResultsTab.jsx` render the formatted timestamp and faculty attribution in real-time.
+    - `_results_rows` includes `Graded At`, `Graded By`, and `Faculty Remarks` in CSV and Excel exports.
+  - **Full Database State-Change Audit Trail**:
+    - `faculty_users`: Tracks `last_login_at`, `password_changed_at`, and `updated_at`.
+    - `academic_students`: Tracks `last_login_at`, `password_changed_at`, and `updated_at`.
+    - `academic_subjects` and `candidates`: Tracks `created_at` and `updated_at`.
+    - `audit_log`: Permanent immutable audit trail logging all logins, marks entries, password changes, and administrative actions.
+  - One-click marksheets export (CSV/Excel) and full submission bundle packaging (ZIP).
 
 ---
 
@@ -141,13 +152,15 @@ The application is fully verified on both the **Linux Docker Server** and **Wind
 ```
 platform linux -- Python 3.12.8, pytest-9.2.0
 ========================================================================================
-Test Execution: 569 passed, 3 skipped, 0 failed in 135.81s (0:02:15)
+Test Execution: 572 passed, 3 skipped, 0 failed in 131.99s (0:02:11)
 ========================================================================================
 ```
-- **100% Pass Rate across all 572 collected tests**.
+- **100% Pass Rate across all 575 collected tests**.
+- Includes dedicated new automated test suite: `tests/test_audit_timestamps.py` (3 passed, 0 failed).
 - The 3 skipped tests represent OS-mocked Posix socket tests in Linux environments.
 
 ### Local Windows Environment Test Run
+- `tests/test_audit_timestamps.py` $\rightarrow$ **3 passed** (0 failed)
 - `tests/test_client_agent_and_scripts.py` $\rightarrow$ **31 passed** (0 failed)
 - `tests/test_proctor_engine.py` $\rightarrow$ **5 passed** (0 failed)
 - `tests/test_audit_round7_backend_security.py` $\rightarrow$ **16 passed** (0 failed)
@@ -163,11 +176,13 @@ Test Execution: 569 passed, 3 skipped, 0 failed in 135.81s (0:02:15)
 | **IntelliSense Engine** | Multi-language auto-complete & dot triggers | ✅ **COMPLETE** |
 | **Faculty Control** | `allow_code_completion` slot toggle | ✅ **COMPLETE** |
 | **Evaluation Suite** | Candidate live execution & verification drawer | ✅ **COMPLETE** |
+| **Timestamp Tracking**| Marks awarded date/time (`graded_at`, `graded_by`) | ✅ **COMPLETE** |
+| **Audit Trails** | Password changes, logins, and registry audit | ✅ **COMPLETE** |
 | **SQL Engine** | Multi-dialect interactive lab (SQLite/MySQL/Postgres) | ✅ **COMPLETE** |
 | **Proctoring** | Windows & Linux kiosk agents & process blacklists | ✅ **COMPLETE** |
 | **Security** | RBAC, rate-limiting, and submission sealing | ✅ **COMPLETE** |
 | **Naming Audit** | Elimination of non-standard variables/identifiers | ✅ **COMPLETE** |
-| **Testing** | Full suite execution (Docker & Windows) | ✅ **COMPLETE** (569 passed, 0 failed) |
+| **Testing** | Full suite execution (Docker & Windows) | ✅ **COMPLETE** (572 passed, 0 failed) |
 | **Deployment** | Docker container build & port 8000 binding | ✅ **COMPLETE** |
 | **Documentation** | Documentation organized into `docs/` (`.gitignore`) | ✅ **COMPLETE** |
 

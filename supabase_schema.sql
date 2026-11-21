@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS public.faculty_users (
     token_version    INTEGER NOT NULL DEFAULT 1,
     created_by       TEXT,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_login_at    TIMESTAMPTZ
+    last_login_at    TIMESTAMPTZ,
+    password_changed_at TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- -----------------------------------------------------------------------------
@@ -41,7 +43,8 @@ CREATE TABLE IF NOT EXISTS public.academic_subjects (
     subject_code  TEXT UNIQUE NOT NULL,
     subject_name  TEXT NOT NULL,
     department    TEXT NOT NULL DEFAULT 'Computer Science & AI',
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.academic_students (
@@ -53,7 +56,10 @@ CREATE TABLE IF NOT EXISTS public.academic_students (
     section        TEXT NOT NULL DEFAULT '',
     email          TEXT NOT NULL DEFAULT '',
     password_hash  TEXT NOT NULL,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_login_at  TIMESTAMPTZ,
+    password_changed_at TIMESTAMPTZ,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_academic_students_year ON public.academic_students(year);
 
@@ -241,7 +247,10 @@ CREATE TABLE IF NOT EXISTS public.final_submissions (
     max_score       NUMERIC,
     faculty_marks   NUMERIC,
     faculty_remarks TEXT NOT NULL DEFAULT '',
+    graded_at       TIMESTAMPTZ,
+    graded_by       TEXT NOT NULL DEFAULT '',
     submitted_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_submission UNIQUE (slot_id, roll_number),
     CONSTRAINT fk_submission_candidate FOREIGN KEY (slot_id, roll_number)
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
@@ -330,7 +339,10 @@ SELECT c.id, c.slot_id, c.roll_number, c.full_name, c.assigned_set, c.status,
        fs.submit_mode              AS submit_mode,
        fs.score                    AS score,
        fs.max_score                AS max_score,
-       fs.faculty_marks            AS faculty_marks
+       fs.faculty_marks            AS faculty_marks,
+       fs.faculty_remarks          AS faculty_remarks,
+       fs.graded_at                AS graded_at,
+       fs.graded_by                AS graded_by
 FROM public.candidates c
 LEFT JOIN (
     SELECT slot_id, roll_number, COUNT(*) AS files, SUM(LENGTH(file_content)) AS chars
@@ -384,6 +396,18 @@ ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students
 
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_marks NUMERIC;
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_remarks TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_at TIMESTAMPTZ;
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 -- Signal PostgREST to reload its schema cache
 NOTIFY pgrst, 'reload schema';

@@ -1947,7 +1947,7 @@ def faculty_login(req: FacultyLogin, request: Request):
     if not user or not user.get("is_active") or not verify_password(req.password, user["password_hash"]):
         service.audit(email, "FACULTY", "FACULTY_LOGIN_FAILED", ip=ip)
         raise HTTPException(401, "Invalid faculty email or password.")
-    repo.update("faculty_users", {"last_login_at": utcnow()}, {"email": email})
+    repo.update("faculty_users", {"last_login_at": utcnow(), "updated_at": utcnow()}, {"email": email})
     login_limiter.reset(f"fac|{ip}|{email}")
     token = sign_token("faculty", {"email": email, "tv": int(user.get("token_version") or 1)}, FACULTY_TOKEN_HOURS * 3600)
     service.audit(email, user["role"], "FACULTY_LOGIN", ip=ip)
@@ -1981,8 +1981,14 @@ def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
         raise HTTPException(400, error_msg)
     
     # Hash password with validation disabled (already validated above)
+    now_ts = utcnow()
     new_hash = hash_password(req.new_password, validate_strength=False)
-    repo.update("faculty_users", {"password_hash": new_hash, "token_version": int(row.get("token_version") or 1) + 1}, {"email": user["email"]})
+    repo.update("faculty_users", {
+        "password_hash": new_hash,
+        "token_version": int(row.get("token_version") or 1) + 1,
+        "password_changed_at": now_ts,
+        "updated_at": now_ts,
+    }, {"email": user["email"]})
     _faculty_cache.pop(user["email"], None)
     service.audit(user["email"], user["role"], "PASSWORD_CHANGED")
     return {"success": True, "message": "Password changed. Please sign in again."}
@@ -2604,8 +2610,13 @@ def cand_reset_password(slot_id: str, roll: str, req: ResetPw, user=Depends(facu
     if not pw:
         raise HTTPException(400, "Password cannot be empty.")
     pw_hash = hash_password(pw, validate_strength=False)
+    now_ts = utcnow()
     service._update_candidate(slot["id"], roll, {"password_hash": pw_hash})
-    repo.update("academic_students", {"password_hash": pw_hash}, {"roll_number": roll.upper()})
+    repo.update("academic_students", {
+        "password_hash": pw_hash,
+        "password_changed_at": now_ts,
+        "updated_at": now_ts,
+    }, {"roll_number": roll.upper()})
     service.audit(user["email"], user["role"], "CANDIDATE_PASSWORD_RESET", slot["id"], roll.upper())
     hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
     return {"success": True, "roll_number": roll.upper()}
@@ -2996,10 +3007,24 @@ def _csv(rows: List[List[Any]]) -> str:
 
 def _results_rows(slot_id: str) -> List[List[Any]]:
     cands = service.candidate_summaries(slot_id)
-    header = ["Roll Number", "Name", "Set", "Status", "Locked", "Start", "End", "Login Count", "Violation Points", "Violations", "Critical", "Submission", "Submit Mode", "Auto Score", "Max Score", "Faculty Marks", "Keystrokes", "Draft Chars"]
+    header = [
+        "Roll Number", "Name", "Set", "Status", "Locked", "Start", "End",
+        "Login Count", "Violation Points", "Violations", "Critical",
+        "Submission", "Submit Mode", "Auto Score", "Max Score", "Faculty Marks",
+        "Faculty Remarks", "Graded At", "Graded By", "Keystrokes", "Draft Chars"
+    ]
     rows = [header]
     for c in cands:
-        rows.append([c["roll_number"], c["full_name"], c["assigned_set"], "ABSENT" if c["status"] == "REGISTERED" else c["status"], "YES" if c["is_locked"] else "", c.get("start_time"), c.get("end_time"), c.get("login_count"), c.get("violation_points"), c.get("total_violations"), c.get("critical_violations"), c.get("submission_time"), c.get("submit_mode"), c.get("score"), c.get("max_score"), c.get("faculty_marks"), c.get("keystrokes"), c.get("total_draft_chars")])
+        rows.append([
+            c["roll_number"], c["full_name"], c["assigned_set"],
+            "ABSENT" if c["status"] == "REGISTERED" else c["status"],
+            "YES" if c["is_locked"] else "", c.get("start_time"), c.get("end_time"),
+            c.get("login_count"), c.get("violation_points"), c.get("total_violations"),
+            c.get("critical_violations"), c.get("submission_time"), c.get("submit_mode"),
+            c.get("score"), c.get("max_score"), c.get("faculty_marks"),
+            c.get("faculty_remarks") or "", c.get("graded_at") or "", c.get("graded_by") or "",
+            c.get("keystrokes"), c.get("total_draft_chars")
+        ])
     return rows
 
 
@@ -3298,7 +3323,15 @@ def add_subject(req: SubjectIn, user=Depends(faculty_editor)):
     if not code or not req.subject_name.strip():
         raise HTTPException(400, "Code and name are required.")
     existing = repo.select("academic_subjects", {"subject_code": code}, limit=1)
-    row = {"id": existing[0]["id"] if existing else f"sub-{code.lower()}", "subject_code": code, "subject_name": req.subject_name.strip(), "department": req.department.strip(), "created_at": existing[0]["created_at"] if existing else utcnow()}
+    now_ts = utcnow()
+    row = {
+        "id": existing[0]["id"] if existing else f"sub-{code.lower()}",
+        "subject_code": code,
+        "subject_name": req.subject_name.strip(),
+        "department": req.department.strip(),
+        "created_at": existing[0]["created_at"] if existing else now_ts,
+        "updated_at": now_ts,
+    }
     repo.upsert("academic_subjects", row, "subject_code")
     service.audit(user["email"], user["role"], "SUBJECT_SAVED", target=code)
     return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
@@ -3350,10 +3383,12 @@ def _upsert_students(rows: List[Dict[str, Any]]) -> int:
             chunk = all_rolls[i : i + 200]
             for s in repo.select("academic_students", {"roll_number": chunk}, columns="id,roll_number,created_at"):
                 existing[s["roll_number"]] = s
+    now_ts = utcnow()
     for r in rows:
         ex = existing.get(r["roll_number"])
         r["id"] = ex["id"] if ex else f"stu-{r['roll_number'].lower()}"
-        r["created_at"] = ex["created_at"] if ex else utcnow()
+        r["created_at"] = ex["created_at"] if ex else now_ts
+        r["updated_at"] = now_ts
     for i in range(0, len(rows), 200):
         repo.upsert("academic_students", rows[i : i + 200], "roll_number")
     return len(rows)
@@ -3515,8 +3550,13 @@ def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
         logger.warning(f"Weak student password set for {roll.upper()} by {user['email']}: {error_msg}")
     
     # Hash without validation (already checked above)
+    now_ts = utcnow()
     h = hash_password(req.password, validate_strength=False)
-    repo.update("academic_students", {"password_hash": h}, {"roll_number": roll.upper()})
+    repo.update("academic_students", {
+        "password_hash": h,
+        "password_changed_at": now_ts,
+        "updated_at": now_ts,
+    }, {"roll_number": roll.upper()})
     # also update enrolments that have not finished yet
     for c in repo.select("candidates", {"roll_number": roll.upper()}):
         if c["status"] != "SUBMITTED":
@@ -3555,9 +3595,10 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
         raise HTTPException(400, "You cannot demote your own account.")
     
     existing = repo.select("faculty_users", {"email": email}, limit=1)
+    now_ts = utcnow()
     # Hash password with validation disabled (already validated above)
     row = {"email": email, "password_hash": hash_password(req.password, validate_strength=False), "full_name": req.full_name.strip() or email, "role": req.role, "department": req.department, "is_active": True,
-           "token_version": int(existing[0]["token_version"]) + 1 if existing else 1, "created_by": user["email"], "created_at": existing[0]["created_at"] if existing else utcnow()}
+           "token_version": int(existing[0]["token_version"]) + 1 if existing else 1, "created_by": user["email"], "created_at": existing[0]["created_at"] if existing else now_ts, "updated_at": now_ts}
     repo.upsert("faculty_users", row, "email")
     _faculty_cache.pop(email, None)
     service.audit(user["email"], user["role"], "FACULTY_USER_SAVED", target=email, details={"role": req.role})
@@ -3572,7 +3613,7 @@ def set_faculty_active(email: str, req: UserActive, user=Depends(super_admin)):
     rows = repo.select("faculty_users", {"email": email}, limit=1)
     if not rows:
         raise HTTPException(404, "User not found.")
-    repo.update("faculty_users", {"is_active": req.is_active, "token_version": int(rows[0]["token_version"]) + 1}, {"email": email})
+    repo.update("faculty_users", {"is_active": req.is_active, "token_version": int(rows[0]["token_version"]) + 1, "updated_at": utcnow()}, {"email": email})
     _faculty_cache.pop(email, None)
     service.audit(user["email"], user["role"], "FACULTY_USER_ACTIVE" if req.is_active else "FACULTY_USER_DISABLED", target=email)
     return faculty_users(user)
@@ -3598,8 +3639,14 @@ def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(super_adm
     pw = req.password.strip()
     if len(pw) < 8:
         raise HTTPException(400, "Password must be at least 8 characters.")
+    now_ts = utcnow()
     pw_hash = hash_password(pw, validate_strength=False)
-    repo.update("faculty_users", {"password_hash": pw_hash, "token_version": int(rows[0]["token_version"]) + 1}, {"email": email})
+    repo.update("faculty_users", {
+        "password_hash": pw_hash,
+        "token_version": int(rows[0]["token_version"]) + 1,
+        "password_changed_at": now_ts,
+        "updated_at": now_ts,
+    }, {"email": email})
     _faculty_cache.pop(email, None)
     service.audit(user["email"], user["role"], "FACULTY_PASSWORD_RESET_BY_ADMIN", target=email)
     return {"success": True, "email": email}
@@ -3613,6 +3660,7 @@ def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
     if "department" in req:
         upd["department"] = str(req["department"]).strip()
     if upd:
+        upd["updated_at"] = utcnow()
         repo.update("faculty_users", upd, {"email": user["email"]})
         _faculty_cache.pop(user["email"], None)
         service.audit(user["email"], user["role"], "PROFILE_UPDATED", target=user["email"])

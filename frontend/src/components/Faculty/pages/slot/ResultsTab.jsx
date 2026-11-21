@@ -125,7 +125,27 @@ export default function ResultsTab({ slot, editor, user }) {
                     <td>{c.submit_mode ? <span className="f-tag">{c.submit_mode}</span> : '—'}</td>
                     <td className={c.violation_points > 0 ? 'warn' : ''}>{c.violation_points} pts</td>
                     <td>{c.score != null ? <b>{Number(c.score)}/{Number(c.max_score)}</b> : '—'}</td>
-                    <td>{s ? <input className="f-input sm" type="number" step="0.5" value={m.marks ?? (c.faculty_marks ?? '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, marks: e.target.value } })} style={{ width: 80 }} /> : (c.faculty_marks ?? '—')}</td>
+                    <td>
+                      {s ? (
+                        <div>
+                          <input className="f-input sm" type="number" step="0.5" value={m.marks ?? (c.faculty_marks ?? '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, marks: e.target.value } })} style={{ width: 80 }} />
+                          {(s.graded_at || c.graded_at) && (
+                            <div style={{ fontSize: '.7rem', color: '#64748b', marginTop: 2 }} title={(s.graded_by || c.graded_by) ? `Graded by ${s.graded_by || c.graded_by}` : 'Graded'}>
+                              {fmtDateTime(s.graded_at || c.graded_at)}
+                            </div>
+                          )}
+                        </div>
+                      ) : (c.faculty_marks != null ? (
+                        <div>
+                          <span>{c.faculty_marks}</span>
+                          {c.graded_at && (
+                            <div style={{ fontSize: '.7rem', color: '#64748b', marginTop: 2 }}>
+                              {fmtDateTime(c.graded_at)}
+                            </div>
+                          )}
+                        </div>
+                      ) : '—')}
+                    </td>
                     <td>{s ? <input className="f-input sm" value={m.remarks ?? (s.faculty_remarks || '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, remarks: e.target.value } })} /> : (s?.faculty_remarks || '—')}</td>
                     <td className="mono f-sub" title={s?.hmac_signature}>{s?.hmac_signature ? `${s.hmac_signature.slice(0, 10)}…` : '—'}</td>
                     <td className="nowrap">
