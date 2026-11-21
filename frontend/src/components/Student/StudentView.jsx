@@ -24,7 +24,6 @@ import { isPreviewable } from '../../services/webviewUtils';
 const PREVIEW_TAB = '__preview__';
 
 const MOD = isMac() ? 'Cmd' : 'Ctrl';
-import { voiceAnnouncer } from '../../services/voice';
 import { registerJellyFishTheme, registerObsidianDarkTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
 
 const LANG_BY_EXT = {

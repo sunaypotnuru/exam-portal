@@ -124,8 +124,6 @@ export function setupErrorLens(editor, monaco) {
     const newDecorations = markers.map((marker) => {
       const isError = marker.severity === monaco.MarkerSeverity.Error;
       const isWarning = marker.severity === monaco.MarkerSeverity.Warning;
-      const color = isError ? '#ef4444' : isWarning ? '#f59e0b' : '#3b82f6';
-      const bgColor = isError ? 'rgba(239, 68, 68, 0.12)' : isWarning ? 'rgba(245, 158, 11, 0.12)' : 'rgba(59, 130, 246, 0.12)';
       const icon = isError ? '❌' : isWarning ? '⚠️' : 'ℹ️';
 
       return {
@@ -219,7 +217,7 @@ export function setupAutoCloseTag(editor, monaco) {
         const line = model.getLineContent(pos.lineNumber);
         const textBefore = line.substring(0, pos.column - 1);
 
-        const match = textBefore.match(/<([a-zA-Z0-9_\-]+)(?:\s+[^>]*)?$/);
+        const match = textBefore.match(/<([a-zA-Z0-9_-]+)(?:\s+[^>]*)?$/);
         if (match) {
           const tagName = match[1];
           if (!voidTags.has(tagName.toLowerCase()) && !textBefore.endsWith('/')) {
