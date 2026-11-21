@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import ExamLogo from '../Common/ExamLogo';
 import { AlertOctagon, Clock, Key, Maximize2, PhoneCall, ShieldAlert, WifiOff, Hourglass } from 'lucide-react';
 
@@ -16,6 +16,28 @@ const InstitutionHeader = ({ state }) => (
 
 /** Full-screen blocking overlays. Order = priority. */
 export default function LockdownOverlay({ state, isFullscreen, connected, disconnectedSecs, agentOnline, timeOver, onReenterFullscreen, onResumeViva }) {
+  useEffect(() => {
+    if (!state?.is_locked) return undefined;
+    const block = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', block, true);
+    window.addEventListener('contextmenu', block, true);
+    window.addEventListener('copy', block, true);
+    window.addEventListener('cut', block, true);
+    window.addEventListener('paste', block, true);
+    window.addEventListener('selectstart', block, true);
+    return () => {
+      window.removeEventListener('keydown', block, true);
+      window.removeEventListener('contextmenu', block, true);
+      window.removeEventListener('copy', block, true);
+      window.removeEventListener('cut', block, true);
+      window.removeEventListener('paste', block, true);
+      window.removeEventListener('selectstart', block, true);
+    };
+  }, [state?.is_locked]);
+
   if (state.is_locked) {
     return (
       <div className="ovl ovl-red">

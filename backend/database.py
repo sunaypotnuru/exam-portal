@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import httpx
 

@@ -283,9 +283,43 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v FourFingerTapEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v ThreeFingerSwipeEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v FourFingerSwipeEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSlideHorzAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSlideVertAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerSlideHorzAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerSlideVertAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerTapAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerTapAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerHorzAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerUpAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerDownAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerHorzAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerUpAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerDownAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v EnableEdgy /t REG_DWORD /d 0 /f >nul 2>&1
+)
+:: ELAN SmartPad (ETDCtrl.exe) Multi-Finger Gestures Lockdown
+for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture") do (
+    reg add %%R /v ThreeFinger_Swipe_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFinger_Tap_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerMove_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFinger_Swipe_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFinger_Tap_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerMove_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v Edge_Swipe_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v Mag_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+)
+:: Synaptics Touchpad Gestures Lockdown
+for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\SynTPEnh") do (
+    reg add %%R /v 3FingerGestures /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v 4FingerGestures /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v 3FingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v 4FingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
 )
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /t REG_DWORD /d 1 /f >nul 2>&1
+taskkill /F /IM ETDCtrl.exe /IM ETDCtrlHelper.exe /IM SynTPEnh.exe >nul 2>&1
 
 :: Enforce across all loaded user profiles in HKU
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
@@ -477,9 +511,43 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v EnableEdgy /t REG_DWORD /d 1 /f >nul 2>&1
+)
+:: Restore ELAN SmartPad (ETDCtrl.exe) Multi-Finger Gestures
+for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture") do (
+    reg add %%R /v ThreeFinger_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFinger_Tap_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFinger_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFinger_Tap_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v Edge_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v Mag_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+)
+:: Restore Synaptics Touchpad Gestures
+for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\SynTPEnh") do (
+    reg add %%R /v 3FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 4FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 3FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 4FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
 )
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
+taskkill /F /IM ETDCtrl.exe /IM ETDCtrlHelper.exe /IM SynTPEnh.exe >nul 2>&1
+if exist "%ProgramFiles%\Elantech\ETDCtrl.exe" start "" "%ProgramFiles%\Elantech\ETDCtrl.exe" >nul 2>&1
+if exist "%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe" start "" "%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe" >nul 2>&1
 
 :: Restore across all loaded user profiles in HKU
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (

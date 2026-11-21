@@ -448,7 +448,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   // ---- proctoring -------------------------------------------------------------------
   useProctoring({
-    enabled: state.status === 'ACTIVE',
+    enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onBlocked: (m) => toast(m, 'warn'),
     onThresholdExceeded: (reason) => {

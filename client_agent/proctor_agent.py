@@ -456,6 +456,19 @@ def disable_touchpad_gestures() -> bool:
                 "FourFingerTapEnabled",
                 "ThreeFingerSwipeEnabled",
                 "FourFingerSwipeEnabled",
+                "ThreeFingerSlideHorzAction",
+                "ThreeFingerSlideVertAction",
+                "FourFingerSlideHorzAction",
+                "FourFingerSlideVertAction",
+                "ThreeFingerTapAction",
+                "FourFingerTapAction",
+                "ThreeFingerHorzAction",
+                "ThreeFingerUpAction",
+                "ThreeFingerDownAction",
+                "FourFingerHorzAction",
+                "FourFingerUpAction",
+                "FourFingerDownAction",
+                "EnableEdgy",
             )
             for k in ptp_keys:
                 try:
@@ -468,7 +481,43 @@ def disable_touchpad_gestures() -> bool:
         except Exception as exc:
             print(f"[TOUCHPAD] Could not set PrecisionTouchPad values: {exc}")
 
-        # 3. EdgeUI: Disable edge swipe (swiping in from trackpad/screen edge for Task View / Action Center)
+        # 2b. ELAN SmartPad (ETDCtrl.exe) multi-finger gestures
+        for elan_path, pfx in ((r"Software\Elantech\SmartPad", "ELAN_SmartPad"), (r"Software\Elantech\Gesture", "ELAN_Gesture")):
+            try:
+                key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, elan_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+                elan_keys = (
+                    "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
+                    "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
+                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable"
+                )
+                for k in elan_keys:
+                    try:
+                        val, _ = winreg.QueryValueEx(key, k)
+                        _touchpad_orig_settings[f"{pfx}_{k}"] = val
+                    except FileNotFoundError:
+                        _touchpad_orig_settings[f"{pfx}_{k}"] = None
+                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
+                winreg.CloseKey(key)
+            except Exception:
+                pass
+
+        # 2c. Synaptics Touchpad multi-finger gestures
+        for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
+            try:
+                key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, syn_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+                syn_keys = ("3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe")
+                for k in syn_keys:
+                    try:
+                        val, _ = winreg.QueryValueEx(key, k)
+                        _touchpad_orig_settings[f"{pfx}_{k}"] = val
+                    except FileNotFoundError:
+                        _touchpad_orig_settings[f"{pfx}_{k}"] = None
+                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
+                winreg.CloseKey(key)
+            except Exception:
+                pass
+
+        # 3. EdgeUI: Disable edge swipe & multi-tasking gestures (swiping in for Task View / Action Center)
         for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
             try:
                 key = winreg.CreateKeyEx(
@@ -477,15 +526,27 @@ def disable_touchpad_gestures() -> bool:
                     0,
                     winreg.KEY_READ | winreg.KEY_SET_VALUE
                 )
-                try:
-                    val, _ = winreg.QueryValueEx(key, "AllowEdgeSwipe")
-                    _touchpad_orig_settings[f"{hive_name}_AllowEdgeSwipe"] = val
-                except FileNotFoundError:
-                    _touchpad_orig_settings[f"{hive_name}_AllowEdgeSwipe"] = None
-                winreg.SetValueEx(key, "AllowEdgeSwipe", 0, winreg.REG_DWORD, 0)
+                for policy_key in ("AllowEdgeSwipe", "TurnOffMultitaskingGestures"):
+                    try:
+                        val, _ = winreg.QueryValueEx(key, policy_key)
+                        _touchpad_orig_settings[f"{hive_name}_{policy_key}"] = val
+                    except FileNotFoundError:
+                        _touchpad_orig_settings[f"{hive_name}_{policy_key}"] = None
+                    winreg.SetValueEx(key, policy_key, 0, winreg.REG_DWORD, 0 if policy_key == "AllowEdgeSwipe" else 1)
                 winreg.CloseKey(key)
             except Exception:
                 pass
+
+        # 3b. Refresh vendor touchpad control processes so they immediately reload zeroed gesture registry keys
+        try:
+            import subprocess
+            subprocess.run(
+                ["taskkill", "/F", "/IM", "ETDCtrl.exe", "/IM", "ETDCtrlHelper.exe", "/IM", "SynTPEnh.exe"],
+                capture_output=True,
+                creationflags=0x08000000 if IS_WINDOWS else 0
+            )
+        except Exception:
+            pass
 
         # 4. Broadcast WM_SETTINGCHANGE so explorer and touch drivers apply changes immediately
         try:
@@ -576,6 +637,36 @@ def restore_touchpad_gestures() -> None:
         except Exception:
             pass
 
+        # 2b. Restore ELAN SmartPad (ETDCtrl.exe) settings
+        for elan_path, pfx in ((r"Software\Elantech\SmartPad", "ELAN_SmartPad"), (r"Software\Elantech\Gesture", "ELAN_Gesture")):
+            try:
+                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, elan_path, 0, winreg.KEY_SET_VALUE)
+                elan_keys = (
+                    "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
+                    "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
+                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable"
+                )
+                for k in elan_keys:
+                    orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
+                    val = 1 if orig is None else orig
+                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
+                winreg.CloseKey(key)
+            except Exception:
+                pass
+
+        # 2c. Restore Synaptics Touchpad settings
+        for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
+            try:
+                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, syn_path, 0, winreg.KEY_SET_VALUE)
+                syn_keys = ("3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe")
+                for k in syn_keys:
+                    orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
+                    val = 1 if orig is None else orig
+                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
+                winreg.CloseKey(key)
+            except Exception:
+                pass
+
         # 3. Restore EdgeUI policies (AllowEdgeSwipe, TurnOffMultitaskingGestures)
         for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
             try:
@@ -592,6 +683,28 @@ def restore_touchpad_gestures() -> None:
                     pass
             except Exception:
                 pass
+
+        # 3b. Refresh vendor touchpad control processes so they immediately reload restored gesture settings
+        try:
+            import subprocess
+            subprocess.run(
+                ["taskkill", "/F", "/IM", "ETDCtrl.exe", "/IM", "ETDCtrlHelper.exe", "/IM", "SynTPEnh.exe"],
+                capture_output=True,
+                creationflags=0x08000000 if IS_WINDOWS else 0
+            )
+            for exe_candidate in (
+                os.path.expandvars(r"%ProgramFiles%\Elantech\ETDCtrl.exe"),
+                os.path.expandvars(r"%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe"),
+                os.path.expandvars(r"%ProgramFiles(x86)%\Elantech\ETDCtrl.exe"),
+                os.path.expandvars(r"%ProgramFiles(x86)%\Synaptics\SynTP\SynTPEnh.exe"),
+            ):
+                if os.path.isfile(exe_candidate):
+                    try:
+                        subprocess.Popen([exe_candidate], creationflags=0x08000000 if IS_WINDOWS else 0)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
         # 4. Broadcast change
         try:
@@ -902,10 +1015,14 @@ WINEVENTPROC = WINFUNCTYPE(
 )
 
 if IS_WINDOWS:
-    # 64-bit safe GetWindowLongPtrW
+    # 64-bit safe GetWindowLongPtrW & SetWindowLongPtrW
     GetWindowLongPtrW = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
     GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
     GetWindowLongPtrW.restype = ctypes.c_ssize_t
+
+    SetWindowLongPtrW = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+    SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    SetWindowLongPtrW.restype = ctypes.c_ssize_t
 
     user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
     user32.CallNextHookEx.restype = LRESULT
@@ -1371,6 +1488,10 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"), ord("M"), ord("K"), ord("E"), ord("P"))) or (ctrl and not alt and vk == ord("U")):
                 blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
             # 4. Function keys (F1 - F12) & browser navigation bypasses
+            elif vk == VK["F1"]:
+                blocked = ("FUNCTION_KEY_ATTEMPT", "F1 (Help) blocked (OS)", "Help is disabled.")
+            elif vk == VK["F11"]:
+                blocked = ("FUNCTION_KEY_ATTEMPT", "F11 blocked: Fullscreen toggle is disabled (OS)", "Fullscreen toggle is disabled.")
             elif VK["F1"] <= vk <= VK["F12"]:
                 f_num = vk - VK["F1"] + 1
                 blocked = ("FUNCTION_KEY_ATTEMPT", f"Function key F{f_num} pressed (OS)", f"Function key F{f_num} is disabled.")
@@ -1873,6 +1994,25 @@ class Watchdog:
             kernel32.CloseHandle(handle)
         return ""
 
+    def _lock_window_attributes(self, hwnd: int) -> None:
+        """Strips WS_MINIMIZEBOX and WS_MAXIMIZEBOX so Windows DWM and gestures cannot minimize the exam window."""
+        if not IS_WINDOWS or not hwnd:
+            return
+        is_mock = hasattr(getattr(user32, "SetWindowPos", None), "call_count")
+        if (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) and not is_mock:
+            return
+        try:
+            GWL_STYLE = -16
+            style = GetWindowLongPtrW(hwnd, GWL_STYLE)
+            if style:
+                # 0x00020000 = WS_MINIMIZEBOX, 0x00010000 = WS_MAXIMIZEBOX
+                new_style = style & ~0x00020000 & ~0x00010000
+                if new_style != style:
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, new_style)
+            user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0020 | 0x0040)
+        except Exception:
+            pass
+
     def _find_exam_window(self) -> Optional[int]:
         """Finds and caches the HWND and PID of the active exam kiosk window."""
         windows = self._browser_windows()
@@ -1886,22 +2026,14 @@ class Watchdog:
             if self._is_exam_title(title):
                 self._exam_hwnd = hwnd
                 self._exam_pid = pid
-                if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) or is_mock:
-                    try:
-                        user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-                    except Exception:
-                        pass
+                self._lock_window_attributes(hwnd)
                 return hwnd
         # Only accept genuine browser windows from permitted browser list
         valid_browsers = [w for w in windows if self._process_name(w[3]).lower() in self.BROWSER_NAMES]
         if valid_browsers:
             self._exam_hwnd = valid_browsers[0][0]
             self._exam_pid = valid_browsers[0][3]
-            if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")) or is_mock:
-                try:
-                    user32.SetWindowPos(self._exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-                except Exception:
-                    pass
+            self._lock_window_attributes(self._exam_hwnd)
             return self._exam_hwnd
         return None
 
@@ -1966,8 +2098,8 @@ class Watchdog:
                 user32.ShowWindow(hwnd, 0)     # SW_HIDE
             except Exception:
                 pass
-            self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / shell access intercepted ({cls})", throttle_s=4)
             self._focus_exam_window()
+            self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / shell access intercepted ({cls})", throttle_s=4)
             return
 
         # 3. Suppression of rogue File Explorer windows and Common Open/Save dialogs (#32770)
@@ -2018,8 +2150,8 @@ class Watchdog:
             user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE immediately so intruder window vanishes sub-millisecond
         except Exception:
             pass
-        self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=15, process=name)
         self._focus_exam_window()
+        self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=15, process=name)
 
     def _check_foreground(self) -> None:
         hwnd = user32.GetForegroundWindow()
@@ -2036,7 +2168,7 @@ class Watchdog:
             pass
 
     def focus_enforcement_loop(self) -> None:
-        """High-frequency (15ms) focus watchdog ensuring zero-latency exam kiosk lock and taskbar suppression."""
+        """High-frequency (5ms) focus watchdog ensuring zero-latency exam kiosk lock and taskbar suppression."""
         if IS_WINDOWS:
             _attach_interactive_desktop()
         while self.running and IS_WINDOWS:
@@ -2056,7 +2188,7 @@ class Watchdog:
                             user32.SetWindowPos(exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
             except Exception:
                 pass
-            time.sleep(0.015)
+            time.sleep(0.005)
 
     BROWSER_NAMES = {"chrome.exe"}
 
@@ -2540,18 +2672,44 @@ class Watchdog:
             return
         print("[HOOK] Keyboard hook installed.")
 
-        # Register system-wide WinEvent hook for sub-millisecond foreground transition detection
+        # Register system-wide WinEvent hook for sub-millisecond foreground & window switch cancellation
         try:
             def _we_cb(h_hook, event, hwnd, id_obj, id_child, dw_thread, dw_ms):
-                if event == 0x0003 and hwnd and _agent and _agent.enforcing:
+                if not (_agent and _agent.enforcing):
+                    return
+                # 0x0014 = EVENT_SYSTEM_SWITCHSTART (Alt+Tab / task switcher starting)
+                # Instantly dismiss task switcher with Escape before it renders, and pull back focus
+                if event == 0x0014:
+                    user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)  # VK_ESCAPE Down
+                    user32.keybd_event(0x1B, 0, 2, UAI_KEY_MAGIC)  # VK_ESCAPE Up
+                    if _agent._exam_hwnd:
+                        force_window_foreground(_agent._exam_hwnd)
+                    return
+                # 0x0016 = EVENT_SYSTEM_MINIMIZESTART (Window minimize requested)
+                # Instantly cancel minimize and re-maximize the exam window
+                if event == 0x0016:
+                    if _agent._exam_hwnd:
+                        user32.ShowWindow(_agent._exam_hwnd, 3)  # SW_MAXIMIZE
+                        force_window_foreground(_agent._exam_hwnd)
+                    return
+                # 0x000A = EVENT_SYSTEM_MOVESIZESTART (Window move/resize gesture requested)
+                if event == 0x000A:
+                    if _agent._exam_hwnd and hwnd == _agent._exam_hwnd:
+                        user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)
+                        user32.keybd_event(0x1B, 0, 2, UAI_KEY_MAGIC)
+                        user32.ShowWindow(_agent._exam_hwnd, 3)
+                        force_window_foreground(_agent._exam_hwnd)
+                    return
+                # 0x0003 = EVENT_SYSTEM_FOREGROUND
+                if event == 0x0003 and hwnd:
                     _agent.on_foreground_event(hwnd)
 
             _winevent_proc_ref = WINEVENTPROC(_we_cb)
             _winevent_hook = user32.SetWinEventHook(
-                0x0003, 0x0003, None, _winevent_proc_ref, 0, 0, 0x0000 | 0x0002
+                0x0003, 0x0017, None, _winevent_proc_ref, 0, 0, 0x0000 | 0x0002
             )
             if _winevent_hook:
-                print("[HOOK] Sub-millisecond window focus hook active.")
+                print("[HOOK] Sub-millisecond window focus hook active (0x0003-0x0017).")
         except Exception as e:
             print(f"[HOOK] SetWinEventHook warning: {e}")
 

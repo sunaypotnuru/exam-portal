@@ -5,14 +5,6 @@ import { useBranding } from '../../hooks/useBranding';
 import { voiceAnnouncer } from '../../services/voice';
 import { studentApi, deviceFingerprint } from '../../services/api';
 
-function requestFullscreen() {
-  try {
-    const el = document.documentElement;
-    const fn = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (fn && !document.fullscreenElement) fn.call(el).catch?.(() => {});
-  } catch { /* ignore */ }
-}
-
 export default function StudentLoginModal({ onLoginSuccess }) {
   useBranding();
   const params = new URLSearchParams(window.location.search);
@@ -28,7 +20,6 @@ export default function StudentLoginModal({ onLoginSuccess }) {
     setError(null);
     setLoading(true);
     voiceAnnouncer.unlockAudio();
-    requestFullscreen();
     try {
       const data = await studentApi.login({
         exam_lab_id: examLabId.trim().toUpperCase(),

@@ -118,6 +118,9 @@ class Presence:
             self.reported_browser.pop(key, None)
             self.reported_agent.pop(key, None)
 
+    # Alias for backwards compatibility
+    student_left = clear_candidate
+
     def clear_slot(self, slot_id: str) -> None:
         clean_sid = str(slot_id).strip()
         with self._lock:

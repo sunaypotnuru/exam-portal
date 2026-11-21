@@ -34,12 +34,14 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     if (!enabled) return undefined;
     const last = {};
     let strikes = 0;
+    let thresholdReported = false;
     let tabHiddenAt = 0;
     let blurStartedAt = 0;
 
     const report = (type, detail, extra = {}) => {
       const now = Date.now();
-      if (now - (last[type] || 0) < 1400) return;
+      const minInterval = (type === 'WINDOW_BLUR' || type === 'TAB_SWITCH') ? 4000 : 1400;
+      if (now - (last[type] || 0) < minInterval) return;
       last[type] = now;
       studentApi.telemetry(type, { detail, ...extra, url: window.location.pathname })
         .then((r) => {
@@ -54,7 +56,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
     const checkStrikes = (reason) => {
       strikes += 1;
-      if (strikes >= 5) {
+      if (strikes >= 5 && !thresholdReported) {
+        thresholdReported = true;
         report('LOCKDOWN_THRESHOLD_EXCEEDED', `Proctoring violation limit reached (${strikes} strikes): ${reason}`, { strikes });
         if (cb.current.onThresholdExceeded) {
           cb.current.onThresholdExceeded(`Violation threshold reached (${strikes} strikes): ${reason}`);

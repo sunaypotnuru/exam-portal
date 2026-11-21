@@ -80,7 +80,22 @@ export default function StudentApp() {
   const handleWsMessage = useCallback((msg) => {
     switch (msg.type) {
       case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); if (msg.state.agent_sanitized !== undefined) setAgentSanitized(!!msg.state.agent_sanitized); break;
-      case 'tick': applyPatch({ timing: msg.timing, is_locked: msg.is_locked, is_paused: msg.is_paused, status: msg.status, violation_points: msg.violation_points }); setAgentOnline(!!msg.agent_online); if (msg.agent_sanitized !== undefined) setAgentSanitized(!!msg.agent_sanitized); break;
+      case 'tick': {
+        const currentlyLocked = stateRef.current?.is_locked;
+        // If candidate is locked locally, NEVER let a routine heartbeat tick clear the lock.
+        // Candidate can ONLY be unlocked via an explicit 'unlocked' websocket event.
+        const effectiveLocked = currentlyLocked ? true : !!msg.is_locked;
+        applyPatch({
+          timing: msg.timing,
+          is_locked: effectiveLocked,
+          is_paused: msg.is_paused,
+          status: msg.status,
+          violation_points: msg.violation_points,
+        });
+        setAgentOnline(!!msg.agent_online);
+        if (msg.agent_sanitized !== undefined) setAgentSanitized(!!msg.agent_sanitized);
+        break;
+      }
       case 'lock':
       case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
       case 'unlock':

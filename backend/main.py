@@ -1627,7 +1627,7 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     is_cand_ended = bool(cand and cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED"))
 
     if not cand or is_slot_ended or is_cand_ended:
-        presence.student_left(slot["id"], cand["roll_number"] if cand else req.roll_number.strip().upper())
+        presence.clear_candidate(slot["id"], cand["roll_number"] if cand else req.roll_number.strip().upper())
         return {
             "command": "exit",
             "status": "COMPLETED",
@@ -1891,7 +1891,7 @@ async def ws_student(websocket: WebSocket):
             elif msg.get("type") == "hb" and time.time() - last_state > 15:
                 last_state = time.time()
                 slot = await run_in_threadpool(service.get_slot, slot_id, True)  # may hit the database: keep it off the event loop
-                cand = await run_in_threadpool(service.get_candidate, slot_id, roll)
+                cand = await run_in_threadpool(service.get_candidate, slot_id, roll, True)
                 if cand and cand.get("active_session_id") != sid:
                     await websocket.send_json({"type": "session_revoked", "message": "Session replaced by a newer login."})
                     await websocket.close()
@@ -3831,7 +3831,8 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                 presence.clear_slot(slot_id)
             continue
         cand = service.get_candidate(slot_id, roll, fresh=True)
-        if not cand or cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED"):
+        is_cand_evac = presence.is_evacuated(slot_id, roll) or (bool(cand and isinstance(cand.get("agent_info"), dict) and cand["agent_info"].get("evacuated")))
+        if not cand or cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED") or is_cand_evac:
             if cand and cand.get("status") in ("SUBMITTED", "COMPLETED"):
                 presence.clear_candidate(slot_id, roll)
             continue
@@ -3853,7 +3854,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         elif p["browser_online"]:
             presence.set_reported_browser(slot_id, roll, True)
         seen_agent = p["agent_last_seen"] is not None
-        if (slot.get("require_agent") or seen_agent) and not boot_grace:
+        if (slot.get("require_agent") or seen_agent) and not boot_grace and not is_cand_evac:
             rep_a = presence.get_reported_agent(slot_id, roll)
             if rep_a is None:
                 rep_a = p["agent_online"] if seen_agent else True

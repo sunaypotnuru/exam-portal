@@ -634,7 +634,8 @@ def linux_key_policy(code: int, ctrl: bool, shift: bool, alt: bool, meta: bool, 
         return (_BLK, desc, "Task Manager is prohibited.")
     if code == K["F12"] or (ctrl and shift and code in (K["I"], K["J"], K["C"])) or (ctrl and not alt and code == K["U"]):
         return ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-    if code in (K["F1"], K["F2"], K["F3"], K["F4"], K["F5"], K["F6"], K["F7"], K["F8"], K["F9"], K["F10"], K["F11"]):
+    # Allow F2 (rename in IDE) and F5 (refresh in browser) for exam functionality
+    if code in (K["F1"], K["F3"], K["F4"], K["F6"], K["F7"], K["F8"], K["F9"], K["F10"], K["F11"]):
         return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     if shift and code == K["F10"]:
         return (_BLK, "Context menu blocked", "Context menu is disabled.")

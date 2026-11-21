@@ -95,16 +95,19 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       }
       const pts = Number(m.telemetry.points || 0);
       const isCrit = m.telemetry.severity === 'CRITICAL';
+      const isLockEvt = m.telemetry.event_type === 'AUTO_LOCKED' || m.telemetry.event_type === 'FACULTY_LOCK';
+      const isUnlockEvt = m.telemetry.event_type === 'FACULTY_UNLOCK';
       setDeltas((prev) => {
         const cur = prev[r] || {};
+        const nextLocked = isLockEvt ? true : isUnlockEvt ? false : (m.telemetry.locked !== undefined ? m.telemetry.locked : cur.is_locked);
         return {
           ...prev,
           [r]: {
             ...cur,
-            violation_points: (cur.violation_points !== undefined ? cur.violation_points : 0) + pts,
+            violation_points: isUnlockEvt ? 0 : (cur.violation_points !== undefined ? cur.violation_points : 0) + pts,
             critical_violations: (cur.critical_violations !== undefined ? cur.critical_violations : 0) + (isCrit ? 1 : 0),
             total_violations: (cur.total_violations !== undefined ? cur.total_violations : 0) + 1,
-            is_locked: m.telemetry.locked !== undefined ? m.telemetry.locked : cur.is_locked,
+            is_locked: nextLocked,
             last_event_at: m.telemetry.timestamp || new Date().toISOString(),
           },
         };
