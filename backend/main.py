@@ -1344,7 +1344,7 @@ def _get_agent_exe_bytes() -> Optional[bytes]:
 
 
 def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "", target: str = "windows") -> bytes:
-    # High-concurrency in-memory cache: 160 students downloading simultaneously
+    # High-concurrency in-memory cache: 1,500 - 2,000 students downloading simultaneously
     # are served pre-built zip bytes directly from RAM with 0ms latency and 0 CPU load.
     exe_bytes = _get_agent_exe_bytes() if target == "windows" else None
     cache_key = f"{slot_id}:{roll}:{target}:{key}:{lab_id}:{str(CLIENT_AGENT_DIR)}:{_cached_agent_exe_mtime}"

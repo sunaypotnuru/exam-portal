@@ -58,9 +58,9 @@ Added explicit `FORCE_HTTPS` and `ALLOW_HTTP_HOSTS` configuration with documenta
 **Status:** Fixed  
 **File:** `backend/database.py`
 
-Increased from 60 to 250 max connections to support 160 concurrent students + 25 faculty + buffer.
+Increased to 2,000 max connections (and 500 keepalive connections, configurable via `SUPABASE_MAX_CONNECTIONS` / `SUPABASE_MAX_KEEPALIVE`) to support 1,500 to 2,000 concurrent students + 50 faculty + burst buffer.
 
-**Performance Impact:** Prevents HTTP 503 errors and connection pool exhaustion during large exams.
+**Performance Impact:** Prevents HTTP 503 errors and connection pool exhaustion during large-scale concurrent university exams (1,500 - 2,000 candidates).
 
 ---
 

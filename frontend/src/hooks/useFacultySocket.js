@@ -41,7 +41,7 @@ export default function useFacultySocket(enabled) {
           window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: m.detail }));
           return;
         }
-        if (m.event === 'telemetry' && m.telemetry) setFeed((f) => [m.telemetry, ...f].slice(0, 300));
+        if (m.event === 'telemetry' && m.telemetry) setFeed((f) => [m.telemetry, ...f].slice(0, 2000));
         subs.current.forEach((fn) => { try { fn(m); } catch { /* ignore */ } });
       };
       ws.onclose = () => {

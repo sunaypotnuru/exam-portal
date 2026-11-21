@@ -195,11 +195,13 @@ class SupabaseBackend:
         headers = {"apikey": key, "Content-Type": "application/json"}
         if key.count(".") == 2:  # legacy JWT keys also go in Authorization
             headers["Authorization"] = f"Bearer {key}"
+        pool_max_conn = int(os.environ.get("SUPABASE_MAX_CONNECTIONS", os.environ.get("DB_POOL_MAX_CONNECTIONS", "2000")))
+        pool_max_keepalive = int(os.environ.get("SUPABASE_MAX_KEEPALIVE", os.environ.get("DB_POOL_MAX_KEEPALIVE", "500")))
         self.client = httpx.Client(
             headers=headers,
             timeout=httpx.Timeout(15.0, connect=6.0),
-            # MEDIUM-004 FIX: Increase connection pool for 160 concurrent students + 25 faculty + buffer
-            limits=httpx.Limits(max_connections=250, max_keepalive_connections=100),
+            # Sized for 1,500 to 2,000 concurrent students + faculty + burst buffer (prevents HTTP 503 / pool exhaustion)
+            limits=httpx.Limits(max_connections=pool_max_conn, max_keepalive_connections=pool_max_keepalive),
         )
         self._missing_columns: Dict[str, Set[str]] = {}
         self._missing_tables: Set[str] = set()
