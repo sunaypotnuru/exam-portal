@@ -3840,9 +3840,11 @@ if _vendor_dir.exists():
     app.mount("/vendor", StaticFiles(directory=str(_vendor_dir)), name="vendor")
 
 
+@app.get("/", include_in_schema=False)
+@app.head("/", include_in_schema=False)
 @app.get("/{full_path:path}", include_in_schema=False)
 @app.head("/{full_path:path}", include_in_schema=False)
-def spa(full_path: str):
+def spa(full_path: str = ""):
     # Guard against intercepting undefined API or WebSocket endpoints with the React SPA fallback.
     # Checks both exact ("api", "ws") and path-prefixed ("api/", "ws/") prefixes.
     if full_path in ("api", "ws") or full_path.startswith(("api/", "ws/")):
