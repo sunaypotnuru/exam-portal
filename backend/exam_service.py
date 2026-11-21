@@ -419,13 +419,34 @@ class ExamService:
         return out
 
     def _assert_actor_slot_access(self, slot: Dict[str, Any], actor: Optional[Dict[str, Any]]) -> None:
+        """
+        CRITICAL-002 FIX: Enforce role-based access control for slot modifications.
+        
+        Access Rules:
+        - SUPER_ADMIN: Full access to all slots
+        - FACULTY: Can only access slots they created (created_by) or are assigned as faculty_email
+        - INVIGILATOR: Read-only access to slots where listed in assigned_invigilators
+        
+        Prevents Faculty A from modifying Faculty B's exam slots (OWASP A01:2021 - Broken Access Control)
+        """
         if not actor:
             return
         role = actor.get("role")
         if role == "SUPER_ADMIN":
             return
+        
+        actor_email = str(actor.get("email") or "").strip().lower()
+        
+        if role == "FACULTY":
+            # Faculty can only modify slots they created or are assigned to
+            created_by = str(slot.get("created_by") or "").strip().lower()
+            faculty_email = str(slot.get("faculty_email") or "").strip().lower()
+            
+            if actor_email != created_by and actor_email != faculty_email:
+                raise ServiceError(403, f"Faculty can only modify slots they created or are assigned to. This slot belongs to {slot.get('created_by', 'another faculty')}.")
+        
         if role == "INVIGILATOR":
-            email = str(actor.get("email") or "").strip().lower()
+            email = actor_email
             invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])]
             if email not in invigs:
                 raise ServiceError(403, "Invigilators can only access slots where they are listed in assigned_invigilators.")
@@ -520,6 +541,10 @@ class ExamService:
         if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
             raise ServiceError(403, "Invigilators cannot modify exam configuration.")
         slot = self.require_slot(slot_id)
+        
+        # CRITICAL-002 FIX: Enforce access control before allowing modifications
+        self._assert_actor_slot_access(slot, actor)
+        
         clean = self._clean_slot_input(data)
         if slot["status"] == "LAUNCHED":
             # Only operational fields may change during a live exam.
@@ -1030,6 +1055,11 @@ class ExamService:
                 "pause_started_at": None,
                 "active_session_id": "",
             })
+            try:
+                from main_state import presence
+                presence.clear_candidate(slot["id"], cand["roll_number"])
+            except Exception:
+                pass
 
         self.log_event(slot, cand, "EXAM_SUBMITTED", {
             "detail": f"MCQ Exam sealed. Attempted: {attempted}/{total_questions}, Score: {final_score}/{max_score} ({percentage}%)",
@@ -1707,18 +1737,52 @@ class ExamService:
         tkey = (slot["id"], roll, event_type)
         now = time.time()
         with self._throttle_lock:
+            if event_type == "WINDOW_BLUR" and now - self._event_throttle.get(tkey, 0) < 5.0:
+                return {"throttled": True, "is_locked": cand.get("is_locked", False), "violation_points": cand.get("violation_points", 0)}
             if source != "SERVER" and severity not in ("CRITICAL", "HIGH") and points == 0 and now - self._event_throttle.get(tkey, 0) < 2.0:
                 return {"throttled": True, "is_locked": cand["is_locked"], "violation_points": cand.get("violation_points", 0)}
             self._event_throttle[tkey] = now
-        # Strikes only count while the exam is actually running.
-        is_active_exam = (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused"))
+
+        # While workstation is locked, suppress window focus/blur/tab-switch spam so locked candidates cannot accumulate runaway anomalies
+        is_locked_state = bool(cand.get("is_locked"))
+        if not is_locked_state:
+            cached_cand = self.get_candidate(slot["id"], roll, fresh=False)
+            if cached_cand and cached_cand.get("is_locked"):
+                is_locked_state = True
+                cand = cached_cand
+
+        if is_locked_state:
+            if event_type in ("WINDOW_BLUR", "WINDOW_BLUR_RETURN", "FOREGROUND_APP_CHANGED", "WINDOW_MINIMIZED", "LOCKDOWN_THRESHOLD_EXCEEDED", "TAB_SWITCH", "TAB_SWITCH_RETURN"):
+                return {"throttled": True, "is_locked": True, "violation_points": cand.get("violation_points", 0)}
+
+        # Strikes only count while the exam is actually running and candidate is not already locked.
+        is_active_exam = (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused") and not is_locked_state)
         effective_points = points if is_active_exam else 0
 
-        # Post-exam environment: when candidate has already submitted or completed,
+        # Post-exam or evacuated environment: when candidate has already submitted, completed, or evacuated,
         # routine disconnects, window unloads, or agent stops MUST NOT be flagged as critical anomalies.
-        if cand.get("status") in ("SUBMITTED", "COMPLETED"):
-            if event_type in ("AGENT_OFFLINE", "HEARTBEAT_LOST", "PAGE_UNLOAD", "WINDOW_MINIMIZED", "WINDOW_BLUR", "FOREGROUND_APP_CHANGED", "NETWORK_OFFLINE"):
-                return {"throttled": True, "is_locked": cand.get("is_locked", False), "violation_points": cand.get("violation_points", 0)}
+        try:
+            try:
+                from backend.main_state import presence
+            except ImportError:
+                from main_state import presence
+            is_evac = presence.is_evacuated(slot["id"], roll)
+        except Exception:
+            is_evac = False
+
+        if not is_evac and isinstance(cand.get("agent_info"), dict):
+            is_evac = bool(cand["agent_info"].get("evacuated", False))
+
+        cand_status = cand.get("status")
+        if cand_status not in ("SUBMITTED", "COMPLETED"):
+            cached_cand = self.get_candidate(slot["id"], roll, fresh=False)
+            if cached_cand and cached_cand.get("status") in ("SUBMITTED", "COMPLETED"):
+                cand_status = cached_cand.get("status")
+                cand = cached_cand
+
+        if cand_status in ("SUBMITTED", "COMPLETED") or is_evac:
+            if event_type in ("AGENT_OFFLINE", "HEARTBEAT_LOST", "PAGE_UNLOAD", "WINDOW_MINIMIZED", "WINDOW_BLUR", "FOREGROUND_APP_CHANGED", "NETWORK_OFFLINE", "LOCKDOWN_THRESHOLD_EXCEEDED", "TAB_SWITCH"):
+                return {"throttled": True, "is_locked": is_locked_state, "violation_points": cand.get("violation_points", 0)}
             effective_severity = "INFO"
             effective_points = 0
 
@@ -1749,6 +1813,8 @@ class ExamService:
         locked_now = False
         with self.lock_for(slot["id"], roll):
             fresh = self.get_candidate(slot["id"], roll, fresh=True) or cand
+            if fresh.get("is_locked"):
+                effective_points = 0
             new_points = int(fresh.get("violation_points") or 0) + effective_points
             upd: Dict[str, Any] = {}
             if effective_points:
@@ -1769,7 +1835,7 @@ class ExamService:
         if locked_now:
             self.log_event(slot, fresh, "AUTO_LOCKED", {"detail": fresh["lock_reason"]}, source="SERVER")
             hub.send_student(slot["id"], roll, "locked", reason=fresh["lock_reason"])
-            hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll)
+            hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll, is_locked=fresh["is_locked"], status=fresh["status"], is_paused=fresh.get("is_paused", False))
         return {
             "is_locked": fresh["is_locked"],
             "violation_points": fresh.get("violation_points", 0),
@@ -1804,25 +1870,29 @@ class ExamService:
     def set_lock(self, slot_id: str, roll: str, locked: bool, actor: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
         self._assert_actor_slot_access(slot, actor)
-        cand = self.get_candidate(slot["id"], roll, fresh=True)
-        if not cand:
-            raise ServiceError(404, "Candidate not found.")
-        if locked:
-            cand = self._update_candidate(slot["id"], roll, {"is_locked": True, "lock_reason": reason or f"Locked by {actor['full_name']}"})
-            self.log_event(slot, cand, "FACULTY_LOCK", {"detail": cand["lock_reason"], "by": actor["email"]}, source="SERVER")
-            hub.send_student(slot["id"], cand["roll_number"], "locked", reason=cand["lock_reason"])
-        else:
-            update_vals = {"is_locked": False, "lock_reason": "", "violation_points": 0, "strike_reset_at": utcnow()}
-            try:
-                cand = self._update_candidate(slot["id"], roll, update_vals)
-            except Exception:
-                update_vals.pop("strike_reset_at", None)
-                cand = self._update_candidate(slot["id"], roll, update_vals)
-            self.log_event(slot, cand, "FACULTY_UNLOCK", {"detail": f"Unlocked by {actor['full_name']}; strike counter reset (history kept).", "by": actor["email"]}, source="SERVER")
-            hub.send_student(slot["id"], cand["roll_number"], "unlocked")
-        self.audit(actor["email"], actor["role"], "CANDIDATE_LOCKED" if locked else "CANDIDATE_UNLOCKED", slot["id"], cand["roll_number"], {"reason": reason})
-        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
-        return cand
+        clean_roll = (roll or "").strip().upper()
+        with self.lock_for(slot["id"], clean_roll):
+            cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+            if not cand:
+                raise ServiceError(404, "Candidate not found.")
+            if locked:
+                cand = self._update_candidate(slot["id"], clean_roll, {"is_locked": True, "lock_reason": reason or f"Locked by {actor['full_name']}"})
+                self.log_event(slot, cand, "FACULTY_LOCK", {"detail": cand["lock_reason"], "by": actor["email"]}, source="SERVER")
+                hub.send_student(slot["id"], cand["roll_number"], "locked", reason=cand["lock_reason"])
+            else:
+                update_vals = {"is_locked": False, "lock_reason": "", "violation_points": 0, "strike_reset_at": utcnow()}
+                try:
+                    cand = self._update_candidate(slot["id"], clean_roll, update_vals)
+                except Exception:
+                    update_vals.pop("strike_reset_at", None)
+                    cand = self._update_candidate(slot["id"], clean_roll, update_vals)
+                self.log_event(slot, cand, "FACULTY_UNLOCK", {"detail": f"Unlocked by {actor['full_name']}; strike counter reset (history kept).", "by": actor["email"]}, source="SERVER")
+                hub.send_student(slot["id"], cand["roll_number"], "unlocked")
+            self.audit(actor["email"], actor["role"], "CANDIDATE_LOCKED" if locked else "CANDIDATE_UNLOCKED", slot["id"], cand["roll_number"], {"reason": reason})
+            self._summary_cache.pop(str(slot["id"]).strip(), None)
+            self._cand_cache.pop((slot["id"], clean_roll), None)
+            hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"], is_locked=cand["is_locked"], status=cand["status"], is_paused=cand.get("is_paused", False))
+            return cand
 
     def set_pause(self, slot, cand, paused: bool, by: str) -> Dict[str, Any]:
         with self.lock_for(slot["id"], cand["roll_number"]):
@@ -1908,68 +1978,72 @@ class ExamService:
     def reset_session(self, slot_id: str, roll: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
         self._assert_actor_slot_access(slot, actor)
-        cand = self.get_candidate(slot["id"], roll, fresh=True)
-        if not cand:
-            raise ServiceError(404, "Candidate not found.")
-        old = cand.get("active_session_id")
-        agent_info = dict(cand.get("agent_info") or {})
-        agent_info["evacuated"] = False
-        cand = self._update_candidate(slot["id"], roll, {
-            "active_session_id": "",
-            "client_fingerprint": "",
-            "agent_info": agent_info,
-        })
-        from main_state import presence
-        presence.set_evacuated(slot["id"], cand["roll_number"], False)
-        if old:
-            hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="Your session was reset by the invigilator. Please log in again.", session_id=old)
-        self.log_event(slot, cand, "SESSION_RESET", {"detail": f"by {actor['full_name']}"}, source="SERVER")
-        self.audit(actor["email"], actor["role"], "SESSION_RESET", slot["id"], cand["roll_number"])
-        return cand
+        clean_roll = (roll or "").strip().upper()
+        with self.lock_for(slot["id"], clean_roll):
+            cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+            if not cand:
+                raise ServiceError(404, "Candidate not found.")
+            old = cand.get("active_session_id")
+            agent_info = dict(cand.get("agent_info") or {})
+            agent_info["evacuated"] = False
+            cand = self._update_candidate(slot["id"], clean_roll, {
+                "active_session_id": "",
+                "client_fingerprint": "",
+                "agent_info": agent_info,
+            })
+            from main_state import presence
+            presence.set_evacuated(slot["id"], cand["roll_number"], False)
+            if old:
+                hub.send_student(slot["id"], cand["roll_number"], "session_revoked", message="Your session was reset by the invigilator. Please log in again.", session_id=old)
+            self.log_event(slot, cand, "SESSION_RESET", {"detail": f"by {actor['full_name']}"}, source="SERVER")
+            self.audit(actor["email"], actor["role"], "SESSION_RESET", slot["id"], cand["roll_number"])
+            return cand
 
     def evacuate_candidate(self, slot_id: str, roll: str, actor: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
         self._assert_actor_slot_access(slot, actor)
-        cand = self.get_candidate(slot["id"], roll, fresh=True)
-        if not cand:
-            raise ServiceError(404, "Candidate not found.")
-        if cand["status"] == "REGISTERED":
-            raise ServiceError(409, "Candidate has not started their exam.")
-        if cand["status"] == "SUBMITTED":
-            raise ServiceError(409, "Candidate has already submitted their exam.")
-        if cand["status"] != "ACTIVE":
-            raise ServiceError(409, f"Candidate is in {cand['status']} state and cannot be evacuated.")
+        clean_roll = (roll or "").strip().upper()
+        with self.lock_for(slot["id"], clean_roll):
+            cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+            if not cand:
+                raise ServiceError(404, "Candidate not found.")
+            if cand["status"] == "REGISTERED":
+                raise ServiceError(409, "Candidate has not started their exam.")
+            if cand["status"] == "SUBMITTED":
+                raise ServiceError(409, "Candidate has already submitted their exam.")
+            if cand["status"] != "ACTIVE":
+                raise ServiceError(409, f"Candidate is in {cand['status']} state and cannot be evacuated.")
 
-        reason_clean = (reason or "Hardware/laptop trouble - emergency relief").strip()[:300]
-        agent_info = dict(cand.get("agent_info") or {})
-        agent_info["evacuated"] = True
-        agent_info["evacuated_at"] = utcnow()
-        agent_info["evacuate_reason"] = reason_clean
+            reason_clean = (reason or "Hardware/laptop trouble - emergency relief").strip()[:300]
+            agent_info = dict(cand.get("agent_info") or {})
+            agent_info["evacuated"] = True
+            agent_info["evacuated_at"] = utcnow()
+            agent_info["evacuate_reason"] = reason_clean
 
-        old = cand.get("active_session_id")
-        cand = self._update_candidate(slot["id"], roll, {
-            "active_session_id": "",
-            "client_fingerprint": "",
-            "agent_info": agent_info,
-        })
-        from main_state import presence
-        presence.set_evacuated(slot["id"], cand["roll_number"], True)
+            old = cand.get("active_session_id")
+            cand = self._update_candidate(slot["id"], clean_roll, {
+                "active_session_id": "",
+                "client_fingerprint": "",
+                "agent_info": agent_info,
+            })
+            from main_state import presence
+            presence.set_evacuated(slot["id"], cand["roll_number"], True)
 
-        # Notify student via live WebSocket channel
-        hub.send_student(
-            slot["id"],
-            cand["roll_number"],
-            "evacuate_workstation",
-            message=f"Emergency workstation evacuation ordered by invigilator: {reason_clean}. All restrictions released; your code is safely saved on the server.",
-            reason=reason_clean,
-            session_id=old,
-        )
-        # Notify faculty
-        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+            # Notify student via live WebSocket channel
+            hub.send_student(
+                slot["id"],
+                cand["roll_number"],
+                "evacuate_workstation",
+                message=f"Emergency workstation evacuation ordered by invigilator: {reason_clean}. All restrictions released; your code is safely saved on the server.",
+                reason=reason_clean,
+                session_id=old,
+            )
+            # Notify faculty
+            hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
 
-        self.log_event(slot, cand, "EMERGENCY_EVACUATE", {"detail": f"Workstation released by {actor['full_name']}: {reason_clean}"}, source="SERVER")
-        self.audit(actor["email"], actor["role"], "EMERGENCY_EVACUATE", slot["id"], cand["roll_number"], {"reason": reason_clean})
-        return cand
+            self.log_event(slot, cand, "EMERGENCY_EVACUATE", {"detail": f"Workstation released by {actor['full_name']}: {reason_clean}"}, source="SERVER")
+            self.audit(actor["email"], actor["role"], "EMERGENCY_EVACUATE", slot["id"], cand["roll_number"], {"reason": reason_clean})
+            return cand
 
     def send_message(self, slot_id: str, message: str, actor: Dict[str, Any], roll: Optional[str] = None) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
@@ -2096,6 +2170,11 @@ class ExamService:
         try:
             import polyglot_sandbox
             polyglot_sandbox.terminate_candidate_sessions(slot["id"], cand["roll_number"])
+        except Exception:
+            pass
+        try:
+            from main_state import presence
+            presence.clear_candidate(slot["id"], cand["roll_number"])
         except Exception:
             pass
         ev_map = {

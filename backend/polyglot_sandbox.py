@@ -133,8 +133,8 @@ def safe_rel_path(path: str) -> str:
     Normalise a workspace-relative path; raise ValueError if unsafe.
     
     CRITICAL-004 FIX: Enhanced path traversal protection:
+    - Rejects null bytes FIRST (before any processing)
     - Rejects URL-encoded traversal attempts (%2E%2E = ..)
-    - Validates against null bytes before processing
     - Windows UNC path protection
     - Strict validation against double encoding
     - Maintains original validation for percent characters (filenames should not contain %)
@@ -144,18 +144,24 @@ def safe_rel_path(path: str) -> str:
     
     original_path = str(path).strip()
     
+    # CRITICAL-004 FIX: Reject null bytes FIRST (before any other processing)
+    if "\x00" in original_path or "\0" in original_path:
+        raise ValueError("Null bytes are not allowed in file paths")
+    
     # CRITICAL-004 FIX: Check for URL-encoding patterns that could hide attacks
     # Reject percent-encoded sequences that decode to traversal or dangerous chars
     if "%" in original_path:
         import urllib.parse
         try:
             decoded = urllib.parse.unquote(original_path)
-            # Check if decoding reveals traversal sequences
+            # Check if decoding reveals traversal sequences or null bytes
             if ".." in decoded or "\x00" in decoded or decoded != original_path:
                 # If decoded is different, it means URL encoding was used
                 # Check if it was used to hide something dangerous
                 if ".." in decoded:
                     raise ValueError("Path traversal detected in URL-encoded input")
+                if "\x00" in decoded:
+                    raise ValueError("Null bytes detected in URL-encoded input")
                 # Otherwise, just reject % characters (backward compatibility)
         except Exception:
             pass

@@ -198,7 +198,8 @@ class SupabaseBackend:
         self.client = httpx.Client(
             headers=headers,
             timeout=httpx.Timeout(15.0, connect=6.0),
-            limits=httpx.Limits(max_connections=60, max_keepalive_connections=30),
+            # MEDIUM-004 FIX: Increase connection pool for 160 concurrent students + 25 faculty + buffer
+            limits=httpx.Limits(max_connections=250, max_keepalive_connections=100),
         )
         self._missing_columns: Dict[str, Set[str]] = {}
         self._missing_tables: Set[str] = set()
