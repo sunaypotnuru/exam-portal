@@ -172,7 +172,8 @@ def test_grade_submission_bounds_validation(test_slot_and_cand):
     slot, cand = test_slot_and_cand
     cand = service.start_exam(slot, cand)
     service.seal_submission(slot, cand, mode="MANUAL")
-    actor = {"email": "fac@test.com", "role": "FACULTY"}
+    # CRITICAL-002: Use super admin actor who has access to the slot
+    actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"}
 
     # Negative marks rejected
     with pytest.raises(ServiceError) as exc1:
