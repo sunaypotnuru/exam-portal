@@ -141,6 +141,11 @@ class TestMultiLevelRateLimiting:
         # Import here to access the actual limiters from main.py
         from main import ip_limiter, slot_limiter, login_limiter, account_lockout
         
+        orig_ip_limit = ip_limiter.limit
+        orig_slot_limit = slot_limiter.limit
+        ip_limiter.limit = 25
+        slot_limiter.limit = 200
+
         # Clear all limiters
         ip_limiter._hits.clear()
         slot_limiter._hits.clear()
@@ -150,7 +155,9 @@ class TestMultiLevelRateLimiting:
         
         yield
         
-        # Clean up after test
+        # Clean up after test and restore original limits
+        ip_limiter.limit = orig_ip_limit
+        slot_limiter.limit = orig_slot_limit
         ip_limiter._hits.clear()
         slot_limiter._hits.clear()
         login_limiter._hits.clear()
