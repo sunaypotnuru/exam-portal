@@ -488,7 +488,9 @@ def disable_touchpad_gestures() -> bool:
                 elan_keys = (
                     "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
                     "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
-                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable"
+                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable",
+                    "3FingerSlideEnabled", "4FingerSlideEnabled",  # Additional ELAN variants
+                    "3FingerTapEnabled", "4FingerTapEnabled"
                 )
                 for k in elan_keys:
                     try:
@@ -505,7 +507,11 @@ def disable_touchpad_gestures() -> bool:
         for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
             try:
                 key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, syn_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
-                syn_keys = ("3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe")
+                syn_keys = (
+                    "3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe",
+                    "3FingerTap", "4FingerTap",  # Explicit tap gesture keys
+                    "ThreeFingerAction", "FourFingerAction"  # Action mapping keys
+                )
                 for k in syn_keys:
                     try:
                         val, _ = winreg.QueryValueEx(key, k)
@@ -644,7 +650,9 @@ def restore_touchpad_gestures() -> None:
                 elan_keys = (
                     "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
                     "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
-                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable"
+                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable",
+                    "3FingerSlideEnabled", "4FingerSlideEnabled",
+                    "3FingerTapEnabled", "4FingerTapEnabled"
                 )
                 for k in elan_keys:
                     orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
@@ -658,7 +666,11 @@ def restore_touchpad_gestures() -> None:
         for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
             try:
                 key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, syn_path, 0, winreg.KEY_SET_VALUE)
-                syn_keys = ("3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe")
+                syn_keys = (
+                    "3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe",
+                    "3FingerTap", "4FingerTap",
+                    "ThreeFingerAction", "FourFingerAction"
+                )
                 for k in syn_keys:
                     orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
                     val = 1 if orig is None else orig

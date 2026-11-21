@@ -258,11 +258,13 @@ async def test_rate_limiting(client: httpx.AsyncClient):
 async def test_websocket_connection(token: str):
     """Test 20: WebSocket Connection"""
     try:
-        ws_uri = f"{WS_URL}/ws/agent?token={token}"
-        async with websockets.connect(ws_uri, timeout=10) as websocket:
-            # Send a test message
+        ws_uri = f"{WS_URL}/ws/faculty?token={token}"
+        async with websockets.connect(ws_uri, open_timeout=10) as websocket:
+            # First message from server is hello
+            hello_raw = await asyncio.wait_for(websocket.recv(), timeout=5)
+            # Send a test ping message
             await websocket.send(json.dumps({"type": "ping"}))
-            # Wait for response
+            # Wait for pong response
             response = await asyncio.wait_for(websocket.recv(), timeout=5)
             if response:
                 results.record_pass("WebSocket Connection")

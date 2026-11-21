@@ -92,8 +92,12 @@ function FacultyLogin({ onLogin }) {
 }
 
 let _facultyAudioCtx = null;
+let _facultyAudioUnlocked = false;
+
 function getFacultyAudioCtx() {
   if (typeof window === 'undefined') return null;
+  // Strictly prevent instantiating AudioContext before a user gesture to eliminate Chrome autoplay warnings
+  if (!_facultyAudioUnlocked) return null;
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextClass) return null;
   if (!_facultyAudioCtx) {
@@ -108,15 +112,25 @@ function getFacultyAudioCtx() {
 
 if (typeof window !== 'undefined') {
   const unlockFacultyAudio = () => {
-    const ctx = getFacultyAudioCtx();
-    if (ctx && ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    _facultyAudioUnlocked = true;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass && !_facultyAudioCtx) {
+      try {
+        _facultyAudioCtx = new AudioContextClass();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (_facultyAudioCtx && _facultyAudioCtx.state === 'suspended') {
+      _facultyAudioCtx.resume().catch(() => {});
     }
     window.removeEventListener('pointerdown', unlockFacultyAudio);
     window.removeEventListener('keydown', unlockFacultyAudio);
+    window.removeEventListener('click', unlockFacultyAudio);
   };
   window.addEventListener('pointerdown', unlockFacultyAudio, { passive: true });
   window.addEventListener('keydown', unlockFacultyAudio, { passive: true });
+  window.addEventListener('click', unlockFacultyAudio, { passive: true });
 }
 
 function playFacultyAnomalyBeep(severity) {

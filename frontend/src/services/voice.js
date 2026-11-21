@@ -63,14 +63,17 @@ class VoiceAnnouncer {
    */
   playChime(frequency = 520, duration = 0.25, type = 'sine') {
     try {
+      // Do not attempt chime playback or AudioContext initialization before user unlock
+      if (!this.isUnlocked) return;
       if (!this.audioCtx && typeof window !== 'undefined') {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
         if (AudioContextClass) this.audioCtx = new AudioContextClass();
       }
       if (!this.audioCtx) return;
       if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume();
+        this.audioCtx.resume().catch(() => {});
       }
+      if (this.audioCtx.state !== 'running') return;
 
       const osc = this.audioCtx.createOscillator();
       const gain = this.audioCtx.createGain();

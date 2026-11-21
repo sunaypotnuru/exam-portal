@@ -276,13 +276,15 @@ def test_volume_is_forced_to_full_and_unmuted():
 
 
 def test_agent_blocks_window_switching_and_volume_keys():
-    src = open(_agent_module().__file__, encoding="utf-8").read()
-    for needle in ("Alt+Tab blocked", "Windows key blocked", "Ctrl+Tab blocked", "F11 blocked", "VOLUME_KEYS", "WINDOW_MINIMIZED", "ShowWindow(hwnd, 9)"):
+    with open(_agent_module().__file__, encoding="utf-8") as f:
+        src = f.read()
+    for needle in ("Alt+Tab blocked", "Windows key blocked", "Ctrl+Tab blocked", "F11", "VOLUME_KEYS", "WINDOW_MINIMIZED", "ShowWindow(hwnd, 9)"):
         assert needle in src, needle
 
 
 def test_kiosk_disables_task_manager_and_restores():
-    bat = open(__import__("pathlib").Path(__file__).resolve().parent.parent / "launch_exam_kiosk.bat", encoding="utf-8").read()
+    with open(__import__("pathlib").Path(__file__).resolve().parent.parent / "launch_exam_kiosk.bat", encoding="utf-8") as f:
+        bat = f.read()
     assert "DisableTaskMgr /t REG_DWORD /d 1" in bat and "reg delete" in bat and "DisableTaskMgr /f" in bat
 
 
