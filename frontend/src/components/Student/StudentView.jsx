@@ -1520,6 +1520,15 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                           showKeywords: allowCodeCompletion,
                           showVariables: allowCodeCompletion,
                           showClasses: allowCodeCompletion,
+                          showModules: allowCodeCompletion,
+                          showProperties: allowCodeCompletion,
+                          showInterfaces: allowCodeCompletion,
+                          showConstructors: allowCodeCompletion,
+                          showFields: allowCodeCompletion,
+                          showValues: allowCodeCompletion,
+                          showUnits: allowCodeCompletion,
+                          showEvents: allowCodeCompletion,
+                          showOperators: allowCodeCompletion,
                         }
                       }}
                     />
