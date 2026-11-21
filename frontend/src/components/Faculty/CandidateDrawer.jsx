@@ -535,12 +535,28 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             )}
 
             <div style={{ flex: 1, minHeight: 180, position: 'relative' }}>
-              <Editor height="100%"
-                theme="vs"
-                beforeMount={registerJellyFishTheme}
-                path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
-                value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
-                options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />
+              {file && file.toLowerCase().endsWith('.pdf') ? (
+                <iframe
+                  src={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
+                  style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
+                  title={file}
+                />
+              ) : file && /\.(png|jpe?g|gif|webp|ico|svg)$/i.test(file) ? (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#0f172a', padding: 16 }}>
+                  <img
+                    src={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
+                    alt={file}
+                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }}
+                  />
+                </div>
+              ) : (
+                <Editor height="100%"
+                  theme="vs"
+                  beforeMount={registerJellyFishTheme}
+                  path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
+                  value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
+                  options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />
+              )}
             </div>
 
             {showConsole && execResult && (

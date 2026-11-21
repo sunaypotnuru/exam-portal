@@ -121,8 +121,8 @@ BLACKLIST_POSIX = {
     # ---------------------------------------------------------------------------
     "anydesk", "teamviewer", "teamviewerd", "tvnserver", "rustdesk", "parsec", "remmina", "vncviewer",
     "x11vnc", "xtightvncviewer", "krfb", "vino-server", "xrdp", "nomachine", "nxplayer", "ultraviewer",
-    "todesk", "sunloginclient", "hoptodesk", "rdesktop", "xfreerdp", "chrome-remote-desktop-host",
-    "remoting-me2me-host", "remoting_me2me_host", "remoting_host", "vncserver", "tigervncserver",
+    "todesk", "sunloginclient", "hoptodesk", "rdesktop", "xfreerdp", "chrome-remote-desktop-host", "remoting-me2me-host",
+    "vncserver", "tigervncserver",
     "tightvncserver", "uvnc", "ultravnc", "freerdp", "wlfreerdp",
     "screensharing", "screen sharing", "microsoft remote desktop", "jump desktop",
     # additional remote-control tools
@@ -316,7 +316,7 @@ BLACKLIST_POSIX = {
     "ms-teams", "mspaint", "mstsc", "nc", "ncat", "netbeans64", "netcat", "notepad", "notepad++", "notepad3",
     "notion calendar", "nox", "obs32", "obs64", "ollama_llama_server", "ollydbg", "outplayed", "paintdotnet",
     "perfmon", "phpstorm64", "powerpnt", "processhacker", "procexp", "procexp64", "pycharm64", "radmin", "raycast",
-    "regedit", "remoting_host", "resmon", "rider64", "rubymine64", "rview", "screencast", "screenclippinghost",
+    "regedit", "resmon", "rider64", "rubymine64", "rview", "screencast", "screenclippinghost",
     "screenconnect.clientservice", "screenconnect.windowsclient", "screenrec", "screensketch", "screentogif", "scylla",
     "scylla_x64", "scylla_x86", "signal", "skypeapp", "skypehost", "snagit32", "snagiteditor", "snip", "snippingtool",
     "snippingtoolapp", "soapui", "spacedesk", "spacedeskservice", "splashtopwiredxdisplay", "srstreamer", "ssms",
@@ -1410,6 +1410,35 @@ def _make_watchdog_class():
             if not tool:
                 return
             threading.Thread(target=_run, args=(tool + [text],), kwargs={"timeout": 8, "as_user": True}, daemon=True).start()
+
+        def capture_webcam_frame(self) -> Optional[bytes]:
+            frame = super().capture_webcam_frame()
+            if frame:
+                return frame
+            # OS-level CLI fallback if cv2 not available
+            try:
+                import tempfile
+                with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+                    tmp_path = tf.name
+                if IS_MAC and _have("imagesnap"):
+                    subprocess.run(["imagesnap", "-q", "-w", "1.0", tmp_path], capture_output=True, timeout=5)
+                elif IS_LINUX and _have("fswebcam"):
+                    subprocess.run(["fswebcam", "-q", "-r", "640x480", "--jpeg", "75", "-D", "1", tmp_path], capture_output=True, timeout=5)
+                elif _have("ffmpeg"):
+                    inp = ["-f", "avfoundation", "-i", "0"] if IS_MAC else ["-f", "v4l2", "-i", "/dev/video0"]
+                    subprocess.run(["ffmpeg", "-y"] + inp + ["-vframes", "1", "-q:v", "4", tmp_path], capture_output=True, timeout=5)
+                if os.path.exists(tmp_path):
+                    with open(tmp_path, "rb") as fh:
+                        data = fh.read()
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                    if len(data) > 200:
+                        return data
+            except Exception:
+                pass
+            return None
 
         @staticmethod
         def _pick_clip_tool() -> Optional[List[List[str]]]:

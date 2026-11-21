@@ -2668,7 +2668,17 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
             with zipfile.ZipFile(io.BytesIO(base64.b64decode(sub[0]["layer2_zip_b64"]))) as zf:
                 for info in zf.infolist():
                     if not info.is_dir() and not info.filename.endswith("/"):
-                        files.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
+                        raw_data = zf.read(info.filename)
+                        fn_lower = info.filename.lower()
+                        if fn_lower.endswith(".pdf"):
+                            content = f"data:application/pdf;base64,{base64.b64encode(raw_data).decode('ascii')}"
+                        elif fn_lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico")):
+                            ext_clean = fn_lower.rsplit(".", 1)[-1]
+                            mime = f"image/{'jpeg' if ext_clean == 'jpg' else ext_clean}"
+                            content = f"data:{mime};base64,{base64.b64encode(raw_data).decode('ascii')}"
+                        else:
+                            content = raw_data.decode("utf-8", errors="replace").replace("\x00", "")
+                        files.append({"file_path": info.filename, "file_content": content})
         except Exception as exc:
             logger.warning(f"Failed to unpack submission zip for {roll}: {exc}")
             files = []
@@ -3781,9 +3791,9 @@ def _monitor_tick(scan_deadlines: bool) -> None:
             if slot and slot["status"] == "COMPLETED":
                 presence.clear_slot(slot_id)
             continue
-        cand = service.get_candidate(slot_id, roll)
-        if not cand or cand["status"] != "ACTIVE":
-            if cand and cand["status"] == "SUBMITTED":
+        cand = service.get_candidate(slot_id, roll, fresh=True)
+        if not cand or cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED"):
+            if cand and cand.get("status") in ("SUBMITTED", "COMPLETED"):
                 presence.clear_candidate(slot_id, roll)
             continue
         p = presence.get(slot_id, roll)

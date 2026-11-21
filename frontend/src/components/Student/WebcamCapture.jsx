@@ -496,7 +496,7 @@ export default function WebcamCapture() {
   }, []);
 
   return (
-    <div style={{ display: 'none' }} aria-hidden="true">
+    <div style={{ position: 'fixed', top: -9999, left: -9999, width: 320, height: 240, opacity: 0, pointerEvents: 'none', zIndex: -100 }} aria-hidden="true">
       <video ref={videoRef} playsInline muted autoPlay width="320" height="240" />
       <canvas ref={canvasRef} width="320" height="240" />
     </div>

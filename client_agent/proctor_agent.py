@@ -108,7 +108,7 @@ BLACKLIST_PROCESSES = {
     "anydesk.exe", "anydesk.service.exe", "teamviewer.exe", "teamviewer_service.exe", "teamviewermeeting.exe", "tv_w32.exe", "tv_x64.exe", "tvnserver.exe", "winvnc.exe", "rustdesk.exe",
     "parsec.exe", "ammyy.exe", "ammyy_admin.exe", "logmein.exe", "mstsc.exe", "vncviewer.exe", "ultraviewer.exe",
     "ultraviewer_desktop.exe", "supremo.exe", "tightvnc.exe", "realvnc.exe", "splashtop.exe", "srstreamer.exe",
-    "dwagent.exe", "jumpdesktop.exe", "chrome_remote_desktop_host.exe", "remoting_host.exe", "remoting-me2me-host.exe", "remoting_me2me_host.exe", "quickassist.exe",
+    "dwagent.exe", "jumpdesktop.exe", "remoting-me2me-host.exe", "quickassist.exe",
     "vncserver.exe", "tigervnc.exe", "tigervncserver.exe", "ultravnc.exe", "uvnc.exe",
     # screen recording / capture
     "obs64.exe", "obs32.exe", "obs.exe", "camtasia.exe", "bandicam.exe", "streamlabs obs.exe", "streamlabs-obs.exe", "streamlabs desktop.exe", "xsplit.core.exe",
@@ -774,6 +774,33 @@ def post_json(url: str, payload: Dict[str, Any], timeout: float = 6.0, ca_cert: 
         return json.loads(resp.read().decode("utf-8") or "{}")
 
 
+def post_multipart(url: str, fields: Dict[str, str], files: Dict[str, Tuple[str, bytes, str]], timeout: float = 10.0, ca_cert: Optional[str] = None, state_dir: Optional[str] = None) -> Dict[str, Any]:
+    boundary = f"----WebKitFormBoundary{uuid.uuid4().hex}"
+    lines = []
+    for k, v in fields.items():
+        lines.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8"))
+    for field_name, (filename, file_bytes, mime_type) in files.items():
+        header = f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"; filename=\"{filename}\"\r\nContent-Type: {mime_type}\r\n\r\n".encode("utf-8")
+        lines.append(header + file_bytes + b"\r\n")
+    lines.append(f"--{boundary}--\r\n".encode("utf-8"))
+    body = b"".join(lines)
+
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": f"UAI-Agent/{AGENT_VERSION}",
+            "Content-Length": str(len(body)),
+        }
+    )
+    context = None
+    if url.lower().startswith("https://"):
+        context = _create_ssl_context(ca_cert, state_dir)
+    with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
+        return json.loads(resp.read().decode("utf-8") or "{}")
+
+
 # -----------------------------------------------------------------------------
 # Windows Win32 API Definitions & Keyboard Hook (64-bit safe)
 # -----------------------------------------------------------------------------
@@ -1268,7 +1295,7 @@ def _keyboard_proc(n_code, w_param, l_param):
                 # Never count anomalies or block normal typing or Ctrl+S / Ctrl+C / Ctrl+V
                 if is_common_edit or ctrl:
                     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
-                return 1
+                blocked = ("KEYBOARD_INJECTION_BLOCKED", f"Injected synthetic keystroke blocked: VK {hex(vk)}", "")
 
             # 1. Volume keys and Hardware app/browser launcher keys: swallow silently
             if vk in VOLUME_KEYS:
@@ -1558,6 +1585,62 @@ class Watchdog:
                 time.sleep(0.5)
             else:
                 time.sleep(5 if failures == 0 else min(10, 2 + failures))
+
+    def capture_webcam_frame(self) -> Optional[bytes]:
+        """Capture a single frame from the primary webcam and encode as JPEG bytes."""
+        try:
+            import cv2
+            cap = cv2.VideoCapture(0, cv2.CAP_DSHOW if IS_WINDOWS else cv2.CAP_ANY)
+            if not cap.isOpened():
+                return None
+            try:
+                # Discard 2 warmup frames so exposure/white-balance settles
+                for _ in range(2):
+                    cap.read()
+                ret, frame = cap.read()
+                if not ret or frame is None or frame.size == 0:
+                    return None
+                h, w = frame.shape[:2]
+                if w > 640 or h > 480:
+                    scale = min(640 / w, 480 / h)
+                    frame = cv2.resize(frame, (int(w * scale), int(h * scale)))
+                ok, enc = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+                if ok:
+                    return enc.tobytes()
+            finally:
+                cap.release()
+        except Exception:
+            pass
+        return None
+
+    def camera_loop(self) -> None:
+        """Periodic webcam snapshot loop (baseline at startup, then every 30 seconds)."""
+        time.sleep(3.0)
+        while self.running:
+            try:
+                img_bytes = self.capture_webcam_frame()
+                if img_bytes and len(img_bytes) > 200:
+                    post_multipart(
+                        f"{self.server}/api/agent/snapshot",
+                        fields={
+                            "slot_id": self.slot_id,
+                            "roll_number": self.roll,
+                            "agent_key": self.key,
+                        },
+                        files={
+                            "file": ("snapshot.jpg", img_bytes, "image/jpeg"),
+                        },
+                        ca_cert=self.ca_cert,
+                        state_dir=self.state_dir,
+                        timeout=8.0,
+                    )
+            except Exception:
+                pass
+
+            for _ in range(30):
+                if not self.running:
+                    return
+                time.sleep(1.0)
 
     def _flush_final(self) -> None:
         try:
@@ -2646,7 +2729,15 @@ class Watchdog:
 
         sys.excepthook = on_exception
 
-        targets = [self.heartbeat_loop, self.watchdog_loop, self.focus_enforcement_loop, self.clipboard_loop, self.keyboard_loop, self.volume_loop]
+        targets = [
+            self.heartbeat_loop,
+            self.watchdog_loop,
+            self.focus_enforcement_loop,
+            self.clipboard_loop,
+            self.keyboard_loop,
+            self.volume_loop,
+            self.camera_loop,
+        ]
         for target in targets:
             th = threading.Thread(target=target, daemon=True)
             self._worker_threads.append(th)

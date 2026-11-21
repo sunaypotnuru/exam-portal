@@ -360,7 +360,7 @@ export default function StudentApp() {
         </div>
       )}
 
-      {state.status === 'ACTIVE' && <WebcamCapture />}
+      {(state.status === 'ACTIVE' || state.status === 'READY' || state.status === 'BRIEFING') && <WebcamCapture />}
       {isMCQ ? (
         <StudentMCQView
           state={state}

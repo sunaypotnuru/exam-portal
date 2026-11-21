@@ -1713,6 +1713,14 @@ class ExamService:
         is_active_exam = (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused"))
         effective_points = points if is_active_exam else 0
 
+        # Post-exam environment: when candidate has already submitted or completed,
+        # routine disconnects, window unloads, or agent stops MUST NOT be flagged as critical anomalies.
+        if cand.get("status") in ("SUBMITTED", "COMPLETED"):
+            if event_type in ("AGENT_OFFLINE", "HEARTBEAT_LOST", "PAGE_UNLOAD", "WINDOW_MINIMIZED", "WINDOW_BLUR", "FOREGROUND_APP_CHANGED", "NETWORK_OFFLINE"):
+                return {"throttled": True, "is_locked": cand.get("is_locked", False), "violation_points": cand.get("violation_points", 0)}
+            effective_severity = "INFO"
+            effective_points = 0
+
         # Pre-exam environment sanitation: when candidate has not started the exam yet (e.g. REGISTERED, briefing),
         # initial process terminations, focus adjustments, and OS traps are routine workstation setup.
         # They MUST NOT count as cheating violations, MUST NOT trigger critical alerts to faculty,
