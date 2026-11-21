@@ -301,6 +301,9 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
 -- -----------------------------------------------------------------------------
 -- Aggregation views (security_invoker so RLS of the caller applies)
 -- -----------------------------------------------------------------------------
+DROP VIEW IF EXISTS public.v_candidate_summary CASCADE;
+DROP VIEW IF EXISTS public.v_slot_overview CASCADE;
+
 CREATE OR REPLACE VIEW public.v_slot_overview WITH (security_invoker = true) AS
 SELECT s.*,
        COALESCE(c.total, 0)      AS total_candidates,
