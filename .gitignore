@@ -25,15 +25,15 @@ Claude outputs/
 .agents/
 supabase/
 
-
 # Windows standalone proctor agent binary distribution
 !client_agent/dist/exam_proctor_agent.exe
 !client_agent/dist/uai_proctor_agent.exe
 
 # documentation and utility scripts
+docs/
 scripts/
 !scripts/package_kiosk_releases.py
 release-assets/
 screenshots/
-markdown_files/ 
+markdown_files/
 .worktrees/
