@@ -299,10 +299,42 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
 );
 
 -- -----------------------------------------------------------------------------
+-- Idempotent column migrations for existing databases
+-- (Must execute before views so all columns exist when views are compiled)
+-- -----------------------------------------------------------------------------
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_viva_pause BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC NOT NULL DEFAULT 0.25;
+
+ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS mcq_responses JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students_year_check;
+
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_marks NUMERIC;
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_remarks TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_at TIMESTAMPTZ;
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+-- -----------------------------------------------------------------------------
 -- Aggregation views (security_invoker so RLS of the caller applies)
 -- -----------------------------------------------------------------------------
-DROP VIEW IF EXISTS public.v_candidate_summary CASCADE;
-DROP VIEW IF EXISTS public.v_slot_overview CASCADE;
+DROP VIEW IF EXISTS public.v_candidate_summary;
+DROP VIEW IF EXISTS public.v_slot_overview;
 
 CREATE OR REPLACE VIEW public.v_slot_overview WITH (security_invoker = true) AS
 SELECT s.*,
@@ -380,37 +412,6 @@ ALTER TABLE public.system_settings     ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
-
--- -----------------------------------------------------------------------------
--- Idempotent column migrations for existing databases
--- -----------------------------------------------------------------------------
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_viva_pause BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC NOT NULL DEFAULT 0.25;
-
-ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]'::jsonb;
-
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS mcq_responses JSONB NOT NULL DEFAULT '{}'::jsonb;
-
-ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students_year_check;
-
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_marks NUMERIC;
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_remarks TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_at TIMESTAMPTZ;
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
-ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 -- Signal PostgREST to reload its schema cache
 NOTIFY pgrst, 'reload schema';
