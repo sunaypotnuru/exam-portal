@@ -37,6 +37,13 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [marksLoaded, setMarksLoaded] = useState(false);
   const [runningCode, setRunningCode] = useState(false);
   const [execResult, setExecResult] = useState(null);
+
+  useEffect(() => {
+    setMarksLoaded(false);
+    setMarks('');
+    setRemarks('');
+    setExecResult(null);
+  }, [roll]);
   const [customStdin, setCustomStdin] = useState('');
   const [showStdinBox, setShowStdinBox] = useState(false);
   const [showConsole, setShowConsole] = useState(false);

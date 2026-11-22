@@ -143,6 +143,7 @@ export const studentApi = {
   telemetry: (event_type, details) => s('POST', '/student/telemetry', { event_type, details }, { keepalive: true }),
   sendTelemetry: (event_type, details) => s('POST', '/student/telemetry', { event_type, details }, { keepalive: true }),
   viva: (action, password) => s('POST', '/student/viva', { action, password }),
+  unlock: (password) => s('POST', '/student/unlock', { password }),
   submit: (password, files) => s('POST', '/student/submit', { password, files }),
   mcqQuestions: () => s('GET', '/student/mcq/questions'),
   mcqResponse: (question_id, selected_option, marked_review) => s('POST', '/student/mcq/response', { question_id, selected_option, marked_review }),

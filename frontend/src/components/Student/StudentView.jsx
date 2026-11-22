@@ -454,7 +454,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     onThresholdExceeded: (reason) => {
       setState((s) => ({ ...s, is_locked: true, lock_reason: reason }));
     },
-    onServerResult: (r) => { if (r && !r.throttled) setState((s) => ({ ...s, violation_points: r.violation_points, is_locked: r.is_locked || s.is_locked })); },
+    onServerResult: (r) => { if (r && !r.throttled) setState((s) => ({ ...s, violation_points: r.violation_points, is_locked: r.is_locked !== undefined ? r.is_locked : s.is_locked })); },
   });
 
   // ---- editor wiring ----------------------------------------------------------------
@@ -593,7 +593,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     if (!n.includes('.')) return 'Add a file extension (e.g. .py, .cpp, .sql).';
     const lang = runLang(n);
     if (lang && allowed.length && !allowed.includes(lang)) return `${lang} is not permitted in this exam.`;
-    if (contents[n] !== undefined) return 'A file with that name already exists.';
+    if (files.some((f) => f.file_path === n) || contents[n] !== undefined) return 'A file with that name already exists.';
     return null;
   };
   const createFile = async () => {
@@ -995,8 +995,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     try {
       await saveAll();
       const res = await runTests(activeQ?.id);
-      const total = (res?.cases || []).length;
-      const passed = (res?.cases || []).filter((c) => c.passed).length;
+      const testCases = res?.results || res?.cases || [];
+      const total = testCases.length;
+      const passed = testCases.filter((c) => c.passed).length;
       toast(`Evaluated Q${activeQuestionIdx + 1}: ${passed}/${total} test cases passed`, passed === total ? 'info' : 'warn');
       setQuestionStatus((s) => ({ ...s, [activeQuestionIdx]: 'attempted' }));
     } catch (err) {
@@ -1696,7 +1697,17 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         </div>
       )}
 
-      <LockdownOverlay state={state} isFullscreen={isFullscreen} connected={connected} disconnectedSecs={disconnectedSecs} agentOnline={agentOnline} timeOver={timeOver} onReenterFullscreen={reenterFs} onResumeViva={() => setAssistant('RESUME')} />
+      <LockdownOverlay
+        state={state}
+        isFullscreen={isFullscreen}
+        connected={connected}
+        disconnectedSecs={disconnectedSecs}
+        agentOnline={agentOnline}
+        timeOver={timeOver}
+        onReenterFullscreen={reenterFs}
+        onResumeViva={() => setAssistant('RESUME')}
+        onUnlocked={(cand) => setState((s) => ({ ...s, is_locked: false, lock_reason: '', violation_points: 0 }))}
+      />
       {assistant && <AssistantModal action={assistant} examSummary={examSummary} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
     </div>

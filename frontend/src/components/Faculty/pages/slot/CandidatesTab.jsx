@@ -29,6 +29,7 @@ export default function CandidatesTab({ slot, editor, user }) {
     const isPresent = c.status !== 'REGISTERED' || Number(c.login_count) > 0;
     if (statusFilter === 'PRESENT') return isPresent;
     if (statusFilter === 'ABSENT') return !isPresent;
+    if (statusFilter === 'IN_PROGRESS') return c.status === 'ACTIVE';
     return c.status === statusFilter;
   }).sort((a, b) => {
     // 1. Blocked/Locked/Evacuated candidates float to the very top for immediate invigilator intervention

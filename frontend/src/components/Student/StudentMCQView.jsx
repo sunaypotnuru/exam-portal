@@ -892,6 +892,7 @@ export default function StudentMCQView({
         timeOver={timeOver}
         onReenterFullscreen={reenterFs}
         onResumeViva={() => {}}
+        onUnlocked={(cand) => setState((s) => ({ ...s, is_locked: false, lock_reason: '', violation_points: 0 }))}
       />
     </div>
   );

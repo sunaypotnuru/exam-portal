@@ -999,9 +999,9 @@ class ExamService:
                         if neg_enabled:
                             q_neg = q.get("negative_points")
                             if q_neg is not None and str(q_neg).strip() != "":
-                                penalty = float(q_neg)
+                                penalty = abs(float(q_neg))
                             else:
-                                penalty = q_points * default_factor
+                                penalty = abs(q_points * default_factor)
                             earned_score -= penalty
                             total_deductions += penalty
                 else:
@@ -1635,9 +1635,6 @@ class ExamService:
             for r in rows:
                 deduped[r["file_path"]] = r
             rows = list(deduped.values())
-            total = repo.count("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
-            if total + len(rows) > MAX_FILES_PER_WORKSPACE * 2:
-                raise ServiceError(400, "Too many files in workspace.")
             # keep stable ids for existing rows
             existing = {d["file_path"]: d["id"] for d in repo.select("code_drafts", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, columns="id,file_path")}
             if len(set(existing) | {r["file_path"] for r in rows}) > MAX_FILES_PER_WORKSPACE:
@@ -1912,6 +1909,8 @@ class ExamService:
     def set_pause(self, slot, cand, paused: bool, by: str) -> Dict[str, Any]:
         with self.lock_for(slot["id"], cand["roll_number"]):
             cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True)
+            if not cand:
+                raise ServiceError(404, "Candidate not found in slot.")
             if cand["status"] != "ACTIVE":
                 raise ServiceError(409, "Exam is not active.")
             if paused:
@@ -1929,7 +1928,7 @@ class ExamService:
                 cand = self._update_candidate(slot["id"], cand["roll_number"], {"is_paused": False, "pause_started_at": None, "paused_total_secs": int(cand.get("paused_total_secs") or 0) + max(0, extra)})
                 self.log_event(slot, cand, "VIVA_RESUMED", {"detail": f"Resumed by {by} after {extra // 60}m {extra % 60}s"}, source="SERVER")
                 hub.send_student(slot["id"], cand["roll_number"], "resumed", timing=self.timing(slot, cand))
-        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"])
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=cand["roll_number"], is_locked=cand.get("is_locked", False), status=cand["status"], is_paused=cand.get("is_paused", False))
         return cand
 
     def extend_time(self, slot_id: str, minutes: int, actor: Dict[str, Any], roll: Optional[str] = None) -> int:
@@ -2132,6 +2131,8 @@ class ExamService:
             return self.submit_student_mcq_exam(slot["id"], cand["roll_number"], mode=mode_clean, submitted_by=submitted_by)
         with self.lock_for(*key):
             cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True)
+            if not cand:
+                raise ServiceError(404, "Candidate not found in slot.")
             if cand["status"] == "SUBMITTED":
                 existing = repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, limit=1)
                 if existing:
@@ -2313,7 +2314,8 @@ class ExamService:
                 continue
             if tc.get("hidden") and not include_hidden:
                 continue
-            max_score += tc["marks"]
+            tc_marks = float(tc.get("marks", 1.0) or 0.0)
+            max_score += tc_marks
             entry = tc.get("entry_file")
             if not entry and files:
                 runnable = [f["file_path"] for f in files if sandbox.detect_language(f["file_path"]) != "unknown"]
@@ -2321,8 +2323,8 @@ class ExamService:
             res = await sandbox.execute(slot["id"], cand["roll_number"], files, entry or "", tc.get("stdin", ""), factory, extra_env=prog_env)
             passed = bool(res.get("exit_code") == 0 and output_matches(res.get("stdout", ""), tc.get("expected_output", ""), tc.get("match", "exact")))
             if passed:
-                score += tc["marks"]
-            item = {"id": tc["id"], "name": tc["name"], "passed": passed, "marks": tc["marks"], "hidden": tc.get("hidden", False), "exit_code": res.get("exit_code"), "duration": res.get("duration"), "phase": res.get("phase")}
+                score += tc_marks
+            item = {"id": tc["id"], "name": tc["name"], "passed": passed, "marks": tc_marks, "hidden": tc.get("hidden", False), "exit_code": res.get("exit_code"), "duration": res.get("duration"), "phase": res.get("phase")}
             if not tc.get("hidden") or include_hidden:
                 item.update({"stdin": tc.get("stdin", ""), "expected_output": tc.get("expected_output", ""), "actual_output": (res.get("stdout") or "")[:5000], "stderr": (res.get("stderr") or "")[:3000]})
             if tc.get("hidden") and not include_hidden:

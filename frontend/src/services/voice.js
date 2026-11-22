@@ -46,7 +46,7 @@ class VoiceAnnouncer {
         }
       }
       if (this.audioCtx && this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume();
+        this.audioCtx.resume().catch(() => {});
       }
       if (this.synth) {
         this.synth.resume();
@@ -71,10 +71,20 @@ class VoiceAnnouncer {
       }
       if (!this.audioCtx) return;
       if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
+        this.audioCtx.resume().then(() => {
+          this._renderTone(frequency, duration, type);
+        }).catch(() => {});
+        return;
       }
-      if (this.audioCtx.state !== 'running') return;
+      this._renderTone(frequency, duration, type);
+    } catch (e) {
+      console.warn('Chime playback error:', e);
+    }
+  }
 
+  _renderTone(frequency, duration, type) {
+    if (!this.audioCtx || this.audioCtx.state !== 'running') return;
+    try {
       const osc = this.audioCtx.createOscillator();
       const gain = this.audioCtx.createGain();
 
@@ -89,8 +99,8 @@ class VoiceAnnouncer {
 
       osc.start();
       osc.stop(this.audioCtx.currentTime + duration);
-    } catch (e) {
-      console.warn('Chime playback error:', e);
+    } catch {
+      // Ignore oscillator playback issues
     }
   }
 

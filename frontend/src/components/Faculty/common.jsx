@@ -8,6 +8,7 @@ export function StatusBadge({ status }) {
 }
 
 export function CandidateStatus({ c }) {
+  if (c.status === 'SUBMITTED') return <StatusBadge status="SUBMITTED" />;
   if (c.is_evacuated) return <span className="badge badge-warning" style={{ background: '#b45309', color: '#fff' }}>EVACUATED</span>;
   if (c.is_locked) return <span className="badge badge-locked">LOCKED</span>;
   if (c.is_paused) return <span className="badge badge-paused">VIVA</span>;

@@ -596,7 +596,13 @@ class SupabaseBackend:
         if not stripped_values:
             return self.select(clean_table, where=where)
 
-        target_id = where.get("id") if isinstance(where, dict) else None
+        target_id = None
+        if isinstance(where, dict):
+            target_id = where.get("id")
+            if not target_id and "slot_id" in where and "roll_number" in where:
+                target_id = f"{where['slot_id']}:{where['roll_number']}"
+            elif not target_id and "email" in where:
+                target_id = where["email"]
         missing_vals = {k: v for k, v in values.items() if k in known_missing or (allowed and k not in allowed)}
         if missing_vals and target_id:
             with self._lock:

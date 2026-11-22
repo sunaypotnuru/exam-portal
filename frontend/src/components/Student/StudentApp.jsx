@@ -81,13 +81,10 @@ export default function StudentApp() {
     switch (msg.type) {
       case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); if (msg.state.agent_sanitized !== undefined) setAgentSanitized(!!msg.state.agent_sanitized); break;
       case 'tick': {
-        const currentlyLocked = stateRef.current?.is_locked;
-        // If candidate is locked locally, NEVER let a routine heartbeat tick clear the lock.
-        // Candidate can ONLY be unlocked via an explicit 'unlocked' websocket event.
-        const effectiveLocked = currentlyLocked ? true : !!msg.is_locked;
         applyPatch({
           timing: msg.timing,
-          is_locked: effectiveLocked,
+          is_locked: !!msg.is_locked,
+          lock_reason: msg.is_locked ? (stateRef.current?.lock_reason || '') : '',
           is_paused: msg.is_paused,
           status: msg.status,
           violation_points: msg.violation_points,
@@ -169,7 +166,18 @@ export default function StudentApp() {
         setAgentOnline(!!msg.online);
         if (msg.sanitized !== undefined) setAgentSanitized(!!msg.sanitized);
         break;
-      case 'submitted': setSubmission({ hmac_signature: msg.hmac_signature, total_files: msg.total_files, mode: msg.mode }); applyPatch({ status: 'SUBMITTED' }); break;
+      case 'submitted':
+        setSubmission({
+          hmac_signature: msg.hmac_signature,
+          total_files: msg.total_files,
+          mode: msg.mode,
+          score: msg.score,
+          max_score: msg.max_score,
+          evaluation: msg.evaluation,
+          submitted_at: msg.submitted_at,
+        });
+        applyPatch({ status: 'SUBMITTED' });
+        break;
       case 'unsubmitted': {
         setSubmission(null);
         applyPatch({ status: 'ACTIVE' });
@@ -238,6 +246,20 @@ export default function StudentApp() {
     }
     return () => { alive = false; };
   }, [state?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Resilient lock reconciliation: if locked, poll state every 5s so dropped WS events never leave student trapped
+  useEffect(() => {
+    if (!state?.is_locked || !state?.roll_number) return undefined;
+    const interval = setInterval(() => {
+      studentApi.state().then((res) => {
+        const fresh = res?.state || res;
+        if (fresh && !fresh.is_locked) {
+          setState(withAnchor(fresh));
+        }
+      }).catch(() => {});
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [state?.is_locked, state?.roll_number]);
 
   const handleLogin = (data) => {
     tokens.setStudent(data.token);

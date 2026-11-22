@@ -433,6 +433,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    Start-Sleep -Seconds 2; " ^
     "}"
 
+for /l %%G in (1,1,6) do (
+    if exist "%STATE_DIR%\finished_%ROLL%.flag" goto :cleanup
+    timeout /t 1 >nul
+)
 if exist "%STATE_DIR%\finished_%ROLL%.flag" goto :cleanup
 echo [KIOSK] Exam display was closed unexpectedly before submission. Re-verifying agent and kiosk...
 goto :start_agent
@@ -442,6 +446,9 @@ echo.
 echo ===============================================================================
 echo [RESTORE] Examination concluded. Restoring workstation policies...
 echo ===============================================================================
+
+:: Restore Chrome Remote Desktop service if installed
+sc config chromoting start=demand >nul 2>&1
 
 :: Terminate Kiosk Browser Instances Holding Profile Locks
 powershell -NoProfile -Command ^

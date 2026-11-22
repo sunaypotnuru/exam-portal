@@ -3195,7 +3195,12 @@ def main() -> None:
                 print(f"[AGENT] Registered for {res.get('exam_title')}")
                 break
             except urllib.error.HTTPError as exc:
-                print(f"[AGENT] Registration failed: {exc.read().decode(errors='ignore')[:200]}")
+                err_msg = exc.read().decode(errors='ignore')[:200]
+                print(f"[AGENT] Registration failed: {err_msg}")
+                if "slot not found" in err_msg.lower() or "exam not found" in err_msg.lower():
+                    lab = input("Exam Lab ID (retry): ").strip().upper()
+                elif "candidate not found" in err_msg.lower() or "roll" in err_msg.lower():
+                    roll = input("Your Roll Number (retry): ").strip().upper()
                 entry = getpass.getpass("Exam entry password (retry): ")
             except Exception as exc:
                 print(f"[AGENT] Server unreachable ({exc}); retrying in 5s...")

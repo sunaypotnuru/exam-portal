@@ -553,6 +553,10 @@ class SubmitReq(BaseModel):
     files: Optional[List[FileItem]] = None
 
 
+class StudentUnlockReq(BaseModel):
+    password: str
+
+
 class MCQResponseReq(BaseModel):
     question_id: str
     selected_option: Optional[str] = None
@@ -972,6 +976,24 @@ def student_telemetry(req: TelemetryReq, request: Request, ctx: StudentCtx = Dep
     return service.log_event(ctx.slot, ctx.cand, req.event_type, req.details, source="BROWSER", ip=client_ip(request))
 
 
+def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
+    if not pw:
+        return False, ""
+    if SUPER_ADMIN_PASSWORD and pw == SUPER_ADMIN_PASSWORD:
+        return True, "Super Administrator"
+    try:
+        users = repo.select("faculty_users", {"is_active": True})
+        for u in users:
+            p_hash = u.get("password_hash")
+            if p_hash and verify_password(pw, p_hash):
+                role = u.get("role", "FACULTY")
+                name = u.get("full_name") or u.get("email") or "Faculty"
+                return True, f"{role} ({name})"
+    except Exception:
+        pass
+    return False, ""
+
+
 @app.post("/api/student/viva")
 def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
     if ctx.slot.get("exam_type") == "MCQ":
@@ -983,13 +1005,14 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
     if action not in valid_actions:
         raise HTTPException(400, f"Invalid viva action '{action}'. Valid actions are: {', '.join(sorted(valid_actions))}")
     pw = req.password.strip()
-    if pw == SUPER_ADMIN_PASSWORD:
-        raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's viva password.")
     configured = (ctx.slot.get("viva_password") or "").strip()
-    if not configured or pw != configured:  # an unset viva password must not let a student pause their own timer
+    is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
+    if not is_override and (not configured or pw != configured):
         service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": f"Wrong viva password for {action}"}, source="SERVER")
-        raise HTTPException(401, "Invalid viva password. Ask your lab assistant.")
-    cand = service.set_pause(ctx.slot, ctx.cand, action in ("PAUSE", "PAUSE_VIVA"), "lab assistant (workstation)")
+        raise HTTPException(401, "Invalid viva password. Ask your lab assistant or faculty.")
+    if is_override:
+        service.log_event(ctx.slot, ctx.cand, "FACULTY_OVERRIDE_VIVA", {"detail": f"{actor_desc} authorized viva {action}"}, source="SERVER")
+    cand = service.set_pause(ctx.slot, ctx.cand, action in ("PAUSE", "PAUSE_VIVA"), f"{actor_desc or 'lab assistant'} (workstation)")
     return _student_payload(ctx.slot, cand)
 
 
@@ -1002,13 +1025,19 @@ def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
         raise HTTPException(409, "Exam not started.")
     ctx.cand = fresh_cand
     pw = (req.password or "").strip()
-    if SUPER_ADMIN_PASSWORD and pw == SUPER_ADMIN_PASSWORD:
-        raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's finish password.")
     configured = (ctx.slot.get("finish_password") or "").strip()
-    if not configured or not pw or pw != configured:
-        service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at submission"}, source="SERVER")
-        raise HTTPException(401, "Invalid finish password. The invigilator must authorise submission.")
-    if req.files and not ctx.cand["is_locked"]:
+    is_time_over = service.is_time_over(ctx.slot, ctx.cand)
+    is_override = False
+    actor_desc = ""
+    if configured and not is_time_over:
+        is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
+        if not is_override and (not pw or pw != configured):
+            service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at submission"}, source="SERVER")
+            raise HTTPException(401, "Invalid finish password. The invigilator or faculty must authorise submission.")
+        if is_override:
+            service.log_event(ctx.slot, ctx.cand, "FACULTY_OVERRIDE_SUBMIT", {"detail": f"{actor_desc} authorized submission"}, source="SERVER")
+
+    if req.files:
         for f in req.files:
             if not f.is_directory and sandbox.detect_language(f.file_path) != "unknown" and not service.language_allowed(ctx.slot, f.file_path):
                 raise HTTPException(403, f"{f.file_path}: this language is not permitted in this exam.")
@@ -1020,8 +1049,35 @@ def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
         except ServiceError as exc:
             if exc.status not in (410,):
                 raise
-    sub = service.seal_submission(ctx.slot, ctx.cand, mode="MANUAL", submitted_by="finish-password")
+    sub = service.seal_submission(ctx.slot, ctx.cand, mode="MANUAL", submitted_by=actor_desc or "finish-password")
     return {"success": True, "roll_number": sub["roll_number"], "total_files": sub["total_files"], "hmac_signature": sub["hmac_signature"], "submitted_at": sub["submitted_at"]}
+
+
+@app.post("/api/student/unlock")
+def student_in_person_unlock(req: StudentUnlockReq, ctx: StudentCtx = Depends(student_auth)):
+    fresh_cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+    if not fresh_cand:
+        raise HTTPException(404, "Candidate not found in slot.")
+    ctx.cand = fresh_cand
+    if not ctx.cand.get("is_locked"):
+        return {"success": True, "message": "Workstation is not locked.", "is_locked": False}
+
+    pw = (req.password or "").strip()
+    configured_finish = (ctx.slot.get("finish_password") or "").strip()
+    configured_viva = (ctx.slot.get("viva_password") or "").strip()
+    configured_entry = (ctx.slot.get("entry_password") or "").strip()
+
+    is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
+    matched = is_override or (pw and (pw == configured_finish or pw == configured_viva or pw == configured_entry))
+
+    if not matched:
+        service.log_event(ctx.slot, ctx.cand, "INVALID_UNLOCK_PASSWORD", {"detail": "Wrong password for in-person workstation unlock"}, source="SERVER")
+        raise HTTPException(401, "Invalid unlock password. Only faculty or invigilators can unlock this workstation.")
+
+    actor_info = {"role": "SUPER_ADMIN", "full_name": actor_desc or "In-Person Invigilator", "email": "in-person@invigilator"}
+    unlocked_cand = service.set_lock(ctx.slot["id"], ctx.cand["roll_number"], False, actor=actor_info, reason="In-person workstation unlock")
+    service.log_event(ctx.slot, ctx.cand, "IN_PERSON_WORKSTATION_UNLOCKED", {"detail": f"Workstation unlocked in person by {actor_desc or 'invigilator'}"}, source="SERVER")
+    return {"success": True, "message": "Workstation successfully unlocked.", "is_locked": False, "candidate": unlocked_cand}
 
 
 @app.get("/api/student/mcq/questions")
@@ -1051,14 +1107,18 @@ def student_mcq_submit(req: MCQSubmitReq, ctx: StudentCtx = Depends(student_auth
 
     configured = (ctx.slot.get("finish_password") or "").strip()
     pw = (req.password or "").strip()
-    if configured:
-        if SUPER_ADMIN_PASSWORD and pw == SUPER_ADMIN_PASSWORD:
-            raise HTTPException(401, "Faculty login passwords cannot be used at student workstations. Use the slot's finish password.")
-        if not pw or pw != configured:
+    is_time_over = service.is_time_over(ctx.slot, fresh_cand)
+    is_override = False
+    actor_desc = ""
+    if configured and not is_time_over:
+        is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
+        if not is_override and (not pw or pw != configured):
             service.log_event(ctx.slot, fresh_cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at MCQ submission"}, source="SERVER")
-            raise HTTPException(401, "Invalid finish password. The invigilator must authorize submission.")
+            raise HTTPException(401, "Invalid finish password. The invigilator or faculty must authorize submission.")
+        if is_override:
+            service.log_event(ctx.slot, fresh_cand, "FACULTY_OVERRIDE_SUBMIT", {"detail": f"{actor_desc} authorized MCQ submission"}, source="SERVER")
 
-    sub = service.submit_student_mcq_exam(ctx.slot["id"], fresh_cand["roll_number"], mode="MANUAL", submitted_by="student-mcq")
+    sub = service.submit_student_mcq_exam(ctx.slot["id"], fresh_cand["roll_number"], mode="MANUAL", submitted_by=actor_desc or "student-mcq")
     return {"success": True, "roll_number": sub["roll_number"], "score": sub.get("score"), "max_score": sub.get("max_score"), "evaluation": sub.get("evaluation"), "submitted_at": sub.get("submitted_at")}
 
 
@@ -2010,7 +2070,10 @@ def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
     """
     from security import validate_password_strength
     
-    row = repo.select("faculty_users", {"email": user["email"]}, limit=1)[0]
+    rows = repo.select("faculty_users", {"email": user["email"]}, limit=1)
+    if not rows:
+        raise HTTPException(401, "User record not found or session expired.")
+    row = rows[0]
     if not verify_password(req.current_password, row["password_hash"]):
         raise HTTPException(400, "Current password is incorrect.")
     
@@ -3647,7 +3710,7 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
     now_ts = utcnow()
     # Hash password with validation disabled (already validated above)
     row = {"email": email, "password_hash": hash_password(req.password, validate_strength=False), "full_name": req.full_name.strip() or email, "role": req.role, "department": req.department, "is_active": True,
-           "token_version": int(existing[0]["token_version"]) + 1 if existing else 1, "created_by": user["email"], "created_at": existing[0]["created_at"] if existing else now_ts, "updated_at": now_ts}
+           "token_version": int(existing[0].get("token_version") or 0) + 1 if existing else 1, "created_by": user["email"], "created_at": existing[0]["created_at"] if existing else now_ts, "updated_at": now_ts}
     repo.upsert("faculty_users", row, "email")
     _faculty_cache.pop(email, None)
     service.audit(user["email"], user["role"], "FACULTY_USER_SAVED", target=email, details={"role": req.role})
@@ -3662,7 +3725,7 @@ def set_faculty_active(email: str, req: UserActive, user=Depends(super_admin)):
     rows = repo.select("faculty_users", {"email": email}, limit=1)
     if not rows:
         raise HTTPException(404, "User not found.")
-    repo.update("faculty_users", {"is_active": req.is_active, "token_version": int(rows[0]["token_version"]) + 1, "updated_at": utcnow()}, {"email": email})
+    repo.update("faculty_users", {"is_active": req.is_active, "token_version": int(rows[0].get("token_version") or 0) + 1, "updated_at": utcnow()}, {"email": email})
     _faculty_cache.pop(email, None)
     service.audit(user["email"], user["role"], "FACULTY_USER_ACTIVE" if req.is_active else "FACULTY_USER_DISABLED", target=email)
     return faculty_users(user)
@@ -3692,7 +3755,7 @@ def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(super_adm
     pw_hash = hash_password(pw, validate_strength=False)
     repo.update("faculty_users", {
         "password_hash": pw_hash,
-        "token_version": int(rows[0]["token_version"]) + 1,
+        "token_version": int(rows[0].get("token_version") or 0) + 1,
         "password_changed_at": now_ts,
         "updated_at": now_ts,
     }, {"email": email})
@@ -3713,7 +3776,10 @@ def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
         repo.update("faculty_users", upd, {"email": user["email"]})
         _faculty_cache.pop(user["email"], None)
         service.audit(user["email"], user["role"], "PROFILE_UPDATED", target=user["email"])
-    updated = repo.select("faculty_users", {"email": user["email"]}, limit=1)[0]
+    rows = repo.select("faculty_users", {"email": user["email"]}, limit=1)
+    if not rows:
+        raise HTTPException(401, "User record not found or session expired.")
+    updated = rows[0]
     return {"user": {k: v for k, v in updated.items() if k != "password_hash"}}
 
 
