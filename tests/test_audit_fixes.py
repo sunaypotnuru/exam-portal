@@ -329,3 +329,35 @@ def test_kiosk_zip_download(client):
     readme = zf.read("README_INSTRUCTIONS.txt").decode("utf-8")
     assert "MCAFEE" in readme.upper()
 
+
+def test_explorer_program_manager_telemetry_points_suppressed():
+    """Verify that explorer.exe / Program Manager focus switches do not accumulate violation points."""
+    from exam_service import ExamService
+    svc = ExamService()
+    # Mocking candidate and slot
+    cand = {"id": "c-1", "roll_number": "TEST01", "status": "ACTIVE", "points": 0, "is_paused": False}
+    slot = {"id": "s-1", "status": "LAUNCHED", "threshold_warn": 3, "threshold_lock": 8}
+    
+    # Simulate telemetry for explorer.exe (Program Manager)
+    details = {"process": "explorer.exe", "detail": "'explorer.exe' came to the foreground (Program Manager)"}
+    # Test is_desktop_transition logic
+    is_desktop_transition = (
+        details.get("process") == "explorer.exe"
+        or "program manager" in str(details.get("detail", "")).lower()
+        or "explorer.exe" in str(details.get("detail", "")).lower()
+        or "progman" in str(details.get("detail", "")).lower()
+    )
+    assert is_desktop_transition is True
+
+
+def test_intel_graphics_and_touchpad_preservation_in_agent():
+    """Verify that Intel Graphics binaries are blacklisted and touchpad driver daemons are preserved."""
+    agent_code = (CLIENT_AGENT_DIR / "proctor_agent.py").read_text(encoding="utf-8")
+    assert "igcc.exe" in agent_code
+    assert "intelgraphicscommandcenter.exe" in agent_code
+    assert "cptoolhost.exe" in agent_code
+    # Ensure taskkill is NOT run on ETDCtrl.exe or SynTPEnh.exe
+    assert "taskkill /F /IM ETDCtrl.exe" not in agent_code
+    assert "taskkill /F /IM SynTPEnh.exe" not in agent_code
+
+

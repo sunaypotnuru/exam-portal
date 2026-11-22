@@ -65,13 +65,37 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       }
     };
 
+    let fsDebounce = null;
+    const tryAutoFullscreen = () => {
+      const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      if (!fs) {
+        const el = document.documentElement;
+        const req = el.requestFullscreen || el.webkitRequestFullscreen;
+        if (req) {
+          req.call(el).catch(() => {});
+        }
+      }
+    };
+
     const onFs = () => {
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
-      if (!fs) {
-        voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);
-        report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
+      if (fs) {
+        clearTimeout(fsDebounce);
+        if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(true);
+        return;
       }
+      // If fullscreen dropped momentarily (e.g. during minimize/restore or task switcher snapback),
+      // attempt auto-recovery immediately without immediately flashing the warning overlay.
+      tryAutoFullscreen();
+      clearTimeout(fsDebounce);
+      fsDebounce = setTimeout(() => {
+        const stillNotFs = !(document.fullscreenElement || document.webkitFullscreenElement);
+        if (stillNotFs) {
+          if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(false);
+          voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);
+          report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
+        }
+      }, 1200);
     };
 
     const onVis = () => {
@@ -101,6 +125,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
     const onFocus = () => {
       clearTimeout(blurTimer);
+      tryAutoFullscreen();
       if (blurStartedAt > 0) {
         const blurSecs = Math.max(1, Math.round((Date.now() - blurStartedAt) / 1000));
         blurStartedAt = 0;
@@ -376,6 +401,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('pointerdown', tryAutoFullscreen, { passive: true });
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('paste', onPaste, true);
     window.addEventListener('copy', onCopy, true);
@@ -393,6 +419,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     return () => {
       clearInterval(poll);
       clearTimeout(blurTimer);
+      clearTimeout(fsDebounce);
+      window.removeEventListener('pointerdown', tryAutoFullscreen);
       document.removeEventListener('fullscreenchange', onFs);
       document.removeEventListener('webkitfullscreenchange', onFs);
       document.removeEventListener('visibilitychange', onVis);

@@ -1759,6 +1759,21 @@ class ExamService:
         is_active_exam = (cand["status"] == "ACTIVE" and slot["status"] == "LAUNCHED" and not cand.get("is_paused") and not is_locked_state)
         effective_points = points if is_active_exam else 0
 
+        # Ignore Explorer desktop / Program Manager focus switches - these are benign OS background transitions
+        # caused by trackpad swipes or window minimize gestures. They MUST NOT accumulate points or lock the candidate.
+        is_desktop_transition = (
+            event_type == "FOREGROUND_APP_CHANGED"
+            and (
+                details.get("process") == "explorer.exe"
+                or "program manager" in str(details.get("detail", "")).lower()
+                or "explorer.exe" in str(details.get("detail", "")).lower()
+                or "progman" in str(details.get("detail", "")).lower()
+            )
+        )
+        if is_desktop_transition:
+            effective_points = 0
+            effective_severity = "INFO"
+
         # Post-exam or evacuated environment: when candidate has already submitted, completed, or evacuated,
         # routine disconnects, window unloads, or agent stops MUST NOT be flagged as critical anomalies.
         try:

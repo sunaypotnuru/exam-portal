@@ -19,6 +19,8 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
   useEffect(() => {
     if (!state?.is_locked) return undefined;
     const block = (e) => {
+      // Do not block typing inside form fields (e.g. submit password, lock password dialogs)
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) return;
       e.preventDefault();
       e.stopPropagation();
     };
@@ -37,6 +39,23 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
       window.removeEventListener('selectstart', block, true);
     };
   }, [state?.is_locked]);
+
+  // When not in fullscreen, auto-request on ANY user interaction (click/touch/key)
+  useEffect(() => {
+    if (isFullscreen) return undefined;
+    onReenterFullscreen?.();
+    const tryFs = () => {
+      onReenterFullscreen?.();
+    };
+    window.addEventListener('click', tryFs, { capture: true });
+    window.addEventListener('pointerdown', tryFs, { capture: true });
+    window.addEventListener('keydown', tryFs, { capture: true });
+    return () => {
+      window.removeEventListener('click', tryFs, { capture: true });
+      window.removeEventListener('pointerdown', tryFs, { capture: true });
+      window.removeEventListener('keydown', tryFs, { capture: true });
+    };
+  }, [isFullscreen, onReenterFullscreen]);
 
   if (state.is_locked) {
     return (
@@ -105,12 +124,12 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
   }
   if (!isFullscreen) {
     return (
-      <div className="ovl">
-        <div className="ovl-card" style={{ borderColor: '#f59e0b' }}>
+      <div className="ovl" onClick={onReenterFullscreen} style={{ cursor: 'pointer' }}>
+        <div className="ovl-card" style={{ borderColor: '#f59e0b' }} onClick={(e) => { e.stopPropagation(); onReenterFullscreen?.(); }}>
           <InstitutionHeader state={state} />
           <ShieldAlert size={52} color="#f59e0b" style={{ margin: '10px 0' }} />
           <h2>FULLSCREEN REQUIRED</h2>
-          <p>The exam must run in fullscreen. Leaving fullscreen has been reported to the invigilator.</p>
+          <p>The exam must run in fullscreen. Returning to fullscreen automatically or click anywhere to continue.</p>
           <button className="stu-btn stu-btn-warning" onClick={onReenterFullscreen}><Maximize2 size={18} /> Re-enter fullscreen</button>
         </div>
       </div>

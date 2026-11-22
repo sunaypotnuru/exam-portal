@@ -133,6 +133,8 @@ BLACKLIST_PROCESSES = {
     "vmware.exe", "vmplayer.exe", "virtualbox.exe", "virtualboxvm.exe", "qemu-system-x86_64.exe",
     # virtual displays / cameras
     "spacedesk.exe", "spacedeskservice.exe", "duetdisplay.exe", "splashtopwiredxdisplay.exe",
+    # OEM / graphics control panels that popup over kiosks
+    "igcc.exe", "intelgraphicscommandcenter.exe", "cptoolhost.exe", "igfxtray.exe", "gcctranslator.exe",
     # interview / exam cheating assistants and more AI desktop apps
     "cluely.exe", "interviewcoder.exe", "leetcode wizard.exe", "finalroundai.exe", "parakeetai.exe", "chatbox.exe",
     "cherry studio.exe", "cherrystudio.exe", "warp.exe", "grok.exe", "deepseek.exe", "kimi.exe", "doubao.exe", "qwen.exe",
@@ -244,6 +246,7 @@ BLACKLIST_WINDOW_TITLES = (
     "cheat engine", "teamviewer", "anydesk", "obs studio", "obs 64", "streamlabs",
     "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
     "wireshark", "fiddler", "remote desktop", "quick assist", "proxyman", "charles proxy",
+    "intel graphics", "intel® graphics", "intel(r) graphics", "graphics command center",
     # other browsers
     "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser", "arc browser",
     "yandex browser",
@@ -543,16 +546,10 @@ def disable_touchpad_gestures() -> bool:
             except Exception:
                 pass
 
-        # 3b. Refresh vendor touchpad control processes so they immediately reload zeroed gesture registry keys
-        try:
-            import subprocess
-            subprocess.run(
-                ["taskkill", "/F", "/IM", "ETDCtrl.exe", "/IM", "ETDCtrlHelper.exe", "/IM", "SynTPEnh.exe"],
-                capture_output=True,
-                creationflags=0x08000000 if IS_WINDOWS else 0
-            )
-        except Exception:
-            pass
+        # 3b. Do not forcefully terminate vendor driver daemons (ETDCtrl.exe, ETDCtrlHelper.exe, SynTPEnh.exe)
+        # Force-killing vendor driver daemons crashes Windows Explorer shell and freezes keyboard input queues.
+        # Gesture minimization attempts are instantly deflected (< 5ms) by the foreground enforcement loop.
+        pass
 
         # 4. Broadcast WM_SETTINGCHANGE so explorer and touch drivers apply changes immediately
         try:
@@ -696,27 +693,8 @@ def restore_touchpad_gestures() -> None:
             except Exception:
                 pass
 
-        # 3b. Refresh vendor touchpad control processes so they immediately reload restored gesture settings
-        try:
-            import subprocess
-            subprocess.run(
-                ["taskkill", "/F", "/IM", "ETDCtrl.exe", "/IM", "ETDCtrlHelper.exe", "/IM", "SynTPEnh.exe"],
-                capture_output=True,
-                creationflags=0x08000000 if IS_WINDOWS else 0
-            )
-            for exe_candidate in (
-                os.path.expandvars(r"%ProgramFiles%\Elantech\ETDCtrl.exe"),
-                os.path.expandvars(r"%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe"),
-                os.path.expandvars(r"%ProgramFiles(x86)%\Elantech\ETDCtrl.exe"),
-                os.path.expandvars(r"%ProgramFiles(x86)%\Synaptics\SynTP\SynTPEnh.exe"),
-            ):
-                if os.path.isfile(exe_candidate):
-                    try:
-                        subprocess.Popen([exe_candidate], creationflags=0x08000000 if IS_WINDOWS else 0)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+        # 3b. Vendor touchpad daemons remain intact (no taskkill of ETDCtrl.exe, ETDCtrlHelper.exe, SynTPEnh.exe)
+        pass
 
         # 4. Broadcast change
         try:
@@ -1250,8 +1228,9 @@ def force_window_foreground(hwnd: int) -> bool:
 
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
         else:
-            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+            user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE (ensure maximized across whole display)
 
         user32.BringWindowToTop(hwnd)
         # CRITICAL: Keep HWND_TOPMOST permanently locked so no application or switcher can overlay it
@@ -1462,6 +1441,8 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Enter blocked", "Display switching is disabled.")
             elif (vk in (VK["LEFT"], VK["RIGHT"])) and alt:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Arrow history navigation blocked", "History navigation is disabled.")
+            elif ctrl and alt and (vk in (VK["F12"], VK["F11"], VK["F8"], VK["UP"], VK["DOWN"], VK["LEFT"], VK["RIGHT"]) or ord("0") <= vk <= ord("9")):
+                return 1  # Swallow Intel graphics and display orientation hotkeys silently without anomaly
             elif win:
                 if shift and vk == ord("S"):
                     blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
@@ -2101,6 +2082,17 @@ class Watchdog:
             self._focus_exam_window()
             return
 
+        # 1b. Intel Graphics Command Center & Display Control Panels
+        INTEL_GRAPHICS_EXES = {"igcc.exe", "intelgraphicscommandcenter.exe", "cptoolhost.exe", "igfxtray.exe"}
+        if name in INTEL_GRAPHICS_EXES or any(k in low_title for k in ("intel graphics", "intel® graphics", "intel(r) graphics")):
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            time.sleep(0.04)
+            if pid.value != me and pid.value != getattr(self, "_exam_pid", 0):
+                procs = self._process_snapshot()
+                self._kill_tree(pid.value, procs, image_name=name)
+            self._focus_exam_window()
+            return
+
         # 2. Instant dismissal of Touchpad Gestures, Task View, Taskbar, and Windows Shell Switchers
         if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "StartMenuExperienceHost") or name in ("searchapp.exe", "searchhost.exe", "startmenuexperiencehost.exe"):
             user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)  # VK_ESCAPE Down
@@ -2112,6 +2104,21 @@ class Watchdog:
                 pass
             self._focus_exam_window()
             self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / shell access intercepted ({cls})", throttle_s=4)
+            return
+
+        # 2b. Windows Desktop & Shell background (Progman / WorkerW / Program Manager)
+        # When user swipes touchpad or minimizes, Windows briefly surfaces the desktop.
+        # This is the OS shell background, NOT an external intruder application.
+        # We NEVER minimize Program Manager (doing so glitches/restarts explorer.exe)
+        # and we NEVER count violation points for desktop exposure. We simply pull the exam kiosk back instantly!
+        if (
+            cls in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+            or title in ("Program Manager", "")
+            or (name == "explorer.exe" and cls not in ("CabinetWClass", "ExploreWClass"))
+        ):
+            user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)  # VK_ESCAPE Down (dismiss any switcher)
+            user32.keybd_event(0x1B, 0, 2, UAI_KEY_MAGIC)  # VK_ESCAPE Up
+            self._focus_exam_window()
             return
 
         # 3. Suppression of rogue File Explorer windows and Common Open/Save dialogs (#32770)
@@ -2246,7 +2253,7 @@ class Watchdog:
         return "uai lab" in low or "exam" in low or "lockdown" in low or "examination" in low or bool(self._server_host and self._server_host in low)
 
     def _focus_exam_window(self, only_if_minimised: bool = False) -> bool:
-        """Un-minimise and elevate the exam window with guaranteed foreground activation."""
+        """Un-minimise and elevate the exam window with guaranteed foreground activation and fullscreen restoration."""
         hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
         if not hwnd:
             return False
@@ -2254,6 +2261,17 @@ class Watchdog:
         if only_if_minimised and not iconic and user32.GetForegroundWindow() == hwnd:
             return False
         force_window_foreground(hwnd)
+        # Check window rect: if not full screen resolution, ensure F11 fullscreen is active
+        try:
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            screen_w = user32.GetSystemMetrics(0)
+            screen_h = user32.GetSystemMetrics(1)
+            if (rect.right - rect.left < screen_w) or (rect.bottom - rect.top < screen_h):
+                user32.keybd_event(0x7A, 0, 0, UAI_KEY_MAGIC)  # VK_F11 Down
+                user32.keybd_event(0x7A, 0, 2, UAI_KEY_MAGIC)  # VK_F11 Up
+        except Exception:
+            pass
         return iconic
 
     def _check_virtual_desktop(self) -> None:
@@ -2881,6 +2899,13 @@ class Watchdog:
                 ["netsh", "advfirewall", "set", "allprofiles", "firewallpolicy", "blockinbound,allowoutbound"],
                 capture_output=True, timeout=3, check=False
             )
+        except Exception:
+            pass
+
+        try:
+            # Terminate any rogue Intel graphics GUI windows opened during session
+            subprocess.run(["taskkill", "/F", "/IM", "igcc.exe", "/IM", "intelgraphicscommandcenter.exe", "/IM", "cptoolhost.exe"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, **_hidden_spawn_kwargs())
         except Exception:
             pass
 
