@@ -3,23 +3,26 @@ setlocal EnableExtensions EnableDelayedExpansion
 title UAI Lab Examinations - Emergency Workstation Unlock & Restore
 color 0a
 
-:: 1. Administrator elevation check
-net session >nul 2>&1
-if %errorLevel% neq 0 (
-    echo [ELEVATION] Administrator rights are required to unlock this computer...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"%~f0`\"') -Verb RunAs"
-    exit /b
-)
-
-echo ===============================================================================
-echo     EMERGENCY WORKSTATION RESTORATION & UNLOCK
-echo ===============================================================================
-echo.
+:: 1. Terminate proctor agent and kiosk browser processes (works without elevation)
 echo [1/5] Terminating background proctor agents and browser processes...
 taskkill /F /IM exam_proctor_agent.exe >nul 2>&1
 taskkill /F /IM msedge.exe >nul 2>&1
 taskkill /F /IM chrome.exe >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*proctor_agent*' -or $_.CommandLine -like '*launch_exam_kiosk*' -or $_.CommandLine -like '*UAI_Exam_Kiosk*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+
+:: Check elevation status
+net session >nul 2>&1
+set "IS_ADMIN=1"
+if %errorLevel% neq 0 set "IS_ADMIN=0"
+
+:: If not elevated, and not called with --elevated, prompt for elevation once
+if "%IS_ADMIN%"=="0" if "%1"=="" (
+    echo [ELEVATION] Attempting to elevate for full machine-level restoration...
+    echo (If you do not have the Windows local Admin password, click 'No' to continue with user recovery.)
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"%~f0`\" --elevated') -Verb RunAs } catch { exit 1 }"
+    if !errorLevel! equ 0 exit /b
+    echo [NOTICE] Running user-level restoration without Administrator privileges...
+)
 
 echo [2/5] Wiping all Edge and Chrome browser policy blocks...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^

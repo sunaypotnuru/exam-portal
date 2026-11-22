@@ -11,13 +11,18 @@ color 0e
 :: =============================================================================
 
 net session >nul 2>&1
-if %errorLevel% neq 0 (
-    echo [ELEVATION] Administrator rights are required to restore this workstation...
+set "IS_ADMIN=1"
+if %errorLevel% neq 0 set "IS_ADMIN=0"
+
+if "%IS_ADMIN%"=="0" if "%1"=="" (
+    echo [ELEVATION] Attempting to elevate for full machine-level restoration...
+    echo (If you do not have the Windows local Admin password, click 'No' to continue with user recovery.)
     set "ELEV_BATCH=%~f0"
     set "ELEV_ARGS=%*"
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "try { $p = $env:ELEV_BATCH; $a = $env:ELEV_ARGS; if ($a) { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"' + $p + '`\" ' + $a) -Verb RunAs } else { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"' + $p + '`\"') -Verb RunAs } } catch { exit 1 }"
-    exit /b
+        "try { $p = $env:ELEV_BATCH; $a = $env:ELEV_ARGS; if ($a) { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"' + $p + '`\" ' + $a + ' --elevated') -Verb RunAs } else { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"' + $p + '`\" --elevated') -Verb RunAs } } catch { exit 1 }"
+    if !errorLevel! equ 0 exit /b
+    echo [NOTICE] Running user-level restoration without Administrator privileges...
 )
 cd /d "%~dp0"
 
