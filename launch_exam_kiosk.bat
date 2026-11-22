@@ -147,7 +147,7 @@ del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
 
 :: ---- 3. Close prohibited applications ---------------------------------------
 echo [SECURITY] Terminating unauthorized background applications...
-for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe opera_gx.exe vivaldi.exe zen.exe thorium.exe duckduckgo.exe discord.exe discordptb.exe telegram.exe whatsapp.exe slack.exe teams.exe ms-teams.exe msteams.exe zoom.exe skype.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe obs.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe deepseek.exe grok.exe kimi.exe autohotkey.exe ahk.exe wireshark.exe fiddler.exe git-bash.exe mintty.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe cheatengine.exe cheatengine-x86_64.exe docker.exe dockerd.exe kiro.exe cherrystudio.exe warp.exe interviewcoder.exe finalroundai.exe fsquirt.exe ngrok.exe cloudflared.exe dnspy.exe ilspy.exe outlook.exe olk.exe hxoutlook.exe) do (
+for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe opera_gx.exe vivaldi.exe zen.exe thorium.exe duckduckgo.exe discord.exe discordptb.exe telegram.exe whatsapp.exe slack.exe teams.exe ms-teams.exe msteams.exe zoom.exe skype.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe obs.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe deepseek.exe grok.exe kimi.exe autohotkey.exe ahk.exe wireshark.exe fiddler.exe git-bash.exe mintty.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe cheatengine.exe cheatengine-x86_64.exe docker.exe dockerd.exe kiro.exe cherrystudio.exe warp.exe interviewcoder.exe finalroundai.exe fsquirt.exe ngrok.exe cloudflared.exe dnspy.exe ilspy.exe outlook.exe olk.exe hxoutlook.exe igcc.exe intelgraphicscommandcenter.exe cptoolhost.exe igfxtray.exe gcctranslator.exe OmenCommandCenter.exe OmenGamingHub.exe OmenCap.exe HPSystemEventUtilityHost.exe HPSystemEventUtility.exe) do (
     taskkill /F /IM %%P >nul 2>&1
 )
 
@@ -319,7 +319,7 @@ reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /t R
 reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /t REG_DWORD /d 1 /f >nul 2>&1
-taskkill /F /IM ETDCtrl.exe /IM ETDCtrlHelper.exe /IM SynTPEnh.exe >nul 2>&1
+:: Note: Do not taskkill ETDCtrl.exe or SynTPEnh.exe (driver stability)
 
 :: Enforce across all loaded user profiles in HKU
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
@@ -427,6 +427,10 @@ echo ===========================================================================
 powershell -NoProfile -Command ^
     "$p = $env:PROFILE_DIR.ToLower(); " ^
     "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+
+:: Close any rogue Intel Graphics or HP OMEN control panels
+taskkill /F /IM igcc.exe /IM intelgraphicscommandcenter.exe /IM cptoolhost.exe /IM igfxtray.exe /IM gcctranslator.exe >nul 2>&1
+taskkill /F /IM OmenCommandCenter.exe /IM OmenGamingHub.exe /IM OmenCap.exe /IM HPSystemEventUtilityHost.exe /IM HPSystemEventUtility.exe >nul 2>&1
 
 :: Remove Browser Policies (Chrome)
 for %%V in (DeveloperToolsAvailability PrintingEnabled BrowserGuestModeEnabled IncognitoModeAvailability GenAiDefaultSettings GeminiSettings AIModeSettings HelpMeWriteSettings TabOrganizerSettings CreateThemesSettings AutofillPredictionImprovements LensOverlaySettings SearchSuggestEnabled DefaultSearchProviderEnabled TranslateEnabled PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled HardwareAccelerationModeEnabled DefaultPopupsSetting DefaultClipboardSetting BookmarkBarEnabled EditBookmarksEnabled PromptForDownloadLocation DefaultWebBluetoothGuardSetting DefaultWebUsbGuardSetting ScreenCaptureAllowed TaskManagerEndProcessEnabled) do (
@@ -545,9 +549,9 @@ reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitask
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
-taskkill /F /IM ETDCtrl.exe /IM ETDCtrlHelper.exe /IM SynTPEnh.exe >nul 2>&1
-if exist "%ProgramFiles%\Elantech\ETDCtrl.exe" start "" "%ProgramFiles%\Elantech\ETDCtrl.exe" >nul 2>&1
-if exist "%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe" start "" "%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe" >nul 2>&1
+:: Clean up any rogue Intel graphics or HP OMEN utility windows that opened
+taskkill /F /IM igcc.exe /IM intelgraphicscommandcenter.exe /IM cptoolhost.exe /IM igfxtray.exe /IM gcctranslator.exe >nul 2>&1
+taskkill /F /IM OmenCommandCenter.exe /IM OmenGamingHub.exe /IM OmenCap.exe /IM HPSystemEventUtilityHost.exe /IM HPSystemEventUtility.exe >nul 2>&1
 
 :: Restore across all loaded user profiles in HKU
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (

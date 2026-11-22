@@ -133,8 +133,10 @@ BLACKLIST_PROCESSES = {
     "vmware.exe", "vmplayer.exe", "virtualbox.exe", "virtualboxvm.exe", "qemu-system-x86_64.exe",
     # virtual displays / cameras
     "spacedesk.exe", "spacedeskservice.exe", "duetdisplay.exe", "splashtopwiredxdisplay.exe",
-    # OEM / graphics control panels that popup over kiosks
+    # OEM / graphics control panels and gaming hubs that popup over kiosks
     "igcc.exe", "intelgraphicscommandcenter.exe", "cptoolhost.exe", "igfxtray.exe", "gcctranslator.exe",
+    "omencommandcenter.exe", "omengaminghub.exe", "omencap.exe", "omencommandcenterbackground.exe",
+    "hpsystemeventutilityhost.exe", "hpsystemeventutility.exe", "hpcommrecovery.exe",
     # interview / exam cheating assistants and more AI desktop apps
     "cluely.exe", "interviewcoder.exe", "leetcode wizard.exe", "finalroundai.exe", "parakeetai.exe", "chatbox.exe",
     "cherry studio.exe", "cherrystudio.exe", "warp.exe", "grok.exe", "deepseek.exe", "kimi.exe", "doubao.exe", "qwen.exe",
@@ -247,6 +249,7 @@ BLACKLIST_WINDOW_TITLES = (
     "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
     "wireshark", "fiddler", "remote desktop", "quick assist", "proxyman", "charles proxy",
     "intel graphics", "intel® graphics", "intel(r) graphics", "graphics command center",
+    "omen gaming hub", "omen command center", "hp system event utility",
     # other browsers
     "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser", "arc browser",
     "yandex browser",
@@ -2082,9 +2085,17 @@ class Watchdog:
             self._focus_exam_window()
             return
 
-        # 1b. Intel Graphics Command Center & Display Control Panels
-        INTEL_GRAPHICS_EXES = {"igcc.exe", "intelgraphicscommandcenter.exe", "cptoolhost.exe", "igfxtray.exe"}
-        if name in INTEL_GRAPHICS_EXES or any(k in low_title for k in ("intel graphics", "intel® graphics", "intel(r) graphics")):
+        # 1b. Intel Graphics, HP OMEN Gaming Hub & OEM Display Control Panels
+        OEM_UTILITY_EXES = {
+            "igcc.exe", "intelgraphicscommandcenter.exe", "cptoolhost.exe", "igfxtray.exe", "gcctranslator.exe",
+            "omencommandcenter.exe", "omengaminghub.exe", "omencap.exe", "omencommandcenterbackground.exe",
+            "hpsystemeventutilityhost.exe", "hpsystemeventutility.exe", "hpcommrecovery.exe"
+        }
+        OEM_UTILITY_TITLES = (
+            "intel graphics", "intel® graphics", "intel(r) graphics", "graphics command center",
+            "omen gaming hub", "omen command center", "hp system event utility"
+        )
+        if name in OEM_UTILITY_EXES or any(k in low_title for k in OEM_UTILITY_TITLES):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             time.sleep(0.04)
             if pid.value != me and pid.value != getattr(self, "_exam_pid", 0):
@@ -2774,9 +2785,10 @@ class Watchdog:
             if handle and handle != ctypes.c_void_p(-1).value and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
                 kernel32.SetConsoleMode(handle, (mode.value | 0x0080) & ~0x0040)  # +ENABLE_EXTENDED_FLAGS, -ENABLE_QUICK_EDIT_MODE
 
-            # Disable console close [X] button so student cannot click X to close agent
+            # Hide console window completely so no console square or terminal remains visible
             hwnd_console = kernel32.GetConsoleWindow()
             if hwnd_console:
+                user32.ShowWindow(hwnd_console, 0)  # SW_HIDE (instantly hide console from screen)
                 hmenu = user32.GetSystemMenu(hwnd_console, False)
                 if hmenu:
                     user32.EnableMenuItem(hmenu, 0xF060, 0x0000 | 0x0001)  # SC_CLOSE, MF_BYCOMMAND | MF_GRAYED
@@ -2903,9 +2915,14 @@ class Watchdog:
             pass
 
         try:
-            # Terminate any rogue Intel graphics GUI windows opened during session
-            subprocess.run(["taskkill", "/F", "/IM", "igcc.exe", "/IM", "intelgraphicscommandcenter.exe", "/IM", "cptoolhost.exe"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, **_hidden_spawn_kwargs())
+            # Terminate any rogue Intel graphics / HP OMEN GUI windows opened during session
+            subprocess.run([
+                "taskkill", "/F",
+                "/IM", "igcc.exe", "/IM", "intelgraphicscommandcenter.exe", "/IM", "cptoolhost.exe",
+                "/IM", "igfxtray.exe", "/IM", "gcctranslator.exe",
+                "/IM", "OmenCommandCenter.exe", "/IM", "OmenGamingHub.exe", "/IM", "OmenCap.exe",
+                "/IM", "HPSystemEventUtilityHost.exe", "/IM", "HPSystemEventUtility.exe"
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, **_hidden_spawn_kwargs())
         except Exception:
             pass
 
@@ -3111,6 +3128,13 @@ def main() -> None:
         os.environ["UAI_INSECURE_SSL"] = "1"
 
     roll, slot, key = args.roll.strip().upper(), args.slot.strip(), args.key.strip()
+    if IS_WINDOWS and roll and key:
+        try:
+            hwnd_console = kernel32.GetConsoleWindow()
+            if hwnd_console:
+                user32.ShowWindow(hwnd_console, 0)  # SW_HIDE: hide console immediately
+        except Exception:
+            pass
     if not (roll and slot and key):
         print("Register this workstation for the exam (ask the invigilator for the entry password).")
         lab = args.lab or input("Exam Lab ID (UAIEXAM-...): ").strip().upper()

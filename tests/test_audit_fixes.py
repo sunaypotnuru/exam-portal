@@ -351,13 +351,26 @@ def test_explorer_program_manager_telemetry_points_suppressed():
 
 
 def test_intel_graphics_and_touchpad_preservation_in_agent():
-    """Verify that Intel Graphics binaries are blacklisted and touchpad driver daemons are preserved."""
+    """Verify that Intel Graphics and HP Omen binaries are blacklisted and touchpad driver daemons are preserved."""
     agent_code = (CLIENT_AGENT_DIR / "proctor_agent.py").read_text(encoding="utf-8")
     assert "igcc.exe" in agent_code
     assert "intelgraphicscommandcenter.exe" in agent_code
     assert "cptoolhost.exe" in agent_code
+    assert "omencommandcenter.exe" in agent_code
+    assert "omengaminghub.exe" in agent_code
+    assert "hpsystemeventutilityhost.exe" in agent_code
     # Ensure taskkill is NOT run on ETDCtrl.exe or SynTPEnh.exe
     assert "taskkill /F /IM ETDCtrl.exe" not in agent_code
     assert "taskkill /F /IM SynTPEnh.exe" not in agent_code
+
+    # Check launch_exam_kiosk.bat and restore scripts do not taskkill ETDCtrl.exe
+    from config import PROJECT_ROOT
+    kiosk_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert "taskkill /F /IM ETDCtrl.exe" not in kiosk_bat
+    assert "OmenGamingHub.exe" in kiosk_bat
+
+    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    assert "taskkill /F /IM ETDCtrl.exe" not in restore_bat
+    assert "OmenGamingHub.exe" in restore_bat
 
 

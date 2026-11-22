@@ -156,9 +156,9 @@ reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitask
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
-taskkill /F /IM ETDCtrl.exe /IM ETDCtrlHelper.exe /IM SynTPEnh.exe >nul 2>&1
-if exist "%ProgramFiles%\Elantech\ETDCtrl.exe" start "" "%ProgramFiles%\Elantech\ETDCtrl.exe" >nul 2>&1
-if exist "%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe" start "" "%ProgramFiles%\Synaptics\SynTP\SynTPEnh.exe" >nul 2>&1
+:: Clean up any rogue Intel graphics or HP OMEN utility windows
+taskkill /F /IM igcc.exe /IM intelgraphicscommandcenter.exe /IM cptoolhost.exe /IM igfxtray.exe /IM gcctranslator.exe >nul 2>&1
+taskkill /F /IM OmenCommandCenter.exe /IM OmenGamingHub.exe /IM OmenCap.exe /IM HPSystemEventUtilityHost.exe /IM HPSystemEventUtility.exe >nul 2>&1
 
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     echo %%S | findstr /i "_Classes" >nul || (
