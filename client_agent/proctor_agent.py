@@ -447,83 +447,120 @@ def disable_touchpad_gestures() -> bool:
         except Exception as exc:
             print(f"[TOUCHPAD] Could not set TouchGestureSetting: {exc}")
 
-        # 2. Precision Touchpad multi-finger slide/swipe and tap gestures
-        try:
-            key = winreg.CreateKeyEx(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad",
-                0,
-                winreg.KEY_READ | winreg.KEY_SET_VALUE
-            )
-            ptp_keys = (
-                "ThreeFingerSlideEnabled",
-                "FourFingerSlideEnabled",
-                "ThreeFingerTapEnabled",
-                "FourFingerTapEnabled",
-                "ThreeFingerSwipeEnabled",
-                "FourFingerSwipeEnabled",
-                "ThreeFingerSlideHorzAction",
-                "ThreeFingerSlideVertAction",
-                "FourFingerSlideHorzAction",
-                "FourFingerSlideVertAction",
-                "ThreeFingerTapAction",
-                "FourFingerTapAction",
-                "ThreeFingerHorzAction",
-                "ThreeFingerUpAction",
-                "ThreeFingerDownAction",
-                "FourFingerHorzAction",
-                "FourFingerUpAction",
-                "FourFingerDownAction",
-                "EnableEdgy",
-            )
-            for k in ptp_keys:
-                try:
-                    val, _ = winreg.QueryValueEx(key, k)
-                    _touchpad_orig_settings[f"PTP_{k}"] = val
-                except FileNotFoundError:
-                    _touchpad_orig_settings[f"PTP_{k}"] = None
-                winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
-            winreg.CloseKey(key)
-        except Exception as exc:
-            print(f"[TOUCHPAD] Could not set PrecisionTouchPad values: {exc}")
-
-        # 2b. ELAN SmartPad (ETDCtrl.exe) multi-finger gestures
-        for elan_path, pfx in ((r"Software\Elantech\SmartPad", "ELAN_SmartPad"), (r"Software\Elantech\Gesture", "ELAN_Gesture")):
+        # 2. Precision Touchpad multi-finger slide/swipe and tap gestures (across HKCU and HKLM)
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
             try:
-                key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, elan_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
-                elan_keys = (
-                    "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
-                    "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
-                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable",
-                    "3FingerSlideEnabled", "4FingerSlideEnabled",  # Additional ELAN variants
-                    "3FingerTapEnabled", "4FingerTapEnabled"
+                key = winreg.CreateKeyEx(
+                    hive,
+                    r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad",
+                    0,
+                    winreg.KEY_READ | winreg.KEY_SET_VALUE
                 )
-                for k in elan_keys:
+                ptp_keys = (
+                    "ThreeFingerSlideEnabled",
+                    "FourFingerSlideEnabled",
+                    "ThreeFingerTapEnabled",
+                    "FourFingerTapEnabled",
+                    "ThreeFingerSwipeEnabled",
+                    "FourFingerSwipeEnabled",
+                    "ThreeFingerSlideHorzAction",
+                    "ThreeFingerSlideVertAction",
+                    "FourFingerSlideHorzAction",
+                    "FourFingerSlideVertAction",
+                    "ThreeFingerTapAction",
+                    "FourFingerTapAction",
+                    "ThreeFingerHorzAction",
+                    "ThreeFingerUpAction",
+                    "ThreeFingerDownAction",
+                    "FourFingerHorzAction",
+                    "FourFingerUpAction",
+                    "FourFingerDownAction",
+                    "EnableEdgy",
+                )
+                for k in ptp_keys:
                     try:
                         val, _ = winreg.QueryValueEx(key, k)
-                        _touchpad_orig_settings[f"{pfx}_{k}"] = val
+                        _touchpad_orig_settings[f"{hive_name}_PTP_{k}"] = val
                     except FileNotFoundError:
-                        _touchpad_orig_settings[f"{pfx}_{k}"] = None
+                        _touchpad_orig_settings[f"{hive_name}_PTP_{k}"] = None
                     winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
                 winreg.CloseKey(key)
-            except Exception:
+            except Exception as exc:
                 pass
 
-        # 2c. Synaptics Touchpad multi-finger gestures
-        for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
+        # 2b. ELAN SmartPad (ETDCtrl.exe) multi-finger gestures (across HKCU and HKLM)
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            for elan_path, pfx in ((r"Software\Elantech\SmartPad", "ELAN_SmartPad"), (r"Software\Elantech\Gesture", "ELAN_Gesture")):
+                try:
+                    key = winreg.CreateKeyEx(hive, elan_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+                    elan_keys = (
+                        "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
+                        "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
+                        "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable",
+                        "3FingerSlideEnabled", "4FingerSlideEnabled",
+                        "3FingerTapEnabled", "4FingerTapEnabled",
+                        "SwitchWindow_Enable", "ShowDesktop_Enable"
+                    )
+                    for k in elan_keys:
+                        try:
+                            val, _ = winreg.QueryValueEx(key, k)
+                            _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = val
+                        except FileNotFoundError:
+                            _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = None
+                        winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
+                    winreg.CloseKey(key)
+                except Exception:
+                    pass
+
+        # 2c. Synaptics Touchpad multi-finger gestures (across HKCU and HKLM)
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
+                try:
+                    key = winreg.CreateKeyEx(hive, syn_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+                    syn_keys = (
+                        "3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe",
+                        "3FingerTap", "4FingerTap", "ThreeFingerAction", "FourFingerAction",
+                        "MultiFingerGestures", "ThreeFingerSwipeAction", "FourFingerSwipeAction"
+                    )
+                    for k in syn_keys:
+                        try:
+                            val, _ = winreg.QueryValueEx(key, k)
+                            _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = val
+                        except FileNotFoundError:
+                            _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = None
+                        winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
+                    winreg.CloseKey(key)
+                except Exception:
+                    pass
+
+        # 2d. ALPS Touchpad multi-finger gestures (across HKCU and HKLM)
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            for alps_path, pfx in ((r"Software\Alps\Apoint\Gesture", "ALPS_Gesture"), (r"Software\Alps\Apoint", "ALPS_Apoint")):
+                try:
+                    key = winreg.CreateKeyEx(hive, alps_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+                    alps_keys = ("ThreeFingerGesture", "FourFingerGesture", "ThreeFingerSwipe", "FourFingerSwipe", "MultiFingerEnable")
+                    for k in alps_keys:
+                        try:
+                            val, _ = winreg.QueryValueEx(key, k)
+                            _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = val
+                        except FileNotFoundError:
+                            _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = None
+                        winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
+                    winreg.CloseKey(key)
+                except Exception:
+                    pass
+
+        # 2e. ASUS Smart Gesture (across HKCU and HKLM)
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
             try:
-                key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, syn_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
-                syn_keys = (
-                    "3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe",
-                    "3FingerTap", "4FingerTap",  # Explicit tap gesture keys
-                    "ThreeFingerAction", "FourFingerAction"  # Action mapping keys
-                )
-                for k in syn_keys:
+                key = winreg.CreateKeyEx(hive, r"Software\ASUS\ASUS Smart Gesture", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+                asus_keys = ("ThreeFingerSwipe", "FourFingerSwipe", "ThreeFingerTap", "FourFingerTap")
+                for k in asus_keys:
                     try:
                         val, _ = winreg.QueryValueEx(key, k)
-                        _touchpad_orig_settings[f"{pfx}_{k}"] = val
+                        _touchpad_orig_settings[f"{hive_name}_ASUS_{k}"] = val
                     except FileNotFoundError:
-                        _touchpad_orig_settings[f"{pfx}_{k}"] = None
+                        _touchpad_orig_settings[f"{hive_name}_ASUS_{k}"] = None
                     winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
                 winreg.CloseKey(key)
             except Exception:
@@ -2105,7 +2142,7 @@ class Watchdog:
             return
 
         # 2. Instant dismissal of Touchpad Gestures, Task View, Taskbar, and Windows Shell Switchers
-        if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "StartMenuExperienceHost") or name in ("searchapp.exe", "searchhost.exe", "startmenuexperiencehost.exe"):
+        if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "StartMenuExperienceHost", "Windows.UI.Core.CoreWindow", "TaskSwitcherOverlayWnd", "ForegroundStaging") or name in ("searchapp.exe", "searchhost.exe", "startmenuexperiencehost.exe"):
             user32.keybd_event(0x1B, 0, 0, UAI_KEY_MAGIC)  # VK_ESCAPE Down
             user32.keybd_event(0x1B, 0, 2, UAI_KEY_MAGIC)  # VK_ESCAPE Up
             hide_taskbar_global()
@@ -2216,6 +2253,12 @@ class Watchdog:
                         else:
                             # Continuously maintain HWND_TOPMOST so kiosk window stays on top of all windows
                             user32.SetWindowPos(exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                            # Detect Virtual Desktop switch instantly (< 5ms) and force return
+                            if dwmapi is not None:
+                                cloaked = wintypes.DWORD()
+                                if dwmapi.DwmGetWindowAttribute(exam_hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                                    if cloaked.value & 0x00000002:  # DWM_CLOAKED_SHELL
+                                        force_window_foreground(exam_hwnd)
             except Exception:
                 pass
             time.sleep(0.005)

@@ -297,8 +297,8 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v FourFingerDownAction /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v EnableEdgy /t REG_DWORD /d 0 /f >nul 2>&1
 )
-:: ELAN SmartPad (ETDCtrl.exe) Multi-Finger Gestures Lockdown
-for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture") do (
+:: ELAN SmartPad (ETDCtrl.exe) Multi-Finger Gestures Lockdown (HKCU and HKLM)
+for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture" "HKLM\Software\Elantech\SmartPad" "HKLM\Software\Elantech\Gesture") do (
     reg add %%R /v ThreeFinger_Swipe_Enable /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v ThreeFinger_Tap_Enable /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v ThreeFingerMove_Enable /t REG_DWORD /d 0 /f >nul 2>&1
@@ -307,13 +307,33 @@ for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture") 
     reg add %%R /v FourFingerMove_Enable /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v Edge_Swipe_Enable /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v Mag_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v SwitchWindow_Enable /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ShowDesktop_Enable /t REG_DWORD /d 0 /f >nul 2>&1
 )
-:: Synaptics Touchpad Gestures Lockdown
-for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\SynTPEnh") do (
+:: Synaptics Touchpad Gestures Lockdown (HKCU and HKLM)
+for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\SynTPEnh" "HKLM\Software\Synaptics\SynTP\Defaults" "HKLM\Software\Synaptics\SynTPEnh") do (
     reg add %%R /v 3FingerGestures /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v 4FingerGestures /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v 3FingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v 4FingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v MultiFingerGestures /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerAction /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerAction /t REG_DWORD /d 0 /f >nul 2>&1
+)
+:: ALPS Touchpad Gestures Lockdown (HKCU and HKLM)
+for %%R in ("HKCU\Software\Alps\Apoint\Gesture" "HKCU\Software\Alps\Apoint" "HKLM\Software\Alps\Apoint\Gesture" "HKLM\Software\Alps\Apoint") do (
+    reg add %%R /v ThreeFingerGesture /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerGesture /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v MultiFingerEnable /t REG_DWORD /d 0 /f >nul 2>&1
+)
+:: ASUS Smart Gesture Lockdown (HKCU and HKLM)
+for %%R in ("HKCU\Software\ASUS\ASUS Smart Gesture" "HKLM\Software\ASUS\ASUS Smart Gesture") do (
+    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v ThreeFingerTap /t REG_DWORD /d 0 /f >nul 2>&1
+    reg add %%R /v FourFingerTap /t REG_DWORD /d 0 /f >nul 2>&1
 )
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /t REG_DWORD /d 0 /f >nul 2>&1
