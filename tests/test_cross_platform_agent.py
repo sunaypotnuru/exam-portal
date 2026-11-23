@@ -751,3 +751,30 @@ def test_linux_workspace_and_touchpad_dock_lock():
         assert any("libinput Horizontal Scroll Enabled" in c for c in xinput_calls)
 
 
+def test_linux_trackpad_disabled_when_mouse_present():
+    """Verify Linux dock lock completely disables touchpad device when external mouse is connected."""
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+
+    calls = []
+    def mock_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd == ["xinput", "list"]:
+            return 0, (
+                "⎡ Virtual core pointer                    id=2    [master pointer (3)]\n"
+                "⎜   ↳ SynPS/2 Synaptics TouchPad              id=11   [slave  pointer (2)]\n"
+                "⎜   ↳ Logitech USB Optical Mouse              id=14   [slave  pointer (2)]"
+            )
+        return 0, ""
+
+    with patch.object(px, "IS_MAC", False), patch.object(px, "IS_LINUX", True), \
+         patch.object(px, "_have", lambda tool: tool in ("xinput",)), \
+         patch.object(px, "_run", side_effect=mock_run):
+        wd._dock_lock()
+
+        assert wd._dock_saved.get("xinput:11:Device Enabled") == "1"
+        set_prop_calls = [c for c in calls if c[:2] == ["xinput", "set-prop"]]
+        assert ["xinput", "set-prop", "11", "Device Enabled", "0"] in set_prop_calls
+
+
+

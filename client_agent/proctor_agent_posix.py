@@ -1937,7 +1937,7 @@ def _make_watchdog_class():
                         self._dock_saved[f"gsettings:{shell_overrides}:dynamic-workspaces"] = val_o.strip()
                         _run(["gsettings", "set", shell_overrides, "dynamic-workspaces", "false"], as_user=True)
 
-                    # 3. GNOME Touchpad typing lock and natural scroll suppression
+                    # 3. GNOME Touchpad typing lock and natural scroll / event suppression
                     tp_schema = "org.gnome.desktop.peripherals.touchpad"
                     rc_tp, _ = _run(["gsettings", "range", tp_schema, "disable-while-typing"], as_user=True)
                     if rc_tp == 0:
@@ -1945,6 +1945,12 @@ def _make_watchdog_class():
                         if rc_k == 0:
                             self._dock_saved[f"gsettings:{tp_schema}:disable-while-typing"] = val_k.strip()
                             _run(["gsettings", "set", tp_schema, "disable-while-typing", "true"], as_user=True)
+                    rc_se, _ = _run(["gsettings", "range", tp_schema, "send-events"], as_user=True)
+                    if rc_se == 0:
+                        rc_k, val_k = _run(["gsettings", "get", tp_schema, "send-events"], as_user=True)
+                        if rc_k == 0:
+                            self._dock_saved[f"gsettings:{tp_schema}:send-events"] = val_k.strip()
+                            _run(["gsettings", "set", tp_schema, "send-events", "'disabled-on-external-mouse'"], as_user=True)
 
                 # 4. X11 panels / docks unmapping (plank, docky, xfce4-panel, etc.)
                 if self._fg_supported:
@@ -1955,17 +1961,34 @@ def _make_watchdog_class():
                         for wid in wids:
                             _run(["xdotool", "windowunmap", wid], as_user=True)
 
-                # 5. X11 libinput Touchpad gesture suppression
+                # 5. X11 libinput Touchpad gesture and hardware lockdown
                 if _have("xinput"):
                     rc_xi, out_xi = _run(["xinput", "list"], as_user=True)
                     if rc_xi == 0 and out_xi:
+                        touchpads = []
+                        has_ext_mouse = False
                         for line in out_xi.splitlines():
                             low_line = line.lower()
-                            if ("touchpad" in low_line or "synps/2" in low_line or "trackpad" in low_line) and "id=" in low_line:
+                            if ("touchpad" in low_line or "synps/2" in low_line or "trackpad" in low_line or "alps" in low_line or "elan" in low_line) and "id=" in low_line:
                                 m = re.search(r"id=(\d+)", line)
                                 if m:
-                                    dev_id = m.group(1)
-                                    _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "0"], as_user=True)
+                                    touchpads.append(m.group(1))
+                            elif "mouse" in low_line and "id=" in low_line and not any(k in low_line for k in ("touchpad", "trackpad", "synps", "xtest")):
+                                has_ext_mouse = True
+
+                        for dev_id in touchpads:
+                            if has_ext_mouse:
+                                # External mouse present: physically disable trackpad
+                                self._dock_saved[f"xinput:{dev_id}:Device Enabled"] = "1"
+                                _run(["xinput", "set-prop", dev_id, "Device Enabled", "0"], as_user=True)
+                            else:
+                                # Internal trackpad: suppress multi-touch gestures, tapping, horizontal swiping
+                                self._dock_saved[f"xinput:{dev_id}:libinput Horizontal Scroll Enabled"] = "1"
+                                _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "0"], as_user=True)
+                                self._dock_saved[f"xinput:{dev_id}:libinput Scroll Method Enabled"] = "0, 0, 0"
+                                _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "0", "0", "0"], as_user=True)
+                                self._dock_saved[f"xinput:{dev_id}:libinput Tapping Enabled"] = "0"
+                                _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "0"], as_user=True)
             else:
                 return
 
@@ -2025,6 +2048,16 @@ def _make_watchdog_class():
                         _, schema, k = entry.split(":", 2)
                         if v is not None:
                             _run(["gsettings", "set", schema, k, v], as_user=True)
+                    elif entry.startswith("xinput:"):
+                        _, dev_id, prop = entry.split(":", 2)
+                        if prop == "Device Enabled":
+                            _run(["xinput", "set-prop", dev_id, "Device Enabled", "1"], as_user=True)
+                        elif prop == "libinput Horizontal Scroll Enabled":
+                            _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "1"], as_user=True)
+                        elif prop == "libinput Scroll Method Enabled":
+                            _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "0", "1", "0"], as_user=True)
+                        elif prop == "libinput Tapping Enabled":
+                            _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "1"], as_user=True)
                 unmapped = saved.get("x11:unmapped_panels")
                 if unmapped and _have("xdotool"):
                     for wid in unmapped.split(","):

@@ -226,6 +226,20 @@ cleanup() {
         defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1
         killall Dock >/dev/null 2>&1
         killall cfprefsd >/dev/null 2>&1
+    elif [ "$PLATFORM" = "linux" ]; then
+        if command -v gsettings >/dev/null 2>&1; then
+            gsettings set org.gnome.desktop.peripherals.touchpad send-events 'enabled' >/dev/null 2>&1 || true
+            gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 >/dev/null 2>&1 || true
+            gsettings set org.gnome.shell.overrides dynamic-workspaces true >/dev/null 2>&1 || true
+        fi
+        if command -v xinput >/dev/null 2>&1; then
+            xinput list 2>/dev/null | grep -iE 'touchpad|synps/2|trackpad|alps|elan' | grep -o 'id=[0-9]*' | cut -d= -f2 | while read -r dev_id; do
+                [ -n "$dev_id" ] || continue
+                xinput set-prop "$dev_id" "Device Enabled" 1 >/dev/null 2>&1 || true
+                xinput set-prop "$dev_id" "libinput Horizontal Scroll Enabled" 1 >/dev/null 2>&1 || true
+                xinput set-prop "$dev_id" "libinput Tapping Enabled" 1 >/dev/null 2>&1 || true
+            done
+        fi
     fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
@@ -270,6 +284,31 @@ else
     amixer -c 0 set Headphone mute 0% >/dev/null 2>&1 || true
     amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
     amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
+
+    # Linux Touchpad & Multi-Finger Gesture Lockdown
+    if command -v gsettings >/dev/null 2>&1; then
+        gsettings set org.gnome.desktop.wm.preferences num-workspaces 1 >/dev/null 2>&1 || true
+        gsettings set org.gnome.shell.overrides dynamic-workspaces false >/dev/null 2>&1 || true
+        gsettings set org.gnome.desktop.peripherals.touchpad disable-while-typing true >/dev/null 2>&1 || true
+    fi
+    if command -v xinput >/dev/null 2>&1; then
+        HAS_EXT_MOUSE=""
+        if xinput list 2>/dev/null | grep -i 'mouse' | grep -ivE 'touchpad|trackpad|synps|xtest' >/dev/null 2>&1; then
+            HAS_EXT_MOUSE=1
+        fi
+        xinput list 2>/dev/null | grep -iE 'touchpad|synps/2|trackpad|alps|elan' | grep -o 'id=[0-9]*' | cut -d= -f2 | while read -r dev_id; do
+            [ -n "$dev_id" ] || continue
+            if [ -n "$HAS_EXT_MOUSE" ]; then
+                # External mouse connected: disable laptop trackpad completely
+                xinput set-prop "$dev_id" "Device Enabled" 0 >/dev/null 2>&1 || true
+            else
+                # Laptop trackpad only: disable horizontal swipe & multi-touch gestures
+                xinput set-prop "$dev_id" "libinput Horizontal Scroll Enabled" 0 >/dev/null 2>&1 || true
+                xinput set-prop "$dev_id" "libinput Scroll Method Enabled" 0 0 0 >/dev/null 2>&1 || true
+                xinput set-prop "$dev_id" "libinput Tapping Enabled" 0 >/dev/null 2>&1 || true
+            fi
+        done
+    fi
 fi
 
 echo "[AGENT] Initializing proctoring agent and keyboard lock..."
