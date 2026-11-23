@@ -37,6 +37,13 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [marksLoaded, setMarksLoaded] = useState(false);
   const [runningCode, setRunningCode] = useState(false);
   const [execResult, setExecResult] = useState(null);
+  const [now, setNow] = useState(() => Date.now());
+  const fetchedAtRef = useRef(Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     setMarksLoaded(false);
@@ -133,6 +140,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       try {
         const r = await facultyApi.candFiles(slot.id, roll);
         if (!active) return;
+        fetchedAtRef.current = Date.now();
         setInfo(r);
         syncMarks(r.submission);
         setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
@@ -289,9 +297,11 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 Question/File: {current.file_path}
               </span>
             )}
-            {timing?.started ? (
-              <span style={{ fontWeight: 700, color: '#1d4ed8' }}>{fmtClock(timing.remaining_seconds)} left</span>
-            ) : (
+            {timing?.started ? (() => {
+              const drawerElapsed = (now - fetchedAtRef.current) / 1000;
+              const drawerRemaining = Math.max(0, (timing.remaining_seconds || 0) - (c?.is_paused ? 0 : drawerElapsed));
+              return <span style={{ fontWeight: 700, color: '#1d4ed8' }}>{fmtClock(drawerRemaining)} left</span>;
+            })() : (
               <span className="f-muted">not started</span>
             )}
             <span style={{ color: (c.violation_points || 0) > 0 ? '#ea580c' : '#64748b' }}>

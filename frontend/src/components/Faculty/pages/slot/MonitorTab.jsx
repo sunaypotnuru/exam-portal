@@ -65,6 +65,12 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   }, 1200);
 
   useEffect(() => {
+    if (data) {
+      setFetchedAt(Date.now());
+    }
+  }, [data]);
+
+  useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);

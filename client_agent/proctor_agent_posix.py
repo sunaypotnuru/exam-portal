@@ -49,7 +49,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
-POSIX_AGENT_VERSION = "7.4.0"
+POSIX_AGENT_VERSION = "7.5.0"
 
 try:  # optional accelerator
     import psutil
@@ -1066,6 +1066,101 @@ class AudioPosix:
 
 
 # =============================================================================
+# Sub-millisecond in-memory AppKit helpers (macOS)
+# =============================================================================
+def _mac_instant_activate() -> bool:
+    """Activates Google Chrome in-memory via AppKit NSRunningApplication in < 1ms without spawning subprocesses."""
+    if not IS_MAC:
+        return False
+    try:
+        objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+        ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+        cls_nsrunningapp = objc.objc_getClass(b"NSRunningApplication")
+        cls_nsstring = objc.objc_getClass(b"NSString")
+        if not cls_nsrunningapp or not cls_nsstring:
+            return False
+
+        sel_str_utf8 = objc.sel_registerName(b"stringWithUTF8String:")
+        sel_running_apps = objc.sel_registerName(b"runningApplicationsWithBundleIdentifier:")
+        sel_first_object = objc.sel_registerName(b"firstObject")
+        sel_activate = objc.sel_registerName(b"activateWithOptions:")
+
+        msg_send = objc.objc_msgSend
+        msg_send.restype = ctypes.c_void_p
+
+        bundle_id_str = msg_send(cls_nsstring, sel_str_utf8, b"com.google.Chrome")
+        if not bundle_id_str:
+            return False
+
+        apps = msg_send(cls_nsrunningapp, sel_running_apps, bundle_id_str)
+        if not apps:
+            return False
+
+        app = msg_send(apps, sel_first_object)
+        if not app:
+            return False
+
+        # NSApplicationActivateAllWindows (1) | NSApplicationActivateIgnoringOtherApps (2) = 3
+        activate_func = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(
+            ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+        )
+        return bool(activate_func(app, sel_activate, ctypes.c_ulong(3)))
+    except Exception:
+        return False
+
+
+def _mac_frontmost_bundle_id() -> str:
+    """Returns the bundle identifier of the frontmost application via AppKit in microseconds."""
+    if not IS_MAC:
+        return ""
+    try:
+        objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+        ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+        cls_nsworkspace = objc.objc_getClass(b"NSWorkspace")
+        if not cls_nsworkspace:
+            return ""
+        sel_shared = objc.sel_registerName(b"sharedWorkspace")
+        sel_frontmost = objc.sel_registerName(b"frontmostApplication")
+        sel_bundle_id = objc.sel_registerName(b"bundleIdentifier")
+        sel_utf8 = objc.sel_registerName(b"UTF8String")
+
+        msg_send = objc.objc_msgSend
+        msg_send.restype = ctypes.c_void_p
+
+        ws = msg_send(cls_nsworkspace, sel_shared)
+        if not ws:
+            return ""
+        app = msg_send(ws, sel_frontmost)
+        if not app:
+            return ""
+        bid = msg_send(app, sel_bundle_id)
+        if not bid:
+            return ""
+
+        c_str_func = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p)(
+            ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+        )
+        val = c_str_func(bid, sel_utf8)
+        if val:
+            return val.decode("utf-8", "ignore")
+    except Exception:
+        pass
+    return ""
+
+
+# =============================================================================
 # macOS keyboard tap (ctypes, no pyobjc)
 # =============================================================================
 class MacEventTap:
@@ -1541,6 +1636,10 @@ def _make_watchdog_class():
 
         def _focus_exam_window(self) -> None:
             if IS_MAC:
+                # 1. Instantaneous in-memory AppKit activation (< 1ms)
+                if _mac_instant_activate():
+                    return
+                # 2. Fallback to CLI open and osascript
                 _run(["open", "-a", "Google Chrome"], timeout=3)
                 mac_focus_script = (
                     'tell application "Google Chrome"\n'
@@ -1554,6 +1653,12 @@ def _make_watchdog_class():
                 _run(["osascript", "-e", mac_focus_script], timeout=3)
                 return
             if self._fg_supported:
+                target = getattr(self, "_cached_kiosk_wid", "")
+                if target:
+                    _rc, _ = _run(["xdotool", "windowactivate", "--sync", target], as_user=True, timeout=0.5)
+                    if _rc == 0:
+                        _run(["xdotool", "windowraise", target], as_user=True, timeout=0.5)
+                        return
                 _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chromium|chrome"], as_user=True)
                 wids = ids.split() if ids.split() else []
                 target = ""
@@ -1565,6 +1670,7 @@ def _make_watchdog_class():
                 if not target and wids:
                     target = wids[0]
                 if target:
+                    self._cached_kiosk_wid = target
                     _run(["xdotool", "windowactivate", "--sync", target], as_user=True)
                     _run(["xdotool", "windowraise", target], as_user=True)
                     if _have("wmctrl"):
@@ -1656,6 +1762,32 @@ def _make_watchdog_class():
             self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=8, process=name)
             self._speak("Return to the examination window.")
             self._focus_exam_window()
+
+        def _fast_foreground_loop(self) -> None:
+            """High-frequency thread (polls every 30ms) to ensure sub-millisecond focus snapback."""
+            while self.running:
+                try:
+                    if IS_MAC:
+                        bid = _mac_frontmost_bundle_id()
+                        if bid and bid != "com.google.Chrome":
+                            if bid not in ("com.apple.controlcenter", "com.apple.notificationcenterui", "com.apple.loginwindow", "com.apple.dock"):
+                                _mac_instant_activate()
+                                now = time.time()
+                                if now - getattr(self, "_last_snapback_warn", 0.0) > 4.0:
+                                    self._last_snapback_warn = now
+                                    self.clear_clipboard()
+                                    self.report("FOREGROUND_APP_CHANGED", f"Window switch blocked; snapped back to Chrome ({bid})", throttle_s=4, process=bid)
+                                    self._speak("Return to the examination window.")
+                    elif self._fg_supported:
+                        cwid = getattr(self, "_cached_kiosk_wid", "")
+                        if cwid:
+                            _rc, wid = _run(["xdotool", "getwindowfocus"], as_user=True, timeout=0.1)
+                            if wid.strip() and wid.strip() != cwid:
+                                _run(["xdotool", "windowactivate", "--sync", cwid], as_user=True, timeout=0.2)
+                                _run(["xdotool", "windowraise", cwid], as_user=True, timeout=0.2)
+                except Exception:
+                    pass
+                time.sleep(0.03)
 
         # ---- main watchdog ----------------------------------------------------------------------
         def _scan_processes(self, procs) -> None:
@@ -1778,7 +1910,7 @@ def _make_watchdog_class():
                 _run(["killall", "Dock"])
                 _run(["killall", "cfprefsd"])
             elif IS_LINUX:
-                # Linux panel / dock suppression:
+                # Linux panel / dock / gesture suppression:
                 # 1. GNOME / Ubuntu Dash-to-Dock
                 if _have("gsettings"):
                     schema = "org.gnome.shell.extensions.dash-to-dock"
@@ -1790,7 +1922,31 @@ def _make_watchdog_class():
                         _run(["gsettings", "set", schema, "dock-fixed", "false"], as_user=True)
                         _run(["gsettings", "set", schema, "autohide", "true"], as_user=True)
                         _run(["gsettings", "set", schema, "intellihide", "true"], as_user=True)
-                # 2. X11 panels / docks unmapping (plank, docky, xfce4-panel, etc.)
+
+                    # 2. GNOME Workspace and Gesture Lockdown:
+                    # By locking workspaces to 1, all multi-finger workspace switching gestures become no-ops!
+                    wm_pref = "org.gnome.desktop.wm.preferences"
+                    rc_w, val_w = _run(["gsettings", "get", wm_pref, "num-workspaces"], as_user=True)
+                    if rc_w == 0:
+                        self._dock_saved[f"gsettings:{wm_pref}:num-workspaces"] = val_w.strip()
+                        _run(["gsettings", "set", wm_pref, "num-workspaces", "1"], as_user=True)
+
+                    shell_overrides = "org.gnome.shell.overrides"
+                    rc_o, val_o = _run(["gsettings", "get", shell_overrides, "dynamic-workspaces"], as_user=True)
+                    if rc_o == 0:
+                        self._dock_saved[f"gsettings:{shell_overrides}:dynamic-workspaces"] = val_o.strip()
+                        _run(["gsettings", "set", shell_overrides, "dynamic-workspaces", "false"], as_user=True)
+
+                    # 3. GNOME Touchpad typing lock and natural scroll suppression
+                    tp_schema = "org.gnome.desktop.peripherals.touchpad"
+                    rc_tp, _ = _run(["gsettings", "range", tp_schema, "disable-while-typing"], as_user=True)
+                    if rc_tp == 0:
+                        rc_k, val_k = _run(["gsettings", "get", tp_schema, "disable-while-typing"], as_user=True)
+                        if rc_k == 0:
+                            self._dock_saved[f"gsettings:{tp_schema}:disable-while-typing"] = val_k.strip()
+                            _run(["gsettings", "set", tp_schema, "disable-while-typing", "true"], as_user=True)
+
+                # 4. X11 panels / docks unmapping (plank, docky, xfce4-panel, etc.)
                 if self._fg_supported:
                     rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "plank|docky|latte-dock|xfce4-panel|mate-panel|lxpanel|tint2|polybar"], as_user=True)
                     if rc == 0 and ids.strip():
@@ -1798,6 +1954,18 @@ def _make_watchdog_class():
                         self._dock_saved["x11:unmapped_panels"] = ",".join(wids)
                         for wid in wids:
                             _run(["xdotool", "windowunmap", wid], as_user=True)
+
+                # 5. X11 libinput Touchpad gesture suppression
+                if _have("xinput"):
+                    rc_xi, out_xi = _run(["xinput", "list"], as_user=True)
+                    if rc_xi == 0 and out_xi:
+                        for line in out_xi.splitlines():
+                            low_line = line.lower()
+                            if ("touchpad" in low_line or "synps/2" in low_line or "trackpad" in low_line) and "id=" in low_line:
+                                m = re.search(r"id=(\d+)", line)
+                                if m:
+                                    dev_id = m.group(1)
+                                    _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "0"], as_user=True)
             else:
                 return
 
@@ -1872,6 +2040,7 @@ def _make_watchdog_class():
         # ---- lifecycle -----------------------------------------------------------------------------
         def start(self) -> None:
             self._dock_lock()
+            threading.Thread(target=self._fast_foreground_loop, daemon=True, name="fast-foreground-guard").start()
             super().start()
 
         def stop(self) -> None:

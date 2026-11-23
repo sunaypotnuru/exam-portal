@@ -705,3 +705,49 @@ def test_agent_package_modules_and_factory():
     assert hasattr(inst, "heartbeat_loop")
 
 
+def test_mac_instant_activate_safe_fallback():
+    """Verify in-memory AppKit helpers handle non-macOS or exceptions gracefully."""
+    with patch.object(px, "IS_MAC", False):
+        assert px._mac_instant_activate() is False
+        assert px._mac_frontmost_bundle_id() == ""
+
+
+def test_linux_workspace_and_touchpad_dock_lock():
+    """Verify Linux dock lock disables GNOME multi-finger workspace gestures and xinput touchpad scroll."""
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+
+    calls = []
+    def mock_run(cmd, **kwargs):
+        calls.append(cmd)
+        if "num-workspaces" in cmd and "get" in cmd:
+            return 0, "4"
+        if "dynamic-workspaces" in cmd and "get" in cmd:
+            return 0, "true"
+        if "disable-while-typing" in cmd and "get" in cmd:
+            return 0, "false"
+        if "disable-while-typing" in cmd and "range" in cmd:
+            return 0, "type b"
+        if cmd == ["xinput", "list"]:
+            return 0, "⎡ Virtual core pointer\n⎜   ↳ SynPS/2 Synaptics TouchPad id=11 [slave pointer (2)]"
+        return 0, ""
+
+    with patch.object(px, "IS_MAC", False), patch.object(px, "IS_LINUX", True), \
+         patch.object(px, "_have", lambda tool: tool in ("gsettings", "xinput")), \
+         patch.object(px, "_run", side_effect=mock_run):
+        wd._dock_lock()
+
+        # Check saved values
+        assert wd._dock_saved.get("gsettings:org.gnome.desktop.wm.preferences:num-workspaces") == "4"
+        assert wd._dock_saved.get("gsettings:org.gnome.shell.overrides:dynamic-workspaces") == "true"
+
+        # Check that num-workspaces was set to 1 (locking workspaces to eliminate multi-finger swiping)
+        set_workspace_calls = [c for c in calls if c[:4] == ["gsettings", "set", "org.gnome.desktop.wm.preferences", "num-workspaces"]]
+        assert len(set_workspace_calls) == 1
+        assert set_workspace_calls[0][4] == "1"
+
+        # Check that xinput horizontal scroll was disabled on the touchpad
+        xinput_calls = [c for c in calls if c[:2] == ["xinput", "set-prop"]]
+        assert any("libinput Horizontal Scroll Enabled" in c for c in xinput_calls)
+
+
