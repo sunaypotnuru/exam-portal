@@ -96,6 +96,7 @@ from security import (
     RateLimiter,
     agent_key,
     hash_password,
+    is_mobile_user_agent,
     sign_token,
     verify_password,
     verify_token,
@@ -498,6 +499,14 @@ def _resolve_student(token: Optional[str]) -> StudentCtx:
 
 
 def student_auth(request: Request) -> StudentCtx:
+    ua = request.headers.get("user-agent", "")
+    device_header = request.headers.get("x-client-device", "").lower()
+    if is_mobile_user_agent(ua) or device_header in ("mobile", "tablet"):
+        raise HTTPException(
+            403,
+            "Mobile devices, smartphones, and tablets are strictly prohibited. "
+            "Examinations must be conducted from an authorized desktop or laptop workstation.",
+        )
     allow_query = request.method == "GET" and any(
         request.url.path.startswith(p)
         for p in (
@@ -933,6 +942,14 @@ def _student_payload(slot, cand) -> Dict[str, Any]:
 
 @app.post("/api/student/login")
 def student_login(req: StudentLogin, request: Request):
+    ua = request.headers.get("user-agent", "")
+    device_header = request.headers.get("x-client-device", "").lower()
+    if is_mobile_user_agent(ua) or device_header in ("mobile", "tablet"):
+        raise HTTPException(
+            403,
+            "Mobile devices, smartphones, and tablets are strictly prohibited. "
+            "Examinations must be conducted from an authorized desktop or laptop workstation.",
+        )
     ip = client_ip(request)
     roll = req.roll_number.strip().upper()
 
@@ -1016,6 +1033,8 @@ def student_state(ctx: StudentCtx = Depends(student_auth)):
 
 @app.post("/api/student/start")
 def student_start(ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     if ctx.slot["status"] != "LAUNCHED":
         raise HTTPException(403, "The examination is not live.")
     cand = service.start_exam(ctx.slot, ctx.cand)
@@ -1024,6 +1043,8 @@ def student_start(ctx: StudentCtx = Depends(student_auth)):
 
 @app.get("/api/student/paper")
 def student_paper(ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     if ctx.cand["status"] == "REGISTERED":
         raise HTTPException(
             403, "The question paper is shown after you start the exam."
@@ -1033,6 +1054,8 @@ def student_paper(ctx: StudentCtx = Depends(student_auth)):
 
 @app.get("/api/student/files")
 def student_files(ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     if ctx.cand["status"] == "ACTIVE":
         service.ensure_starter_files(ctx.slot, ctx.cand)
     elif ctx.cand["status"] == "REGISTERED":
@@ -1069,6 +1092,10 @@ def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
     - Filename sanitization
     - Language restrictions per exam
     """
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
+    if ctx.cand["status"] != "ACTIVE":
+        raise HTTPException(403, "Start the exam first.")
     from security import validate_upload_file
 
     for f in req.files:
@@ -1099,6 +1126,8 @@ def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
 
 @app.post("/api/student/files/delete")
 def student_delete(req: PathReq, ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     try:
         service.delete_draft(ctx.slot, ctx.cand, req.file_path)
     except ValueError as exc:
@@ -1108,6 +1137,8 @@ def student_delete(req: PathReq, ctx: StudentCtx = Depends(student_auth)):
 
 @app.post("/api/student/files/rename")
 def student_rename(req: RenameReq, ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     try:
         service.rename_draft(ctx.slot, ctx.cand, req.old_path, req.new_path)
     except ValueError as exc:
@@ -1135,6 +1166,8 @@ def _program_env(slot, roll) -> Dict[str, str]:
 @app.post("/api/student/run")
 async def student_run(req: RunReq, request: Request):
     ctx = await run_in_threadpool(student_auth, request)
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
     run_key = f"run|{ctx.slot['id']}|{ctx.cand['roll_number']}"
     if not sandbox_limiter.hit(run_key):
@@ -1166,6 +1199,8 @@ async def student_run(req: RunReq, request: Request):
 @app.post("/api/student/tests/run")
 async def student_tests(req: TestRunReq, request: Request):
     ctx = await run_in_threadpool(student_auth, request)
+    if ctx.cand["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run tests")
     test_key = f"test|{ctx.slot['id']}|{ctx.cand['roll_number']}"
     if not sandbox_limiter.hit(test_key):
@@ -1219,6 +1254,8 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
 
 @app.post("/api/student/viva")
 def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
+    if ctx.cand.get("status") == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     if ctx.slot.get("exam_type") == "MCQ":
         raise HTTPException(
             400, "Viva voce pause is not permitted for MCQ examinations."
@@ -1359,6 +1396,8 @@ def student_in_person_unlock(
     if not fresh_cand:
         raise HTTPException(404, "Candidate not found in slot.")
     ctx.cand = fresh_cand
+    if ctx.cand.get("status") == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     if not ctx.cand.get("is_locked"):
         return {
             "success": True,
@@ -1423,7 +1462,9 @@ def student_mcq_questions(ctx: StudentCtx = Depends(student_auth)):
         service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
         or ctx.cand
     )
-    if fresh["status"] not in ("ACTIVE", "SUBMITTED"):
+    if fresh["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
+    if fresh["status"] != "ACTIVE":
         raise HTTPException(403, "Start the exam first.")
     return service.get_student_mcq_paper(ctx.slot, fresh)
 
@@ -1434,6 +1475,10 @@ def student_mcq_response(req: MCQResponseReq, ctx: StudentCtx = Depends(student_
         service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
         or ctx.cand
     )
+    if fresh["status"] == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
+    if fresh["status"] != "ACTIVE":
+        raise HTTPException(403, "Start the exam first.")
     try:
         return service.save_student_mcq_response(
             ctx.slot, fresh, req.question_id, req.selected_option, req.marked_review
@@ -2428,6 +2473,8 @@ def student_snapshot_upload(
     Student browser uploads webcam snapshot every 60 seconds (or baseline at start).
     Keeps only the latest snapshot and permanently preserves the first snapshot.
     """
+    if user.cand.get("status") == "SUBMITTED":
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     slot_id = user.slot["id"]
     roll = user.cand["roll_number"].strip().upper()
     try:

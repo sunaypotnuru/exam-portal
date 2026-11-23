@@ -2234,6 +2234,27 @@ class ExamService:
         fingerprint: str,
     ) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
         clean_roll = (roll or "").strip().upper()
+        from security import is_mobile_user_agent
+
+        if is_mobile_user_agent(user_agent):
+            self.audit(
+                clean_roll,
+                "STUDENT",
+                "MOBILE_LOGIN_BLOCKED",
+                lab_id or "",
+                clean_roll,
+                {
+                    "reason": "Mobile device prohibited",
+                    "user_agent": (user_agent or "")[:200],
+                },
+                ip,
+            )
+            raise ServiceError(
+                403,
+                "Mobile devices, smartphones, and tablets are strictly prohibited. "
+                "Examinations must be conducted from an authorized desktop or laptop workstation.",
+            )
+
         slot = self.get_slot((lab_id or "").strip().upper())
         if not slot:
             raise ServiceError(
@@ -2309,6 +2330,35 @@ class ExamService:
             prev_session = (
                 cand.get("active_session_id") or None
             )  # Normalize empty string to None
+
+            # Session lockdown: If candidate is ACTIVE and already has an active session on another workstation,
+            # block unauthorized takeover unless the workstation was evacuated or session was reset by invigilator.
+            if cand["status"] == "ACTIVE" and prev_session:
+                is_evac = presence.is_evacuated(slot["id"], clean_roll) or cand.get(
+                    "agent_info", {}
+                ).get("evacuated")
+                prev_ip = cand.get("last_ip")
+                if not is_evac and prev_ip and prev_ip != ip:
+                    self.audit(
+                        clean_roll,
+                        "STUDENT",
+                        "CONCURRENT_LOGIN_BLOCKED",
+                        slot["id"],
+                        clean_roll,
+                        {
+                            "detail": f"Blocked concurrent login from IP {ip}; candidate has active exam on workstation {prev_ip}",
+                            "attempted_ip": ip,
+                            "existing_ip": prev_ip,
+                            "user_agent": (user_agent or "")[:200],
+                        },
+                        ip,
+                    )
+                    raise ServiceError(
+                        403,
+                        f"An active examination session is already in progress on workstation (IP: {prev_ip}). "
+                        "Concurrent logins from secondary devices are strictly prohibited. "
+                        "If your workstation malfunctioned or was moved, ask the invigilator to reset your session.",
+                    )
 
             # Atomically set the new session ID to prevent race conditions
             session_set = repo.check_and_set_session(
@@ -2509,8 +2559,10 @@ class ExamService:
         fresh = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
         if slot["status"] != "LAUNCHED":
             raise ServiceError(403, "The examination is not live.")
-        if fresh["status"] == "SUBMITTED":
-            raise ServiceError(403, "You have already submitted.")
+        if fresh["status"] in ("SUBMITTED", "COMPLETED", "TERMINATED"):
+            raise ServiceError(
+                403, "You have already submitted. Examination is sealed."
+            )
         if fresh["status"] != "ACTIVE":
             raise ServiceError(403, "Start the exam first.")
         if fresh["is_locked"]:

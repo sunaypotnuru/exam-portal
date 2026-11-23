@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { Key, User, Hash, Lock, AlertCircle, ArrowRight } from 'lucide-react';
+import { Key, User, Hash, Lock, AlertCircle, ArrowRight, AlertTriangle } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import { voiceAnnouncer } from '../../services/voice';
-import { studentApi, deviceFingerprint } from '../../services/api';
+import { studentApi, deviceFingerprint, detectPlatform } from '../../services/api';
 
 export default function StudentLoginModal({ onLoginSuccess }) {
   useBranding();
+  const isMobile = detectPlatform() === 'unsupported';
   const params = new URLSearchParams(window.location.search);
   const [examLabId, setExamLabId] = useState(params.get('lab') || params.get('exam_lab_id') || '');
   const [entryPassword, setEntryPassword] = useState('');
@@ -14,6 +15,35 @@ export default function StudentLoginModal({ onLoginSuccess }) {
   const [candidatePassword, setCandidatePassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  if (isMobile) {
+    return (
+      <div className="stu-center stu-login-bg">
+        <div className="stu-card" style={{ width: '100%', maxWidth: 480, textAlign: 'center', borderColor: '#ef4444', borderWidth: 2 }}>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+            <ExamLogo size={46} showText isLight={true} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '14px 0' }}>
+            <div style={{ width: 64, height: 64, borderRadius: '50%', background: '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#b91c1c' }}>
+              <AlertTriangle size={34} />
+            </div>
+          </div>
+          <h2 style={{ color: '#b91c1c', fontSize: '1.35rem', marginBottom: 8, fontWeight: 800 }}>Mobile Access Prohibited</h2>
+          <p style={{ color: '#475569', fontSize: '0.9rem', lineHeight: 1.5, marginBottom: 16 }}>
+            Smartphones, tablets, and unauthorized mobile devices are strictly barred from the examination portal.
+          </p>
+          <div style={{ padding: '14px 16px', background: '#fef2f2', border: '1.5px solid #fecaca', borderRadius: 10, color: '#991b1b', fontSize: '0.84rem', textAlign: 'left', lineHeight: 1.5 }}>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>Examination Security Policy:</div>
+            <div>• All exams must be conducted from an authorized desktop or laptop workstation in the examination hall.</div>
+            <div style={{ marginTop: 4 }}>• Secondary device connections and mobile Wi-Fi logins outside the hall are logged as academic misconduct.</div>
+          </div>
+          <p className="stu-muted" style={{ marginTop: 18, fontSize: '.75rem' }}>
+            Please return to your designated lab computer or open this portal on an authorized PC.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();

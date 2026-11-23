@@ -92,6 +92,9 @@ export class ApiError extends Error {
 async function request(kind, method, path, body, opts = {}) {
   const token = kind === 'student' ? tokens.student() : kind === 'faculty' ? tokens.faculty() : null;
   const headers = {};
+  if (detectPlatform() === 'unsupported') {
+    headers['X-Client-Device'] = 'mobile';
+  }
   if (token) headers.Authorization = `Bearer ${token}`;
   let payload;
   if (body instanceof FormData) payload = body;

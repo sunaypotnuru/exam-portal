@@ -554,3 +554,25 @@ class AccountLockout:
         with self._lock:
             self._clean_expired(now)
             return len(self._failures.get(roll, []))
+
+
+# =============================================================================
+# Mobile / Smartphone / Unauthorized Device Detection
+# =============================================================================
+_MOBILE_UA_PATTERN = re.compile(
+    r"(?:android|iphone|ipad|ipod|blackberry|bb10|rim tablet|iemobile|"
+    r"windows phone|opera mini|opera mobi|mobile|tablet|kindle|silk/|"
+    r"webos|fennec|maemo|palm|meego)",
+    re.IGNORECASE,
+)
+
+
+def is_mobile_user_agent(user_agent: Optional[str]) -> bool:
+    """
+    Detect mobile, phone, and tablet browsers/devices from User-Agent string.
+    University examinations must only be conducted from authorized desktop
+    or laptop workstations.
+    """
+    if not user_agent or not isinstance(user_agent, str):
+        return False
+    return bool(_MOBILE_UA_PATTERN.search(user_agent.strip()))
