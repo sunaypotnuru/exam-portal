@@ -4,7 +4,7 @@ import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
   HelpCircle, Sparkles, Sun, Moon, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2,
-  Folder, FolderPlus, FolderOpen, Eye, EyeOff,
+  Folder, FolderPlus, FolderOpen, EyeOff,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
@@ -136,7 +136,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
   const [markedForReview, setMarkedForReview] = useState({});
   const [questionStatus, setQuestionStatus] = useState({});
-  const [submittingQ, setSubmittingQ] = useState(false);
 
   useEffect(() => {
     try {
@@ -1032,23 +1031,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     const nextVal = !markedForReview[activeQuestionIdx];
     setMarkedForReview((prev) => ({ ...prev, [activeQuestionIdx]: nextVal }));
     toast(nextVal ? `Question ${activeQuestionIdx + 1} marked for review` : `Question ${activeQuestionIdx + 1} unmarked`, 'info');
-  };
-
-  const handleSubmitQuestion = async () => {
-    setSubmittingQ(true);
-    try {
-      await saveAll();
-      const res = await runTests(activeQ?.id);
-      const testCases = res?.results || res?.cases || [];
-      const total = testCases.length;
-      const passed = testCases.filter((c) => c.passed).length;
-      toast(`Evaluated Q${activeQuestionIdx + 1}: ${passed}/${total} test cases passed`, passed === total ? 'info' : 'warn');
-      setQuestionStatus((s) => ({ ...s, [activeQuestionIdx]: 'attempted' }));
-    } catch (err) {
-      toast(`Submission evaluation failed: ${err.message}`, 'error');
-    } finally {
-      setSubmittingQ(false);
-    }
   };
 
   const examSummary = useMemo(() => {

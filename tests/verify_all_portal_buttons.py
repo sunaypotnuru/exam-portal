@@ -1,12 +1,21 @@
 import time
 import json
 import requests
-from playwright.sync_api import sync_playwright
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
 
 LOG_PATH = "portal_verification_report.txt"
 
 
 def run_audit():
+    if sync_playwright is None:
+        print(
+            "Playwright is not installed in this environment. Skipping browser button audit."
+        )
+        return
     out_lines = []
 
     def log(msg):
