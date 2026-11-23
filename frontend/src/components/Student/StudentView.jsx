@@ -4,7 +4,7 @@ import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
   HelpCircle, Sparkles, Sun, Moon, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2,
-  Folder, FolderPlus, FolderOpen,
+  Folder, FolderPlus, FolderOpen, Eye, EyeOff,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
@@ -117,6 +117,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [isDraggingH, setIsDraggingH] = useState(false);
   const [questionHeight, setQuestionHeight] = useState(150);
   const [questionCollapsed, setQuestionCollapsed] = useState(false);
+  const [showQuestion, setShowQuestion] = useState(true);
   const [questionZoom, setQuestionZoom] = useState(100);
   const [isDraggingQ, setIsDraggingQ] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(260);
@@ -917,9 +918,27 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       if (fn) await fn.call(el);
     } catch { /* ignore */ }
   };
+  const handleSubmitExamClick = async () => {
+    try {
+      setSaveStatus('saving');
+      await saveAll({ all: true });
+      setSaveStatus('saved');
+    } catch (e) {
+      console.warn('Pre-submit save warning:', e);
+    }
+    setAssistant('SUBMIT');
+  };
+
   const confirmAssistant = async (pw) => {
     if (assistant === 'SUBMIT') {
-      const all = Object.keys(contentsRef.current).filter((p) => !readOnly.includes(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] }));
+      try {
+        await saveAll({ all: true });
+      } catch (e) {
+        console.warn('Final save warning:', e);
+      }
+      const all = Object.keys(contentsRef.current)
+        .filter((p) => !readOnly.includes(p) && !isBinary(p))
+        .map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
       const res = await studentApi.submit(pw, all);
       draftStore.remove(backupKey);
       setAssistant(null);
@@ -1158,6 +1177,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <Globe size={13} /> {activeFile === PREVIEW_TAB ? 'Code' : 'Preview'}
             </button>
           )}
+          {paper && (
+            <button
+              className={`stu-btn sm ${showQuestion ? 'stu-btn-ghost' : 'stu-btn-primary'}`}
+              onClick={() => setShowQuestion((s) => !s)}
+              title={showQuestion ? 'Hide Question Panel to expand Editor space' : 'Show Question Panel'}
+            >
+              {showQuestion ? <EyeOff size={13} /> : <BookOpen size={13} />}
+              {' '}{showQuestion ? 'Hide Question' : 'View Question'}
+            </button>
+          )}
           <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'jellyfish' : 'light'))} title={`Current: ${theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}>
             {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
             {' '}{theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
@@ -1268,7 +1297,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         {/* ---------- editor + terminal ---------- */}
         <section className="ide-center">
           {/* ---------- Top Question Strip ---------- */}
-          {paper && (
+          {paper && showQuestion && (
             <div
               className={`ide-question-strip ${questionCollapsed ? 'collapsed' : ''} ${isDraggingQ ? 'dragging' : ''}`}
               style={{ height: questionCollapsed ? '36px' : `${questionHeight}px` }}
@@ -1318,7 +1347,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 </div>
 
                 <div className="ide-question-header-right">
-                  {/* Prev / Next / Mark for Review / Submit Question */}
+                  {/* Prev / Next / Mark for Review */}
                   {questions.length > 1 && (
                     <div className="question-nav-controls">
                       <button
@@ -1349,16 +1378,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                     <span>{markedForReview[activeQuestionIdx] ? 'Marked' : 'Review'}</span>
                   </button>
 
-                  <button
-                    className="question-action-btn submit-btn"
-                    onClick={handleSubmitQuestion}
-                    disabled={submittingQ || !workable}
-                    title="Evaluate & Submit active question"
-                  >
-                    {submittingQ ? <Loader2 size={13} className="spin" /> : <CheckCircle size={13} />}
-                    <span>Submit Q</span>
-                  </button>
-
                   {!questionCollapsed && (
                     <div className="question-zoom-controls">
                       <button
@@ -1381,10 +1400,18 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                   <button
                     className="question-collapse-btn"
                     onClick={() => setQuestionCollapsed((c) => !c)}
-                    title={questionCollapsed ? 'Expand Question Panel' : 'Collapse Question Panel'}
+                    title={questionCollapsed ? 'Expand Question Panel' : 'Collapse to Title Bar'}
                   >
                     {questionCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-                    <span>{questionCollapsed ? 'Show' : 'Hide'}</span>
+                    <span>{questionCollapsed ? 'Expand' : 'Collapse'}</span>
+                  </button>
+                  <button
+                    className="question-collapse-btn"
+                    onClick={() => setShowQuestion(false)}
+                    title="Hide Question Panel (Click 'View Question' in the top bar to show again)"
+                  >
+                    <EyeOff size={14} />
+                    <span>Hide</span>
                   </button>
                 </div>
               </div>
@@ -1426,7 +1453,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           )}
 
           {/* Horizontal Splitter between Question Strip and Editor */}
-          {paper && !questionCollapsed && (
+          {paper && showQuestion && !questionCollapsed && (
             <div
               className={`split-handle-h question-split-handle ${isDraggingQ ? 'active' : ''}`}
               onMouseDown={startDragQ}
@@ -1626,7 +1653,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           )}
           <button
             className="ide-status-btn submit"
-            onClick={() => setAssistant('SUBMIT')}
+            onClick={handleSubmitExamClick}
             disabled={state.status !== 'ACTIVE' || state.is_locked}
             title="Submit and cryptographically seal your exam"
           >

@@ -1982,13 +1982,12 @@ def _make_watchdog_class():
                                 self._dock_saved[f"xinput:{dev_id}:Device Enabled"] = "1"
                                 _run(["xinput", "set-prop", dev_id, "Device Enabled", "0"], as_user=True)
                             else:
-                                # Internal trackpad: suppress multi-touch gestures, tapping, horizontal swiping
+                                # Internal trackpad: enable 2-finger vertical scroll for code editing,
+                                # while strictly blocking horizontal swiping & multi-touch gesture navigation
                                 self._dock_saved[f"xinput:{dev_id}:libinput Horizontal Scroll Enabled"] = "1"
                                 _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "0"], as_user=True)
-                                self._dock_saved[f"xinput:{dev_id}:libinput Scroll Method Enabled"] = "0, 0, 0"
-                                _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "0", "0", "0"], as_user=True)
-                                self._dock_saved[f"xinput:{dev_id}:libinput Tapping Enabled"] = "0"
-                                _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "0"], as_user=True)
+                                self._dock_saved[f"xinput:{dev_id}:libinput Scroll Method Enabled"] = "1, 0, 0"
+                                _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "1", "0", "0"], as_user=True)
             else:
                 return
 

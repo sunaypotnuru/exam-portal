@@ -746,9 +746,10 @@ def test_linux_workspace_and_touchpad_dock_lock():
         assert len(set_workspace_calls) == 1
         assert set_workspace_calls[0][4] == "1"
 
-        # Check that xinput horizontal scroll was disabled on the touchpad
+        # Check that xinput horizontal scroll was disabled and 2-finger vertical scroll enabled
         xinput_calls = [c for c in calls if c[:2] == ["xinput", "set-prop"]]
         assert any("libinput Horizontal Scroll Enabled" in c for c in xinput_calls)
+        assert ["xinput", "set-prop", "11", "libinput Scroll Method Enabled", "1", "0", "0"] in xinput_calls
 
 
 def test_linux_trackpad_disabled_when_mouse_present():

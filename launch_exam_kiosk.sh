@@ -302,10 +302,9 @@ else
                 # External mouse connected: disable laptop trackpad completely
                 xinput set-prop "$dev_id" "Device Enabled" 0 >/dev/null 2>&1 || true
             else
-                # Laptop trackpad only: disable horizontal swipe & multi-touch gestures
+                # Laptop trackpad only: enable 2-finger vertical scroll for code editing, disable horizontal swipe
                 xinput set-prop "$dev_id" "libinput Horizontal Scroll Enabled" 0 >/dev/null 2>&1 || true
-                xinput set-prop "$dev_id" "libinput Scroll Method Enabled" 0 0 0 >/dev/null 2>&1 || true
-                xinput set-prop "$dev_id" "libinput Tapping Enabled" 0 >/dev/null 2>&1 || true
+                xinput set-prop "$dev_id" "libinput Scroll Method Enabled" 1 0 0 >/dev/null 2>&1 || true
             fi
         done
     fi
