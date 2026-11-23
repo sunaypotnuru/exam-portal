@@ -64,7 +64,7 @@ function FacultyLogin({ onLogin }) {
   return (
     <div className="f-login">
       <div className="f-login-art">
-        <ExamLogo size={56} showText />
+        <ExamLogo size={56} showText isLight={false} />
         <h1>{branding?.institution_name ? `${branding.institution_name}` : 'Faculty Command Center'}</h1>
         <p>{branding?.institution_name ? 'Faculty Command Center — Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.' : 'Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.'}</p>
         <ul>

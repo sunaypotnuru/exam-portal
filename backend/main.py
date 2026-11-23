@@ -480,6 +480,15 @@ def _resolve_student(token: Optional[str]) -> StudentCtx:
     if cand.get("active_session_id") != body["sid"]:
         cand = service.get_candidate(body["slot"], body["roll"], fresh=True)
         if not cand or cand.get("active_session_id") != body["sid"]:
+            # If the exam is already submitted or concluded, allow read-only state access without throwing revocation
+            if cand and cand.get("status") in (
+                "SUBMITTED",
+                "COMPLETED",
+                "FINISHED",
+                "EVALUATED",
+                "GRADED",
+            ):
+                return StudentCtx(slot, cand, body["sid"])
             raise HTTPException(
                 401,
                 "SESSION_REVOKED: you are logged in elsewhere or the invigilator reset your session.",

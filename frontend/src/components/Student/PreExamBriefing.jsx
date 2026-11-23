@@ -124,7 +124,7 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
     <div className="stu-center stu-login-bg" style={{ overflowY: 'auto' }}>
       <div className="stu-card" style={{ width: '100%', maxWidth: 780 }}>
         <div className="stu-brief-head">
-          <ExamLogo size={36} showText />
+          <ExamLogo size={36} showText isLight={theme !== 'dark'} />
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               type="button"

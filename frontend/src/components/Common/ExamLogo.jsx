@@ -3,7 +3,7 @@ import examLogoImg from '../../assets/exam_logo.png';
 import examBannerImg from '../../assets/exam_banner.webp';
 import { useBranding } from '../../hooks/useBranding';
 
-export default function ExamLogo({ size = 32, showText = true, isLight = false, banner = false, customBranding = null }) {
+export default function ExamLogo({ size = 32, showText = true, isLight = true, banner = false, customBranding = null }) {
   const { branding: contextBranding } = useBranding();
   const branding = customBranding || contextBranding || {};
   const logoSrc = branding.logo_url || (banner ? examBannerImg : examLogoImg);
@@ -80,9 +80,9 @@ export default function ExamLogo({ size = 32, showText = true, isLight = false, 
             </span>
           </div>
           <span style={{
-            fontSize: '0.72rem',
-            fontWeight: 600,
-            color: isLight ? '#64748b' : '#94a3b8',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            color: isLight ? '#0f172a' : '#f1f5f9',
             letterSpacing: '0.01em'
           }}>
             {institutionName}
