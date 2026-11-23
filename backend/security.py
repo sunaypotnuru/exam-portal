@@ -37,17 +37,34 @@ except (TypeError, ValueError):
 
 # Common weak passwords (HIGH-001 fix - sourced from Have I Been Pwned)
 COMMON_PASSWORDS = {
-    'password', '12345678', '123456789', 'qwerty', 'admin', 'welcome',
-    'password1', 'abc123', '123456', 'qwerty123', 'password123', 
-    'admin123', '1qaz2wsx', 'password1!', 'Admin@123', 'letmein',
-    'monkey', '1234567890', 'trustno1', 'dragon', 'baseball'
+    "password",
+    "12345678",
+    "123456789",
+    "qwerty",
+    "admin",
+    "welcome",
+    "password1",
+    "abc123",
+    "123456",
+    "qwerty123",
+    "password123",
+    "admin123",
+    "1qaz2wsx",
+    "password1!",
+    "Admin@123",
+    "letmein",
+    "monkey",
+    "1234567890",
+    "trustno1",
+    "dragon",
+    "baseball",
 }
 
 
 def validate_password_strength(password: str, min_length: int = 8) -> Tuple[bool, str]:
     """
     Validate password strength according to industry standards (MEDIUM-002 fix).
-    
+
     Requirements (NIST SP 800-63B):
     - Minimum 8 characters
     - Must contain:
@@ -57,77 +74,91 @@ def validate_password_strength(password: str, min_length: int = 8) -> Tuple[bool
     - Cannot be a common password
     - Cannot have more than 3 repeated characters
     - Cannot contain simple sequences
-    
+
     Args:
         password: Password to validate
         min_length: Minimum password length (default 8)
-        
+
     Returns:
         (is_valid, error_message) tuple
-    
+
     Industry Standards:
     - NIST SP 800-63B: https://pages.nist.gov/800-63-3/sp800-63b.html
     - OWASP Authentication Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
     """
     if not password:
         return False, "Password is required"
-    
+
     if len(password) < min_length:
         return False, f"Password must be at least {min_length} characters long"
-    
+
     # Check complexity
-    has_upper = bool(re.search(r'[A-Z]', password))
-    has_lower = bool(re.search(r'[a-z]', password))
-    has_digit = bool(re.search(r'\d', password))
+    has_upper = bool(re.search(r"[A-Z]", password))
+    has_lower = bool(re.search(r"[a-z]", password))
+    has_digit = bool(re.search(r"\d", password))
     has_special = bool(re.search(r'[!@#$%^&*(),.?":{}|<>_\-+=\[\]\\\/~`]', password))
-    
+
     if not has_upper:
         return False, "Password must contain at least one uppercase letter"
-    
+
     if not has_lower:
         return False, "Password must contain at least one lowercase letter"
-    
+
     if not (has_digit or has_special):
         return False, "Password must contain at least one number or special character"
-    
+
     # Check against common passwords
     if password.lower() in COMMON_PASSWORDS:
         return False, "This password is too common. Please choose a stronger password."
-    
+
     # Check for repeated characters (e.g., "aaaa", "1111")
-    if re.search(r'(.)\1{3,}', password):
+    if re.search(r"(.)\1{3,}", password):
         return False, "Password cannot contain more than 3 repeated characters"
-    
+
     # Check for sequential characters (e.g., "1234", "abcd")
-    sequences = ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm']
+    sequences = [
+        "0123456789",
+        "abcdefghijklmnopqrstuvwxyz",
+        "qwertyuiop",
+        "asdfghjkl",
+        "zxcvbnm",
+    ]
     password_lower = password.lower()
     for seq in sequences:
         for i in range(len(seq) - 3):
-            if seq[i:i+4] in password_lower or seq[i:i+4][::-1] in password_lower:
-                return False, "Password cannot contain simple sequences (e.g., '1234', 'abcd')"
-    
+            if (
+                seq[i : i + 4] in password_lower
+                or seq[i : i + 4][::-1] in password_lower
+            ):
+                return (
+                    False,
+                    "Password cannot contain simple sequences (e.g., '1234', 'abcd')",
+                )
+
     return True, ""
 
 
-def validate_upload_file(filename: str, content: str, max_size_kb: int = 512, max_filename_len: int = 255) -> None:
+def validate_upload_file(
+    filename: str, content: str, max_size_kb: int = 512, max_filename_len: int = 255
+) -> None:
     """
     Validate uploaded file for security (HIGH-001 fix).
-    
+
     Validates:
     - Filename length
     - Null bytes and control characters
     - File extension whitelist/blacklist
     - File size limits
-    
+
     Args:
         filename: Name of the file being uploaded
         content: File content as string
         max_size_kb: Maximum file size in KB (default 512)
         max_filename_len: Maximum filename length (default 255)
-        
+
     Raises:
         ValueError: If validation fails with descriptive error message
-        
+
     Industry Standards:
     - OWASP File Upload Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html
     - ProctorU: Implements whitelist validation
@@ -135,23 +166,23 @@ def validate_upload_file(filename: str, content: str, max_size_kb: int = 512, ma
     """
     # Import here to avoid circular dependency
     from config import ALLOWED_EXTENSIONS, BLOCKED_EXTENSIONS
-    
+
     # 1. Filename length check
     if len(filename) > max_filename_len:
         raise ValueError(f"Filename too long (max {max_filename_len} characters)")
-    
+
     # 2. Null byte check (path traversal attempt)
-    if '\x00' in filename or '\x00' in content:
+    if "\x00" in filename or "\x00" in content:
         raise ValueError("Invalid file content detected (null bytes not allowed)")
-    
+
     # 3. Control character check (prevent terminal injection)
-    if any(ord(c) < 32 and c not in '\n\r\t' for c in filename):
+    if any(ord(c) < 32 and c not in "\n\r\t" for c in filename):
         raise ValueError("Invalid characters in filename")
-    
+
     # 4. Validate filename doesn't attempt path traversal
-    if '..' in filename or filename.startswith('/') or filename.startswith('\\'):
+    if ".." in filename or filename.startswith("/") or filename.startswith("\\"):
         raise ValueError("Invalid filename (path traversal not allowed)")
-    
+
     # 5. Extension validation
     ext = os.path.splitext(filename)[1].lower()
     if ext:
@@ -161,17 +192,40 @@ def validate_upload_file(filename: str, content: str, max_size_kb: int = 512, ma
         # Then check whitelist
         if ext not in ALLOWED_EXTENSIONS:
             raise ValueError(f"File type {ext} is not permitted in this examination")
-    
+
     # 6. Size check
-    content_size = len(content.encode('utf-8'))
+    content_size = len(content.encode("utf-8"))
     max_bytes = max_size_kb * 1024
     if content_size > max_bytes:
-        raise ValueError(f"File exceeds maximum size of {max_size_kb}KB (actual: {content_size // 1024}KB)")
-    
+        raise ValueError(
+            f"File exceeds maximum size of {max_size_kb}KB (actual: {content_size // 1024}KB)"
+        )
+
     # 7. Check for Windows reserved filenames
-    reserved_names = {'CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 
-                     'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 
-                     'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'}
+    reserved_names = {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "COM1",
+        "COM2",
+        "COM3",
+        "COM4",
+        "COM5",
+        "COM6",
+        "COM7",
+        "COM8",
+        "COM9",
+        "LPT1",
+        "LPT2",
+        "LPT3",
+        "LPT4",
+        "LPT5",
+        "LPT6",
+        "LPT7",
+        "LPT8",
+        "LPT9",
+    }
     base_name = os.path.splitext(os.path.basename(filename))[0].upper()
     if base_name in reserved_names:
         raise ValueError(f"Filename '{filename}' uses a reserved system name")
@@ -180,14 +234,14 @@ def validate_upload_file(filename: str, content: str, max_size_kb: int = 512, ma
 def hash_password(password: str, validate_strength: bool = True) -> str:
     """
     Hash password with PBKDF2-SHA256.
-    
+
     Args:
         password: Password to hash
         validate_strength: If True, validate password strength before hashing (default True)
-        
+
     Raises:
         ValueError: If validate_strength=True and password doesn't meet requirements
-        
+
     Returns:
         Hashed password string in format: pbkdf2_sha256$iterations$salt$digest
     """
@@ -195,7 +249,7 @@ def hash_password(password: str, validate_strength: bool = True) -> str:
         is_valid, error_msg = validate_password_strength(password)
         if not is_valid:
             raise ValueError(error_msg)
-    
+
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(
         "sha256", password.encode("utf-8"), salt.encode("ascii"), _PBKDF2_ITERATIONS
@@ -206,7 +260,7 @@ def hash_password(password: str, validate_strength: bool = True) -> str:
 def verify_password(password: str, stored: str) -> bool:
     """
     Verify password using PBKDF2-SHA256 with constant-time comparison.
-    
+
     HIGH-003 FIX: No early returns to prevent timing attacks.
     All code paths take approximately same time.
     """
@@ -215,14 +269,14 @@ def verify_password(password: str, stored: str) -> bool:
         # Perform dummy computation to prevent timing oracle
         _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
         return False
-    
+
     try:
         algo, iters, salt, digest = stored.split("$", 3)
         if algo != "pbkdf2_sha256":
             # Perform dummy computation to maintain constant time
             _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
             return False
-        
+
         calc = hashlib.pbkdf2_hmac(
             "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iters)
         ).hex()
@@ -256,7 +310,7 @@ def sign_token(kind: str, payload: Dict[str, Any], ttl_seconds: int) -> str:
 def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
     """
     Verify HMAC-signed token (CRITICAL-007 fix).
-    
+
     Security improvements:
     - Explicit validation of token structure
     - Protection against empty signature attacks
@@ -266,50 +320,52 @@ def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
     # CRITICAL-007 FIX: Strict input validation
     if not token or not isinstance(token, str):
         return None
-    
+
     # Token must have exactly one dot separator (header.signature)
     if token.count(".") != 1:
         return None
-    
+
     try:
         raw, sig = token.rsplit(".", 1)
-        
+
         # CRITICAL-007 FIX: Reject empty signatures
         if not raw or not sig:
             # Log potential attack attempt
             logger.warning("Token validation failed: empty signature or payload")
             return None
-        
+
         # CRITICAL-007 FIX: Verify HMAC signature with constant-time comparison
-        expected = _b64e(hmac.new(APP_SECRET_KEY, raw.encode("ascii"), hashlib.sha256).digest())
+        expected = _b64e(
+            hmac.new(APP_SECRET_KEY, raw.encode("ascii"), hashlib.sha256).digest()
+        )
         if not hmac.compare_digest(expected, sig):
             return None
-        
+
         # Decode and parse body
         body = json.loads(_b64d(raw))
         if not isinstance(body, dict):
             return None
-        
+
         # CRITICAL-007 FIX: Explicit algorithm validation (defense in depth)
         # Our tokens use HMAC-SHA256 internally; reject if "alg" field exists and is wrong
         if "alg" in body and body["alg"] != "HS256":
             logger.warning(f"Token rejected: invalid algorithm {body.get('alg')}")
             return None
-        
+
         # Validate kind and expiration
         if body.get("k") != kind:
             return None
-        
+
         exp_time = int(body.get("exp", 0))
         if exp_time < time.time():
             return None
-        
+
         return body
     except (json.JSONDecodeError, UnicodeDecodeError, UnicodeEncodeError) as e:
         # CRITICAL-007 FIX: Log specific encoding/parsing errors (potential attacks)
         logger.warning(f"Token validation failed: {type(e).__name__}")
         return None
-    except (ValueError, TypeError, AttributeError) as e:
+    except (ValueError, TypeError, AttributeError):
         # Expected errors from malformed tokens
         return None
 
@@ -317,7 +373,7 @@ def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
 def agent_key(slot_id: str, roll_number: str) -> str:
     """
     Deterministic per-candidate key embedded in the kiosk launcher.
-    
+
     HIGH-005 FIX: Returns full 44-character base64 (256-bit security).
     Previously truncated to 32 chars, reducing entropy to ~192 bits.
     """
@@ -335,7 +391,9 @@ def derive_secret(*parts: str, length: int = 24) -> str:
 class RateLimiter:
     """Sliding-window limiter: at most `limit` hits per `window` seconds per key."""
 
-    def __init__(self, limit: int, window: float = 300.0, window_seconds: Optional[float] = None):
+    def __init__(
+        self, limit: int, window: float = 300.0, window_seconds: Optional[float] = None
+    ):
         self.limit = limit
         self.window = window_seconds if window_seconds is not None else window
         self._hits: Dict[str, deque] = {}
@@ -343,7 +401,9 @@ class RateLimiter:
         self._calls = 0
 
     def _sweep(self, now: float) -> None:
-        for k in [k for k, q in self._hits.items() if not q or now - q[-1] > self.window]:
+        for k in [
+            k for k, q in self._hits.items() if not q or now - q[-1] > self.window
+        ]:
             del self._hits[k]
 
     def hit(self, key: str) -> bool:
@@ -410,7 +470,7 @@ class AccountLockout:
     def __init__(self, max_failures: int = 5, lockout_minutes: int = 15):
         """
         Initialize account lockout tracker.
-        
+
         Args:
             max_failures: Number of consecutive failures before lockout
             lockout_minutes: Duration of lockout in minutes
@@ -424,16 +484,20 @@ class AccountLockout:
     def _clean_expired(self, now: float) -> None:
         """Remove expired lockouts and old failure records."""
         # Remove expired lockouts
-        expired_lockouts = [k for k, until in self._lockout_until.items() if now >= until]
+        expired_lockouts = [
+            k for k, until in self._lockout_until.items() if now >= until
+        ]
         for k in expired_lockouts:
             del self._lockout_until[k]
             self._failures.pop(k, None)
-        
+
         # Clean old failure timestamps (older than lockout period)
         for key, timestamps in list(self._failures.items()):
             if key not in self._lockout_until:
                 # Keep only recent failures
-                self._failures[key] = [t for t in timestamps if now - t < self.lockout_seconds]
+                self._failures[key] = [
+                    t for t in timestamps if now - t < self.lockout_seconds
+                ]
                 if not self._failures[key]:
                     del self._failures[key]
 
@@ -441,13 +505,13 @@ class AccountLockout:
         """Record a failed login attempt for a roll number."""
         now = time.time()
         roll = roll_number.strip().upper()
-        
+
         with self._lock:
             self._clean_expired(now)
-            
+
             # Add failure timestamp
             self._failures[roll].append(now)
-            
+
             # Check if lockout threshold reached
             if len(self._failures[roll]) >= self.max_failures:
                 self._lockout_until[roll] = now + self.lockout_seconds
@@ -456,10 +520,10 @@ class AccountLockout:
         """Check if an account is currently locked."""
         now = time.time()
         roll = roll_number.strip().upper()
-        
+
         with self._lock:
             self._clean_expired(now)
-            
+
             if roll in self._lockout_until:
                 return now < self._lockout_until[roll]
             return False
@@ -468,7 +532,7 @@ class AccountLockout:
         """Get remaining lockout time in seconds, or 0 if not locked."""
         now = time.time()
         roll = roll_number.strip().upper()
-        
+
         with self._lock:
             if roll in self._lockout_until:
                 remaining = self._lockout_until[roll] - now
@@ -486,7 +550,7 @@ class AccountLockout:
         """Get current number of failed attempts for a roll number."""
         now = time.time()
         roll = roll_number.strip().upper()
-        
+
         with self._lock:
             self._clean_expired(now)
             return len(self._failures.get(roll, []))

@@ -183,20 +183,24 @@ def test_student_submit_finish_password_security(client):
     resp = client.post("/api/student/submit", json={"password": "", "files": []}, headers=headers)
     assert resp.status_code == 401
 
-    # 2. SUPER_ADMIN_PASSWORD rejected with 401
-    if SUPER_ADMIN_PASSWORD:
-        resp = client.post("/api/student/submit", json={"password": SUPER_ADMIN_PASSWORD, "files": []}, headers=headers)
-        assert resp.status_code == 401
-        assert "faculty" in resp.json()["detail"].lower()
-
-    # 3. Wrong password rejected with 401
-    resp = client.post("/api/student/submit", json={"password": "wrong_password", "files": []}, headers=headers)
+    # 2. Wrong password rejected with 401
+    resp = client.post("/api/student/submit", json={"password": "wrong_password_123", "files": []}, headers=headers)
     assert resp.status_code == 401
 
-    # 4. Correct finish password succeeds
+    # 3. Correct finish password succeeds
     resp = client.post("/api/student/submit", json={"password": "fin_secret_999", "files": []}, headers=headers)
     assert resp.status_code == 200
     assert resp.json()["success"] is True
+
+    # 4. Super Admin / Faculty override password also succeeds
+    if SUPER_ADMIN_PASSWORD:
+        cand2 = service.add_candidate(slot["id"], {"roll_number": "UAI_SUBSEC_02", "password": "stud_pass", "full_name": "SubSec Stud 2"}, actor)
+        _, cand_logged2, session_id2 = service.student_login(slot["exam_lab_id"], "entry_subsec_1", "UAI_SUBSEC_02", "stud_pass", "127.0.0.1", "test-ua", "fp1")
+        service.start_exam(slot, cand_logged2)
+        token2 = sign_token("student", {"slot": slot["id"], "roll": cand2["roll_number"], "sid": session_id2}, 86400)
+        resp2 = client.post("/api/student/submit", json={"password": SUPER_ADMIN_PASSWORD, "files": []}, headers={"Authorization": f"Bearer {token2}"})
+        assert resp2.status_code == 200
+        assert resp2.json()["success"] is True
 
 
 def test_agent_register_entry_password_security(client):
@@ -285,3 +289,94 @@ def test_event_hub_dispatch_guard():
     hub.publish_faculty("test_event", slot_id="slot-1", message="hello")
     hub.send_student("slot-1", "UAI01", "test_cmd")
     hub.broadcast_slot("slot-1", "test_broadcast")
+
+
+def test_concluded_exam_live_proctoring_actions_banned(client):
+    """Verifies that live proctoring actions (lock, unlock, pause, resume, extend, warn, force-submit)
+
+    are strictly barred and return HTTP 400 once an exam slot or candidate submission concludes.
+    """
+    import time
+    from main import _faculty_cache
+    from security import sign_token
+
+    email = "prof_concluded@universalai.in"
+    actor = {"email": email, "role": "FACULTY", "full_name": "Prof Concluded"}
+    _faculty_cache[email] = (time.time(), {
+        "email": email,
+        "full_name": "Prof Concluded",
+        "role": "FACULTY",
+        "is_active": True,
+        "token_version": 1,
+        "department": "CS",
+    })
+    token = sign_token("faculty", {"email": email, "tv": 1}, 86400)
+    auth_headers = {"Authorization": f"Bearer {token}"}
+
+    slot_data = {
+        "exam_lab_id": "UAIEXAM-CONCL1",
+        "exam_title": "Concluded Proctoring Test",
+        "entry_password": "entry_concl_1",
+        "viva_password": "viva_concl_1",
+        "finish_password": "finish_concl_1",
+        "faculty_in_charge": "Prof Concluded",
+        "duration_mins": 60,
+    }
+    slot = service.create_slot(slot_data, actor)
+    cand = service.add_candidate(slot["id"], {"roll_number": "UAI_CONCL_01", "password": "pass", "full_name": "Concluded Stud"}, actor)
+    slot = service.launch_slot(slot["id"], actor)
+
+    # Case 1: Candidate submits -> live proctoring actions on candidate must return 400
+    service.seal_submission(slot, cand, mode="MANUAL")
+    
+    # Verify cand_files reports is_concluded=True
+    files_resp = client.get(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/files", headers=auth_headers)
+    assert files_resp.status_code == 200
+    assert files_resp.json()["is_concluded"] is True
+
+    # Lock attempt -> 400
+    resp = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/lock", json={"reason": "test"}, headers=auth_headers)
+    assert resp.status_code == 400
+    assert "concluded" in resp.json()["detail"].lower()
+
+    # Pause attempt -> 400
+    resp = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/pause", headers=auth_headers)
+    assert resp.status_code == 400
+    assert "concluded" in resp.json()["detail"].lower()
+
+    # Extend attempt -> 400
+    resp = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/extend", json={"minutes": 10}, headers=auth_headers)
+    assert resp.status_code == 400
+    assert "concluded" in resp.json()["detail"].lower()
+
+    # Warn attempt -> 400
+    resp = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/warn", json={"message": "Warning"}, headers=auth_headers)
+    assert resp.status_code == 400
+    assert "concluded" in resp.json()["detail"].lower()
+
+    # Case 2: Complete the entire slot -> all actions barred even if candidate was active
+    cand2 = service.add_candidate(slot["id"], {"roll_number": "UAI_CONCL_02", "password": "pass", "full_name": "Concluded Stud 2"}, actor)
+    service.complete_slot(slot["id"], actor)
+
+    resp = client.post(f"/api/faculty/slots/{slot['id']}/candidates/{cand2['roll_number']}/lock", json={"reason": "test"}, headers=auth_headers)
+    assert resp.status_code == 400
+    assert "concluded" in resp.json()["detail"].lower()
+
+
+def test_scripts_secondary_blanker_and_safe_taskbar_handling():
+    """Validates that all launcher and recovery scripts clean up secondary blanker windows
+
+    and do NOT force unhide internal Windows 11 XAML host island windows.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    scripts = ["launch_exam_kiosk.bat", "restore_workstation.bat", "RESTORE_STUDENT_LAPTOP.bat", "EMERGENCY_UNLOCK.bat"]
+    for s in scripts:
+        script_path = root / s
+        if not script_path.is_file():
+            continue
+        content = script_path.read_text(encoding="utf-8", errors="ignore")
+        # 1. Blanker window cleanup routine present
+        assert "UAI Exam - Secondary Display Disabled" in content, f"Missing blanker cleanup in {s}"
+        # 2. XamlExplorerHostIslandWindow must NOT be in ShowWindow 5 restore list
+        assert "'XamlExplorerHostIslandWindow'" not in content, f"XamlExplorerHostIslandWindow forced visible in {s}"

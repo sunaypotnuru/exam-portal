@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { BarChart2, Globe, FileText, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2 } from 'lucide-react';
 import { studentApi } from '../../services/api';
 import { bundle } from '../../services/webviewUtils';
+import ConfirmModal from './ConfirmModal';
 
 export default function VisualizerPanel({
   files = [],
@@ -13,6 +14,7 @@ export default function VisualizerPanel({
 }) {
   const [tab, setTab] = useState('plots'); // 'plots' | 'web'
   const [artifacts, setArtifacts] = useState([]);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selectedHtml, setSelectedHtml] = useState(null);
   const [expandedPlot, setExpandedPlot] = useState(null);
@@ -162,11 +164,7 @@ export default function VisualizerPanel({
                   <RotateCcw size={12} />
                 </button>
                 <button
-                  onClick={() => {
-                    if (window.confirm('Clear all generated visualizations from panel?')) {
-                      setArtifacts([]);
-                    }
-                  }}
+                  onClick={() => setConfirmClear(true)}
                   title="Clear Visualizations"
                   style={{
                     background: 'transparent',
@@ -726,6 +724,18 @@ export default function VisualizerPanel({
             </div>
           )}
         </div>
+      )}
+      {confirmClear && (
+        <ConfirmModal
+          isOpen={confirmClear}
+          title="Clear Visualizations"
+          message="Clear all generated charts, graphs, and plots from the preview panel?"
+          confirmText="Clear Panel"
+          confirmStyle="danger"
+          icon="trash"
+          onConfirm={() => setArtifacts([])}
+          onClose={() => setConfirmClear(false)}
+        />
       )}
     </div>
   );

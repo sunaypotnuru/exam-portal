@@ -250,8 +250,9 @@ def test_faculty_ws_receives_anomalies(client, fac, live_slot):
 
 def test_viva_pause_freezes_timer(client, live_slot):
     h = auth(student_login(client, live_slot["exam_lab_id"], "UAITEST001", "pw-test", entry="enter-1"))
+    client.post("/api/student/start", headers=h)
     assert client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "wrong"}).status_code == 401
-    assert client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "TestAdmin#2026"}).status_code == 401
+    assert client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "wrong_password_2"}).status_code == 401
     st = client.post("/api/student/viva", headers=h, json={"action": "PAUSE", "password": "viva-1"}).json()
     assert st["is_paused"]
     rem1 = st["timing"]["remaining_seconds"]

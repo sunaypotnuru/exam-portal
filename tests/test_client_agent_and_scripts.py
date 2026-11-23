@@ -53,6 +53,7 @@ def test_kbdllhookstruct_64bit_alignment():
     assert KBDLLHOOKSTRUCT.dwExtraInfo.offset == 16, "dwExtraInfo (ULONG_PTR) must align at offset 16"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows keyboard hook test")
 def test_keyboard_intercept_combinations():
     """Test that all required key combinations are blocked by _keyboard_proc."""
     mock_agent = MagicMock()
@@ -211,6 +212,62 @@ def test_keyboard_intercept_combinations():
     # 18. Agent-authorized injection (UAI_KEY_MAGIC): VK_ESCAPE passes through to dismiss switcher
     with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0) as mock_next:
         assert simulate_key(VK["ESCAPE"], flags=LLKHF_INJECTED, extra_info=proctor_agent.UAI_KEY_MAGIC) == 0
+        assert mock_next.called
+
+    # 19. OEM Touchpad synthetic driver chords (ELAN, Synaptics, ALPS) MUST be blocked
+    # Injected Ctrl+Tab (tab switching gesture)
+    assert simulate_key(VK["TAB"], flags=LLKHF_INJECTED, down_keys=(VK["CONTROL"],)) == 1
+    assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
+    assert "Ctrl+Tab" in mock_agent.report.call_args[0][1]
+
+    # Injected Alt+Left (browser back swipe gesture)
+    assert simulate_key(VK["LEFT"], flags=LLKHF_INJECTED | LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
+    assert "Alt+Arrow" in mock_agent.report.call_args[0][1]
+
+    # Injected Win+Tab (task view swipe gesture)
+    assert simulate_key(VK["TAB"], flags=LLKHF_INJECTED, down_keys=(VK["LWIN"],)) == 1
+    assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
+    assert "Win+Tab" in mock_agent.report.call_args[0][1]
+
+    # Injected Win+D (show desktop swipe gesture)
+    assert simulate_key(ord("D"), flags=LLKHF_INJECTED, down_keys=(VK["LWIN"],)) == 1
+    assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
+    assert "Desktop shortcut blocked" in mock_agent.report.call_args[0][1]
+
+    # Injected Ctrl+PageDown (tab switch gesture)
+    assert simulate_key(VK["NEXT"], flags=LLKHF_INJECTED, down_keys=(VK["CONTROL"],)) == 1
+    assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
+    assert "Ctrl+PageUp/Down" in mock_agent.report.call_args[0][1]
+
+    # Legitimate injected typing character (e.g. accessibility IME or text entry) passes through
+    with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0) as mock_next:
+        assert simulate_key(ord("A"), flags=LLKHF_INJECTED) == 0
+        assert mock_next.called
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows mouse hook test")
+def test_mouse_gesture_hook():
+    """Verify WH_MOUSE_LL hook swallows WM_MOUSEHWHEEL and hardware Back/Forward buttons."""
+    mock_agent = MagicMock()
+    mock_agent.enforcing = True
+    proctor_agent._agent = mock_agent
+
+    WM_MOUSEHWHEEL = 0x020E
+    WM_XBUTTONDOWN = 0x020B
+    WM_XBUTTONUP = 0x020C
+    WM_LBUTTONDOWN = 0x0201
+
+    # WM_MOUSEHWHEEL (trackpad horizontal swipe / overscroll navigation) must be swallowed
+    assert proctor_agent._mouse_proc(0, WM_MOUSEHWHEEL, 0) == 1
+
+    # WM_XBUTTONDOWN / UP (hardware Back & Forward navigation buttons) must be swallowed
+    assert proctor_agent._mouse_proc(0, WM_XBUTTONDOWN, 0) == 1
+    assert proctor_agent._mouse_proc(0, WM_XBUTTONUP, 0) == 1
+
+    # Standard mouse click must pass through to CallNextHookEx
+    with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0) as mock_next:
+        assert proctor_agent._mouse_proc(0, WM_LBUTTONDOWN, 0) == 0
         assert mock_next.called
 
 
@@ -884,4 +941,95 @@ def test_foreground_blacklisted_window_title_suppression(tmp_path):
                                                 mock_kill.assert_called_once()
                                                 assert mock_focus.called
                                                 assert any(e["event_type"] == "BLACKLISTED_WINDOW_DETECTED" for e in agent.events)
+
+
+def test_audio_endpoint_headphone_lockdown_in_scripts():
+    """Verify scripts enforce AudioEndpoint lockdown (disabling headphones) and restoration."""
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+
+    # In launch_exam_kiosk.bat, AudioEndpoint headphones must be disabled
+    assert "AudioEndpoint" in launch_bat
+    assert "Disable-PnpDevice" in launch_bat
+    assert "Headphone|Headset|Earphone|AirPods|Buds" in launch_bat
+
+    # In restore_workstation.bat, AudioEndpoint must be re-enabled
+    assert "AudioEndpoint" in restore_bat
+    assert "Enable-PnpDevice" in restore_bat
+    assert "Headphone|Headset|Earphone|AirPods|Buds" in restore_bat
+
+    # If running on host where emergency unlock scripts are present, verify them too
+    for script_name in ("EMERGENCY_UNLOCK.bat", "RESTORE_STUDENT_LAPTOP.bat"):
+        script_path = PROJECT_ROOT / script_name
+        if script_path.is_file():
+            content = script_path.read_text(encoding="utf-8")
+            assert "AudioEndpoint" in content
+            assert "Enable-PnpDevice" in content
+            assert "Headphone|Headset|Earphone|AirPods|Buds" in content
+
+
+def test_kiosk_auto_restores_workstation_and_includes_restore_bat():
+    """Verify kiosk script auto-invokes RESTORE_STUDENT_LAPTOP.bat and backend packages it into download.zip."""
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert 'call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent' in launch_bat
+    assert "taskkill /F /IM explorer.exe" in launch_bat
+    assert "start explorer.exe" in launch_bat
+
+    backend_main = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
+    assert "RESTORE_STUDENT_LAPTOP.bat" in backend_main
+    assert 'zf.write(r_src, r_name)' in backend_main
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows user32 foreground watchdog test")
+def test_cmd_launcher_and_settings_whitelisted_in_foreground_watchdog(tmp_path):
+    """Verify cmd launcher and settings windows are suppressed without generating violation events."""
+    agent = Watchdog(
+        server="http://localhost:8000",
+        slot_id="slot-1",
+        roll="CS101",
+        key="key123",
+        state_dir=str(tmp_path)
+    )
+    agent.enforcing = True
+    agent._exam_hwnd = 10001
+    agent._exam_pid = 5001
+
+    mock_hwnd = 50005
+    mock_pid = 9005
+
+    def _set_buf(val):
+        def _inner(hwnd, buf, maxlen):
+            buf.value = val
+            return len(val)
+        return _inner
+
+    with patch.object(proctor_agent, "IS_WINDOWS", True):
+        with patch.object(proctor_agent.user32, "IsWindow", return_value=True):
+            with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd):
+                with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", side_effect=lambda h, p: setattr(p._obj, "value", mock_pid)):
+                    with patch.object(proctor_agent.user32, "ShowWindow") as mock_show:
+                        with patch.object(agent, "_focus_exam_window") as mock_focus:
+                            # Test 1: cmd.exe with Kiosk Launcher title -> minimized, NO violation event
+                            with patch.object(agent, "_process_name", return_value="cmd.exe"):
+                                with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Administrator:  UAI Lab Examinations - Secure Kiosk Launcher")):
+                                    with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf("ConsoleWindowClass")):
+                                        agent._check_foreground()
+                                        mock_show.assert_called_with(mock_hwnd, 6)
+                                        assert mock_focus.called
+                                        assert not any(e["event_type"] == "FOREGROUND_APP_CHANGED" for e in agent.events)
+
+                            agent.events.clear()
+                            mock_show.reset_mock()
+                            mock_focus.reset_mock()
+
+                            # Test 2: ApplicationFrameHost.exe (Settings) -> minimized, NO violation event
+                            with patch.object(agent, "_process_name", return_value="applicationframehost.exe"):
+                                with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Settings")):
+                                    with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf("ApplicationFrameWindow")):
+                                        agent._check_foreground()
+                                        mock_show.assert_called_with(mock_hwnd, 6)
+                                        assert mock_focus.called
+                                        assert not any(e["event_type"] == "FOREGROUND_APP_CHANGED" for e in agent.events)
+
+
 

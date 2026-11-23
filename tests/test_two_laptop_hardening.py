@@ -32,6 +32,7 @@ def test_sub_millisecond_winevent_hooks():
         assert mock_force.called
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows touchpad test")
 def test_touchpad_gestures_elan_and_synaptics_coverage():
     """Verify disable_touchpad_gestures and restore_touchpad_gestures target PrecisionTouchPad, ELAN, and Synaptics."""
     mock_winreg = MagicMock()
@@ -40,18 +41,26 @@ def test_touchpad_gestures_elan_and_synaptics_coverage():
     mock_winreg.CreateKeyEx.return_value = mock_key
     mock_winreg.QueryValueEx.return_value = (1, 4)
 
+    mock_user32 = MagicMock()
+
     with patch.dict("sys.modules", {"winreg": mock_winreg}), \
          patch.dict(os.environ, {"PYTEST_CURRENT_TEST": "", "UAI_MOCK_ENV": ""}), \
-         patch.object(proctor_agent, "IS_WINDOWS", True):
+         patch.object(proctor_agent, "IS_WINDOWS", True), \
+         patch.object(proctor_agent.ctypes.windll, "user32", mock_user32), \
+         patch("subprocess.run"):
         # Force fresh call
         res = proctor_agent.disable_touchpad_gestures()
         assert res is True
-        
+
         # Verify winreg was called for PrecisionTouchPad, ELAN, and Synaptics
         created_paths = [call[0][1] for call in mock_winreg.CreateKeyEx.call_args_list]
         assert any("PrecisionTouchPad" in p for p in created_paths)
         assert any("Elantech" in p for p in created_paths)
         assert any("Synaptics" in p for p in created_paths)
+
+        # Call restore as well to test clean restoration and ensure zero side effects
+        proctor_agent.restore_touchpad_gestures()
+        assert mock_winreg.OpenKey.called
 
 
 def test_no_points_accumulated_while_candidate_locked():

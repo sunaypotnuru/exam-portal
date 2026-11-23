@@ -94,6 +94,7 @@ BLACKLIST_PROCESSES = {
     "taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "perfmon.exe", "resmon.exe",
     # AI assistants & AI IDEs
     "chatgpt.exe", "claude.exe", "copilot.exe", "gemini.exe", "perplexity.exe", "cursor.exe", "windsurf.exe",
+    "antigravity.exe", "antigravity-browser.exe", "agy.exe",
     "tabnine.exe", "codeium.exe", "github-copilot.exe", "cody.exe", "supermaven.exe", "continue.exe",
     "ollama.exe", "ollama app.exe", "lmstudio.exe", "lm studio.exe",
     "jan.exe", "gpt4all.exe", "msty.exe", "kiro.exe", "trae.exe", "zed.exe",
@@ -118,7 +119,7 @@ BLACKLIST_PROCESSES = {
     # communication & email
     "outlook.exe", "olk.exe", "hxoutlook.exe", "hxcalendarappimm.exe", "hxtsr.exe",
     "discord.exe", "discordptb.exe", "discordcanary.exe", "discorddevelopment.exe", "telegram.exe", "whatsapp.exe",
-    "whatsapp.root.exe", "whatsapp.host.exe", "whatsappdesktop.exe", "slack.exe", "teams.exe", "ms-teams.exe", "msteams.exe",
+    "whatsapp.root.exe", "whatsapp.host.exe", "whatsappdesktop.exe", "whatsapp.service.exe", "slack.exe", "teams.exe", "ms-teams.exe", "msteams.exe",
     "zoom.exe", "zoommeetings.exe", "cpthost.exe", "airhost.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe", "skype.exe", "skypeapp.exe", "skypehost.exe", "lync.exe",
     # other browsers (only dedicated Google Chrome kiosk session is permitted)
     "msedge.exe", "msedgeview2.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "torbrowser.exe", "iexplore.exe", "arc.exe",
@@ -133,10 +134,16 @@ BLACKLIST_PROCESSES = {
     "vmware.exe", "vmplayer.exe", "virtualbox.exe", "virtualboxvm.exe", "qemu-system-x86_64.exe",
     # virtual displays / cameras
     "spacedesk.exe", "spacedeskservice.exe", "duetdisplay.exe", "splashtopwiredxdisplay.exe",
-    # OEM / graphics control panels and gaming hubs that popup over kiosks
+    # OEM / graphics control panels and gaming hubs that popup over kiosks (HP, Dell, ASUS, Lenovo, Acer, MSI)
     "igcc.exe", "intelgraphicscommandcenter.exe", "cptoolhost.exe", "igfxtray.exe", "gcctranslator.exe",
     "omencommandcenter.exe", "omengaminghub.exe", "omencap.exe", "omencommandcenterbackground.exe",
-    "hpsystemeventutilityhost.exe", "hpsystemeventutility.exe", "hpcommrecovery.exe",
+    "hpsystemeventutilityhost.exe", "hpsystemeventutility.exe", "hpcommrecovery.exe", "hphotkey.exe", "hphotkeyservice.exe",
+    "armourycrate.exe", "armourycrate.usersessionhelper.exe", "armourycrate.service.exe", "asusappservice.exe", "g-helper.exe", "screenxpert.exe", "myasus.exe", "asusosd.exe",
+    "awcc.exe", "awcc.service.exe", "alienwarecommandcenter.exe", "ddm.exe", "delloptimizer.exe", "dellservice.exe", "dellsupportassist.exe",
+    "lenovovantage.exe", "lenovolegiontoolkit.exe", "lenovohotkeys.exe", "lenovosmartkey.exe", "vantagecoreaddin.exe",
+    "nitrosense.exe", "predatorsense.exe", "quickaccess.exe", "acerportal.exe",
+    "msicenter.exe", "dragoncenter.exe", "truecolor.exe",
+    "radeonsoftware.exe", "amdsoftware.exe", "cncmd.exe", "nvidia share.exe",
     # interview / exam cheating assistants and more AI desktop apps
     "cluely.exe", "interviewcoder.exe", "leetcode wizard.exe", "finalroundai.exe", "parakeetai.exe", "chatbox.exe",
     "cherry studio.exe", "cherrystudio.exe", "warp.exe", "grok.exe", "deepseek.exe", "kimi.exe", "doubao.exe", "qwen.exe",
@@ -221,6 +228,7 @@ BLACKLIST_PROCESSES = {
 BLACKLIST_WINDOW_TITLES = (
     # AI assistants
     "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
+    "antigravity", "antigravity-browser",
     "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
     "meta ai", "v0.dev", "kimi", "qwen", "chatgpt desktop", "claude desktop", "gemini desktop",
     "cluely", "interviewcoder", "interview coder", "finalroundai", "final round ai",
@@ -272,6 +280,8 @@ BLACKLIST_NAME_PATTERNS = [
     r"msteams",
     r"telegram",
     r"whatsapp",
+    r"antigravity",
+    r"\bagy\b",
     r"deepseek",
     r"copilot",
     r"gemini",
@@ -596,16 +606,50 @@ def disable_touchpad_gestures() -> bool:
             user32 = ctypes.windll.user32
             HWND_BROADCAST = 0xFFFF
             WM_SETTINGCHANGE = 0x001A
-            for param in ("TouchGestureSetting", "Policy", "ImmersiveColorSet"):
+            for param in ("PrecisionTouchPad", "TouchGestureSetting", "Policy", "Environment", "ImmersiveColorSet", ""):
                 user32.SendMessageTimeoutW(
                     HWND_BROADCAST,
                     WM_SETTINGCHANGE,
                     0,
-                    ctypes.c_wchar_p(param),
+                    ctypes.c_wchar_p(param) if param else None,
                     0x0002,  # SMTO_ABORTIFHUNG
-                    2000,
+                    1000,
                     None
                 )
+            # SPI_SETGESTUREVISUALIZATION (0x0057)
+            try:
+                user32.SystemParametersInfoW(0x0057, 0, 0, 3)
+            except Exception:
+                pass
+            # Force immediate Explorer gesture table refresh without reboot
+            try:
+                subprocess.run(
+                    ["rundll32.exe", "user32.dll,UpdatePerUserSystemParameters", "1,", "True"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                    **_hidden_spawn_kwargs()
+                )
+            except Exception:
+                pass
+            # If launched standalone and Explorer was not restarted by launcher, restart to flush gesture cache
+            if not os.environ.get("UAI_EXPLORER_RESTARTED") and not os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("UAI_MOCK_ENV"):
+                try:
+                    subprocess.run(
+                        ["taskkill", "/F", "/IM", "explorer.exe"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=2,
+                        **_hidden_spawn_kwargs()
+                    )
+                    subprocess.Popen(
+                        ["explorer.exe"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        **_hidden_spawn_kwargs()
+                    )
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -660,6 +704,10 @@ def restore_touchpad_gestures() -> None:
                 "FourFingerTapEnabled",
                 "ThreeFingerSwipeEnabled",
                 "FourFingerSwipeEnabled",
+                "ThreeFingerSlideHorzAction",
+                "ThreeFingerSlideVertAction",
+                "FourFingerSlideHorzAction",
+                "FourFingerSlideVertAction",
                 "ThreeFingerHorzAction",
                 "ThreeFingerUpAction",
                 "ThreeFingerDownAction",
@@ -689,7 +737,8 @@ def restore_touchpad_gestures() -> None:
                     "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
                     "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable",
                     "3FingerSlideEnabled", "4FingerSlideEnabled",
-                    "3FingerTapEnabled", "4FingerTapEnabled"
+                    "3FingerTapEnabled", "4FingerTapEnabled",
+                    "SwitchWindow_Enable", "ShowDesktop_Enable"
                 )
                 for k in elan_keys:
                     orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
@@ -706,7 +755,8 @@ def restore_touchpad_gestures() -> None:
                 syn_keys = (
                     "3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe",
                     "3FingerTap", "4FingerTap",
-                    "ThreeFingerAction", "FourFingerAction"
+                    "ThreeFingerAction", "FourFingerAction",
+                    "MultiFingerGestures", "ThreeFingerSwipeAction", "FourFingerSwipeAction"
                 )
                 for k in syn_keys:
                     orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
@@ -715,6 +765,31 @@ def restore_touchpad_gestures() -> None:
                 winreg.CloseKey(key)
             except Exception:
                 pass
+
+        # 2d. Restore ALPS Touchpad settings
+        for alps_path, pfx in ((r"Software\Alps\Apoint\Gesture", "ALPS_Gesture"), (r"Software\Alps\Apoint", "ALPS_Apoint")):
+            try:
+                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, alps_path, 0, winreg.KEY_SET_VALUE)
+                alps_keys = ("ThreeFingerGesture", "FourFingerGesture", "ThreeFingerSwipe", "FourFingerSwipe", "MultiFingerEnable")
+                for k in alps_keys:
+                    orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
+                    val = 1 if orig is None else orig
+                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
+                winreg.CloseKey(key)
+            except Exception:
+                pass
+
+        # 2e. Restore ASUS Smart Gesture settings
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\ASUS\ASUS Smart Gesture", 0, winreg.KEY_SET_VALUE)
+            asus_keys = ("ThreeFingerSwipe", "FourFingerSwipe", "ThreeFingerTap", "FourFingerTap")
+            for k in asus_keys:
+                orig = _touchpad_orig_settings.get(f"ASUS_{k}")
+                val = 1 if orig is None else orig
+                winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
+            winreg.CloseKey(key)
+        except Exception:
+            pass
 
         # 3. Restore EdgeUI policies (AllowEdgeSwipe, TurnOffMultitaskingGestures)
         for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
@@ -839,15 +914,18 @@ def restore_topmost_windows() -> None:
         GWL_EXSTYLE = -20
         WS_EX_TOPMOST = 0x00000008
         HWND_NOTOPMOST = wintypes.HWND(-2)
-        SWP_FLAGS = 0x0002 | 0x0001 | 0x0040  # SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+        SWP_FLAGS = 0x0002 | 0x0001 | 0x0010  # SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE (never SWP_SHOWWINDOW)
 
         def enum_cb(hwnd, lparam):
             try:
+                # Never touch or force-display hidden background/system windows
+                if not user32.IsWindowVisible(hwnd):
+                    return True
                 ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
                 if ex & WS_EX_TOPMOST:
                     buf = ctypes.create_unicode_buffer(256)
                     user32.GetClassNameW(hwnd, buf, 256)
-                    if buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "TaskSwitcherWnd", "MultitaskingViewFrame"):
+                    if buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "TaskSwitcherWnd", "MultitaskingViewFrame", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"):
                         user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FLAGS)
             except Exception:
                 pass
@@ -955,7 +1033,13 @@ def post_multipart(url: str, fields: Dict[str, str], files: Dict[str, Tuple[str,
 # Windows Win32 API Definitions & Keyboard Hook (64-bit safe)
 # -----------------------------------------------------------------------------
 WH_KEYBOARD_LL = 13
+WH_MOUSE_LL = 14
 WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
+WM_MOUSEHWHEEL = 0x020E
+WM_XBUTTONDOWN = 0x020B
+WM_XBUTTONUP = 0x020C
+WM_NCXBUTTONDOWN = 0x00AB
+WM_NCXBUTTONUP = 0x00AC
 VK = {
     "BACK": 0x08, "TAB": 0x09, "RETURN": 0x0D, "ESCAPE": 0x1B, "SPACE": 0x20,
     "PRIOR": 0x21, "NEXT": 0x22, "END": 0x23, "HOME": 0x24, "LEFT": 0x25, "UP": 0x26, "RIGHT": 0x27, "DOWN": 0x28,
@@ -979,9 +1063,11 @@ UAI_KEY_MAGIC = 0x554149  # 'UAI' in hex to distinguish agent-injected control k
 
 _agent: Optional["Watchdog"] = None
 _hook_handle = None
+_mouse_hook_handle = None
 _hook_thread_id = 0
 _winevent_hook = None
 _winevent_proc_ref = None
+_mouse_proc_ref = None
 WM_QUIT = 0x0012
 
 WINFUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
@@ -1442,21 +1528,6 @@ def _keyboard_proc(n_code, w_param, l_param):
             if vk in HARDWARE_KEYS:
                 return 1
 
-            # Suppress keyboard injection anomalies for standard typing and editing shortcuts (Ctrl+S, Ctrl+C, Ctrl+V, etc.)
-            is_common_edit = (
-                vk in (
-                    ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
-                    ord("c"), ord("v"), ord("s"), ord("a"), ord("z"), ord("x"), ord("y"),
-                )
-                or (0x30 <= vk <= 0x5A)  # 0-9, A-Z
-                or (VK["SPACE"] <= vk <= VK["DOWN"])
-            )
-            if (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) and vk not in (VK["MENU"], VK["LMENU"], VK["RMENU"]):
-                # Never count anomalies or block normal typing or Ctrl+S / Ctrl+C / Ctrl+V
-                if is_common_edit or ctrl:
-                    return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
-                blocked = ("KEYBOARD_INJECTION_BLOCKED", f"Injected synthetic keystroke blocked: VK {hex(vk)}", "")
-
             # 2. System task switching, menu escapes, and window management
             if vk == VK["TAB"] and alt:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Tab blocked", "Window switching is not allowed.")
@@ -1481,6 +1552,8 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Enter blocked", "Display switching is disabled.")
             elif (vk in (VK["LEFT"], VK["RIGHT"])) and alt:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Arrow history navigation blocked", "History navigation is disabled.")
+            elif alt and vk == VK["HOME"]:
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Home blocked", "Homepage navigation is disabled.")
             elif ctrl and alt and (vk in (VK["F12"], VK["F11"], VK["F8"], VK["UP"], VK["DOWN"], VK["LEFT"], VK["RIGHT"]) or ord("0") <= vk <= ord("9")):
                 return 1  # Swallow Intel graphics and display orientation hotkeys silently without anomaly
             elif win:
@@ -1570,6 +1643,28 @@ def _keyboard_proc(n_code, w_param, l_param):
                     else:
                         blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
 
+            # 8. Filter unauthorized synthetic keystrokes and OEM touchpad driver injections
+            # Executed only after all prohibited shortcut checks above pass.
+            if not blocked and (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) and vk not in (VK["MENU"], VK["LMENU"], VK["RMENU"]):
+                is_common_edit = (
+                    vk in (
+                        ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
+                        ord("c"), ord("v"), ord("s"), ord("a"), ord("z"), ord("x"), ord("y"),
+                    )
+                    or (0x30 <= vk <= 0x5A)  # 0-9, A-Z
+                    or (VK["SPACE"] <= vk <= VK["DOWN"])
+                )
+                allowed_injected = (
+                    (is_common_edit and not (alt or win))
+                    or (ctrl and not (alt or win) and vk in (
+                        ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
+                        ord("c"), ord("v"), ord("s"), ord("a"), ord("z"), ord("x"), ord("y"),
+                    ))
+                )
+                if allowed_injected:
+                    return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
+                blocked = ("KEYBOARD_INJECTION_BLOCKED", f"Injected synthetic keystroke blocked: VK {hex(vk)}", "")
+
             if blocked:
                 _agent.report(blocked[0], blocked[1])
                 try:
@@ -1581,11 +1676,85 @@ def _keyboard_proc(n_code, w_param, l_param):
     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
 
+def _mouse_proc(n_code: int, w_param: int, l_param: int) -> int:
+    """O(1) low-level mouse hook to block trackpad horizontal swipe & mouse back/forward buttons."""
+    if n_code >= 0 and _agent is not None and _agent.enforcing:
+        # 1. Swallowing WM_MOUSEHWHEEL completely blocks trackpad 2/3-finger horizontal gestures
+        # from triggering Chromium overscroll history navigation or horizontal pan bypasses.
+        if w_param == WM_MOUSEHWHEEL:
+            return 1
+        # 2. Block hardware/driver Back & Forward navigation buttons (XBUTTON1 / XBUTTON2)
+        if w_param in (WM_XBUTTONDOWN, WM_XBUTTONUP, WM_NCXBUTTONDOWN, WM_NCXBUTTONUP):
+            return 1
+    return user32.CallNextHookEx(_mouse_hook_handle, n_code, w_param, l_param)
+
+
+# -----------------------------------------------------------------------------
+# Win32 Isolated Exam Desktop Manager (CreateDesktopW / SwitchDesktop)
+# -----------------------------------------------------------------------------
+class DesktopIsolationManager:
+    """Manages an isolated Win32 Desktop (CreateDesktopW / SwitchDesktop) for BYOD exam security."""
+
+    def __init__(self, desktop_name: str = "SecureExamDesktop") -> None:
+        self.desktop_name = desktop_name
+        self.h_orig_desktop = None
+        self.h_exam_desktop = None
+        self.is_isolated = False
+
+    def enter(self) -> bool:
+        if not IS_WINDOWS or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
+            return False
+        try:
+            GENERIC_ALL = 0x10000000
+            user32.CreateDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+            user32.CreateDesktopW.restype = wintypes.HDESK
+            user32.OpenDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            user32.OpenDesktopW.restype = wintypes.HDESK
+            user32.SwitchDesktop.argtypes = [wintypes.HDESK]
+            user32.SwitchDesktop.restype = wintypes.BOOL
+            user32.CloseDesktop.argtypes = [wintypes.HDESK]
+            user32.CloseDesktop.restype = wintypes.BOOL
+            user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+            user32.GetThreadDesktop.restype = wintypes.HDESK
+            user32.SetThreadDesktop.argtypes = [wintypes.HDESK]
+            user32.SetThreadDesktop.restype = wintypes.BOOL
+
+            tid = kernel32.GetCurrentThreadId()
+            self.h_orig_desktop = user32.GetThreadDesktop(tid)
+            self.h_exam_desktop = user32.CreateDesktopW(self.desktop_name, None, None, 0, GENERIC_ALL, None)
+            if not self.h_exam_desktop:
+                self.h_exam_desktop = user32.OpenDesktopW(self.desktop_name, 0, False, GENERIC_ALL)
+            if self.h_exam_desktop:
+                user32.SetThreadDesktop(self.h_exam_desktop)
+                user32.SwitchDesktop(self.h_exam_desktop)
+                self.is_isolated = True
+                print(f"[DESKTOP] Switched to isolated desktop '{self.desktop_name}'.")
+                return True
+        except Exception as exc:
+            print(f"[DESKTOP] Could not isolate desktop: {exc}")
+        return False
+
+    def exit(self) -> None:
+        if not self.is_isolated:
+            return
+        try:
+            if self.h_orig_desktop:
+                user32.SwitchDesktop(self.h_orig_desktop)
+                user32.SetThreadDesktop(self.h_orig_desktop)
+            if self.h_exam_desktop:
+                user32.CloseDesktop(self.h_exam_desktop)
+                self.h_exam_desktop = None
+            self.is_isolated = False
+            print("[DESKTOP] Restored original desktop.")
+        except Exception as exc:
+            print(f"[DESKTOP] Error restoring desktop: {exc}")
+
+
 # -----------------------------------------------------------------------------
 # Watchdog
 # -----------------------------------------------------------------------------
 class Watchdog:
-    def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: str, ca_cert: Optional[str] = None):
+    def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: str, ca_cert: Optional[str] = None, isolated_desktop: bool = False):
         server_str = server.strip().rstrip("/")
         if not server_str.startswith("http://") and not server_str.startswith("https://"):
             server_str = f"http://{server_str}"
@@ -1596,6 +1765,10 @@ class Watchdog:
         self.key = key
         self.state_dir = state_dir
         self.ca_cert = ca_cert
+        self.isolated_desktop = isolated_desktop
+        self._desktop_isolation = DesktopIsolationManager() if (isolated_desktop and IS_WINDOWS) else None
+        if self._desktop_isolation:
+            self._desktop_isolation.enter()
         self.running = True
         self.enforcing = True
         self.events: deque = deque(maxlen=500)
@@ -1859,8 +2032,11 @@ class Watchdog:
         c_monitors = int(user32.GetSystemMetrics(80))
         virtual_w = int(user32.GetSystemMetrics(78))
         primary_w = int(user32.GetSystemMetrics(0))
+        real_monitors = c_monitors if c_monitors > 0 else 1
+        if virtual_w > primary_w and primary_w > 0 and (virtual_w - primary_w > 300):
+            real_monitors = max(real_monitors, 2)
         return {
-            "attached_monitors": max(attached, c_monitors, 2 if (virtual_w > primary_w and primary_w > 0) else 1),
+            "attached_monitors": real_monitors,
             "mirroring_drivers": mirroring,
             "virtual_width": virtual_w,
             "primary_width": primary_w
@@ -2200,17 +2376,34 @@ class Watchdog:
             self._focus_exam_window()
             return
 
-        # 6. Windows system logon/UAC/lock screens and OEM hardware OSD helpers (Lenovo/ASUS/HP/Dell)
+        # 6. Windows system logon/UAC/lock screens, Settings, and OEM hardware OSD helpers (Lenovo/ASUS/HP/Dell)
         OEM_HOTKEY_HELPERS = {
             "lockapp.exe", "logonui.exe", "consent.exe",
             "lenovosmartkey.exe", "lenovohotkeys.exe", "lenovovantage.exe",
             "asusosd.exe", "armourycrate.exe", "hphotkey.exe", "hphotkeyservice.exe",
             "dellservice.exe", "dellsupportassist.exe", "itcsservice.exe",
-            "shellexperiencehost.exe", "systemsettings.exe"
+            "shellexperiencehost.exe", "systemsettings.exe", "applicationframehost.exe"
         }
         if name in OEM_HOTKEY_HELPERS:
+            try:
+                user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE immediately
+            except Exception:
+                pass
             self._focus_exam_window()
             return
+
+        # 6b. UAI Exam Kiosk Launcher console / host (cmd.exe / conhost.exe / WindowsTerminal.exe)
+        # When launch_exam_kiosk.bat starts the agent and chrome, the launcher window may briefly hold focus.
+        # This is our own administrative launcher, NOT a candidate cheating attempt.
+        if name in ("cmd.exe", "conhost.exe", "windowsterminal.exe", "openconsole.exe"):
+            lower_title = title.lower()
+            if any(k in lower_title for k in ("uai", "kiosk", "launcher", "exam", "proctor")):
+                try:
+                    user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE immediately
+                except Exception:
+                    pass
+                self._focus_exam_window()
+                return
 
         # 7. Any other application (CMD, PowerShell, Notepad, IDE, Word, Discord, etc.)
         try:
@@ -2350,6 +2543,7 @@ class Watchdog:
             if self._secondary_blankers:
                 for hwnd in self._secondary_blankers:
                     try:
+                        user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                         user32.DestroyWindow(hwnd)
                     except Exception:
                         pass
@@ -2367,11 +2561,24 @@ class Watchdog:
                     top = int(mi.rcMonitor.top)
                     width = int(mi.rcMonitor.right - mi.rcMonitor.left)
                     height = int(mi.rcMonitor.bottom - mi.rcMonitor.top)
-                    non_primary_rects.append((left, top, width, height))
+                    # Ignore invalid, inverted, or tiny phantom display rectangles
+                    if width > 200 and height > 200:
+                        non_primary_rects.append((left, top, width, height))
             return True
 
         MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
         user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(_enum_cb), 0)
+
+        if not non_primary_rects:
+            if self._secondary_blankers:
+                for hwnd in self._secondary_blankers:
+                    try:
+                        user32.PostMessageW(hwnd, 0x0010, 0, 0)
+                        user32.DestroyWindow(hwnd)
+                    except Exception:
+                        pass
+                self._secondary_blankers.clear()
+            return
 
         if len(self._secondary_blankers) == len(non_primary_rects) and self._secondary_blankers:
             for hwnd, (bx, by, bw, bh) in zip(self._secondary_blankers, non_primary_rects):
@@ -2381,6 +2588,7 @@ class Watchdog:
 
         for hwnd in self._secondary_blankers:
             try:
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)
                 user32.DestroyWindow(hwnd)
             except Exception:
                 pass
@@ -2710,13 +2918,50 @@ class Watchdog:
             return True
         return False
 
+    def _audit_audio_and_bluetooth(self) -> None:
+        """Continuously enforces zero-tolerance policy against Bluetooth earphones,
+        headphones, 3.5mm headsets, and rogue audio devices dynamically connected during the exam."""
+        if not IS_WINDOWS or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
+            return
+        try:
+            ps_script = (
+                "$f = 'Headphone|Headset|Earphone|AirPods|Buds|boAt|Rockerz|Wireless|Bluetooth'; "
+                "$devices = Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | "
+                "Where-Object { ($_.Status -eq 'OK' -or $_.Status -eq 'Degraded') -and ($_.FriendlyName -match $f -or $_.InstanceId -like '*BTHENUM*' -or $_.InstanceId -like '*BTHLE*') }; "
+                "if ($devices) { "
+                "    foreach ($d in $devices) { Write-Output $d.FriendlyName }; "
+                "    $devices | Disable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; "
+                "    net stop bthserv /y >nul 2>&1 "
+                "}"
+            )
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+                capture_output=True, text=True, timeout=4, **_hidden_spawn_kwargs()
+            )
+            detected = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+            if detected:
+                dev_str = ", ".join(detected[:3])
+                self.report("BLUETOOTH_AUDIO_BLOCKED", f"Unauthorized Bluetooth/audio device dynamically disconnected: {dev_str}", throttle_s=10)
+                if self._audio:
+                    try:
+                        self._audio.force_full()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     def volume_loop(self) -> None:
         if not IS_WINDOWS or not self._audio:
             return
         warned = False
+        last_bt_check = 0.0
         while self.running:
             try:
                 self.volume_step(self._audio, lambda t, d: self.report(t, d, throttle_s=10))
+                now = time.time()
+                if now - last_bt_check >= 2.5:
+                    last_bt_check = now
+                    self._audit_audio_and_bluetooth()
                 warned = False
             except Exception as exc:
                 if not warned:
@@ -2741,7 +2986,7 @@ class Watchdog:
             time.sleep(0.3)
 
     def keyboard_loop(self) -> None:
-        global _hook_handle, _hook_thread_id, _winevent_hook, _winevent_proc_ref
+        global _hook_handle, _mouse_hook_handle, _hook_thread_id, _winevent_hook, _winevent_proc_ref, _mouse_proc_ref
         if not IS_WINDOWS:
             return
         _attach_interactive_desktop()
@@ -2755,6 +3000,15 @@ class Watchdog:
             print(f"[HOOK] Could not install keyboard hook (error {ctypes.get_last_error()}). Run as Administrator.")
             return
         print("[HOOK] Keyboard hook installed.")
+
+        # Register low-level mouse hook to block trackpad horizontal swipe & mouse back/forward buttons
+        try:
+            self._mouse_proc_ref = HOOKPROC(_mouse_proc)
+            _mouse_hook_handle = user32.SetWindowsHookExW(WH_MOUSE_LL, self._mouse_proc_ref, kernel32.GetModuleHandleW(None), 0)
+            if _mouse_hook_handle:
+                print("[HOOK] Mouse gesture & navigation hook installed (WH_MOUSE_LL).")
+        except Exception as e:
+            print(f"[HOOK] Mouse hook warning: {e}")
 
         # Register system-wide WinEvent hook for sub-millisecond foreground & window switch cancellation
         try:
@@ -2817,6 +3071,12 @@ class Watchdog:
                 except Exception:
                     pass
                 _hook_handle = None
+            if _mouse_hook_handle:
+                try:
+                    user32.UnhookWindowsHookEx(_mouse_hook_handle)
+                except Exception:
+                    pass
+                _mouse_hook_handle = None
 
     @staticmethod
     def _disable_quick_edit() -> None:
@@ -2856,15 +3116,44 @@ class Watchdog:
             except OSError:
                 pass
 
+        exp_keys = ["NoWinKeys", "NoDesktop", "NoTrayContextMenu", "NoViewContextMenu", "DisabledHotkeys", "DisableVirtualDesktopManager"]
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for subkey_path in (r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", r"SOFTWARE\Policies\Microsoft\Windows\Explorer"):
+                try:
+                    with winreg.OpenKey(root, subkey_path, 0, winreg.KEY_SET_VALUE) as key:
+                        for val in exp_keys:
+                            try:
+                                winreg.DeleteValue(key, val)
+                            except FileNotFoundError:
+                                pass
+                except OSError:
+                    pass
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", 0, winreg.KEY_SET_VALUE) as key:
+                try:
+                    winreg.DeleteValue(key, "DisabledHotkeys")
+                except FileNotFoundError:
+                    pass
+                winreg.SetValueEx(key, "TaskbarSd", 0, winreg.REG_DWORD, 1)
+        except OSError:
+            pass
+
+        # Re-enable Windows Shell auto-restart across HKCU and HKLM Winlogon
         for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
             try:
-                with winreg.OpenKey(root, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", 0, winreg.KEY_SET_VALUE) as key:
-                    try:
-                        winreg.DeleteValue(key, "NoWinKeys")
-                    except FileNotFoundError:
-                        pass
+                with winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.SetValueEx(key, "AutoRestartShell", 0, winreg.REG_DWORD, 1)
             except OSError:
                 pass
+
+        try:
+            key, _ = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Clipboard", 0, winreg.KEY_SET_VALUE)
+            winreg.SetValueEx(key, "EnableClipboardHistory", 0, winreg.REG_DWORD, 1)
+            winreg.SetValueEx(key, "ClipboardHistoryCloudEnabled", 0, winreg.REG_DWORD, 1)
+            winreg.CloseKey(key)
+        except OSError:
+            pass
 
         for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
             try:
@@ -2969,6 +3258,54 @@ class Watchdog:
         except Exception:
             pass
 
+        try:
+            # Re-enable Bluetooth support service, Windows Audio service & endpoints
+            subprocess.run(["net", "start", "bthserv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
+            subprocess.run(["net", "start", "Audiosrv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
+            ps_audio_restore = (
+                "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | "
+                "Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_audio_restore],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False)
+        except Exception:
+            pass
+
+        try:
+            # Refresh Windows Explorer hotkey tables so Win+D, Win+X, Win+V work immediately without reboot
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                # Broadcast settings change first
+                res = wintypes.DWORD(0)
+                try:
+                    user32.SystemParametersInfoW(0x0057, 0, None, 3)
+                    for p_name in ("Policy", "Environment", "PrecisionTouchPad", "TouchGestureSetting", "Keyboard", ""):
+                        user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, p_name, 2, 500, ctypes.byref(res))
+                except Exception:
+                    pass
+
+                # Cleanly restart Explorer to reload fresh hotkey table from registry
+                subprocess.run(["taskkill", "/F", "/IM", "explorer.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
+                subprocess.Popen(["explorer.exe"], shell=False)
+
+                # If RESTORE_STUDENT_LAPTOP.bat exists in same or parent directory, trigger it silently
+                cand_paths = [
+                    os.path.join(os.getcwd(), "RESTORE_STUDENT_LAPTOP.bat"),
+                    os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "RESTORE_STUDENT_LAPTOP.bat"),
+                ]
+                for rp in cand_paths:
+                    if os.path.isfile(rp):
+                        try:
+                            subprocess.run([rp, "--silent"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, **_hidden_spawn_kwargs())
+                            break
+                        except Exception:
+                            pass
+            else:
+                # In test environment, verify explorer without killing host desktop
+                if not user32.FindWindowW("Shell_TrayWnd", None):
+                    subprocess.Popen(["explorer.exe"], shell=False)
+        except Exception:
+            pass
+
     _restore_task_mgr_policy = _restore_system_policies
 
     def start(self) -> None:
@@ -3040,7 +3377,7 @@ class Watchdog:
             self._flush_final()
 
     def stop(self) -> None:
-        global _hook_handle, _hook_thread_id, _winevent_hook
+        global _hook_handle, _mouse_hook_handle, _hook_thread_id, _winevent_hook
         if not self.running and not self.enforcing:
             if IS_WINDOWS and _winevent_hook:
                 try:
@@ -3054,6 +3391,12 @@ class Watchdog:
                 except Exception:
                     pass
                 _hook_handle = None
+            if IS_WINDOWS and _mouse_hook_handle:
+                try:
+                    user32.UnhookWindowsHookEx(_mouse_hook_handle)
+                except Exception:
+                    pass
+                _mouse_hook_handle = None
             self._restore_system_policies()
             if IS_WINDOWS:
                 restore_taskbar_global()
@@ -3088,6 +3431,12 @@ class Watchdog:
             except Exception:
                 pass
             _hook_handle = None
+        if IS_WINDOWS and _mouse_hook_handle:
+            try:
+                user32.UnhookWindowsHookEx(_mouse_hook_handle)
+            except Exception:
+                pass
+            _mouse_hook_handle = None
 
         # 2. Restore System Volume
         if IS_WINDOWS and self._audio and self._orig_vol is not None:
@@ -3097,10 +3446,23 @@ class Watchdog:
             except Exception:
                 pass
 
+        # 2b. Restore Bluetooth Service and Audio Endpoints if disabled
+        if IS_WINDOWS and not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+            try:
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                     "net start bthserv >nul 2>&1; "
+                     "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, **_hidden_spawn_kwargs()
+                )
+            except Exception:
+                pass
+
         # 3. Destroy secondary display blankers
         if IS_WINDOWS and self._secondary_blankers:
             for hwnd in self._secondary_blankers:
                 try:
+                    user32.PostMessageW(hwnd, 0x0010, 0, 0)
                     user32.DestroyWindow(hwnd)
                 except Exception:
                     pass
@@ -3113,6 +3475,12 @@ class Watchdog:
         for th in self._worker_threads:
             if th.is_alive() and th != threading.current_thread():
                 th.join(timeout=0.4)
+
+        if self._desktop_isolation:
+            try:
+                self._desktop_isolation.exit()
+            except Exception:
+                pass
 
         print("[AGENT] Stopped. All hooks and policies restored cleanly.")
 
@@ -3150,6 +3518,7 @@ def main() -> None:
     p.add_argument("--insecure-ssl", action="store_true", help="Allow unverified SSL in emergency lab setup")
     p.add_argument("--policy", choices=("apply", "restore"), default="",
                    help="macOS/Linux only: apply or remove the browser lockdown policies (run as root by the launcher)")
+    p.add_argument("--isolated-desktop", action="store_true", help="Run exam on an isolated Win32 Desktop without Explorer")
     args = p.parse_args()
     server = args.server.strip().rstrip("/")
     if not server.startswith("http://") and not server.startswith("https://"):
@@ -3216,7 +3585,7 @@ def main() -> None:
         print("[AGENT] Another agent instance is already running for this candidate.")
         return
     if IS_WINDOWS:
-        Watchdog(server, slot, roll, key, args.state_dir, ca_cert=args.ca_cert).start()
+        Watchdog(server, slot, roll, key, args.state_dir, ca_cert=args.ca_cert, isolated_desktop=args.isolated_desktop).start()
     else:
         import proctor_agent_posix
         proctor_agent_posix.make_watchdog(server, slot, roll, key, args.state_dir, ca_cert=args.ca_cert).start()

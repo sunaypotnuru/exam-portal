@@ -30,7 +30,6 @@ import threading
 import time
 from datetime import datetime, timezone
 
-logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -46,6 +45,8 @@ from config import (
     SUPABASE_REST_URL,
     SUPABASE_URL,
 )
+
+logger = logging.getLogger(__name__)
 
 Filter = Tuple[str, str, Any]  # (column, op, value)
 Where = Union[None, Dict[str, Any], Sequence[Filter]]
@@ -176,15 +177,45 @@ class SupabaseBackend:
 
     SUPABASE_KNOWN_TABLE_COLUMNS: Dict[str, Set[str]] = {
         "exam_slots": {
-            "id", "exam_lab_id", "exam_title", "subject_id", "subject_code", "subject_name",
-            "faculty_in_charge", "faculty_email", "created_by", "target_year", "department",
-            "room", "instructions", "entry_password", "viva_password", "finish_password",
-            "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent",
-            "auto_lock", "max_violations", "allow_file_create", "allow_code_completion",
-            "assigned_invigilators", "late_entry_mins", "scheduled_start", "status",
-            "exam_type", "allow_viva_pause", "shuffle_questions", "shuffle_options",
-            "negative_marking", "negative_factor",
-            "created_at", "launched_at", "completed_at", "updated_at",
+            "id",
+            "exam_lab_id",
+            "exam_title",
+            "subject_id",
+            "subject_code",
+            "subject_name",
+            "faculty_in_charge",
+            "faculty_email",
+            "created_by",
+            "target_year",
+            "department",
+            "room",
+            "instructions",
+            "entry_password",
+            "viva_password",
+            "finish_password",
+            "duration_mins",
+            "num_sets",
+            "allowed_languages",
+            "sql_dialect",
+            "require_agent",
+            "auto_lock",
+            "max_violations",
+            "allow_file_create",
+            "allow_code_completion",
+            "assigned_invigilators",
+            "late_entry_mins",
+            "scheduled_start",
+            "status",
+            "exam_type",
+            "allow_viva_pause",
+            "shuffle_questions",
+            "shuffle_options",
+            "negative_marking",
+            "negative_factor",
+            "created_at",
+            "launched_at",
+            "completed_at",
+            "updated_at",
         }
     }
 
@@ -195,13 +226,25 @@ class SupabaseBackend:
         headers = {"apikey": key, "Content-Type": "application/json"}
         if key.count(".") == 2:  # legacy JWT keys also go in Authorization
             headers["Authorization"] = f"Bearer {key}"
-        pool_max_conn = int(os.environ.get("SUPABASE_MAX_CONNECTIONS", os.environ.get("DB_POOL_MAX_CONNECTIONS", "2000")))
-        pool_max_keepalive = int(os.environ.get("SUPABASE_MAX_KEEPALIVE", os.environ.get("DB_POOL_MAX_KEEPALIVE", "500")))
+        pool_max_conn = int(
+            os.environ.get(
+                "SUPABASE_MAX_CONNECTIONS",
+                os.environ.get("DB_POOL_MAX_CONNECTIONS", "2000"),
+            )
+        )
+        pool_max_keepalive = int(
+            os.environ.get(
+                "SUPABASE_MAX_KEEPALIVE", os.environ.get("DB_POOL_MAX_KEEPALIVE", "500")
+            )
+        )
         self.client = httpx.Client(
             headers=headers,
             timeout=httpx.Timeout(15.0, connect=6.0),
             # Sized for 1,500 to 2,000 concurrent students + faculty + burst buffer (prevents HTTP 503 / pool exhaustion)
-            limits=httpx.Limits(max_connections=pool_max_conn, max_keepalive_connections=pool_max_keepalive),
+            limits=httpx.Limits(
+                max_connections=pool_max_conn,
+                max_keepalive_connections=pool_max_keepalive,
+            ),
         )
         self._missing_columns: Dict[str, Set[str]] = {}
         self._missing_tables: Set[str] = set()
@@ -213,7 +256,9 @@ class SupabaseBackend:
                 raw = json.loads(self._fallback_path.read_text(encoding="utf-8"))
                 self._fallback_cache = raw.get("records", {})
                 self._missing_tables = set(raw.get("missing_tables", []))
-                self._missing_columns = {k: set(v) for k, v in raw.get("missing_columns", {}).items()}
+                self._missing_columns = {
+                    k: set(v) for k, v in raw.get("missing_columns", {}).items()
+                }
         except Exception:
             self._fallback_path = None
 
@@ -226,9 +271,13 @@ class SupabaseBackend:
                 payload = {
                     "records": self._fallback_cache,
                     "missing_tables": list(self._missing_tables),
-                    "missing_columns": {k: list(v) for k, v in self._missing_columns.items()},
+                    "missing_columns": {
+                        k: list(v) for k, v in self._missing_columns.items()
+                    },
                 }
-                self._fallback_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                self._fallback_path.write_text(
+                    json.dumps(payload, indent=2), encoding="utf-8"
+                )
         except Exception:
             pass
 
@@ -248,7 +297,9 @@ class SupabaseBackend:
                 return False
         return True
 
-    def _enrich_rows(self, table: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _enrich_rows(
+        self, table: str, rows: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
         lookup_table = "exam_slots" if table == "v_slot_overview" else table
         cached_table = self._fallback_cache.get(lookup_table, {})
         for r in rows:
@@ -268,7 +319,9 @@ class SupabaseBackend:
                 r.setdefault("negative_factor", 0.25)
                 if isinstance(r.get("assigned_invigilators"), str):
                     try:
-                        r["assigned_invigilators"] = json.loads(r["assigned_invigilators"])
+                        r["assigned_invigilators"] = json.loads(
+                            r["assigned_invigilators"]
+                        )
                     except Exception:
                         r["assigned_invigilators"] = []
             elif table == "candidates":
@@ -307,9 +360,7 @@ class SupabaseBackend:
                 if not items:
                     params.append(("and", f"({col}.is.null,{col}.not.is.null)"))
                     continue
-                vals = ",".join(
-                    '"' + str(x).replace('"', '\\"') + '"' for x in items
-                )
+                vals = ",".join('"' + str(x).replace('"', '\\"') + '"' for x in items)
                 params.append((col, f"in.({vals})"))
             elif op == "is":
                 params.append((col, f"is.{self._fmt_value(val)}"))
@@ -330,8 +381,12 @@ class SupabaseBackend:
                 if resp.status_code in (408, 429, 500, 502, 503, 504) and attempt < 3:
                     time.sleep(0.25 * (attempt + 1) ** 2)
                     continue
-                if resp.status_code == 409 or (resp.status_code >= 400 and '"23505"' in resp.text[:400]):
-                    raise ConflictError(f"Duplicate record [{resp.status_code}]: {resp.text[:300]}")
+                if resp.status_code == 409 or (
+                    resp.status_code >= 400 and '"23505"' in resp.text[:400]
+                ):
+                    raise ConflictError(
+                        f"Duplicate record [{resp.status_code}]: {resp.text[:300]}"
+                    )
                 if resp.status_code >= 400:
                     # Allow schema cache errors (PGRST204, PGRST205) to be handled and retried by caller
                     if "PGRST204" in resp.text or "PGRST205" in resp.text:
@@ -359,10 +414,20 @@ class SupabaseBackend:
         if clean_table in self._missing_tables:
             with self._lock:
                 tbl_records = self._fallback_cache.get(clean_table, {})
-                rows = [dict(v) for v in tbl_records.values() if self._matches_where(v, where)]
+                rows = [
+                    dict(v)
+                    for v in tbl_records.values()
+                    if self._matches_where(v, where)
+                ]
                 return self._enrich_rows(clean_table, rows)
 
-        safe_columns = "*" if columns == "*" else ",".join(_check_ident(c.strip()) for c in columns.split(",") if c.strip())
+        safe_columns = (
+            "*"
+            if columns == "*"
+            else ",".join(
+                _check_ident(c.strip()) for c in columns.split(",") if c.strip()
+            )
+        )
         params = [("select", safe_columns)] + self._params(where)
         if order:
             params.append(
@@ -384,10 +449,16 @@ class SupabaseBackend:
             self._save_fallback()
             with self._lock:
                 tbl_records = self._fallback_cache.get(clean_table, {})
-                rows = [dict(v) for v in tbl_records.values() if self._matches_where(v, where)]
+                rows = [
+                    dict(v)
+                    for v in tbl_records.values()
+                    if self._matches_where(v, where)
+                ]
                 return self._enrich_rows(clean_table, rows)
         if resp.status_code >= 400:
-            raise DatabaseError(f"Supabase GET {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+            raise DatabaseError(
+                f"Supabase GET {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
+            )
 
         rows = resp.json()
         return self._enrich_rows(clean_table, rows)
@@ -397,7 +468,9 @@ class SupabaseBackend:
         if clean_table in self._missing_tables:
             with self._lock:
                 tbl_records = self._fallback_cache.get(clean_table, {})
-                return len([v for v in tbl_records.values() if self._matches_where(v, where)])
+                return len(
+                    [v for v in tbl_records.values() if self._matches_where(v, where)]
+                )
 
         params = [("select", "*")] + self._params(where)
         resp = self._request(
@@ -411,7 +484,9 @@ class SupabaseBackend:
             self._save_fallback()
             with self._lock:
                 tbl_records = self._fallback_cache.get(clean_table, {})
-                return len([v for v in tbl_records.values() if self._matches_where(v, where)])
+                return len(
+                    [v for v in tbl_records.values() if self._matches_where(v, where)]
+                )
         rng = resp.headers.get("content-range", "*/0")
         try:
             return int(rng.split("/")[-1])
@@ -450,10 +525,16 @@ class SupabaseBackend:
                 item = {k: v for k, v in item.items() if k in allowed}
             rec_id = str(r.get("id") or r.get("key") or "")
             if rec_id:
-                missing_vals = {k: v for k, v in r.items() if k in known_missing or (allowed and k not in allowed)}
+                missing_vals = {
+                    k: v
+                    for k, v in r.items()
+                    if k in known_missing or (allowed and k not in allowed)
+                }
                 if missing_vals:
                     with self._lock:
-                        rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(rec_id, {})
+                        rec = self._fallback_cache.setdefault(
+                            clean_table, {}
+                        ).setdefault(rec_id, {})
                         rec.update(missing_vals)
             item = {k: v for k, v in item.items() if k not in known_missing}
             curr_data.append(item)
@@ -474,16 +555,22 @@ class SupabaseBackend:
                 self._save_fallback()
                 return self._enrich_rows(clean_table, rows)
             if "PGRST204" in resp.text:
-                m = re.search(r"Could not find the '([^']+)' column of '([^']+)'", resp.text)
+                m = re.search(
+                    r"Could not find the '([^']+)' column of '([^']+)'", resp.text
+                )
                 if m:
                     missing_col = m.group(1)
-                    self._missing_columns.setdefault(clean_table, set()).add(missing_col)
+                    self._missing_columns.setdefault(clean_table, set()).add(
+                        missing_col
+                    )
                     for idx, r in enumerate(curr_data):
                         rec_id = str(r.get("id") or r.get("key") or "")
                         if missing_col in r:
                             if rec_id:
                                 with self._lock:
-                                    rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(rec_id, {})
+                                    rec = self._fallback_cache.setdefault(
+                                        clean_table, {}
+                                    ).setdefault(rec_id, {})
                                     rec[missing_col] = r[missing_col]
                             r.pop(missing_col, None)
                     continue
@@ -493,7 +580,9 @@ class SupabaseBackend:
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
                     out = []
                     for r in data:
-                        rec_id = str(r.get("id") or r.get("key") or len(tbl_records) + 1)
+                        rec_id = str(
+                            r.get("id") or r.get("key") or len(tbl_records) + 1
+                        )
                         r_copy = dict(r)
                         if "id" not in r_copy and "key" not in r_copy:
                             r_copy["id"] = rec_id
@@ -501,7 +590,9 @@ class SupabaseBackend:
                         out.append(r_copy)
                     self._save_fallback()
                     return self._enrich_rows(clean_table, out)
-            raise DatabaseError(f"Supabase POST {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+            raise DatabaseError(
+                f"Supabase POST {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
+            )
         return self._enrich_rows(clean_table, curr_data)
 
     def upsert(
@@ -516,7 +607,12 @@ class SupabaseBackend:
                 tbl_records = self._fallback_cache.setdefault(clean_table, {})
                 out = []
                 for r in data:
-                    rec_id = str(r.get(on_conflict) or r.get("id") or r.get("key") or len(tbl_records) + 1)
+                    rec_id = str(
+                        r.get(on_conflict)
+                        or r.get("id")
+                        or r.get("key")
+                        or len(tbl_records) + 1
+                    )
                     tbl_records[rec_id] = dict(r)
                     out.append(dict(r))
                 self._save_fallback()
@@ -524,7 +620,9 @@ class SupabaseBackend:
 
         known_missing = self._missing_columns.get(clean_table, set())
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
-        clean_on_conflict = ",".join(_check_ident(c.strip()) for c in on_conflict.split(","))
+        clean_on_conflict = ",".join(
+            _check_ident(c.strip()) for c in on_conflict.split(",")
+        )
 
         curr_data = []
         for r in data:
@@ -547,10 +645,14 @@ class SupabaseBackend:
                 rows = resp.json()
                 return self._enrich_rows(clean_table, rows)
             if "PGRST204" in resp.text:
-                m = re.search(r"Could not find the '([^']+)' column of '([^']+)'", resp.text)
+                m = re.search(
+                    r"Could not find the '([^']+)' column of '([^']+)'", resp.text
+                )
                 if m:
                     missing_col = m.group(1)
-                    self._missing_columns.setdefault(clean_table, set()).add(missing_col)
+                    self._missing_columns.setdefault(clean_table, set()).add(
+                        missing_col
+                    )
                     for r in curr_data:
                         r.pop(missing_col, None)
                     continue
@@ -560,15 +662,24 @@ class SupabaseBackend:
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
                     out = []
                     for r in data:
-                        rec_id = str(r.get(on_conflict) or r.get("id") or r.get("key") or len(tbl_records) + 1)
+                        rec_id = str(
+                            r.get(on_conflict)
+                            or r.get("id")
+                            or r.get("key")
+                            or len(tbl_records) + 1
+                        )
                         tbl_records[rec_id] = dict(r)
                         out.append(dict(r))
                     self._save_fallback()
                     return self._enrich_rows(clean_table, out)
-            raise DatabaseError(f"Supabase upsert {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+            raise DatabaseError(
+                f"Supabase upsert {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
+            )
         return self._enrich_rows(clean_table, curr_data)
 
-    def update(self, table: str, values: Dict[str, Any], where: Where) -> List[Dict[str, Any]]:
+    def update(
+        self, table: str, values: Dict[str, Any], where: Where
+    ) -> List[Dict[str, Any]]:
         if not where:
             raise ValueError("update() requires a filter")
         if not values:
@@ -603,10 +714,16 @@ class SupabaseBackend:
                 target_id = f"{where['slot_id']}:{where['roll_number']}"
             elif not target_id and "email" in where:
                 target_id = where["email"]
-        missing_vals = {k: v for k, v in values.items() if k in known_missing or (allowed and k not in allowed)}
+        missing_vals = {
+            k: v
+            for k, v in values.items()
+            if k in known_missing or (allowed and k not in allowed)
+        }
         if missing_vals and target_id:
             with self._lock:
-                rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(str(target_id), {})
+                rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(
+                    str(target_id), {}
+                )
                 rec.update(missing_vals)
                 self._save_fallback()
 
@@ -622,14 +739,20 @@ class SupabaseBackend:
                 rows = resp.json()
                 return self._enrich_rows(clean_table, rows)
             if "PGRST204" in resp.text:
-                m = re.search(r"Could not find the '([^']+)' column of '([^']+)'", resp.text)
+                m = re.search(
+                    r"Could not find the '([^']+)' column of '([^']+)'", resp.text
+                )
                 if m:
                     missing_col = m.group(1)
-                    self._missing_columns.setdefault(clean_table, set()).add(missing_col)
+                    self._missing_columns.setdefault(clean_table, set()).add(
+                        missing_col
+                    )
                     if missing_col in stripped_values:
                         if target_id:
                             with self._lock:
-                                rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(str(target_id), {})
+                                rec = self._fallback_cache.setdefault(
+                                    clean_table, {}
+                                ).setdefault(str(target_id), {})
                                 rec[missing_col] = stripped_values[missing_col]
                                 self._save_fallback()
                         stripped_values.pop(missing_col, None)
@@ -640,7 +763,9 @@ class SupabaseBackend:
                 self._missing_tables.add(clean_table)
                 self._save_fallback()
                 return [dict(values)]
-            raise DatabaseError(f"Supabase PATCH {clean_table} failed [{resp.status_code}]: {resp.text[:400]}")
+            raise DatabaseError(
+                f"Supabase PATCH {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
+            )
         return self._enrich_rows(clean_table, [dict(values)])
 
     def delete(self, table: str, where: Where) -> int:
@@ -661,7 +786,13 @@ class SupabaseBackend:
         self.select("exam_slots", columns="id", limit=1)
         return True
 
-    def check_and_set_session(self, slot_id: str, roll_number: str, old_session_id: Optional[str], new_session_id: str) -> bool:
+    def check_and_set_session(
+        self,
+        slot_id: str,
+        roll_number: str,
+        old_session_id: Optional[str],
+        new_session_id: str,
+    ) -> bool:
         """
         Atomically check and update active_session_id for a candidate.
         Returns True if the update succeeded (active_session_id matched old_session_id),
@@ -676,7 +807,9 @@ class SupabaseBackend:
                 ("active_session_id", "eq", ""),
             ]
             try:
-                rows = self.update("candidates", {"active_session_id": new_session_id}, where_empty)
+                rows = self.update(
+                    "candidates", {"active_session_id": new_session_id}, where_empty
+                )
                 if len(rows) > 0:
                     return True
             except Exception:
@@ -689,7 +822,9 @@ class SupabaseBackend:
                 ("active_session_id", "is", None),
             ]
             try:
-                rows = self.update("candidates", {"active_session_id": new_session_id}, where_null)
+                rows = self.update(
+                    "candidates", {"active_session_id": new_session_id}, where_null
+                )
                 return len(rows) > 0
             except Exception:
                 return False
@@ -700,7 +835,9 @@ class SupabaseBackend:
                 ("active_session_id", "eq", old_session_id),
             ]
             try:
-                rows = self.update("candidates", {"active_session_id": new_session_id}, where_filters)
+                rows = self.update(
+                    "candidates", {"active_session_id": new_session_id}, where_filters
+                )
                 return len(rows) > 0
             except Exception:
                 return False
@@ -718,7 +855,9 @@ def _pg_schema_to_sqlite(sql: str) -> List[str]:
         if not stmt:
             continue
         upper = stmt.upper()
-        if upper.startswith(("CREATE EXTENSION", "ALTER TABLE", "REVOKE", "GRANT", "NOTIFY")):
+        if upper.startswith(
+            ("CREATE EXTENSION", "ALTER TABLE", "REVOKE", "GRANT", "NOTIFY")
+        ):
             continue
         stmt = stmt.replace("public.", "")
         stmt = re.sub(r"WITH \(security_invoker = true\)\s*", "", stmt)
@@ -728,18 +867,32 @@ def _pg_schema_to_sqlite(sql: str) -> List[str]:
             stmt,
         )
         stmt = stmt.replace("TIMESTAMPTZ", "TEXT")
-        stmt = re.sub(r"JSONB NOT NULL DEFAULT '(.*?)'::jsonb", r"TEXT NOT NULL DEFAULT '\1'", stmt)
+        stmt = re.sub(
+            r"JSONB NOT NULL DEFAULT '(.*?)'::jsonb",
+            r"TEXT NOT NULL DEFAULT '\1'",
+            stmt,
+        )
         stmt = stmt.replace("JSONB", "TEXT")
         stmt = stmt.replace("BOOLEAN", "INTEGER")
         stmt = re.sub(r"DEFAULT TRUE", "DEFAULT 1", stmt)
         stmt = re.sub(r"DEFAULT FALSE", "DEFAULT 0", stmt)
         stmt = re.sub(r"\bNOW\(\)", "(strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))", stmt)
-        view_match = re.search(r"CREATE\s+OR\s+REPLACE\s+VIEW\s+(\w+)", stmt, re.IGNORECASE)
+        view_match = re.search(
+            r"CREATE\s+OR\s+REPLACE\s+VIEW\s+(\w+)", stmt, re.IGNORECASE
+        )
         if view_match:
             name = view_match.group(1)
             statements.append(f"DROP VIEW IF EXISTS {name}")
-            stmt = re.sub(r"CREATE\s+OR\s+REPLACE\s+VIEW\s+", f"CREATE VIEW {name} ", stmt, count=1, flags=re.IGNORECASE)
-            stmt = re.sub(rf"CREATE VIEW {name}\s+{name}\b", f"CREATE VIEW {name}", stmt, count=1)
+            stmt = re.sub(
+                r"CREATE\s+OR\s+REPLACE\s+VIEW\s+",
+                f"CREATE VIEW {name} ",
+                stmt,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+            stmt = re.sub(
+                rf"CREATE VIEW {name}\s+{name}\b", f"CREATE VIEW {name}", stmt, count=1
+            )
         statements.append(stmt)
     return statements
 
@@ -770,58 +923,90 @@ class SQLiteBackend:
             if cols and "strike_reset_at" not in cols:
                 cur.execute("ALTER TABLE candidates ADD COLUMN strike_reset_at TEXT")
             if cols and "mcq_responses" not in cols:
-                cur.execute("ALTER TABLE candidates ADD COLUMN mcq_responses TEXT DEFAULT '{}'")
+                cur.execute(
+                    "ALTER TABLE candidates ADD COLUMN mcq_responses TEXT DEFAULT '{}'"
+                )
 
             cur.execute("PRAGMA table_info(exam_slots)")
             slot_cols = {r["name"] for r in cur.fetchall()}
             if slot_cols and "allow_code_completion" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1"
+                )
             if slot_cols and "assigned_invigilators" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'"
+                )
             if slot_cols and "exam_type" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN exam_type TEXT DEFAULT 'LAB'")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN exam_type TEXT DEFAULT 'LAB'"
+                )
             if slot_cols and "allow_viva_pause" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN allow_viva_pause INTEGER DEFAULT 1")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN allow_viva_pause INTEGER DEFAULT 1"
+                )
             if slot_cols and "shuffle_questions" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_questions INTEGER DEFAULT 1")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN shuffle_questions INTEGER DEFAULT 1"
+                )
             if slot_cols and "shuffle_options" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN shuffle_options INTEGER DEFAULT 1")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN shuffle_options INTEGER DEFAULT 1"
+                )
             if slot_cols and "negative_marking" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_marking INTEGER DEFAULT 0")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN negative_marking INTEGER DEFAULT 0"
+                )
             if slot_cols and "negative_factor" not in slot_cols:
-                cur.execute("ALTER TABLE exam_slots ADD COLUMN negative_factor REAL DEFAULT 0.25")
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN negative_factor REAL DEFAULT 0.25"
+                )
 
             cur.execute("PRAGMA table_info(question_sets)")
             qs_cols = {r["name"] for r in cur.fetchall()}
             if qs_cols and "questions" not in qs_cols:
-                cur.execute("ALTER TABLE question_sets ADD COLUMN questions TEXT DEFAULT '[]'")
+                cur.execute(
+                    "ALTER TABLE question_sets ADD COLUMN questions TEXT DEFAULT '[]'"
+                )
 
             cur.execute("PRAGMA table_info(final_submissions)")
             sub_cols = {r["name"] for r in cur.fetchall()}
             if sub_cols and "faculty_marks" not in sub_cols:
-                cur.execute("ALTER TABLE final_submissions ADD COLUMN faculty_marks REAL")
+                cur.execute(
+                    "ALTER TABLE final_submissions ADD COLUMN faculty_marks REAL"
+                )
             if sub_cols and "faculty_remarks" not in sub_cols:
-                cur.execute("ALTER TABLE final_submissions ADD COLUMN faculty_remarks TEXT DEFAULT ''")
+                cur.execute(
+                    "ALTER TABLE final_submissions ADD COLUMN faculty_remarks TEXT DEFAULT ''"
+                )
             if sub_cols and "graded_at" not in sub_cols:
                 cur.execute("ALTER TABLE final_submissions ADD COLUMN graded_at TEXT")
             if sub_cols and "graded_by" not in sub_cols:
-                cur.execute("ALTER TABLE final_submissions ADD COLUMN graded_by TEXT DEFAULT ''")
+                cur.execute(
+                    "ALTER TABLE final_submissions ADD COLUMN graded_by TEXT DEFAULT ''"
+                )
             if sub_cols and "updated_at" not in sub_cols:
                 cur.execute("ALTER TABLE final_submissions ADD COLUMN updated_at TEXT")
 
             cur.execute("PRAGMA table_info(faculty_users)")
             fac_cols = {r["name"] for r in cur.fetchall()}
             if fac_cols and "password_changed_at" not in fac_cols:
-                cur.execute("ALTER TABLE faculty_users ADD COLUMN password_changed_at TEXT")
+                cur.execute(
+                    "ALTER TABLE faculty_users ADD COLUMN password_changed_at TEXT"
+                )
             if fac_cols and "updated_at" not in fac_cols:
                 cur.execute("ALTER TABLE faculty_users ADD COLUMN updated_at TEXT")
 
             cur.execute("PRAGMA table_info(academic_students)")
             stu_cols = {r["name"] for r in cur.fetchall()}
             if stu_cols and "last_login_at" not in stu_cols:
-                cur.execute("ALTER TABLE academic_students ADD COLUMN last_login_at TEXT")
+                cur.execute(
+                    "ALTER TABLE academic_students ADD COLUMN last_login_at TEXT"
+                )
             if stu_cols and "password_changed_at" not in stu_cols:
-                cur.execute("ALTER TABLE academic_students ADD COLUMN password_changed_at TEXT")
+                cur.execute(
+                    "ALTER TABLE academic_students ADD COLUMN password_changed_at TEXT"
+                )
             if stu_cols and "updated_at" not in stu_cols:
                 cur.execute("ALTER TABLE academic_students ADD COLUMN updated_at TEXT")
 
@@ -900,14 +1085,29 @@ class SQLiteBackend:
                 clauses.append(f"{c} LIKE ?")
                 params.append(str(val).replace("*", "%"))
             else:
-                sym = {"eq": "=", "neq": "!=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[op]
+                sym = {
+                    "eq": "=",
+                    "neq": "!=",
+                    "gt": ">",
+                    "gte": ">=",
+                    "lt": "<",
+                    "lte": "<=",
+                }[op]
                 clauses.append(f"{c} {sym} ?")
                 params.append(self._encode(col, val))
         return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
     # ---- API ----------------------------------------------------------------
-    def select(self, table, where=None, order=None, limit=None, offset=None, columns="*"):
-        cols = "*" if columns == "*" else ",".join(_check_ident(c.strip()) for c in columns.split(",") if c.strip())
+    def select(
+        self, table, where=None, order=None, limit=None, offset=None, columns="*"
+    ):
+        cols = (
+            "*"
+            if columns == "*"
+            else ",".join(
+                _check_ident(c.strip()) for c in columns.split(",") if c.strip()
+            )
+        )
         w, params = self._where_sql(where)
         sql = f"SELECT {cols} FROM {_check_ident(table)}{w}"
         if order:
@@ -991,7 +1191,8 @@ class SQLiteBackend:
         with self._lock:
             try:
                 cur = self.conn.execute(
-                    f"UPDATE {_check_ident(table)} SET {sets}{w} RETURNING *", vals + params
+                    f"UPDATE {_check_ident(table)} SET {sets}{w} RETURNING *",
+                    vals + params,
                 )
                 rows = [self._decode_row(r) for r in cur.fetchall()]
                 self.conn.commit()
@@ -1033,7 +1234,13 @@ class SQLiteBackend:
                 raise DatabaseError(f"SQLite ping error: {exc}") from exc
         return True
 
-    def check_and_set_session(self, slot_id: str, roll_number: str, old_session_id: Optional[str], new_session_id: str) -> bool:
+    def check_and_set_session(
+        self,
+        slot_id: str,
+        roll_number: str,
+        old_session_id: Optional[str],
+        new_session_id: str,
+    ) -> bool:
         """
         Atomically check and update active_session_id for a candidate.
         Returns True if the update succeeded (active_session_id matched old_session_id),
@@ -1046,46 +1253,48 @@ class SQLiteBackend:
                 # Normalize empty string to None
                 if not old_session_id:
                     old_session_id = None
-                
+
                 # SELECT the current active_session_id to check
                 cur.execute(
                     "SELECT active_session_id FROM candidates WHERE slot_id = ? AND roll_number = ?",
-                    [slot_id, roll_number]
+                    [slot_id, roll_number],
                 )
-                
+
                 row = cur.fetchone()
                 if row is None:
                     # No matching candidate found
                     self.conn.rollback()
                     return False
-                
+
                 current_session = row[0]
                 # Normalize current_session (empty string to None)
                 if not current_session:
                     current_session = None
-                
+
                 # Check if current session matches the expected old session
                 if current_session != old_session_id:
                     # Session has changed (race condition detected)
                     self.conn.rollback()
                     return False
-                
+
                 # Update the session_id
                 cur.execute(
                     "UPDATE candidates SET active_session_id = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ?",
-                    [new_session_id, utcnow(), slot_id, roll_number]
+                    [new_session_id, utcnow(), slot_id, roll_number],
                 )
-                
+
                 if cur.rowcount == 0:
                     # Unexpected: row disappeared
                     self.conn.rollback()
                     return False
-                
+
                 self.conn.commit()
                 return True
             except sqlite3.Error as exc:
                 self.conn.rollback()
-                raise DatabaseError(f"SQLite check_and_set_session error: {exc}") from exc
+                raise DatabaseError(
+                    f"SQLite check_and_set_session error: {exc}"
+                ) from exc
             except Exception:
                 self.conn.rollback()
                 raise

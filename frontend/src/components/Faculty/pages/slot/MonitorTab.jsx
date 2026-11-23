@@ -475,37 +475,50 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                   <span>{c.last_seen_at ? timeAgo(c.last_seen_at) : '—'}</span>
                 </div>
 
-                {slot.status === 'LAUNCHED' && (
-                  <div className="f-proctor-card-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="f-btn sm f-btn-warning"
-                      title="Send instant warning alert to student screen"
-                      onClick={() => {
-                        setWarnCand(c);
-                        setWarnText('Please keep your eyes focused on your screen and avoid suspicious gestures.');
-                      }}
-                    >
-                      <AlertTriangle size={12} /> Warn
-                    </button>
-
-                    {c.is_locked ? (
-                      <button className="f-btn sm f-btn-success" title="Unlock workstation" onClick={() => quick(c, 'unlock')}>
-                        <Unlock size={12} /> Unlock
-                      </button>
-                    ) : (
+                {slot.status === 'LAUNCHED' && (() => {
+                  const candConcluded = c.status === 'SUBMITTED' || c.status === 'EVALUATED' || c.status === 'GRADED' || c.status === 'FORCE_SUBMITTED';
+                  return (
+                    <div className="f-proctor-card-actions" onClick={(e) => e.stopPropagation()}>
                       <button
-                        className="f-btn sm f-btn-danger"
-                        title="Lock workstation with custom reason"
-                        onClick={() => {
-                          setLockCand(c);
-                          setLockReason('Suspicious activity observed by proctor');
+                        className={`f-btn sm f-btn-warning ${candConcluded ? 'banned' : ''}`}
+                        disabled={candConcluded}
+                        style={candConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                        title={candConcluded ? "Warnings disabled: Examination concluded" : "Send instant warning alert to student screen"}
+                        onClick={candConcluded ? undefined : () => {
+                          setWarnCand(c);
+                          setWarnText('Please keep your eyes focused on your screen and avoid suspicious gestures.');
                         }}
                       >
-                        <Lock size={12} /> Lock
+                        <AlertTriangle size={12} /> Warn
                       </button>
-                    )}
-                  </div>
-                )}
+
+                      {c.is_locked ? (
+                        <button
+                          className={`f-btn sm f-btn-success ${candConcluded ? 'banned' : ''}`}
+                          disabled={candConcluded}
+                          style={candConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                          title={candConcluded ? "Workstation actions disabled: Examination concluded" : "Unlock workstation"}
+                          onClick={candConcluded ? undefined : () => quick(c, 'unlock')}
+                        >
+                          <Unlock size={12} /> Unlock
+                        </button>
+                      ) : (
+                        <button
+                          className={`f-btn sm f-btn-danger ${candConcluded ? 'banned' : ''}`}
+                          disabled={candConcluded}
+                          style={candConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                          title={candConcluded ? "Workstation locking disabled: Examination concluded" : "Lock workstation with custom reason"}
+                          onClick={candConcluded ? undefined : () => {
+                            setLockCand(c);
+                            setLockReason('Suspicious activity observed by proctor');
+                          }}
+                        >
+                          <Lock size={12} /> Lock
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}

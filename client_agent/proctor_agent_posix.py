@@ -1541,11 +1541,20 @@ def _make_watchdog_class():
 
         def _focus_exam_window(self) -> None:
             if IS_MAC:
-                _run(["open", "-a", "Google Chrome"], timeout=5)
-                _run(["osascript", "-e", 'tell application "Google Chrome" to activate', "-e", 'tell application "System Events" to tell process "Google Chrome" to set frontmost to true'], timeout=3)
+                _run(["open", "-a", "Google Chrome"], timeout=3)
+                mac_focus_script = (
+                    'tell application "Google Chrome"\n'
+                    '    activate\n'
+                    '    reopen\n'
+                    'end tell\n'
+                    'tell application "System Events"\n'
+                    '    set frontmost of process "Google Chrome" to true\n'
+                    'end tell'
+                )
+                _run(["osascript", "-e", mac_focus_script], timeout=3)
                 return
             if self._fg_supported:
-                _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chrome"], as_user=True)
+                _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chromium|chrome"], as_user=True)
                 wids = ids.split() if ids.split() else []
                 target = ""
                 for wid in wids:
@@ -1557,7 +1566,9 @@ def _make_watchdog_class():
                     target = wids[0]
                 if target:
                     _run(["xdotool", "windowactivate", "--sync", target], as_user=True)
+                    _run(["xdotool", "windowraise", target], as_user=True)
                     if _have("wmctrl"):
+                        _run(["wmctrl", "-i", "-a", target], as_user=True)
                         _run(["wmctrl", "-i", "-r", target, "-b", "add,fullscreen,maximized_vert,maximized_horz"], as_user=True)
 
         def _close_blacklisted_browser_windows(self) -> None:

@@ -26,6 +26,7 @@ Claude outputs/
 supabase/
 
 # Windows standalone proctor agent binary distribution
+/exam_proctor_agent.exe
 !client_agent/dist/exam_proctor_agent.exe
 !client_agent/dist/uai_proctor_agent.exe
 

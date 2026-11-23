@@ -105,7 +105,9 @@ def _interactive_sem() -> asyncio.Semaphore:
 # Path safety
 # =============================================================================
 _BAD_CHARS = re.compile(r'[<>:"|?*%\x00-\x1f]')
-_WIN_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9]|LPT[0-9])(\..*)?$", re.IGNORECASE)
+_WIN_RESERVED = re.compile(
+    r"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9]|LPT[0-9])(\..*)?$", re.IGNORECASE
+)
 
 
 def _contained(root: Path, path: Path) -> bool:
@@ -131,7 +133,7 @@ def _unlink_symlink_parents(wdir: Path, rel: str) -> None:
 def safe_rel_path(path: str) -> str:
     """
     Normalise a workspace-relative path; raise ValueError if unsafe.
-    
+
     CRITICAL-004 FIX: Enhanced path traversal protection:
     - Rejects null bytes FIRST (before any processing)
     - Rejects URL-encoded traversal attempts (%2E%2E = ..)
@@ -141,17 +143,18 @@ def safe_rel_path(path: str) -> str:
     """
     if path is None:
         raise ValueError("Missing file path")
-    
+
     original_path = str(path).strip()
-    
+
     # CRITICAL-004 FIX: Reject null bytes FIRST (before any other processing)
     if "\x00" in original_path or "\0" in original_path:
         raise ValueError("Null bytes are not allowed in file paths")
-    
+
     # CRITICAL-004 FIX: Check for URL-encoding patterns that could hide attacks
     # Reject percent-encoded sequences that decode to traversal or dangerous chars
     if "%" in original_path:
         import urllib.parse
+
         try:
             decoded = urllib.parse.unquote(original_path)
             # Check if decoding reveals traversal sequences or null bytes
@@ -167,44 +170,44 @@ def safe_rel_path(path: str) -> str:
             pass
         # Percent signs not allowed in filenames (original behavior)
         raise ValueError("Invalid characters or path too long")
-    
+
     # CRITICAL-004 FIX: Check for double-encoded attempts (%252E = %2E)
     if "%2" in original_path.lower() or "%5c" in original_path.lower():
         raise ValueError("Double-encoded or encoded backslash detected")
-    
+
     # Use original path for further validation
     p = original_path.replace("\\", "/").strip()
-    
+
     # CRITICAL-004 FIX: Reject Windows UNC paths (\\server\share)
     if p.startswith("//"):
         raise ValueError("UNC paths are not allowed")
-    
+
     # CRITICAL-004 FIX: Reject absolute paths (Unix and Windows)
     if not p or p.startswith("/") or re.match(r"^[A-Za-z]:", p):
         raise ValueError("Absolute paths are not allowed")
-    
+
     # Normalize and validate
     norm = posixpath.normpath(p)
     parts = norm.split("/")
-    
+
     # CRITICAL-004 FIX: Reject ANY occurrence of ".." in parts after normalization
     if norm in (".", "") or any(part in ("..", "") for part in parts):
         raise ValueError("Path traversal is not allowed")
-    
+
     if any(part.startswith(".") for part in parts):
         raise ValueError("Hidden files/folders are not allowed")
-    
+
     if any(_WIN_RESERVED.match(part) for part in parts):
         raise ValueError("Reserved device names are not allowed")
-    
+
     # CRITICAL-004 FIX: Enhanced character validation including null bytes
     if _BAD_CHARS.search(norm) or len(norm) > 200 or len(parts) > 6:
         raise ValueError("Invalid characters or path too long")
-    
+
     # CRITICAL-004 FIX: Verify the path doesn't contain any traversal after all transformations
     if ".." in norm or norm.startswith("."):
         raise ValueError("Path traversal detected after normalization")
-    
+
     return norm
 
 
@@ -218,7 +221,10 @@ def _safe_component(text: str) -> str:
 def _which(*names: str) -> Optional[str]:
     for n in names:
         if os.name == "nt" and n == "bash":
-            for git_bash in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+            for git_bash in (
+                r"C:\Program Files\Git\bin\bash.exe",
+                r"C:\Program Files\Git\usr\bin\bash.exe",
+            ):
                 if os.path.isfile(git_bash):
                     return git_bash
         p = shutil.which(n)
@@ -239,11 +245,16 @@ def _c_std_flags(cc: str) -> List[str]:
     if cc in _C_STD_CACHE:
         return _C_STD_CACHE[cc]
     import subprocess
+
     flags: List[str] = []
     for std in ("c17", "c11", "gnu11", "c99"):
         try:
-            r = subprocess.run([cc, f"-std={std}", "-x", "c", "-fsyntax-only", "-"], input=b"int uai_probe;\n",
-                               capture_output=True, timeout=20)
+            r = subprocess.run(
+                [cc, f"-std={std}", "-x", "c", "-fsyntax-only", "-"],
+                input=b"int uai_probe;\n",
+                capture_output=True,
+                timeout=20,
+            )
             if r.returncode == 0:
                 flags = [f"-std={std}"]
                 break
@@ -259,11 +270,16 @@ def _cpp_std_flags(cxx: str) -> List[str]:
     if cxx in _CPP_STD_CACHE:
         return _CPP_STD_CACHE[cxx]
     import subprocess
+
     flags: List[str] = []
     for std in ("c++20", "c++17", "c++14", "c++11"):
         try:
-            r = subprocess.run([cxx, f"-std={std}", "-x", "c++", "-fsyntax-only", "-"], input=b"int uai_probe;\n",
-                               capture_output=True, timeout=20)
+            r = subprocess.run(
+                [cxx, f"-std={std}", "-x", "c++", "-fsyntax-only", "-"],
+                input=b"int uai_probe;\n",
+                capture_output=True,
+                timeout=20,
+            )
             if r.returncode == 0:
                 flags = [f"-std={std}"]
                 break
@@ -312,20 +328,67 @@ if os.name == "nt":
     PYTHON_BIN = sys.executable
 
 LANGUAGES: Dict[str, Dict[str, Any]] = {
-    "python": {"label": "Python 3", "exts": [".py"], "bin": PYTHON_BIN, "monaco": "python"},
+    "python": {
+        "label": "Python 3",
+        "exts": [".py"],
+        "bin": PYTHON_BIN,
+        "monaco": "python",
+    },
     "c": {"label": "C (GCC, C17)", "exts": [".c"], "bin": _which("gcc"), "monaco": "c"},
-    "cpp": {"label": "C++ (G++, C++17)", "exts": [".cpp", ".cc", ".cxx"], "bin": _which("g++"), "monaco": "cpp"},
-    "java": {"label": "Java (OpenJDK)", "exts": [".java"], "bin": _which("javac"), "monaco": "java"},
-    "javascript": {"label": "JavaScript (Node.js)", "exts": [".js", ".mjs", ".cjs"], "bin": _which("node", "nodejs"), "monaco": "javascript"},
-    "typescript": {"label": "TypeScript (tsc + Node.js)", "exts": [".ts"], "bin": _which("tsc"), "monaco": "typescript"},
+    "cpp": {
+        "label": "C++ (G++, C++17)",
+        "exts": [".cpp", ".cc", ".cxx"],
+        "bin": _which("g++"),
+        "monaco": "cpp",
+    },
+    "java": {
+        "label": "Java (OpenJDK)",
+        "exts": [".java"],
+        "bin": _which("javac"),
+        "monaco": "java",
+    },
+    "javascript": {
+        "label": "JavaScript (Node.js)",
+        "exts": [".js", ".mjs", ".cjs"],
+        "bin": _which("node", "nodejs"),
+        "monaco": "javascript",
+    },
+    "typescript": {
+        "label": "TypeScript (tsc + Node.js)",
+        "exts": [".ts"],
+        "bin": _which("tsc"),
+        "monaco": "typescript",
+    },
     "go": {"label": "Go", "exts": [".go"], "bin": _which("go"), "monaco": "go"},
-    "rust": {"label": "Rust (rustc)", "exts": [".rs"], "bin": _which("rustc"), "monaco": "rust"},
+    "rust": {
+        "label": "Rust (rustc)",
+        "exts": [".rs"],
+        "bin": _which("rustc"),
+        "monaco": "rust",
+    },
     "php": {"label": "PHP", "exts": [".php"], "bin": _which("php"), "monaco": "php"},
     "ruby": {"label": "Ruby", "exts": [".rb"], "bin": _which("ruby"), "monaco": "ruby"},
-    "r": {"label": "R (Rscript)", "exts": [".r", ".R"], "bin": _which("Rscript"), "monaco": "r"},
-    "bash": {"label": "Bash / Shell", "exts": [".sh", ".bash"], "bin": _which("bash"), "monaco": "shell"},
-    "sql": {"label": "SQL (MySQL / PostgreSQL / SQLite)", "exts": [".sql"], "bin": "builtin", "monaco": "sql"},
+    "r": {
+        "label": "R (Rscript)",
+        "exts": [".r", ".R"],
+        "bin": _which("Rscript"),
+        "monaco": "r",
+    },
+    "bash": {
+        "label": "Bash / Shell",
+        "exts": [".sh", ".bash"],
+        "bin": _which("bash"),
+        "monaco": "shell",
+    },
+    "sql": {
+        "label": "SQL (MySQL / PostgreSQL / SQLite)",
+        "exts": [".sql"],
+        "bin": "builtin",
+        "monaco": "sql",
+    },
 }
+
+
 def _ts_type_roots() -> str:
     tsc = LANGUAGES["typescript"]["bin"]
     if not tsc:
@@ -342,7 +405,10 @@ def _ts_type_roots() -> str:
         proj_types = PROJECT_ROOT / "node_modules" / "@types"
         if (proj_types / "node").exists():
             return str(proj_types)
-        for fallback in (Path("/usr/local/lib/node_modules/@types"), Path("/usr/lib/node_modules/@types")):
+        for fallback in (
+            Path("/usr/local/lib/node_modules/@types"),
+            Path("/usr/lib/node_modules/@types"),
+        ):
             if (fallback / "node").exists():
                 return str(fallback)
     except Exception:
@@ -351,7 +417,20 @@ def _ts_type_roots() -> str:
 
 
 TS_TYPE_ROOTS = _ts_type_roots()
-NON_EXECUTABLE_EXTS = {".html", ".htm", ".css", ".json", ".txt", ".md", ".csv", ".xml", ".yaml", ".yml", ".h", ".hpp"}
+NON_EXECUTABLE_EXTS = {
+    ".html",
+    ".htm",
+    ".css",
+    ".json",
+    ".txt",
+    ".md",
+    ".csv",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".h",
+    ".hpp",
+}
 
 
 def detect_language(filename: str) -> str:
@@ -410,7 +489,9 @@ class _UidAllocator:
                         pass
                 if not self._map:
                     corrupt_dest = path.with_suffix(".corrupt")
-                    print(f"[UID ALLOCATOR ALERT] Moving damaged file to {corrupt_dest} to preserve evidence.")
+                    print(
+                        f"[UID ALLOCATOR ALERT] Moving damaged file to {corrupt_dest} to preserve evidence."
+                    )
                     try:
                         os.replace(path, corrupt_dest)
                     except Exception:
@@ -426,7 +507,9 @@ class _UidAllocator:
                 raise RuntimeError("Sandbox UID allocation pool exhausted.")
             uid = SANDBOX_UID_BASE + (abs(hash(key)) % SANDBOX_UID_RANGE)
             while uid in used:
-                uid = SANDBOX_UID_BASE + ((uid - SANDBOX_UID_BASE + 1) % SANDBOX_UID_RANGE)
+                uid = SANDBOX_UID_BASE + (
+                    (uid - SANDBOX_UID_BASE + 1) % SANDBOX_UID_RANGE
+                )
             self._map[key] = uid
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._map), encoding="utf-8")
@@ -439,6 +522,7 @@ class _UidAllocator:
             if self.path.exists():
                 try:
                     import shutil
+
                     shutil.copyfile(self.path, bak)
                     if IS_POSIX and hasattr(os, "chmod"):
                         os.chmod(bak, 0o600)
@@ -454,7 +538,12 @@ class _UidAllocator:
 
 
 _uids = _UidAllocator(DATA_DIR / "sandbox_uids.json")
-CAN_DROP_PRIVS = IS_POSIX and SANDBOX_DROP_PRIVILEGES and hasattr(os, "geteuid") and os.geteuid() == 0
+CAN_DROP_PRIVS = (
+    IS_POSIX
+    and SANDBOX_DROP_PRIVILEGES
+    and hasattr(os, "geteuid")
+    and os.geteuid() == 0
+)
 
 if CAN_DROP_PRIVS:
     # Sandbox uids must be able to traverse (not list) the path down to their workspace.
@@ -466,7 +555,9 @@ if CAN_DROP_PRIVS:
     for _anc in Path(WORKSPACES_DIR).resolve().parents:
         try:
             if not (os.stat(_anc).st_mode & 0o001):
-                print(f"[SANDBOX WARNING] {_anc} is not traversable by sandbox users (needs o+x)")
+                print(
+                    f"[SANDBOX WARNING] {_anc} is not traversable by sandbox users (needs o+x)"
+                )
         except OSError:
             pass
 
@@ -478,7 +569,9 @@ def workspace_dir(slot_id: str, roll: str) -> Path:
     return WORKSPACES_DIR / _safe_component(slot_id) / _safe_component(roll.upper())
 
 
-def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> Tuple[Path, Optional[int]]:
+def prepare_workspace(
+    slot_id: str, roll: str, files: List[Dict[str, Any]]
+) -> Tuple[Path, Optional[int]]:
     """Write drafts to the candidate directory; remove files deleted since last run."""
     wdir = workspace_dir(slot_id, roll)
     wdir.mkdir(parents=True, exist_ok=True)
@@ -521,20 +614,26 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
         if not _contained(wdir, target.parent):
             continue  # never write outside the candidate workspace (symlink escape)
         content = item.get("file_content") or ""
-        if isinstance(content, str) and (content.startswith("data:") and ";base64," in content):
+        if isinstance(content, str) and (
+            content.startswith("data:") and ";base64," in content
+        ):
             import base64
+
             try:
                 data = base64.b64decode(content.split(";base64,", 1)[1])
             except Exception:
                 data = content.encode("utf-8")
         elif isinstance(content, str) and content.startswith("__BASE64__:"):
             import base64
+
             try:
-                data = base64.b64decode(content[len("__BASE64__:"):])
+                data = base64.b64decode(content[len("__BASE64__:") :])
             except Exception:
                 data = content.encode("utf-8")
         else:
-            data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+            data = (
+                content.encode("utf-8") if isinstance(content, str) else bytes(content)
+            )
         if target.is_symlink():
             try:
                 target.unlink()
@@ -581,10 +680,16 @@ def prepare_workspace(slot_id: str, roll: str, files: List[Dict[str, Any]]) -> T
 
 
 def purge_workspace(slot_id: str, roll: Optional[str] = None) -> None:
-    target = workspace_dir(slot_id, roll) if roll else WORKSPACES_DIR / _safe_component(slot_id)
+    target = (
+        workspace_dir(slot_id, roll)
+        if roll
+        else WORKSPACES_DIR / _safe_component(slot_id)
+    )
     try:
         resolved = target.resolve()
-        if resolved != WORKSPACES_DIR.resolve() and resolved.is_relative_to(WORKSPACES_DIR.resolve()):
+        if resolved != WORKSPACES_DIR.resolve() and resolved.is_relative_to(
+            WORKSPACES_DIR.resolve()
+        ):
             shutil.rmtree(resolved, ignore_errors=True)
     except Exception:
         pass
@@ -639,7 +744,11 @@ def _clean_extra_env(extra: Optional[Dict[str, str]]) -> Dict[str, str]:
 def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     hooks_dir = str(Path(__file__).resolve().parent / "sandbox_hooks")
     curr_pythonpath = os.environ.get("PYTHONPATH", "")
-    pythonpath = f"{hooks_dir}{os.pathsep}{curr_pythonpath}".rstrip(os.pathsep) if hooks_dir else curr_pythonpath
+    pythonpath = (
+        f"{hooks_dir}{os.pathsep}{curr_pythonpath}".rstrip(os.pathsep)
+        if hooks_dir
+        else curr_pythonpath
+    )
 
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -685,7 +794,12 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
     return env
 
 
-def _make_preexec(uid: Optional[int], cpu_seconds: int, limit_memory: bool, controlling_tty: bool = False) -> Optional[Callable[[], None]]:
+def _make_preexec(
+    uid: Optional[int],
+    cpu_seconds: int,
+    limit_memory: bool,
+    controlling_tty: bool = False,
+) -> Optional[Callable[[], None]]:
     if not IS_POSIX:
         return None
 
@@ -732,7 +846,11 @@ def kill_tree(proc) -> None:
         try:
             import subprocess
 
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=5)
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                timeout=5,
+            )
         except Exception:
             pass
         try:
@@ -842,12 +960,15 @@ async def _run_capture(
 ) -> Dict[str, Any]:
     """Run a command to completion with output caps and timeouts."""
     import logging
+
     logger = logging.getLogger("polyglot_sandbox")
-    
+
     start = time.monotonic()
-    cmd_str = ' '.join(cmd[:3]) + '...' if len(cmd) > 3 else ' '.join(cmd)
-    logger.debug(f"[RUN_CAPTURE START] {cmd_str}, timeout={timeout}s, uid={uid}, cpu_limit={cpu_seconds}s, mem_limit={limit_memory}")
-    
+    cmd_str = " ".join(cmd[:3]) + "..." if len(cmd) > 3 else " ".join(cmd)
+    logger.debug(
+        f"[RUN_CAPTURE START] {cmd_str}, timeout={timeout}s, uid={uid}, cpu_limit={cpu_seconds}s, mem_limit={limit_memory}"
+    )
+
     kwargs: Dict[str, Any] = {}
     if os.name == "nt":
         import subprocess
@@ -869,10 +990,24 @@ async def _run_capture(
             register_active_process(candidate_key[0], candidate_key[1], proc)
     except FileNotFoundError:
         logger.error(f"[RUN_CAPTURE ERROR] Toolchain not found: {cmd[0]}")
-        return {"stdout": "", "stderr": f"[SYSTEM] Toolchain not installed on server: {cmd[0]}", "exit_code": -1, "duration": 0.0, "timed_out": False, "truncated": False}
+        return {
+            "stdout": "",
+            "stderr": f"[SYSTEM] Toolchain not installed on server: {cmd[0]}",
+            "exit_code": -1,
+            "duration": 0.0,
+            "timed_out": False,
+            "truncated": False,
+        }
     except Exception as exc:
         logger.error(f"[RUN_CAPTURE ERROR] Cannot start process: {exc}", exc_info=True)
-        return {"stdout": "", "stderr": f"[SYSTEM] Cannot start process: {exc}", "exit_code": -1, "duration": 0.0, "timed_out": False, "truncated": False}
+        return {
+            "stdout": "",
+            "stderr": f"[SYSTEM] Cannot start process: {exc}",
+            "exit_code": -1,
+            "duration": 0.0,
+            "timed_out": False,
+            "truncated": False,
+        }
 
     out_buf = bytearray()
     err_buf = bytearray()
@@ -908,7 +1043,12 @@ async def _run_capture(
     timed_out = False
     try:
         await asyncio.wait_for(
-            asyncio.gather(feed(), pump(proc.stdout, out_buf), pump(proc.stderr, err_buf), proc.wait()),
+            asyncio.gather(
+                feed(),
+                pump(proc.stdout, out_buf),
+                pump(proc.stderr, err_buf),
+                proc.wait(),
+            ),
             timeout=timeout,
         )
     except asyncio.TimeoutError:
@@ -921,7 +1061,7 @@ async def _run_capture(
     except Exception as exc:
         print(f"[RUN_CAPTURE EXCEPTION] {type(exc).__name__}: {exc}")
     finally:
-        if candidate_key and 'proc' in locals():
+        if candidate_key and "proc" in locals():
             unregister_active_process(candidate_key[0], candidate_key[1], proc)
         if proc.returncode is None:
             kill_tree(proc)
@@ -935,7 +1075,9 @@ async def _run_capture(
     code = proc.returncode
     stderr = err_buf.decode("utf-8", errors="replace")
     if timed_out:
-        stderr += f"\n[TIMEOUT] Program exceeded the {timeout:g}s limit and was terminated."
+        stderr += (
+            f"\n[TIMEOUT] Program exceeded the {timeout:g}s limit and was terminated."
+        )
         code = 124
         logger.warning(f"[RUN_CAPTURE] Process timed out after {timeout}s")
     elif IS_POSIX and code == -signal.SIGXCPU:
@@ -947,10 +1089,12 @@ async def _run_capture(
     if truncated:
         stderr += f"\n[OUTPUT LIMIT] Output exceeded {MAX_OUTPUT_BYTES // 1024} KB and was truncated."
         logger.warning(f"[RUN_CAPTURE] Output truncated at {MAX_OUTPUT_BYTES} bytes")
-    
+
     duration = round(time.monotonic() - start, 3)
-    logger.debug(f"[RUN_CAPTURE END] Duration: {duration}s, Exit code: {code}, stdout: {len(out_buf)} bytes, stderr: {len(err_buf)} bytes")
-    
+    logger.debug(
+        f"[RUN_CAPTURE END] Duration: {duration}s, Exit code: {code}, stdout: {len(out_buf)} bytes, stderr: {len(err_buf)} bytes"
+    )
+
     return {
         "stdout": out_buf.decode("utf-8", errors="replace"),
         "stderr": stderr,
@@ -964,13 +1108,17 @@ async def _run_capture(
 # =============================================================================
 # Diagnostics (Monaco markers)
 # =============================================================================
-_GCC = re.compile(r"^([^:\n]+):(\d+):(\d+):\s*(fatal error|error|warning):\s*(.*)$", re.M)
+_GCC = re.compile(
+    r"^([^:\n]+):(\d+):(\d+):\s*(fatal error|error|warning):\s*(.*)$", re.M
+)
 _JAVAC = re.compile(r"^([^:\n]+\.java):(\d+):\s*(error|warning):\s*(.*)$", re.M)
 _PY = re.compile(r'File "([^"]+)", line (\d+)')
 _PY_ERR = re.compile(r"^(\w+(?:Error|Exception)):\s*(.*)$", re.M)
 _TSC = re.compile(r"^([^(\n]+)\((\d+),(\d+)\):\s*error\s*(TS\d+):\s*(.*)$", re.M)
 _GO = re.compile(r"^\.?/?([^:\n]+\.go):(\d+):(\d+):\s*(.*)$", re.M)
-_RUST = re.compile(r"^(error|warning)(?:\[\w+\])?:\s*(.*)\n\s*-->\s*([^:\n]+):(\d+):(\d+)", re.M)
+_RUST = re.compile(
+    r"^(error|warning)(?:\[\w+\])?:\s*(.*)\n\s*-->\s*([^:\n]+):(\d+):(\d+)", re.M
+)
 _NODE = re.compile(r"^(/[^:\n]+\.(?:js|mjs|cjs)):(\d+)$", re.M)
 
 
@@ -981,7 +1129,15 @@ def parse_diagnostics(text: str, target_file: str) -> List[Dict[str, Any]]:
     def add(fn, line, col, sev, msg):
         if base and base not in os.path.basename(fn or base):
             return
-        diags.append({"file": target_file, "line": int(line), "column": int(col or 1), "severity": "warning" if "warn" in sev else "error", "message": msg.strip()[:300]})
+        diags.append(
+            {
+                "file": target_file,
+                "line": int(line),
+                "column": int(col or 1),
+                "severity": "warning" if "warn" in sev else "error",
+                "message": msg.strip()[:300],
+            }
+        )
 
     for m in _GCC.finditer(text):
         add(m.group(1), m.group(2), m.group(3), m.group(4), m.group(5))
@@ -1037,15 +1193,21 @@ def _sources(wdir: Path, exts: List[str]) -> List[str]:
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for f in files:
             if os.path.splitext(f)[1] in exts:
-                out.append(os.path.relpath(os.path.join(root, f), wdir).replace("\\", "/"))
+                out.append(
+                    os.path.relpath(os.path.join(root, f), wdir).replace("\\", "/")
+                )
     return sorted(out)
 
 
-def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str, Any]] = None) -> RunPlan:
+def build_plan(
+    lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str, Any]] = None
+) -> RunPlan:
     plan = RunPlan()
     entry = str(wdir / entry_rel)
     stem = os.path.splitext(os.path.basename(entry_rel))[0]
-    exe_name = ".build/" + _safe_component(entry_rel) + (".exe" if os.name == "nt" else ".bin")
+    exe_name = (
+        ".build/" + _safe_component(entry_rel) + (".exe" if os.name == "nt" else ".bin")
+    )
     exe = str(wdir / exe_name)
     spec = LANGUAGES.get(lang, {})
     if lang not in LANGUAGES or not spec.get("bin"):
@@ -1054,18 +1216,54 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
     if lang == "python":
         plan.run_cmd = [spec["bin"], "-u", entry]
     elif lang == "c":
-        others = [s for s in _sources(wdir, [".c"]) if s != entry_rel and not _has_main(wdir / s)]
-        plan.compile_cmds = [[spec["bin"], *_c_std_flags(spec["bin"]), "-O2", "-Wall", "-pipe", "-o", exe, entry, *[str(wdir / o) for o in others], "-lm"]]
+        others = [
+            s
+            for s in _sources(wdir, [".c"])
+            if s != entry_rel and not _has_main(wdir / s)
+        ]
+        plan.compile_cmds = [
+            [
+                spec["bin"],
+                *_c_std_flags(spec["bin"]),
+                "-O2",
+                "-Wall",
+                "-pipe",
+                "-o",
+                exe,
+                entry,
+                *[str(wdir / o) for o in others],
+                "-lm",
+            ]
+        ]
         plan.run_cmd = [exe]
     elif lang == "cpp":
-        others = [s for s in _sources(wdir, [".cpp", ".cc", ".cxx"]) if s != entry_rel and not _has_main(wdir / s)]
-        plan.compile_cmds = [[spec["bin"], *(_cpp_std_flags(spec["bin"]) or ["-std=c++17"]), "-O2", "-Wall", "-pipe", "-o", exe, entry, *[str(wdir / o) for o in others], "-lm"]]
+        others = [
+            s
+            for s in _sources(wdir, [".cpp", ".cc", ".cxx"])
+            if s != entry_rel and not _has_main(wdir / s)
+        ]
+        plan.compile_cmds = [
+            [
+                spec["bin"],
+                *(_cpp_std_flags(spec["bin"]) or ["-std=c++17"]),
+                "-O2",
+                "-Wall",
+                "-pipe",
+                "-o",
+                exe,
+                entry,
+                *[str(wdir / o) for o in others],
+                "-lm",
+            ]
+        ]
         plan.run_cmd = [exe]
     elif lang == "java":
         out_dir = str(wdir / ".build" / "java")
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         all_java = [str(wdir / s) for s in _sources(wdir, [".java"])]
-        plan.compile_cmds = [[spec["bin"], "-encoding", "UTF-8", "-d", out_dir, *all_java]]
+        plan.compile_cmds = [
+            [spec["bin"], "-encoding", "UTF-8", "-d", out_dir, *all_java]
+        ]
         src = Path(entry).read_text(encoding="utf-8", errors="replace")
         pkg = _JAVA_PKG.search(src)
         pub = _JAVA_PUBLIC_CLASS.search(src)
@@ -1073,11 +1271,25 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
             cls = pub.group(1)
         else:
             main_idx = src.find("public static void main")
-            matches = list(re.finditer(r"\bclass\s+([A-Za-z_]\w*)", src[:main_idx])) if main_idx != -1 else []
+            matches = (
+                list(re.finditer(r"\bclass\s+([A-Za-z_]\w*)", src[:main_idx]))
+                if main_idx != -1
+                else []
+            )
             cls = matches[-1].group(1) if matches else stem
         main_cls = f"{pkg.group(1)}.{cls}" if pkg else cls
         java_bin = _sibling_binary(spec["bin"], "java") or "java"
-        plan.run_cmd = [java_bin, "-Djava.awt.headless=true", f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m", "-Xss64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", out_dir, main_cls]
+        plan.run_cmd = [
+            java_bin,
+            "-Djava.awt.headless=true",
+            f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m",
+            "-Xss64m",
+            "-XX:+UseSerialGC",
+            "-XX:TieredStopAtLevel=1",
+            "-cp",
+            out_dir,
+            main_cls,
+        ]
         plan.limit_memory = False
     elif lang == "javascript":
         plan.run_cmd = [spec["bin"], entry]
@@ -1085,7 +1297,18 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
     elif lang == "typescript":
         out_dir = str(wdir / ".build" / "ts")
         Path(out_dir).mkdir(parents=True, exist_ok=True)
-        cmd = [spec["bin"], "--outDir", out_dir, "--target", "es2020", "--module", "commonjs", "--skipLibCheck", "--pretty", "false"]
+        cmd = [
+            spec["bin"],
+            "--outDir",
+            out_dir,
+            "--target",
+            "es2020",
+            "--module",
+            "commonjs",
+            "--skipLibCheck",
+            "--pretty",
+            "false",
+        ]
         if TS_TYPE_ROOTS:
             cmd += ["--typeRoots", TS_TYPE_ROOTS, "--types", "node"]
         plan.compile_cmds = [cmd + [entry]]
@@ -1093,7 +1316,9 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
             raise RuntimeError("Node.js runtime not installed.")
         cand_js = os.path.join(out_dir, os.path.splitext(entry_rel)[0] + ".js")
         if not os.path.isfile(cand_js):
-            cand_js = os.path.join(out_dir, os.path.splitext(os.path.basename(entry_rel))[0] + ".js")
+            cand_js = os.path.join(
+                out_dir, os.path.splitext(os.path.basename(entry_rel))[0] + ".js"
+            )
         plan.run_cmd = [shutil.which("node"), cand_js]
         plan.limit_memory = False
     elif lang == "go":
@@ -1112,7 +1337,10 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
         plan.run_cmd = [spec["bin"], "--vanilla", entry]
         plan.limit_memory = False
     elif lang == "bash":
-        plan.run_cmd = [spec["bin"], _posix_rel(entry_rel)]  # cwd is the workspace; avoids C:\\ paths in bash
+        plan.run_cmd = [
+            spec["bin"],
+            _posix_rel(entry_rel),
+        ]  # cwd is the workspace; avoids C:\\ paths in bash
     elif lang == "sql":
         if not sql_ctx:
             raise RuntimeError("SQL engine context missing")
@@ -1127,16 +1355,24 @@ def build_plan(lang: str, entry_rel: str, wdir: Path, sql_ctx: Optional[Dict[str
 
 def _has_main(path: Path) -> bool:
     try:
-        return bool(re.search(r"\b(?:int|void|auto|signed\s+int)\s+main\s*\(", path.read_text(encoding="utf-8", errors="ignore")))
+        return bool(
+            re.search(
+                r"\b(?:int|void|auto|signed\s+int)\s+main\s*\(",
+                path.read_text(encoding="utf-8", errors="ignore"),
+            )
+        )
     except OSError:
         return False
 
 
-async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel: str) -> Optional[Dict[str, Any]]:
+async def compile_plan(
+    plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel: str
+) -> Optional[Dict[str, Any]]:
     """Returns an error result dict if compilation failed, else None."""
     import logging
+
     logger = logging.getLogger("polyglot_sandbox")
-    
+
     if uid is not None and hasattr(os, "chown"):
         bdir = wdir / ".build"
         if bdir.exists():
@@ -1146,23 +1382,40 @@ async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel:
                         os.lchown(os.path.join(root, name), uid, uid)
                     except OSError:
                         pass
-    
+
     env = _sandbox_env(wdir, plan.env)
-    
+
     for idx, cmd in enumerate(plan.compile_cmds, 1):
-        cmd_str = ' '.join(cmd[:3]) + '...' if len(cmd) > 3 else ' '.join(cmd)
+        cmd_str = " ".join(cmd[:3]) + "..." if len(cmd) > 3 else " ".join(cmd)
         logger.info(f"[COMPILE CMD {idx}/{len(plan.compile_cmds)}] {cmd_str}")
         logger.debug(f"[COMPILE CMD {idx}] Full command: {cmd}")
-        
+
         compile_start = time.monotonic()
-        res = await _run_capture(cmd, wdir, env, "", COMPILE_TIMEOUT_SECONDS, uid, int(COMPILE_TIMEOUT_SECONDS) + 5, False)
+        res = await _run_capture(
+            cmd,
+            wdir,
+            env,
+            "",
+            COMPILE_TIMEOUT_SECONDS,
+            uid,
+            int(COMPILE_TIMEOUT_SECONDS) + 5,
+            False,
+        )
         compile_duration = time.monotonic() - compile_start
-        
-        logger.info(f"[COMPILE CMD {idx}] Completed in {compile_duration:.3f}s, Exit code: {res['exit_code']}")
-        
+
+        logger.info(
+            f"[COMPILE CMD {idx}] Completed in {compile_duration:.3f}s, Exit code: {res['exit_code']}"
+        )
+
         if res["exit_code"] != 0:
-            text = (res["stdout"] + "\n" + res["stderr"]).replace(str(wdir) + os.sep, "").replace(str(wdir) + "/", "")
-            logger.error(f"[COMPILE FAIL {idx}] Exit code: {res['exit_code']}, Output length: {len(text)}")
+            text = (
+                (res["stdout"] + "\n" + res["stderr"])
+                .replace(str(wdir) + os.sep, "")
+                .replace(str(wdir) + "/", "")
+            )
+            logger.error(
+                f"[COMPILE FAIL {idx}] Exit code: {res['exit_code']}, Output length: {len(text)}"
+            )
             logger.error(f"[COMPILE OUTPUT {idx}] {text[:1000]}")
             return {
                 "success": False,
@@ -1176,23 +1429,36 @@ async def compile_plan(plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel:
                 "diagnostics": parse_diagnostics(text, entry_rel),
                 "is_compile_error": True,
             }
-    
-    logger.info(f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded")
-    
+
+    logger.info(
+        f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded"
+    )
+
     # Make compiled binaries executable
     if plan.run_cmd and os.path.isfile(plan.run_cmd[0]):
         try:
             import stat
-            os.chmod(plan.run_cmd[0], os.stat(plan.run_cmd[0]).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+            os.chmod(
+                plan.run_cmd[0],
+                os.stat(plan.run_cmd[0]).st_mode
+                | stat.S_IXUSR
+                | stat.S_IXGRP
+                | stat.S_IXOTH,
+            )
             logger.info(f"[COMPILE] Made executable: {plan.run_cmd[0]}")
         except OSError as e:
             logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
-    
+
     return None
 
 
 def _scrub(text: str, wdir: Path) -> str:
-    return text.replace(str(wdir) + os.sep, "").replace(str(wdir) + "/", "").replace(str(wdir), ".")
+    return (
+        text.replace(str(wdir) + os.sep, "")
+        .replace(str(wdir) + "/", "")
+        .replace(str(wdir), ".")
+    )
 
 
 # =============================================================================
@@ -1209,107 +1475,178 @@ async def execute(
     extra_env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     import logging
+
     logger = logging.getLogger("polyglot_sandbox")
-    
+
     exec_id = f"{slot_id[:8]}/{roll}/{entry_file}"
     logger.info(f"[EXECUTE START] {exec_id}")
     start_time = time.monotonic()
-    
+
     try:
         entry_rel = safe_rel_path(entry_file)
     except ValueError as exc:
         logger.error(f"[EXECUTE ERROR] {exec_id} - Invalid path: {exc}")
-        return {"success": False, "stdout": "", "stderr": str(exc), "exit_code": -1, "diagnostics": []}
-    
+        return {
+            "success": False,
+            "stdout": "",
+            "stderr": str(exc),
+            "exit_code": -1,
+            "diagnostics": [],
+        }
+
     lang = detect_language(entry_rel)
     logger.info(f"[EXECUTE] {exec_id} - Detected language: {lang}")
-    
+
     if lang == "unknown":
-        logger.error(f"[EXECUTE ERROR] {exec_id} - Unknown language for file: {entry_rel}")
-        return {"success": False, "stdout": "", "stderr": f"'{entry_rel}' is not a runnable source file.", "exit_code": -1, "diagnostics": []}
+        logger.error(
+            f"[EXECUTE ERROR] {exec_id} - Unknown language for file: {entry_rel}"
+        )
+        return {
+            "success": False,
+            "stdout": "",
+            "stderr": f"'{entry_rel}' is not a runnable source file.",
+            "exit_code": -1,
+            "diagnostics": [],
+        }
 
     async with _sem():
         logger.info(f"[EXECUTE] {exec_id} - Preparing workspace...")
         workspace_start = time.monotonic()
         wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
         workspace_duration = time.monotonic() - workspace_start
-        logger.info(f"[EXECUTE] {exec_id} - Workspace prepared in {workspace_duration:.3f}s, uid={uid}")
-        
+        logger.info(
+            f"[EXECUTE] {exec_id} - Workspace prepared in {workspace_duration:.3f}s, uid={uid}"
+        )
+
         if not (wdir / entry_rel).exists():
-            logger.error(f"[EXECUTE ERROR] {exec_id} - Entry file not found: {entry_rel}")
-            return {"success": False, "stdout": "", "stderr": f"Entry file '{entry_rel}' not found.", "exit_code": -1, "diagnostics": []}
-        
+            logger.error(
+                f"[EXECUTE ERROR] {exec_id} - Entry file not found: {entry_rel}"
+            )
+            return {
+                "success": False,
+                "stdout": "",
+                "stderr": f"Entry file '{entry_rel}' not found.",
+                "exit_code": -1,
+                "diagnostics": [],
+            }
+
         try:
             logger.info(f"[EXECUTE] {exec_id} - Building execution plan...")
-            sql_ctx = await asyncio.to_thread(sql_ctx_factory, wdir) if (lang == "sql" and sql_ctx_factory) else None
+            sql_ctx = (
+                await asyncio.to_thread(sql_ctx_factory, wdir)
+                if (lang == "sql" and sql_ctx_factory)
+                else None
+            )
             plan = build_plan(lang, entry_rel, wdir, sql_ctx)
-            logger.info(f"[EXECUTE] {exec_id} - Execution plan: compile_cmds={len(plan.compile_cmds)}, run_cmd={plan.run_cmd[0] if plan.run_cmd else 'none'}")
+            logger.info(
+                f"[EXECUTE] {exec_id} - Execution plan: compile_cmds={len(plan.compile_cmds)}, run_cmd={plan.run_cmd[0] if plan.run_cmd else 'none'}"
+            )
         except Exception as exc:
-            logger.error(f"[EXECUTE ERROR] {exec_id} - Failed to build plan: {exc}", exc_info=True)
-            return {"success": False, "stdout": "", "stderr": f"[SYSTEM] {exc}", "exit_code": -1, "diagnostics": []}
-        
+            logger.error(
+                f"[EXECUTE ERROR] {exec_id} - Failed to build plan: {exc}",
+                exc_info=True,
+            )
+            return {
+                "success": False,
+                "stdout": "",
+                "stderr": f"[SYSTEM] {exc}",
+                "exit_code": -1,
+                "diagnostics": [],
+            }
+
         if extra_env:
             plan.env = {**extra_env, **plan.env}
-            logger.debug(f"[EXECUTE] {exec_id} - Extra env vars: {list(extra_env.keys())}")
+            logger.debug(
+                f"[EXECUTE] {exec_id} - Extra env vars: {list(extra_env.keys())}"
+            )
 
         # Compilation phase
         if plan.compile_cmds:
-            logger.info(f"[COMPILE START] {exec_id} - {len(plan.compile_cmds)} command(s)")
+            logger.info(
+                f"[COMPILE START] {exec_id} - {len(plan.compile_cmds)} command(s)"
+            )
             compile_start = time.monotonic()
             err = await compile_plan(plan, wdir, uid, entry_rel)
             compile_duration = time.monotonic() - compile_start
-            
+
             if err:
-                logger.error(f"[COMPILE FAILED] {exec_id} - Duration: {compile_duration:.3f}s, Exit code: {err['exit_code']}")
+                logger.error(
+                    f"[COMPILE FAILED] {exec_id} - Duration: {compile_duration:.3f}s, Exit code: {err['exit_code']}"
+                )
                 logger.error(f"[COMPILE STDERR] {exec_id} - {err['stderr'][:500]}")
                 err["language"] = lang
                 return err
             else:
-                logger.info(f"[COMPILE SUCCESS] {exec_id} - Duration: {compile_duration:.3f}s")
+                logger.info(
+                    f"[COMPILE SUCCESS] {exec_id} - Duration: {compile_duration:.3f}s"
+                )
         else:
             logger.info(f"[EXECUTE] {exec_id} - No compilation required for {lang}")
-        
+
         # Execution phase
         stdin_text = stdin_data or ""
         if plan.stdin_file is not None:
             stdin_text = plan.stdin_file.read_text(encoding="utf-8", errors="replace")
-            logger.info(f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes")
-        
+            logger.info(
+                f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes"
+            )
+
         limit = timeout or EXECUTION_TIMEOUT_SECONDS
-        logger.info(f"[RUN START] {exec_id} - Timeout: {limit}s, Memory limit: {plan.limit_memory}")
+        logger.info(
+            f"[RUN START] {exec_id} - Timeout: {limit}s, Memory limit: {plan.limit_memory}"
+        )
         run_start = time.monotonic()
-        
+
         try:
-            res = await _run_capture(plan.run_cmd, wdir, _sandbox_env(wdir, plan.env), stdin_text, limit, uid, int(limit) + 1, plan.limit_memory, candidate_key=(slot_id, roll))
+            res = await _run_capture(
+                plan.run_cmd,
+                wdir,
+                _sandbox_env(wdir, plan.env),
+                stdin_text,
+                limit,
+                uid,
+                int(limit) + 1,
+                plan.limit_memory,
+                candidate_key=(slot_id, roll),
+            )
             run_duration = time.monotonic() - run_start
-            
-            logger.info(f"[RUN END] {exec_id} - Duration: {run_duration:.3f}s, Exit code: {res['exit_code']}, Timed out: {res['timed_out']}, Truncated: {res['truncated']}")
-            
-            if res['exit_code'] != 0:
-                logger.warning(f"[RUN FAILED] {exec_id} - Exit code: {res['exit_code']}")
-                if res['stderr']:
+
+            logger.info(
+                f"[RUN END] {exec_id} - Duration: {run_duration:.3f}s, Exit code: {res['exit_code']}, Timed out: {res['timed_out']}, Truncated: {res['truncated']}"
+            )
+
+            if res["exit_code"] != 0:
+                logger.warning(
+                    f"[RUN FAILED] {exec_id} - Exit code: {res['exit_code']}"
+                )
+                if res["stderr"]:
                     logger.warning(f"[RUN STDERR] {exec_id} - {res['stderr'][:500]}")
-            
-            if res['timed_out']:
+
+            if res["timed_out"]:
                 logger.error(f"[RUN TIMEOUT] {exec_id} - Exceeded {limit}s limit")
-            
+
         except Exception as exc:
             run_duration = time.monotonic() - run_start
-            logger.error(f"[RUN EXCEPTION] {exec_id} - After {run_duration:.3f}s: {exc}", exc_info=True)
+            logger.error(
+                f"[RUN EXCEPTION] {exec_id} - After {run_duration:.3f}s: {exc}",
+                exc_info=True,
+            )
             raise
         finally:
             if uid is not None:
                 logger.debug(f"[CLEANUP] {exec_id} - Killing processes for uid {uid}")
                 kill_uid(uid)
-        
+
         stdout = _scrub(res["stdout"], wdir)
         stderr = _scrub(res["stderr"], wdir)
         if plan.pre_message:
             stdout = plan.pre_message + "\n" + stdout
-        
+
         total_duration = time.monotonic() - start_time
-        logger.info(f"[EXECUTE END] {exec_id} - Total duration: {total_duration:.3f}s, Success: {res['exit_code'] == 0 and not res['timed_out']}")
-        
+        logger.info(
+            f"[EXECUTE END] {exec_id} - Total duration: {total_duration:.3f}s, Success: {res['exit_code'] == 0 and not res['timed_out']}"
+        )
+
         return {
             "success": res["exit_code"] == 0 and not res["timed_out"],
             "phase": "run",
@@ -1347,16 +1684,24 @@ async def interactive_session(
         return
     lang = detect_language(entry_rel)
     if lang == "unknown":
-        await send({"type": "error", "data": f"'{entry_rel}' is not a runnable source file."})
+        await send(
+            {"type": "error", "data": f"'{entry_rel}' is not a runnable source file."}
+        )
         return
 
     async with _interactive_sem():
         wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
         if not (wdir / entry_rel).exists():
-            await send({"type": "error", "data": f"Entry file '{entry_rel}' not found."})
+            await send(
+                {"type": "error", "data": f"Entry file '{entry_rel}' not found."}
+            )
             return
         try:
-            sql_ctx = await asyncio.to_thread(sql_ctx_factory, wdir) if (lang == "sql" and sql_ctx_factory) else None
+            sql_ctx = (
+                await asyncio.to_thread(sql_ctx_factory, wdir)
+                if (lang == "sql" and sql_ctx_factory)
+                else None
+            )
             plan = build_plan(lang, entry_rel, wdir, sql_ctx)
         except Exception as exc:
             await send({"type": "error", "data": f"[SYSTEM] {exc}"})
@@ -1365,30 +1710,95 @@ async def interactive_session(
             plan.env = {**extra_env, **plan.env}
 
         if plan.compile_cmds:
-            await send({"type": "status", "data": f"Compiling {entry_rel} ({LANGUAGES[lang]['label']})..."})
+            await send(
+                {
+                    "type": "status",
+                    "data": f"Compiling {entry_rel} ({LANGUAGES[lang]['label']})...",
+                }
+            )
             async with _sem():
                 err = await compile_plan(plan, wdir, uid, entry_rel)
         else:
             err = None
         if err:
-            await send({"type": "compile_error", "stderr": err["stderr"], "diagnostics": err["diagnostics"]})
+            await send(
+                {
+                    "type": "compile_error",
+                    "stderr": err["stderr"],
+                    "diagnostics": err["diagnostics"],
+                }
+            )
             if on_finish:
-                on_finish({"phase": "compile", "exit_code": err["exit_code"], "language": lang})
+                on_finish(
+                    {
+                        "phase": "compile",
+                        "exit_code": err["exit_code"],
+                        "language": lang,
+                    }
+                )
             return
 
         env = _sandbox_env(wdir, plan.env)
-        await send({"type": "started", "language": lang, "entry_file": entry_rel, "pty": bool(plan.interactive and IS_POSIX), "interactive": plan.interactive})
+        await send(
+            {
+                "type": "started",
+                "language": lang,
+                "entry_file": entry_rel,
+                "pty": bool(plan.interactive and IS_POSIX),
+                "interactive": plan.interactive,
+            }
+        )
         if plan.pre_message:
-            await send({"type": "stdout", "data": plan.pre_message.replace("\n", "\r\n") + "\r\n"})
+            await send(
+                {
+                    "type": "stdout",
+                    "data": plan.pre_message.replace("\n", "\r\n") + "\r\n",
+                }
+            )
 
         if not plan.interactive or not IS_POSIX:
             # Pipe mode: stream output, forward stdin lines (Windows / SQL batch).
-            await _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_finish, slot_id=slot_id, roll=roll)
+            await _pipe_session(
+                websocket,
+                plan,
+                wdir,
+                env,
+                uid,
+                entry_rel,
+                lang,
+                on_finish,
+                slot_id=slot_id,
+                roll=roll,
+            )
             return
-        await _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, rows, on_finish, slot_id=slot_id, roll=roll)
+        await _pty_session(
+            websocket,
+            plan,
+            wdir,
+            env,
+            uid,
+            entry_rel,
+            lang,
+            cols,
+            rows,
+            on_finish,
+            slot_id=slot_id,
+            roll=roll,
+        )
 
 
-async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_finish, slot_id: str = "", roll: str = ""):
+async def _pipe_session(
+    websocket,
+    plan,
+    wdir,
+    env,
+    uid,
+    entry_rel,
+    lang,
+    on_finish,
+    slot_id: str = "",
+    roll: str = "",
+):
     send = websocket.send_json
     start = time.monotonic()
     last_activity = time.monotonic()
@@ -1398,17 +1808,31 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
         import subprocess
 
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    timeout = INTERACTIVE_TIMEOUT_SECONDS if plan.interactive else EXECUTION_TIMEOUT_SECONDS * 3
+    timeout = (
+        INTERACTIVE_TIMEOUT_SECONDS
+        if plan.interactive
+        else EXECUTION_TIMEOUT_SECONDS * 3
+    )
     try:
         proc = await asyncio.create_subprocess_exec(
-            *plan.run_cmd, cwd=str(wdir), env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            preexec_fn=_make_preexec(uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory), **kwargs,
+            *plan.run_cmd,
+            cwd=str(wdir),
+            env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            preexec_fn=_make_preexec(uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory),
+            **kwargs,
         )
         if slot_id and roll:
             register_active_process(slot_id, roll, proc)
     except Exception as exc:
-        await send({"type": "error", "data": f"Cannot start program ({plan.run_cmd[0]}): {exc}"})
+        await send(
+            {
+                "type": "error",
+                "data": f"Cannot start program ({plan.run_cmd[0]}): {exc}",
+            }
+        )
         return
     sent = 0
     stderr_acc = []
@@ -1426,9 +1850,19 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
             if kind == "stderr":
                 stderr_acc.append(text)
             try:
-                await send({"type": kind, "data": text.replace("\r\n", "\n").replace("\n", "\r\n")})
+                await send(
+                    {
+                        "type": kind,
+                        "data": text.replace("\r\n", "\n").replace("\n", "\r\n"),
+                    }
+                )
                 if sent > MAX_OUTPUT_BYTES:
-                    await send({"type": "stderr", "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n"})
+                    await send(
+                        {
+                            "type": "stderr",
+                            "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n",
+                        }
+                    )
                     kill_tree(proc)
                     break
             except Exception:
@@ -1478,7 +1912,12 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
             if time.monotonic() - last_activity > INTERACTIVE_IDLE_SECONDS:
                 idle_timed_out = True
                 try:
-                    await send({"type": "stderr", "data": f"\r\n[IDLE TIMEOUT] Session closed after {int(INTERACTIVE_IDLE_SECONDS)}s of inactivity.\r\n"})
+                    await send(
+                        {
+                            "type": "stderr",
+                            "data": f"\r\n[IDLE TIMEOUT] Session closed after {int(INTERACTIVE_IDLE_SECONDS)}s of inactivity.\r\n",
+                        }
+                    )
                 except Exception:
                     pass
                 kill_tree(proc)
@@ -1488,11 +1927,21 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
     idle_task = asyncio.create_task(idle_checker())
     timed_out = False
     try:
-        await asyncio.wait_for(asyncio.gather(pump(proc.stdout, "stdout"), pump(proc.stderr, "stderr"), proc.wait()), timeout=timeout)
+        await asyncio.wait_for(
+            asyncio.gather(
+                pump(proc.stdout, "stdout"), pump(proc.stderr, "stderr"), proc.wait()
+            ),
+            timeout=timeout,
+        )
     except asyncio.TimeoutError:
         timed_out = True
         kill_tree(proc)
-        await send({"type": "stderr", "data": f"\r\n[TIMEOUT] Session exceeded {timeout:g}s and was terminated.\r\n"})
+        await send(
+            {
+                "type": "stderr",
+                "data": f"\r\n[TIMEOUT] Session exceeded {timeout:g}s and was terminated.\r\n",
+            }
+        )
     finally:
         stdin_task.cancel()
         idle_task.cancel()
@@ -1511,24 +1960,59 @@ async def _pipe_session(websocket, plan, wdir, env, uid, entry_rel, lang, on_fin
         await asyncio.wait_for(proc.wait(), timeout=3)
     except asyncio.TimeoutError:
         pass
-    code = 124 if (timed_out or idle_timed_out) else (proc.returncode if proc.returncode is not None else -1)
+    code = (
+        124
+        if (timed_out or idle_timed_out)
+        else (proc.returncode if proc.returncode is not None else -1)
+    )
     diags = parse_diagnostics("".join(stderr_acc), entry_rel)
     try:
-        await send({"type": "exit", "exit_code": code, "duration": round(time.monotonic() - start, 3), "diagnostics": diags})
+        await send(
+            {
+                "type": "exit",
+                "exit_code": code,
+                "duration": round(time.monotonic() - start, 3),
+                "diagnostics": diags,
+            }
+        )
     except Exception:
         pass
     if on_finish:
-        on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": (timed_out or idle_timed_out)})
+        on_finish(
+            {
+                "phase": "run",
+                "exit_code": code,
+                "language": lang,
+                "timed_out": (timed_out or idle_timed_out),
+            }
+        )
 
 
-async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, rows, on_finish, slot_id: str = "", roll: str = ""):
+async def _pty_session(
+    websocket,
+    plan,
+    wdir,
+    env,
+    uid,
+    entry_rel,
+    lang,
+    cols,
+    rows,
+    on_finish,
+    slot_id: str = "",
+    roll: str = "",
+):
     import subprocess
 
     send = websocket.send_json
     loop = asyncio.get_running_loop()
     master, slave = pty.openpty()
     try:
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", max(5, rows), max(20, cols), 0, 0))
+        fcntl.ioctl(
+            slave,
+            termios.TIOCSWINSZ,
+            struct.pack("HHHH", max(5, rows), max(20, cols), 0, 0),
+        )
     except OSError:
         pass
     start = time.monotonic()
@@ -1536,9 +2020,16 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
     idle_timed_out = False
     try:
         proc = subprocess.Popen(
-            plan.run_cmd, cwd=str(wdir), env=env,
-            stdin=slave, stdout=slave, stderr=slave, close_fds=True,
-            preexec_fn=_make_preexec(uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, controlling_tty=True),
+            plan.run_cmd,
+            cwd=str(wdir),
+            env=env,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
+            preexec_fn=_make_preexec(
+                uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, controlling_tty=True
+            ),
         )
         if slot_id and roll:
             register_active_process(slot_id, roll, proc)
@@ -1622,7 +2113,12 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
                 return
             if total > MAX_OUTPUT_BYTES:
                 try:
-                    await send({"type": "stderr", "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n"})
+                    await send(
+                        {
+                            "type": "stderr",
+                            "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n",
+                        }
+                    )
                 except Exception:
                     pass
                 kill_tree(proc)
@@ -1652,6 +2148,7 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
                         await asyncio.sleep(0.01)
                     except OSError as exc:
                         import errno
+
                         if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
                             await asyncio.sleep(0.01)
                             continue
@@ -1661,7 +2158,11 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
                 try:
                     r_val = max(5, min(300, int(msg.get("rows", 30))))
                     c_val = max(20, min(500, int(msg.get("cols", 120))))
-                    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", r_val, c_val, 0, 0))
+                    fcntl.ioctl(
+                        master,
+                        termios.TIOCSWINSZ,
+                        struct.pack("HHHH", r_val, c_val, 0, 0),
+                    )
                 except Exception:
                     pass
             elif mtype == "eof":
@@ -1680,7 +2181,12 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
             if time.monotonic() - last_activity > INTERACTIVE_IDLE_SECONDS:
                 idle_timed_out = True
                 try:
-                    await send({"type": "stderr", "data": f"\r\n[IDLE TIMEOUT] Terminal session closed after {int(INTERACTIVE_IDLE_SECONDS)}s of inactivity.\r\n"})
+                    await send(
+                        {
+                            "type": "stderr",
+                            "data": f"\r\n[IDLE TIMEOUT] Terminal session closed after {int(INTERACTIVE_IDLE_SECONDS)}s of inactivity.\r\n",
+                        }
+                    )
                 except Exception:
                     pass
                 kill_tree(proc)
@@ -1694,7 +2200,12 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
     except asyncio.TimeoutError:
         timed_out = True
         kill_tree(proc)
-        await send({"type": "stderr", "data": f"\r\n[TIMEOUT] Interactive session exceeded {INTERACTIVE_TIMEOUT_SECONDS:g}s.\r\n"})
+        await send(
+            {
+                "type": "stderr",
+                "data": f"\r\n[TIMEOUT] Interactive session exceeded {INTERACTIVE_TIMEOUT_SECONDS:g}s.\r\n",
+            }
+        )
     except asyncio.CancelledError:
         kill_tree(proc)
         raise
@@ -1734,13 +2245,32 @@ async def _pty_session(websocket, plan, wdir, env, uid, entry_rel, lang, cols, r
         code = 124
     if IS_POSIX and code == -signal.SIGXCPU:
         try:
-            await send({"type": "stderr", "data": "\r\n[CPU LIMIT] CPU time limit exceeded.\r\n"})
+            await send(
+                {
+                    "type": "stderr",
+                    "data": "\r\n[CPU LIMIT] CPU time limit exceeded.\r\n",
+                }
+            )
         except Exception:
             pass
     diags = parse_diagnostics("".join(captured), entry_rel)
     try:
-        await send({"type": "exit", "exit_code": code, "duration": round(time.monotonic() - start, 3), "diagnostics": diags})
+        await send(
+            {
+                "type": "exit",
+                "exit_code": code,
+                "duration": round(time.monotonic() - start, 3),
+                "diagnostics": diags,
+            }
+        )
     except Exception:
         pass
     if on_finish:
-        on_finish({"phase": "run", "exit_code": code, "language": lang, "timed_out": (timed_out or idle_timed_out)})
+        on_finish(
+            {
+                "phase": "run",
+                "exit_code": code,
+                "language": lang,
+                "timed_out": (timed_out or idle_timed_out),
+            }
+        )

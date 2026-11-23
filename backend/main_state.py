@@ -45,7 +45,9 @@ class Presence:
         with self._lock:
             self.reported_agent[self._k(slot_id, roll)] = val
 
-    def get_reported_browser(self, slot_id: str, roll: str, default: bool = True) -> bool:
+    def get_reported_browser(
+        self, slot_id: str, roll: str, default: bool = True
+    ) -> bool:
         with self._lock:
             return self.reported_browser.get(self._k(slot_id, roll), default)
 
@@ -57,7 +59,14 @@ class Presence:
         with self._lock:
             self._browser[self._k(slot_id, roll)] = time.time()
 
-    def browser_heartbeat(self, slot_id: str, roll: str, focus: bool = True, visible: bool = True, fs: bool = True) -> None:
+    def browser_heartbeat(
+        self,
+        slot_id: str,
+        roll: str,
+        focus: bool = True,
+        visible: bool = True,
+        fs: bool = True,
+    ) -> None:
         key = self._k(slot_id, roll)
         with self._lock:
             self._browser[key] = time.time()
@@ -124,7 +133,14 @@ class Presence:
     def clear_slot(self, slot_id: str) -> None:
         clean_sid = str(slot_id).strip()
         with self._lock:
-            keys_to_del = [k for k in set(self._browser.keys()) | set(self._agent.keys()) | set(self._browser_conns.keys()) | set(self._evacuated.keys()) if k[0] == clean_sid]
+            keys_to_del = [
+                k
+                for k in set(self._browser.keys())
+                | set(self._agent.keys())
+                | set(self._browser_conns.keys())
+                | set(self._evacuated.keys())
+                if k[0] == clean_sid
+            ]
             for k in keys_to_del:
                 self._browser.pop(k, None)
                 self._browser_conns.pop(k, None)
@@ -164,7 +180,12 @@ class Presence:
     def online_count(self) -> int:
         now = time.time()
         with self._lock:
-            return sum(1 for k, t in self._browser.items() if self._browser_conns.get(k, 0) > 0 and now - t < HEARTBEAT_TIMEOUT_SECONDS)
+            return sum(
+                1
+                for k, t in self._browser.items()
+                if self._browser_conns.get(k, 0) > 0
+                and now - t < HEARTBEAT_TIMEOUT_SECONDS
+            )
 
     def keys(self):
         with self._lock:

@@ -19,7 +19,10 @@ from typing import Any, Dict, List
 
 
 def _norm_lines(text: str) -> List[str]:
-    lines = [ln.rstrip() for ln in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    lines = [
+        ln.rstrip()
+        for ln in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    ]
     while lines and not lines[-1]:
         lines.pop()
     while lines and not lines[0]:
@@ -42,7 +45,9 @@ def output_matches(actual: str, expected: str, mode: str = "exact") -> bool:
     if mode == "ignore_whitespace":
         return " ".join((actual or "").split()) == " ".join((expected or "").split())
     if mode == "ignore_case":
-        return _norm_lines((actual or "").lower()) == _norm_lines((expected or "").lower())
+        return _norm_lines((actual or "").lower()) == _norm_lines(
+            (expected or "").lower()
+        )
     return _norm_lines(actual) == _norm_lines(expected)
 
 
@@ -75,7 +80,15 @@ def public_view(test_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     view = []
     for tc in test_cases:
         if tc.get("hidden"):
-            view.append({"id": tc["id"], "name": tc["name"], "hidden": True, "marks": tc["marks"], "entry_file": tc["entry_file"]})
+            view.append(
+                {
+                    "id": tc["id"],
+                    "name": tc["name"],
+                    "hidden": True,
+                    "marks": tc["marks"],
+                    "entry_file": tc["entry_file"],
+                }
+            )
         else:
             view.append(dict(tc))
     return view
@@ -112,8 +125,13 @@ def _tokens(code: str) -> List[str]:
 def fingerprints(code: str, k: int = 6, w: int = 4) -> set:
     toks = _tokens(code)
     if len(toks) < k:
-        return {hashlib.md5(" ".join(toks).encode()).hexdigest()[:12]} if toks else set()
-    grams = [hashlib.md5(" ".join(toks[i : i + k]).encode()).hexdigest()[:12] for i in range(len(toks) - k + 1)]
+        return (
+            {hashlib.md5(" ".join(toks).encode()).hexdigest()[:12]} if toks else set()
+        )
+    grams = [
+        hashlib.md5(" ".join(toks[i : i + k]).encode()).hexdigest()[:12]
+        for i in range(len(toks) - k + 1)
+    ]
     if len(grams) <= w:
         return set(grams)
     fp = set()
@@ -122,7 +140,9 @@ def fingerprints(code: str, k: int = 6, w: int = 4) -> set:
     return fp
 
 
-def similarity_report(workspaces: Dict[str, Dict[str, Any]], threshold: float = 0.45) -> List[Dict[str, Any]]:
+def similarity_report(
+    workspaces: Dict[str, Dict[str, Any]], threshold: float = 0.45
+) -> List[Dict[str, Any]]:
     """
     workspaces: {roll: {"name": str, "set": str, "files": {path: content}}}
     Returns pairs (same paper set, or any set when files share a name) sorted by score.

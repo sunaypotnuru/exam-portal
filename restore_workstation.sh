@@ -22,9 +22,13 @@ run_as_user() {
 
 # 1. stop kiosk browser + agent
 pkill -f -- "--user-data-dir=$REAL_HOME/.uai_exam/kiosk_profile" >/dev/null 2>&1
-sudo pkill -TERM -f "proctor_agent.py" >/dev/null 2>&1
+for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py"; do
+    sudo pkill -TERM -f "$agent_script" >/dev/null 2>&1
+done
 sleep 2
-sudo pkill -KILL -f "proctor_agent.py" >/dev/null 2>&1
+for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py"; do
+    sudo pkill -KILL -f "$agent_script" >/dev/null 2>&1
+done
 sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1
 
 # 2. browser lock-down policies
@@ -55,6 +59,7 @@ else
         sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
     fi
     command -v certutil >/dev/null 2>&1 && certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
+    amixer -c 0 set Headphone unmute 100% >/dev/null 2>&1 || true
 fi
 
 # 3. temporary exam data

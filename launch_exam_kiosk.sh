@@ -182,18 +182,16 @@ fi
 BROWSER=""
 if [ "$PLATFORM" = "macos" ]; then
     for b in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-             "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
-             "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"; do
+             "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
         if [ -x "$b" ]; then BROWSER="$b"; break; fi
     done
 else
-    for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge microsoft-edge-stable; do
+    for b in google-chrome google-chrome-stable chromium chromium-browser; do
         if command -v "$b" >/dev/null 2>&1; then BROWSER="$(command -v "$b")"; break; fi
     done
     [ -z "$BROWSER" ] && [ -x /snap/bin/chromium ] && BROWSER="/snap/bin/chromium"
 fi
-[ -n "$BROWSER" ] || fail "Google Chrome, Chromium or Microsoft Edge was not found. Install one of them and run this launcher again."
+[ -n "$BROWSER" ] || fail "Google Chrome or Chromium was not found. Install Google Chrome and run this launcher again."
 
 # ---- 8. cleanup (always runs: normal end, Ctrl+C, closed terminal) -----------------------------------
 BROWSER_PID=""
@@ -248,6 +246,31 @@ trap '' INT TSTP QUIT   # the candidate cannot abort the launcher with Ctrl+C / 
 echo "[SECURITY] Enforcing browser security policies..."
 trust_ca
 sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
+
+# Audio Jack & Speaker Output Enforcement (Forces internal speakers at 100% volume)
+if [ "$PLATFORM" = "macos" ]; then
+    osascript -e 'set volume output volume 100 without output muted' >/dev/null 2>&1 || true
+
+    # Trackpad & Gesture Lockdown (Disable Mission Control, App Expose, and 3/4-finger swipe gestures)
+    defaults write com.apple.dock mcx-expose-disabled -bool true >/dev/null 2>&1 || true
+    defaults write com.apple.dock showMissionControlGestureEnabled -bool false >/dev/null 2>&1 || true
+    defaults write -g AppleEnableSwipeNavigateWithScrolls -bool false >/dev/null 2>&1 || true
+    for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
+        for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
+                   TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
+                   TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
+                   TrackpadTwoFingerFromRightEdgeSwipeGesture; do
+            defaults write "$dom" "$key" -int 0 >/dev/null 2>&1 || true
+        done
+    done
+    killall Dock >/dev/null 2>&1 || true
+    killall cfprefsd >/dev/null 2>&1 || true
+else
+    pactl set-sink-port @DEFAULT_SINK@ analog-output-speaker >/dev/null 2>&1 || true
+    amixer -c 0 set Headphone mute 0% >/dev/null 2>&1 || true
+    amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
+    amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
+fi
 
 echo "[AGENT] Initializing proctoring agent and keyboard lock..."
 CA_ARG=""

@@ -179,9 +179,17 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const current = files.find((f) => f.file_path === file);
   const timing = info?.timing;
   const presence = info?.presence || {};
-  const live = slot.status === 'LAUNCHED' && c?.status === 'ACTIVE';
+  const slotStatus = info?.slot_status || slot?.status;
+  const isSlotConcluded = slotStatus === 'COMPLETED' || slotStatus === 'ARCHIVED' || slotStatus === 'DELETED';
+  const isCandidateConcluded = Boolean(info?.is_concluded) || Boolean(info?.submission) || ['SUBMITTED', 'COMPLETED', 'EVALUATED', 'GRADED', 'DISQUALIFIED', 'FORCE_SUBMITTED'].includes(c?.status);
+  const isExamConcluded = isSlotConcluded || isCandidateConcluded;
+  const live = slotStatus === 'LAUNCHED' && c?.status === 'ACTIVE' && !isExamConcluded;
 
   const run = async (action, body, msg) => {
+    if (isExamConcluded) {
+      toast('Examination has concluded. Live proctoring actions are disabled.', 'warn');
+      return;
+    }
     setBusy(true);
     try {
       await facultyApi.cand(slot.id, roll, action, body);
@@ -303,39 +311,68 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
           <div className="f-btn-row">
             {/* Direct proctoring actions */}
             <button
-              className="f-btn sm f-btn-warning"
-              disabled={busy}
-              onClick={() => { setText('Warning: Please keep your eyes focused on your screen and avoid suspicious gestures.'); setDialog('warn'); }}
-              title="Send high-priority warning modal directly to student screen"
+              className={`f-btn sm f-btn-warning ${isExamConcluded ? 'banned' : ''}`}
+              disabled={busy || isExamConcluded}
+              onClick={isExamConcluded ? undefined : () => { setText('Warning: Please keep your eyes focused on your screen and avoid suspicious gestures.'); setDialog('warn'); }}
+              style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+              title={isExamConcluded ? "Warning alert disabled: Examination has concluded" : "Send high-priority warning modal directly to student screen"}
             >
               <AlertTriangle size={14} /> Send Warning
             </button>
 
             {c.is_locked ? (
-              <button className="f-btn sm f-btn-success" disabled={busy} onClick={() => { setText('Cleared by invigilator'); setDialog('unlock'); }} title="Unlock workstation">
+              <button
+                className={`f-btn sm f-btn-success ${isExamConcluded ? 'banned' : ''}`}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => { setText('Cleared by invigilator'); setDialog('unlock'); }}
+                style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                title={isExamConcluded ? "Workstation actions disabled: Examination has concluded" : "Unlock workstation"}
+              >
                 <Unlock size={14} /> Unlock Workstation
               </button>
             ) : (
-              <button className="f-btn sm f-btn-danger" disabled={busy} onClick={() => { setText('Suspicious activity / multiple anomalies detected by invigilator'); setDialog('lock'); }} title="Lock workstation">
+              <button
+                className={`f-btn sm f-btn-danger ${isExamConcluded ? 'banned' : ''}`}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => { setText('Suspicious activity / multiple anomalies detected by invigilator'); setDialog('lock'); }}
+                style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                title={isExamConcluded ? "Workstation locking disabled: Examination has concluded" : "Lock workstation"}
+              >
                 <Lock size={14} /> Lock Workstation
               </button>
             )}
 
             {c.is_paused ? (
-              <button className="f-btn sm f-btn-success" disabled={busy} onClick={() => run('resume', {}, 'Viva resumed')}>
+              <button
+                className={`f-btn sm f-btn-success ${isExamConcluded ? 'banned' : ''}`}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => run('resume', {}, 'Viva resumed')}
+                style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                title={isExamConcluded ? "Viva actions disabled: Examination has concluded" : "Resume viva"}
+              >
                 <PlayCircle size={14} /> Resume Viva
               </button>
             ) : (
-              <button className="f-btn sm" disabled={busy} onClick={() => run('pause', {}, 'Paused for viva')}>
+              <button
+                className={`f-btn sm ${isExamConcluded ? 'banned' : ''}`}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => run('pause', {}, 'Paused for viva')}
+                style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                title={isExamConcluded ? "Viva pause disabled: Examination has concluded" : "Pause viva"}
+              >
                 <PauseCircle size={14} /> Pause Viva
               </button>
             )}
 
-            {c.status !== 'SUBMITTED' && c.status !== 'REGISTERED' && (
-              <button className="f-btn sm f-btn-ghost-danger" disabled={busy} onClick={() => setDialog('force')} title="Force submit candidate and seal workspace">
-                <Send size={14} /> Force Submit
-              </button>
-            )}
+            <button
+              className={`f-btn sm f-btn-ghost-danger ${isExamConcluded ? 'banned' : ''}`}
+              disabled={busy || isExamConcluded}
+              onClick={isExamConcluded ? undefined : () => setDialog('force')}
+              style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+              title={isExamConcluded ? "Force submit disabled: Examination has concluded and workspace is sealed" : "Force submit candidate and seal workspace"}
+            >
+              <Send size={14} /> Force Submit
+            </button>
 
             <button
               className="f-btn sm"
@@ -349,40 +386,61 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
 
             {slot.status === 'LAUNCHED' && (
               <button
-                className="f-btn sm f-btn-warning"
-                style={{ background: '#b45309', color: '#fff', borderColor: '#f59e0b' }}
-                onClick={() => { setText('Malpractice suspicion detected. Please face the screen and cease all unauthorized actions.'); setDialog('warn'); }}
-                title="Send official warning directly to student's screen in real time"
+                className={`f-btn sm f-btn-warning ${isExamConcluded ? 'banned' : ''}`}
+                style={{ background: '#b45309', color: '#fff', borderColor: '#f59e0b', ...(isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}) }}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => { setText('Malpractice suspicion detected. Please face the screen and cease all unauthorized actions.'); setDialog('warn'); }}
+                title={isExamConcluded ? "Warnings disabled: Examination has concluded" : "Send official warning directly to student's screen in real time"}
               >
                 <ShieldAlert size={14} /> Warn Candidate
               </button>
             )}
 
-            {c.status !== 'SUBMITTED' && (
-              <button className="f-btn sm" onClick={() => { setText('10'); setDialog('extend'); }}>
-                <TimerReset size={14} /> Time
-              </button>
-            )}
+            <button
+              className={`f-btn sm ${isExamConcluded ? 'banned' : ''}`}
+              disabled={busy || isExamConcluded}
+              onClick={isExamConcluded ? undefined : () => { setText('10'); setDialog('extend'); }}
+              style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+              title={isExamConcluded ? "Time extension disabled: Examination has concluded" : "Extend candidate exam time"}
+            >
+              <TimerReset size={14} /> Time
+            </button>
 
             {slot.status === 'LAUNCHED' && (
-              <button className="f-btn sm" onClick={() => { setText(''); setDialog('message'); }}>
+              <button
+                className={`f-btn sm ${isExamConcluded ? 'banned' : ''}`}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => { setText(''); setDialog('message'); }}
+                style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                title={isExamConcluded ? "Messaging disabled: Examination has concluded" : "Send broadcast message to candidate"}
+              >
                 <MessageSquare size={14} /> Message
               </button>
             )}
 
             {live && (
               <button
-                className="f-btn sm f-btn-warning"
-                style={{ background: '#b45309', color: '#fff', borderColor: '#d97706' }}
-                disabled={busy}
-                onClick={() => { setText('Hardware/laptop trouble - emergency relief'); setDialog('evacuate'); }}
-                title="Emergency relief: Release kiosk lockdown and proctor hooks so student can restart or use laptop"
+                className={`f-btn sm f-btn-warning ${isExamConcluded ? 'banned' : ''}`}
+                style={{ background: '#b45309', color: '#fff', borderColor: '#d97706', ...(isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}) }}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => { setText('Hardware/laptop trouble - emergency relief'); setDialog('evacuate'); }}
+                title={isExamConcluded ? "Evacuation disabled: Examination has concluded" : "Emergency relief: Release kiosk lockdown and proctor hooks so student can restart or use laptop"}
               >
                 <LifeBuoy size={14} /> Evacuate Laptop
               </button>
             )}
 
-            {live && <button className="f-btn sm" onClick={() => setDialog('reset')}><RotateCcw size={14} /> Reset session</button>}
+            {live && (
+              <button
+                className={`f-btn sm ${isExamConcluded ? 'banned' : ''}`}
+                disabled={busy || isExamConcluded}
+                onClick={isExamConcluded ? undefined : () => setDialog('reset')}
+                style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
+                title={isExamConcluded ? "Session reset disabled: Examination has concluded" : "Reset session"}
+              >
+                <RotateCcw size={14} /> Reset session
+              </button>
+            )}
 
             {isEditor && slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && (
               <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing">

@@ -363,7 +363,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                           <KeyRound size={14} />
                         </button>
                       )}
-                      {c.status === 'ACTIVE' && (
+                      {c.status === 'ACTIVE' && !locked && (
                         <>
                           <button
                             className="f-icon-btn"

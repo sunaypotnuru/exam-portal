@@ -48,9 +48,10 @@ COPY backend/requirements.txt /app/backend/requirements.txt
 RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r /app/backend/requirements.txt
 
 COPY backend/ /app/backend/
+COPY agent/ /app/agent/
 COPY client_agent/ /app/client_agent/
 COPY tests/ /app/tests/
-COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat restore_workstation.sh restore_workstation.bat pytest.ini /app/
+COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat restore_workstation.sh restore_workstation.bat EMERGENCY_UNLOCK.bat RESTORE_STUDENT_LAPTOP.bat README.md REMAINING_WORK.md SECURITY_FIXES_SUMMARY.md pytest.ini /app/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --from=web /web/dist /app/frontend/dist
 COPY frontend/src/services/api.js /app/frontend/src/services/api.js

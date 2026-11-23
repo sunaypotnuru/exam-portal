@@ -109,7 +109,11 @@ class EventHub:
         with self._lock:
             subs = list(self._faculty)
         for sub in subs:
-            if sub.slot_id and msg.get("slot_id") and sub.slot_id != str(msg.get("slot_id")).strip():
+            if (
+                sub.slot_id
+                and msg.get("slot_id")
+                and sub.slot_id != str(msg.get("slot_id")).strip()
+            ):
                 continue
             self._put(sub, msg)
 
@@ -123,7 +127,14 @@ class EventHub:
     def _do_broadcast_slot(self, slot_id: str, msg: Dict[str, Any]) -> None:
         clean_sid = str(slot_id).strip()
         with self._lock:
-            targets = list({s for (sid, _), subs in self._students.items() if sid == clean_sid for s in subs})
+            targets = list(
+                {
+                    s
+                    for (sid, _), subs in self._students.items()
+                    if sid == clean_sid
+                    for s in subs
+                }
+            )
         for sub in targets:
             self._put(sub, msg)
 

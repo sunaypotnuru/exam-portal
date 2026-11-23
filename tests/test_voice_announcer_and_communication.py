@@ -194,3 +194,54 @@ def test_function_key_attempt_telemetry():
     assert pts == 0
     assert "Function key" in desc
 
+
+def test_warn_candidate_single_event_dispatch(client, fac, monkeypatch):
+    """Verifies targeted warning sends strictly ONE 'warning' event without duplicate 'message' event."""
+    from events import hub
+    dispatched_events = []
+
+    def fake_send_student(slot_id, roll, event_type, **data):
+        dispatched_events.append((slot_id, roll, event_type, data))
+
+    monkeypatch.setattr(hub, "send_student", fake_send_student)
+
+    # Create slot & candidate
+    r = client.post("/api/faculty/slots", headers=fac, json={
+        "exam_lab_id": "VOICE-SINGLE-WARN-01",
+        "exam_title": "Voice Proctoring Exam",
+        "faculty_in_charge": "Prof. Sunay Potnuru",
+        "faculty_email": "admin@example.test",
+        "target_year": "3rd Year",
+        "subject_id": "sub-warn-01",
+        "duration_mins": 60,
+        "entry_password": "warn-entry-123",
+        "viva_password": "warn-viva-123",
+        "finish_password": "warn-finish-123",
+    })
+    assert r.status_code == 200, r.text
+    slot_id = r.json()["slot"]["id"]
+    cand_roll = "2026CS-SINGLE-WARN"
+    client.post(f"/api/faculty/slots/{slot_id}/candidates", headers=fac, json={
+        "roll_number": cand_roll,
+        "full_name": "Test Single Warn",
+        "password": "exam2026Password#",
+        "assigned_set": "SET_A"
+    })
+
+    dispatched_events.clear()
+
+    # Warn candidate
+    warn_text = "Keep your gaze on the IDE screen."
+    r = client.post(f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn", headers=fac, json={
+        "message": warn_text
+    })
+    assert r.status_code == 200
+
+    # Assert exactly ONE event sent to student, and its type is strictly 'warning'
+    assert len(dispatched_events) == 1
+    assert dispatched_events[0][2] == "warning"
+    assert dispatched_events[0][3]["message"] == warn_text
+    # Ensure NO duplicate 'message' or 'broadcast' event was sent
+    assert not any(ev[2] == "message" for ev in dispatched_events)
+
+

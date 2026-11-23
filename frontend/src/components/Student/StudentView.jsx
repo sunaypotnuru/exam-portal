@@ -14,6 +14,7 @@ import VisualizerPanel from './VisualizerPanel';
 import ImageViewer from './ImageViewer';
 import PdfViewer from './PdfViewer';
 import ShortcutsModal from './ShortcutsModal';
+import ConfirmModal from './ConfirmModal';
 import { QuestionPanel, TestsPanel, DatabasePanel, MessagesPanel, PreviewPanel } from './SidePanels';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
@@ -84,7 +85,7 @@ const fmt = (secs) => {
 };
 const BULK_INSERT_CHARS = 160;
 
-export default function StudentView({ state, setState, connected, agentOnline, messages, setMessages, activeWarning, onDismissWarning, onSubmitted }) {
+export default function StudentView({ state, setState, connected, agentOnline, messages, setMessages, onSubmitted }) {
   const { branding } = useBranding();
   const roll = state.roll_number;
   const allowCodeCompletion = state.slot?.allow_code_completion ?? true;
@@ -122,6 +123,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [isDraggingSide, setIsDraggingSide] = useState(false);
   const [fontSize, setFontSize] = useState(14);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [confirmModal, setConfirmModal] = useState(null);
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('uai_theme');
@@ -618,33 +620,42 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
   const deleteFile = async (p) => {
     if (readOnly.includes(p)) { toast('Question-paper files cannot be deleted.', 'error'); return; }
-    if (!window.confirm(`Delete ${p}? This cannot be undone.`)) return;
-    try {
-      await studentApi.remove(p);
-      const monaco = monacoRef.current;
-      if (monaco) {
-        const oldModel = monaco.editor.getModels().find((m) => {
-          const path = m?.uri?.path;
-          return path && (path.replace(/^\//, '') === p || path.endsWith(`/${p}`));
-        });
-        if (oldModel) oldModel.dispose();
-      }
-      setFiles((f) => f.filter((x) => x.file_path !== p));
-      setContents((c) => { const n = { ...c }; delete n[p]; return n; });
-      setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
-      setTabs((t) => {
-        const n = t.filter((x) => x !== p);
-        if (activeFile === p) setActiveFile(n[n.length - 1] || null);
-        return n;
-      });
-      try {
-        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
-        if (backup[p]) {
-          delete backup[p];
-          draftStore.set(backupKey, JSON.stringify(backup));
-        }
-      } catch { /* ignore */ }
-    } catch (e) { toast(e.message, 'error'); }
+    setConfirmModal({
+      title: 'Delete File',
+      message: `Delete "${p}"? This action cannot be undone.`,
+      confirmText: 'Delete',
+      confirmStyle: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        try {
+          await studentApi.remove(p);
+          const monaco = monacoRef.current;
+          if (monaco) {
+            const oldModel = monaco.editor.getModels().find((m) => {
+              const path = m?.uri?.path;
+              return path && (path.replace(/^\//, '') === p || path.endsWith(`/${p}`));
+            });
+            if (oldModel) oldModel.dispose();
+          }
+          setFiles((f) => f.filter((x) => x.file_path !== p));
+          setContents((c) => { const n = { ...c }; delete n[p]; return n; });
+          setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
+          setTabs((t) => {
+            const n = t.filter((x) => x !== p);
+            if (activeFile === p) setActiveFile(n[n.length - 1] || null);
+            return n;
+          });
+          try {
+            const backup = JSON.parse(draftStore.get(backupKey) || '{}');
+            if (backup[p]) {
+              delete backup[p];
+              draftStore.set(backupKey, JSON.stringify(backup));
+            }
+          } catch { /* ignore */ }
+          toast(`Deleted ${p}`, 'info');
+        } catch (e) { toast(e.message, 'error'); }
+      },
+    });
   };
   const renameFile = async () => {
     const { from, to } = renaming;
@@ -693,38 +704,46 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
 
   const deleteFolder = async (folderPath) => {
-    if (!window.confirm(`Delete folder "${folderPath}" and all files inside it? This cannot be undone.`)) return;
-    try {
-      await studentApi.remove(folderPath);
-      const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
-      setFiles((prev) => prev.filter((f) => !f.file_path.startsWith(prefix) && f.file_path !== folderPath));
-      setContents((prev) => {
-        const next = { ...prev };
-        Object.keys(next).forEach((k) => {
-          if (k.startsWith(prefix) || k === folderPath) delete next[k];
-        });
-        return next;
-      });
-      setDirty((prev) => {
-        const next = { ...prev };
-        Object.keys(next).forEach((k) => {
-          if (k.startsWith(prefix) || k === folderPath) delete next[k];
-        });
-        return next;
-      });
-      setTabs((prev) => prev.filter((p) => !p.startsWith(prefix) && p !== folderPath));
-      setCustomFolders((prev) => {
-        const next = new Set(prev);
-        next.delete(folderPath);
-        for (const f of next) {
-          if (f.startsWith(prefix)) next.delete(f);
+    setConfirmModal({
+      title: 'Delete Folder',
+      message: `Delete folder "${folderPath}" and all files inside it? This action cannot be undone.`,
+      confirmText: 'Delete Folder',
+      confirmStyle: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        try {
+          await studentApi.remove(folderPath);
+          const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
+          setFiles((prev) => prev.filter((f) => !f.file_path.startsWith(prefix) && f.file_path !== folderPath));
+          setContents((prev) => {
+            const next = { ...prev };
+            Object.keys(next).forEach((k) => {
+              if (k.startsWith(prefix) || k === folderPath) delete next[k];
+            });
+            return next;
+          });
+          setDirty((prev) => {
+            const next = { ...prev };
+            Object.keys(next).forEach((k) => {
+              if (k.startsWith(prefix) || k === folderPath) delete next[k];
+            });
+            return next;
+          });
+          setTabs((prev) => prev.filter((p) => !p.startsWith(prefix) && p !== folderPath));
+          setCustomFolders((prev) => {
+            const next = new Set(prev);
+            next.delete(folderPath);
+            for (const f of next) {
+              if (f.startsWith(prefix)) next.delete(f);
+            }
+            return next;
+          });
+          toast(`Folder "${folderPath}" deleted`, 'info');
+        } catch (e) {
+          toast(e.message, 'error');
         }
-        return next;
-      });
-      toast(`Folder "${folderPath}" deleted`, 'info');
-    } catch (e) {
-      toast(e.message, 'error');
-    }
+      },
+    });
   };
 
   const toggleFolder = (folderPath) => {
@@ -976,12 +995,19 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     if (!activeFile || readOnly.includes(activeFile)) return;
     const currentLangKey = runLang(activeFile) || monacoLang(activeFile);
     const original = boilerplatesRef.current[activeFile] || (LANG_TEMPLATES[currentLangKey] || '');
-    if (window.confirm(`Reset "${activeFile}" back to initial template code? Any unsaved edits will be discarded.`)) {
-      setContents((c) => ({ ...c, [activeFile]: original }));
-      setDirty((d) => ({ ...d, [activeFile]: true }));
-      setSaveStatus('dirty');
-      toast(`Reset ${activeFile} to boilerplate`, 'info');
-    }
+    setConfirmModal({
+      title: 'Reset Template Code',
+      message: `Reset "${activeFile}" back to initial template code? Any unsaved edits will be discarded.`,
+      confirmText: 'Reset Code',
+      confirmStyle: 'warning',
+      icon: 'reset',
+      onConfirm: () => {
+        setContents((c) => ({ ...c, [activeFile]: original }));
+        setDirty((d) => ({ ...d, [activeFile]: true }));
+        setSaveStatus('dirty');
+        toast(`Reset ${activeFile} to boilerplate`, 'info');
+      },
+    });
   };
 
   const toggleMarkForReview = () => {
@@ -1018,7 +1044,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     if (side === 'messages' && unreadMsgs) setMessages((ms) => ms.map((m) => ({ ...m, fresh: false })));
   }, [side, unreadMsgs, setMessages]);
   useEffect(() => {
-    const freshList = messages.filter((m) => m.fresh);
+    const freshList = messages.filter((m) => m.fresh && !m.is_warning);
     if (freshList.length > 0) {
       const latest = freshList[freshList.length - 1];
       if (latest.id !== lastToastedMsgIdRef.current) {
@@ -1142,35 +1168,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         </div>
       </header>
 
-      {/* Live Invigilator Warning Alert Banner */}
-      {activeWarning && (
-        <div
-          role="alert"
-          style={{
-            background: 'linear-gradient(90deg, #991b1b 0%, #7f1d1d 100%)',
-            color: '#fee2e2',
-            padding: '8px 16px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderBottom: '2px solid #ef4444',
-            zIndex: 900,
-            fontSize: '13px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600 }}>
-            <ShieldAlert size={18} color="#fca5a5" />
-            <span>⚠️ PROCTOR WARNING: {activeWarning.message}</span>
-          </div>
-          <button
-            className="stu-btn stu-btn-warning sm"
-            onClick={onDismissWarning}
-            style={{ fontWeight: 700, padding: '3px 10px', fontSize: '11px' }}
-          >
-            Acknowledge
-          </button>
-        </div>
-      )}
 
       <div className="ide-main">
         {/* ---------- activity bar ---------- */}
@@ -1640,62 +1637,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
 
-      {/* Live Warning / Proctor Message Modal Dialog Overlay */}
-      {activeWarning && (
-        <div className="ovl ovl-red" style={{ zIndex: 10000 }}>
-          <div className="ovl-card" style={{ borderColor: '#ef4444', maxWidth: 540, background: '#1c1917', textAlign: 'center', padding: '24px 28px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginBottom: 12 }}>
-              <ExamLogo size={46} showText={true} />
-              <div style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', marginTop: 4 }}>
-                {state.slot?.institution_name || 'Universal AI University'}
-              </div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: '#93c5fd' }}>
-                {state.slot?.exam_title || state.slot?.exam_lab_id || 'Online Examination System'}
-              </div>
-            </div>
-            <ShieldAlert size={50} color="#f87171" style={{ margin: '8px auto' }} />
-            <h2 style={{ color: '#fef2f2', fontSize: 20, fontWeight: 800, margin: '6px 0' }}>
-              {activeWarning.is_warning ? 'OFFICIAL PROCTOR WARNING' : 'PROCTOR NOTIFICATION'}
-            </h2>
-            <div style={{
-              background: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid rgba(239, 68, 68, 0.4)',
-              borderRadius: 8,
-              padding: '14px 18px',
-              margin: '14px 0',
-              color: '#fee2e2',
-              fontSize: 15,
-              lineHeight: 1.5,
-              textAlign: 'left',
-            }}>
-              <div style={{ fontSize: 12, color: '#fca5a5', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>
-                Message from {activeWarning.sender || 'Invigilator'}
-              </div>
-              <div style={{ fontWeight: 600, color: '#ffffff' }}>{activeWarning.message}</div>
-            </div>
-            <p style={{ color: '#fca5a5', fontSize: 13, marginBottom: 18 }}>
-              Please review the notice above. Adhere strictly to invigilation guidelines during the examination.
-            </p>
-            <button
-              className="stu-btn stu-btn-danger"
-              style={{
-                width: '100%',
-                padding: '13px 18px',
-                fontSize: 15,
-                fontWeight: 700,
-                background: '#dc2626',
-                color: '#ffffff',
-                border: '1px solid #b91c1c',
-                cursor: 'pointer',
-                borderRadius: 8,
-              }}
-              onClick={onDismissWarning}
-            >
-              Continue Examination
-            </button>
-          </div>
-        </div>
-      )}
 
       <LockdownOverlay
         state={state}
@@ -1706,10 +1647,23 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         timeOver={timeOver}
         onReenterFullscreen={reenterFs}
         onResumeViva={() => setAssistant('RESUME')}
-        onUnlocked={(cand) => setState((s) => ({ ...s, is_locked: false, lock_reason: '', violation_points: 0 }))}
+        onUnlocked={(_cand) => setState((s) => ({ ...s, is_locked: false, lock_reason: '', violation_points: 0 }))}
       />
       {assistant && <AssistantModal action={assistant} examSummary={examSummary} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+      {confirmModal && (
+        <ConfirmModal
+          isOpen={!!confirmModal}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          confirmText={confirmModal.confirmText}
+          cancelText={confirmModal.cancelText}
+          confirmStyle={confirmModal.confirmStyle}
+          icon={confirmModal.icon}
+          onConfirm={confirmModal.onConfirm}
+          onClose={() => setConfirmModal(null)}
+        />
+      )}
     </div>
   );
 }

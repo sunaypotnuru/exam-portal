@@ -107,3 +107,75 @@ def test_start_exam_blocks_until_workstation_is_sanitized(test_setup):
 
     started = service.start_exam(slot, cand)
     assert started["status"] == "ACTIVE"
+
+
+def test_benign_launcher_and_settings_focus_events_do_not_penalize_candidate(test_setup):
+    slot, cand = test_setup
+
+    # Candidate starts exam -> status ACTIVE
+    presence.agent_seen(slot["id"], cand["roll_number"], {"sanitized": True})
+    cand = service.start_exam(slot, cand)
+    assert cand["status"] == "ACTIVE"
+
+    # 1. cmd.exe with Kiosk Launcher title coming to foreground
+    res_cmd = service.log_event(
+        slot,
+        cand,
+        "FOREGROUND_APP_CHANGED",
+        {
+            "process": "cmd.exe",
+            "detail": "'cmd.exe' came to the foreground (Administrator:  UAI Lab Examinations - Secure Kiosk Launcher)",
+        },
+        source="AGENT",
+    )
+    # Must be 0 violation points and INFO severity
+    assert res_cmd["violation_points"] == 0
+    assert res_cmd["severity"] == "INFO"
+    assert res_cmd["is_locked"] is False
+
+    # 2. ApplicationFrameHost.exe (Windows Settings) coming to foreground
+    res_settings = service.log_event(
+        slot,
+        cand,
+        "FOREGROUND_APP_CHANGED",
+        {
+            "process": "applicationframehost.exe",
+            "detail": "'applicationframehost.exe' came to the foreground (Settings)",
+        },
+        source="AGENT",
+    )
+    # Must be 0 violation points and INFO severity
+    assert res_settings["violation_points"] == 0
+    assert res_settings["severity"] == "INFO"
+    assert res_settings["is_locked"] is False
+
+    # 3. Explorer / Program Manager desktop swipe transition
+    res_explorer = service.log_event(
+        slot,
+        cand,
+        "FOREGROUND_APP_CHANGED",
+        {
+            "process": "explorer.exe",
+            "detail": "'explorer.exe' came to the foreground (Program Manager)",
+        },
+        source="AGENT",
+    )
+    assert res_explorer["violation_points"] == 0
+    assert res_explorer["severity"] == "INFO"
+    assert res_explorer["is_locked"] is False
+
+    # 4. Unauthorized intruder application (e.g. Discord, Notepad) MUST still be penalized with 2 points
+    res_intruder = service.log_event(
+        slot,
+        cand,
+        "FOREGROUND_APP_CHANGED",
+        {
+            "process": "discord.exe",
+            "detail": "'discord.exe' came to the foreground (Discord - #general)",
+        },
+        source="AGENT",
+    )
+    assert res_intruder["violation_points"] == 2
+    assert res_intruder["severity"] == "HIGH"
+    assert res_intruder["is_locked"] is False
+

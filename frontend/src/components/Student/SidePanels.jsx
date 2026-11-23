@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { BookOpen, CheckCircle2, XCircle, FlaskConical, Database, RefreshCw, MessageSquare, EyeOff, Lock } from 'lucide-react';
 import { studentApi } from '../../services/api';
+import ConfirmModal from './ConfirmModal';
 
 export function QuestionPanel({ paper }) {
   const [zoom, setZoom] = useState(100);
@@ -95,6 +96,7 @@ export function DatabasePanel({ dialect }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const load = useCallback(async () => {
     setError('');
     try { setInfo(await studentApi.sqlInfo()); } catch (e) { setError(e.message); }
@@ -106,8 +108,7 @@ export function DatabasePanel({ dialect }) {
       .catch((e) => { if (active) setError(e.message); });
     return () => { active = false; };
   }, []);
-  const reset = async () => {
-    if (!window.confirm('Drop ALL tables in your private database and start fresh? This cannot be undone.')) return;
+  const doReset = async () => {
     setBusy(true);
     try { await studentApi.sqlReset(); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
@@ -129,7 +130,19 @@ export function DatabasePanel({ dialect }) {
         Write SQL in any <code>.sql</code> file and press <b>Run</b> — every statement executes on your private database and results appear as tables in the terminal.
         Programs (e.g. Python) can connect using the environment variables <code>EXAM_DB_HOST</code>, <code>EXAM_DB_PORT</code>, <code>EXAM_DB_USER</code>, <code>EXAM_DB_PASSWORD</code>, <code>EXAM_DB_NAME</code>.
       </div>
-      <button className="stu-btn stu-btn-ghost" style={{ width: '100%', marginTop: 10 }} onClick={reset} disabled={busy}><RefreshCw size={14} /> Reset my database</button>
+      <button className="stu-btn stu-btn-ghost" style={{ width: '100%', marginTop: 10 }} onClick={() => setConfirmReset(true)} disabled={busy}><RefreshCw size={14} /> Reset my database</button>
+      {confirmReset && (
+        <ConfirmModal
+          isOpen={confirmReset}
+          title="Reset Database"
+          message="Drop ALL tables and records in your private database and start fresh? This cannot be undone."
+          confirmText="Reset Database"
+          confirmStyle="danger"
+          icon="reset"
+          onConfirm={doReset}
+          onClose={() => setConfirmReset(false)}
+        />
+      )}
     </div>
   );
 }

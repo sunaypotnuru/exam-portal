@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ShieldCheck, LogOut, Bell, X } from 'lucide-react';
+import { ShieldCheck, LogOut, Bell, X, ShieldAlert } from 'lucide-react';
 import StudentLoginModal from './StudentLoginModal';
 import PreExamBriefing from './PreExamBriefing';
 import StudentView from './StudentView';
@@ -33,6 +33,11 @@ export default function StudentApp() {
     const timer = setTimeout(() => setBroadcastToast(null), 12000);
     return () => clearTimeout(timer);
   }, [broadcastToast]);
+  useEffect(() => {
+    if (!activeWarning) return;
+    const timer = setTimeout(() => setActiveWarning(null), 15000);
+    return () => clearTimeout(timer);
+  }, [activeWarning]);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
@@ -141,7 +146,7 @@ export default function StudentApp() {
         setActiveWarning(warnPayload);
         setMessages((prev) => {
           if (prev.some((x) => x.id === msg.id)) return prev;
-          return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: true }];
+          return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: false }];
         });
         voiceAnnouncer.speak(`Attention: Official warning from invigilator: ${msg.message}`, true, 660);
         break;
@@ -399,7 +404,78 @@ export default function StudentApp() {
         </div>
       )}
 
-      {(state.status === 'ACTIVE' || state.status === 'READY' || state.status === 'BRIEFING') && <WebcamCapture />}
+      {/* Non-blocking slide-in warning notification */}
+      {activeWarning && (
+        <div
+          role="alert"
+          style={{
+            position: 'fixed',
+            top: broadcastToast ? 100 : 18,
+            right: 20,
+            zIndex: 10000,
+            maxWidth: 440,
+            background: 'var(--surface-elevated, #1c1917)',
+            color: 'var(--text-bright, #fef2f2)',
+            border: '1.5px solid #ef4444',
+            boxShadow: '0 10px 25px -5px rgba(239, 68, 68, 0.35), 0 8px 10px -6px rgba(0, 0, 0, 0.5)',
+            borderRadius: 12,
+            padding: '12px 16px',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 12,
+            animation: 'slideIn .2s ease',
+          }}
+        >
+          <div style={{ background: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', borderRadius: 8, padding: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <ShieldAlert size={18} color="#f87171" />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: '.8rem', fontWeight: 800, color: '#f87171', marginBottom: 2, letterSpacing: '0.03em' }}>
+              ⚠️ OFFICIAL PROCTOR WARNING · {activeWarning.sender || 'Invigilator'}
+            </div>
+            <div style={{ fontSize: '.86rem', lineHeight: 1.4, color: '#fef2f2', wordBreak: 'break-word', fontWeight: 500 }}>
+              {activeWarning.message}
+            </div>
+            <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => setActiveWarning(null)}
+                style={{
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 6,
+                  padding: '4px 12px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Acknowledge
+              </button>
+            </div>
+          </div>
+          <button
+            onClick={() => setActiveWarning(null)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#fca5a5',
+              cursor: 'pointer',
+              padding: 4,
+              borderRadius: 4,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            title="Dismiss warning"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {(state?.slot?.enable_camera_proctoring && (state.status === 'ACTIVE' || state.status === 'READY' || state.status === 'BRIEFING')) && <WebcamCapture />}
       {isMCQ ? (
         <StudentMCQView
           state={state}
@@ -408,8 +484,6 @@ export default function StudentApp() {
           agentOnline={agentOnline}
           messages={messages}
           setMessages={setMessages}
-          activeWarning={activeWarning}
-          onDismissWarning={() => setActiveWarning(null)}
           onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
         />
       ) : (
@@ -420,8 +494,6 @@ export default function StudentApp() {
           agentOnline={agentOnline}
           messages={messages}
           setMessages={setMessages}
-          activeWarning={activeWarning}
-          onDismissWarning={() => setActiveWarning(null)}
           onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
         />
       )}

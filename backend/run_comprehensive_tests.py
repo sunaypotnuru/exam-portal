@@ -20,9 +20,7 @@ import json
 import logging
 import os
 import sys
-import time
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Optional
 
 import httpx
 import websockets
@@ -33,33 +31,33 @@ TIMEOUT = 30.0
 WS_URL = BASE_URL.replace("http://", "ws://").replace("https://", "wss://")
 
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s'
+    level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
 )
 logger = logging.getLogger(__name__)
 
 
 class TestResults:
     """Track test results"""
+
     def __init__(self):
         self.passed = 0
         self.failed = 0
         self.errors = []
         self.warnings = []
-    
+
     def record_pass(self, test_name: str):
         self.passed += 1
         logger.info(f"✓ PASS: {test_name}")
-    
+
     def record_fail(self, test_name: str, error: str):
         self.failed += 1
         self.errors.append(f"{test_name}: {error}")
         logger.error(f"✗ FAIL: {test_name} - {error}")
-    
+
     def record_warning(self, message: str):
         self.warnings.append(message)
         logger.warning(f"⚠ WARNING: {message}")
-    
+
     def summary(self) -> str:
         total = self.passed + self.failed
         return f"""
@@ -83,7 +81,10 @@ async def test_health_check(client: httpx.AsyncClient):
         resp = await client.get("/api/health", timeout=TIMEOUT)
         if resp.status_code == 200:
             data = resp.json()
-            if data.get("status") in ["healthy", "ok"]:  # Accept both "healthy" and "ok"
+            if data.get("status") in [
+                "healthy",
+                "ok",
+            ]:  # Accept both "healthy" and "ok"
                 results.record_pass("Health Check")
             else:
                 results.record_fail("Health Check", f"Unhealthy status: {data}")
@@ -98,7 +99,7 @@ async def test_faculty_login(client: httpx.AsyncClient) -> Optional[str]:
     try:
         payload = {
             "email": "potnuru.sunay@universalai.in",
-            "password": "4kTSzWVd6M8AbJEr"
+            "password": "4kTSzWVd6M8AbJEr",
         }
         resp = await client.post("/api/faculty/login", json=payload, timeout=TIMEOUT)
         if resp.status_code == 200:
@@ -110,7 +111,9 @@ async def test_faculty_login(client: httpx.AsyncClient) -> Optional[str]:
             else:
                 results.record_fail("Faculty Login", "No token in response")
         else:
-            results.record_fail("Faculty Login", f"Status {resp.status_code}: {resp.text}")
+            results.record_fail(
+                "Faculty Login", f"Status {resp.status_code}: {resp.text}"
+            )
     except Exception as e:
         results.record_fail("Faculty Login", str(e))
     return None
@@ -119,15 +122,14 @@ async def test_faculty_login(client: httpx.AsyncClient) -> Optional[str]:
 async def test_invalid_login(client: httpx.AsyncClient):
     """Test 3: Invalid Login (Security)"""
     try:
-        payload = {
-            "email": "invalid@example.com",
-            "password": "wrongpassword"
-        }
+        payload = {"email": "invalid@example.com", "password": "wrongpassword"}
         resp = await client.post("/api/faculty/login", json=payload, timeout=TIMEOUT)
         if resp.status_code in [401, 403]:
             results.record_pass("Invalid Login Rejection")
         else:
-            results.record_fail("Invalid Login Rejection", f"Expected 401/403, got {resp.status_code}")
+            results.record_fail(
+                "Invalid Login Rejection", f"Expected 401/403, got {resp.status_code}"
+            )
     except Exception as e:
         results.record_fail("Invalid Login Rejection", str(e))
 
@@ -136,15 +138,14 @@ async def test_sql_injection_protection(client: httpx.AsyncClient):
     """Test 4: SQL Injection Protection"""
     try:
         # Try SQL injection in login
-        payload = {
-            "email": "admin' OR '1'='1",
-            "password": "' OR '1'='1"
-        }
+        payload = {"email": "admin' OR '1'='1", "password": "' OR '1'='1"}
         resp = await client.post("/api/faculty/login", json=payload, timeout=TIMEOUT)
         if resp.status_code in [400, 401, 403, 422]:
             results.record_pass("SQL Injection Protection")
         else:
-            results.record_fail("SQL Injection Protection", f"Unexpected status {resp.status_code}")
+            results.record_fail(
+                "SQL Injection Protection", f"Unexpected status {resp.status_code}"
+            )
     except Exception as e:
         results.record_fail("SQL Injection Protection", str(e))
 
@@ -160,7 +161,9 @@ async def test_get_languages(client: httpx.AsyncClient):
                 results.record_pass("Get Supported Languages")
                 return data
             else:
-                results.record_fail("Get Supported Languages", f"Unexpected format: {type(data)}")
+                results.record_fail(
+                    "Get Supported Languages", f"Unexpected format: {type(data)}"
+                )
         else:
             results.record_fail("Get Supported Languages", f"Status {resp.status_code}")
     except Exception as e:
@@ -187,7 +190,10 @@ async def test_unauthorized_access(client: httpx.AsyncClient):
         if resp.status_code in [401, 403]:
             results.record_pass("Unauthorized Access Rejection")
         else:
-            results.record_fail("Unauthorized Access Rejection", f"Expected 401/403, got {resp.status_code}")
+            results.record_fail(
+                "Unauthorized Access Rejection",
+                f"Expected 401/403, got {resp.status_code}",
+            )
     except Exception as e:
         results.record_fail("Unauthorized Access Rejection", str(e))
 
@@ -210,6 +216,7 @@ async def test_faculty_dashboard_access(client: httpx.AsyncClient, token: str):
 
 # Note: Code execution and SQL require active student sessions
 # These tests are simplified as they need proper exam context
+
 
 async def test_code_execution_placeholder(client: httpx.AsyncClient, token: str):
     """Test 9-12: Code Execution Tests (Requires Student Session)"""
@@ -245,11 +252,13 @@ async def test_rate_limiting(client: httpx.AsyncClient):
             resp = await client.post("/api/faculty/login", json=payload, timeout=5)
             if resp.status_code == 429:
                 failures += 1
-        
+
         if failures > 0:
             results.record_pass("Rate Limiting")
         else:
-            results.record_warning("Rate limiting may not be active or threshold not reached")
+            results.record_warning(
+                "Rate limiting may not be active or threshold not reached"
+            )
             results.record_pass("Rate Limiting (Warning)")
     except Exception as e:
         results.record_fail("Rate Limiting", str(e))
@@ -261,7 +270,7 @@ async def test_websocket_connection(token: str):
         ws_uri = f"{WS_URL}/ws/faculty?token={token}"
         async with websockets.connect(ws_uri, open_timeout=10) as websocket:
             # First message from server is hello
-            hello_raw = await asyncio.wait_for(websocket.recv(), timeout=5)
+            _hello_raw = await asyncio.wait_for(websocket.recv(), timeout=5)
             # Send a test ping message
             await websocket.send(json.dumps({"type": "ping"}))
             # Wait for pong response
@@ -324,18 +333,18 @@ async def test_xss_protection_placeholder(client: httpx.AsyncClient, token: str)
 
 async def run_all_tests():
     """Main test runner"""
-    logger.info("="*80)
+    logger.info("=" * 80)
     logger.info("STARTING COMPREHENSIVE AUTOMATED TEST SUITE")
     logger.info(f"Target: {BASE_URL}")
-    logger.info("="*80)
-    
+    logger.info("=" * 80)
+
     async with httpx.AsyncClient(base_url=BASE_URL, follow_redirects=True) as client:
         # Phase 1: Basic connectivity and security
         logger.info("\n>>> PHASE 1: Basic Connectivity & Security")
         await test_health_check(client)
         await test_cors_headers(client)
         await test_api_versioning(client)
-        
+
         # Phase 2: Authentication
         logger.info("\n>>> PHASE 2: Authentication & Authorization")
         token = await test_faculty_login(client)
@@ -343,59 +352,59 @@ async def run_all_tests():
         await test_sql_injection_protection(client)
         await test_unauthorized_access(client)
         await test_rate_limiting(client)
-        
+
         if not token:
             results.record_fail("CRITICAL", "No auth token - skipping authorized tests")
             logger.error("Cannot continue without authentication token")
             print(results.summary())
             return
-        
+
         # Phase 3: Data retrieval
         logger.info("\n>>> PHASE 3: Data Retrieval")
         await test_get_languages(client)
         await test_get_branding(client)
         await test_faculty_dashboard_access(client, token)
-        
+
         # Phase 4: Code execution (requires student session context)
         logger.info("\n>>> PHASE 4: Code Execution (Multi-Language)")
         await test_code_execution_placeholder(client, token)
-        
+
         # Phase 5: SQL labs (requires student session context)
         logger.info("\n>>> PHASE 5: SQL Labs (Multi-Engine)")
         await test_sql_execution_placeholder(client, token)
-        
+
         # Phase 6: File operations (requires student session context)
         logger.info("\n>>> PHASE 6: File Operations & Security")
         await test_file_operations_placeholder(client, token)
         await test_xss_protection_placeholder(client, token)
-        
+
         # Phase 7: Data integrity
         logger.info("\n>>> PHASE 7: Data Integrity")
         await test_data_integrity_placeholder(client, token)
-        
+
         # Phase 8: WebSocket
         logger.info("\n>>> PHASE 8: Real-Time Features (WebSocket)")
         await test_websocket_connection(token)
-    
+
     # Print summary
     print(results.summary())
-    
+
     # Print detailed errors
     if results.errors:
         print("DETAILED ERRORS:")
-        print("="*80)
+        print("=" * 80)
         for error in results.errors:
             print(f"  • {error}")
-        print("="*80)
-    
+        print("=" * 80)
+
     # Print warnings
     if results.warnings:
         print("\nWARNINGS:")
-        print("="*80)
+        print("=" * 80)
         for warning in results.warnings:
             print(f"  • {warning}")
-        print("="*80)
-    
+        print("=" * 80)
+
     # Exit code based on results
     return 0 if results.failed == 0 else 1
 

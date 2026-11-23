@@ -56,7 +56,7 @@ python -m PyInstaller ^
     --noconfirm ^
     --clean ^
     --onefile ^
-    --console ^
+    --noconsole ^
     --name "exam_proctor_agent" ^
     --distpath "%DIST_DIR%" ^
     --workpath "%BUILD_DIR%" ^

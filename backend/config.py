@@ -17,7 +17,9 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
 _cand_dist = PROJECT_ROOT / "frontend" / "dist"
-REACT_DIST_DIR = _cand_dist if _cand_dist.exists() else (PROJECT_ROOT / "frontend-react" / "dist")
+REACT_DIST_DIR = (
+    _cand_dist if _cand_dist.exists() else (PROJECT_ROOT / "frontend-react" / "dist")
+)
 CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
 
 
@@ -100,9 +102,13 @@ SUPABASE_KEY = (
     or env_str("SUPABASE_SECRET_KEY")
     or env_str("SUPABASE_KEY")
 )
-SUPABASE_REST_URL = env_str("SUPABASE_REST_URL", f"{SUPABASE_URL}/rest/v1" if SUPABASE_URL else "").rstrip("/")
+SUPABASE_REST_URL = env_str(
+    "SUPABASE_REST_URL", f"{SUPABASE_URL}/rest/v1" if SUPABASE_URL else ""
+).rstrip("/")
 DB_BACKEND = env_str("DB_BACKEND", "auto").lower()  # auto | supabase | sqlite
-SQLITE_PATH = Path(env_str("SQLITE_PATH", str(BASE_DIR / "local_exam_store_v7.sqlite3")))
+SQLITE_PATH = Path(
+    env_str("SQLITE_PATH", str(BASE_DIR / "local_exam_store_v7.sqlite3"))
+)
 
 # ---- Security -------------------------------------------------------------------
 _hmac_secret = env_str("EXAM_HMAC_SECRET")
@@ -119,7 +125,9 @@ if not _hmac_secret:
             _hmac_file.write_text(_hmac_secret)
             if hasattr(os, "chmod") and os.name != "nt":
                 os.chmod(_hmac_file, 0o600)
-            logger.info(f"Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)")
+            logger.info(
+                f"Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)"
+            )
         except Exception:
             pass
 HMAC_SECRET_KEY = _hmac_secret.encode("utf-8")
@@ -138,7 +146,9 @@ if not _app_secret:
             _secret_file.write_text(_app_secret)
             if hasattr(os, "chmod") and os.name != "nt":
                 os.chmod(_secret_file, 0o600)
-            logger.info(f"Generated new persistent APP secret in {_secret_file} (stored securely; do not share)")
+            logger.info(
+                f"Generated new persistent APP secret in {_secret_file} (stored securely; do not share)"
+            )
         except Exception:
             pass
 APP_SECRET_KEY = _app_secret.encode("utf-8")
@@ -164,7 +174,9 @@ if not SUPER_ADMIN_PASSWORD:
         except Exception:
             pass
     logger.info(f"Initial admin password generated and stored in {_admin_pw_file}")
-    logger.info("Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production.")
+    logger.info(
+        "Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production."
+    )
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 
@@ -175,7 +187,11 @@ CORS_ORIGINS = [o.strip() for o in env_str("CORS_ORIGINS", "").split(",") if o.s
 
 # HTTPS enforcement (MEDIUM-001 security fix)
 FORCE_HTTPS = env_bool("FORCE_HTTPS", False)
-ALLOW_HTTP_HOSTS = [h.strip() for h in env_str("ALLOW_HTTP_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
+ALLOW_HTTP_HOSTS = [
+    h.strip()
+    for h in env_str("ALLOW_HTTP_HOSTS", "localhost,127.0.0.1").split(",")
+    if h.strip()
+]
 
 # New exam slots require the Windows security agent (students cannot start without the kiosk launcher).
 REQUIRE_AGENT_DEFAULT = env_bool("REQUIRE_AGENT_DEFAULT", True)
@@ -195,25 +211,78 @@ INTERACTIVE_CPU_SECONDS = max(60, env_int("INTERACTIVE_CPU_SECONDS", 60))
 MEMORY_LIMIT_MB = max(2048, env_int("MEMORY_LIMIT_MB", 2048))
 MAX_OUTPUT_BYTES = env_int("MAX_OUTPUT_BYTES", 256 * 1024)
 MAX_FILES_PER_WORKSPACE = env_int("MAX_FILES_PER_WORKSPACE", 60)
-MAX_FILE_SIZE_KB = env_int("MAX_FILE_SIZE_KB", 512)  # 512 KB default (aligns with .env.example)
+MAX_FILE_SIZE_KB = env_int(
+    "MAX_FILE_SIZE_KB", 512
+)  # 512 KB default (aligns with .env.example)
 MAX_FILENAME_LENGTH = env_int("MAX_FILENAME_LENGTH", 255)
 
 # File upload validation (HIGH-001 security fix)
 # Whitelist of allowed file extensions for student code uploads
 ALLOWED_EXTENSIONS = {
-    '.py', '.java', '.c', '.cpp', '.cc', '.cxx', '.h', '.hpp',
-    '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.go', '.rs', '.php', 
-    '.rb', '.r', '.R', '.sh', '.bash', '.sql', '.txt', '.md', 
-    '.json', '.csv', '.xml', '.yaml', '.yml', '.html', '.css',
-    '.pdf', '.doc', '.docx', '.png', '.jpg', '.jpeg', '.svg'
+    ".py",
+    ".java",
+    ".c",
+    ".cpp",
+    ".cc",
+    ".cxx",
+    ".h",
+    ".hpp",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".go",
+    ".rs",
+    ".php",
+    ".rb",
+    ".r",
+    ".R",
+    ".sh",
+    ".bash",
+    ".sql",
+    ".txt",
+    ".md",
+    ".json",
+    ".csv",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".html",
+    ".css",
+    ".pdf",
+    ".doc",
+    ".docx",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".svg",
 }
 
 # Blacklist of dangerous executable file extensions
 # Note: .js/.mjs/.cjs removed - Node.js JavaScript is sandboxed safely (not WSH)
 BLOCKED_EXTENSIONS = {
-    '.exe', '.bat', '.cmd', '.com', '.scr', '.pif', '.vbs', 
-    '.vbe', '.jse', '.wsf', '.wsh', '.msi', '.dll', 
-    '.so', '.dylib', '.app', '.deb', '.rpm', '.dmg', '.pkg'
+    ".exe",
+    ".bat",
+    ".cmd",
+    ".com",
+    ".scr",
+    ".pif",
+    ".vbs",
+    ".vbe",
+    ".jse",
+    ".wsf",
+    ".wsh",
+    ".msi",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".app",
+    ".deb",
+    ".rpm",
+    ".dmg",
+    ".pkg",
 }
 # Privilege dropping and POSIX rlimits (RLIMIT_AS, RLIMIT_NPROC) are active on Linux/Docker (CAN_DROP_PRIVS=True).
 # On Windows bare-metal host development, child processes inherit current host user privileges without OS-level memory caps;
@@ -239,8 +308,12 @@ POSTGRES_DB = env_str("POSTGRES_DB", "examlab")
 HEARTBEAT_TIMEOUT_SECONDS = env_int("HEARTBEAT_TIMEOUT_SECONDS", 20)
 AGENT_TIMEOUT_SECONDS = env_int("AGENT_TIMEOUT_SECONDS", 25)
 SUBMIT_GRACE_SECONDS = env_int("SUBMIT_GRACE_SECONDS", 20)
-SNAPSHOT_INTERVAL_SECONDS = env_int("SNAPSHOT_INTERVAL_SECONDS", 60)  # 60 seconds interval for real-time verification
-SNAPSHOT_KEEP_LATEST = env_int("SNAPSHOT_KEEP_LATEST", 1)  # Keep only the latest N snapshots (1 = delete old ones immediately)
+SNAPSHOT_INTERVAL_SECONDS = env_int(
+    "SNAPSHOT_INTERVAL_SECONDS", 60
+)  # 60 seconds interval for real-time verification
+SNAPSHOT_KEEP_LATEST = env_int(
+    "SNAPSHOT_KEEP_LATEST", 1
+)  # Keep only the latest N snapshots (1 = delete old ones immediately)
 LOGIN_RATE_LIMIT = env_int("LOGIN_RATE_LIMIT", 12)  # attempts per 5 minutes per key
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)

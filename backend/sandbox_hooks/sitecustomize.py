@@ -228,12 +228,16 @@ def _auto_save_figures(source="show"):
             if "matplotlib.pyplot" not in sys.modules:
                 return
             plt = sys.modules["matplotlib.pyplot"]
-            
+
             # In show(), preferentially save and close the current thread's active figure
             target_nums = []
             if source == "show":
                 active_mgr = getattr(_THREAD_LOCAL, "active_manager", None)
-                if active_mgr is not None and hasattr(active_mgr, "num") and plt.fignum_exists(active_mgr.num):
+                if (
+                    active_mgr is not None
+                    and hasattr(active_mgr, "num")
+                    and plt.fignum_exists(active_mgr.num)
+                ):
                     target_nums = [active_mgr.num]
                 else:
                     target_nums = plt.get_fignums()
@@ -271,7 +275,9 @@ def _auto_save_figures(source="show"):
                     except Exception:
                         pass
             if _SAVED_PLOTS_COUNT >= MAX_AUTO_PLOTS:
-                sys.stderr.write(f"[Plot limit reached: maximum {MAX_AUTO_PLOTS} plots saved per session]\n")
+                sys.stderr.write(
+                    f"[Plot limit reached: maximum {MAX_AUTO_PLOTS} plots saved per session]\n"
+                )
                 sys.stderr.flush()
         except Exception:
             pass
@@ -382,7 +388,10 @@ def _install_pyplot_hook():
             plt = sys.modules["matplotlib.pyplot"]
             if hasattr(plt, "show") and plt.show is not _custom_show:
                 plt.show = _custom_show
-            if hasattr(plt, "switch_backend") and plt.switch_backend is not _safe_switch:
+            if (
+                hasattr(plt, "switch_backend")
+                and plt.switch_backend is not _safe_switch
+            ):
                 _orig_switch_backend = plt.switch_backend
                 plt.switch_backend = _safe_switch
     except Exception:

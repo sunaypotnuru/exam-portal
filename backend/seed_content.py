@@ -64,10 +64,26 @@ DEMO_SETS = {
             }
         ],
         "test_cases": [
-            {"id": "b1", "name": "Sample", "entry_file": "inventory.py", "stdin": "2\npen 10 2.5\nbook 3 40\n",
-             "expected_output": "Total: 145.00\nMax: book\n", "match": "exact", "hidden": False, "marks": 15},
-            {"id": "b2", "name": "Hidden", "entry_file": "inventory.py", "stdin": "3\na 1 1\nb 2 2\nc 1 10\n",
-             "expected_output": "Total: 15.00\nMax: c\n", "match": "exact", "hidden": True, "marks": 15},
+            {
+                "id": "b1",
+                "name": "Sample",
+                "entry_file": "inventory.py",
+                "stdin": "2\npen 10 2.5\nbook 3 40\n",
+                "expected_output": "Total: 145.00\nMax: book\n",
+                "match": "exact",
+                "hidden": False,
+                "marks": 15,
+            },
+            {
+                "id": "b2",
+                "name": "Hidden",
+                "entry_file": "inventory.py",
+                "stdin": "3\na 1 1\nb 2 2\nc 1 10\n",
+                "expected_output": "Total: 15.00\nMax: c\n",
+                "match": "exact",
+                "hidden": True,
+                "marks": 15,
+            },
         ],
     },
     "SET_C": {
@@ -93,10 +109,26 @@ DEMO_SETS = {
             }
         ],
         "test_cases": [
-            {"id": "c1", "name": "Sample 2x3", "entry_file": "matrix.cpp", "stdin": "2 3\n1 2 3\n4 5 6\n",
-             "expected_output": "1 4\n2 5\n3 6\n", "match": "ignore_whitespace", "hidden": False, "marks": 15},
-            {"id": "c2", "name": "Hidden 1x1", "entry_file": "matrix.cpp", "stdin": "1 1\n7\n",
-             "expected_output": "7\n", "match": "ignore_whitespace", "hidden": True, "marks": 15},
+            {
+                "id": "c1",
+                "name": "Sample 2x3",
+                "entry_file": "matrix.cpp",
+                "stdin": "2 3\n1 2 3\n4 5 6\n",
+                "expected_output": "1 4\n2 5\n3 6\n",
+                "match": "ignore_whitespace",
+                "hidden": False,
+                "marks": 15,
+            },
+            {
+                "id": "c2",
+                "name": "Hidden 1x1",
+                "entry_file": "matrix.cpp",
+                "stdin": "1 1\n7\n",
+                "expected_output": "7\n",
+                "match": "ignore_whitespace",
+                "hidden": True,
+                "marks": 15,
+            },
         ],
     },
     "SET_D": {
@@ -121,8 +153,16 @@ DEMO_SETS = {
             }
         ],
         "test_cases": [
-            {"id": "d1", "name": "Sample", "entry_file": "Main.java", "stdin": "DEPOSIT 100\nWITHDRAW 30\nWITHDRAW 500\nEND\n",
-             "expected_output": "Balance: 70\n", "match": "exact", "hidden": False, "marks": 30},
+            {
+                "id": "d1",
+                "name": "Sample",
+                "entry_file": "Main.java",
+                "stdin": "DEPOSIT 100\nWITHDRAW 30\nWITHDRAW 500\nEND\n",
+                "expected_output": "Balance: 70\n",
+                "match": "exact",
+                "hidden": False,
+                "marks": 30,
+            },
         ],
     },
 }

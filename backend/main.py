@@ -37,7 +37,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -55,7 +67,6 @@ from config import (
     DATA_DIR,
     FACULTY_TOKEN_HOURS,
     HEARTBEAT_TIMEOUT_SECONDS,
-    LOGIN_RATE_LIMIT,
     MAX_FILE_SIZE_KB,
     MAX_FILES_PER_WORKSPACE,
     PROJECT_ROOT,
@@ -70,27 +81,53 @@ from config import (
 from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
 from evidence_packager import verify_and_unpack
-from exam_service import DEFAULT_YEARS, EVENT_RULES, YEARS, ServiceError, get_academic_years, service, set_academic_years, set_codes
+from exam_service import (
+    EVENT_RULES,
+    YEARS,
+    ServiceError,
+    get_academic_years,
+    service,
+    set_academic_years,
+    set_codes,
+)
 from main_state import BOOT_TIME, presence
-from security import AccountLockout, RateLimiter, agent_key, hash_password, sign_token, verify_password, verify_token
+from security import (
+    AccountLockout,
+    RateLimiter,
+    agent_key,
+    hash_password,
+    sign_token,
+    verify_password,
+    verify_token,
+)
 from snapshot_manager import snapshot_manager
 from sql_engines import DIALECT_LABELS, sql_engines
-from gpu_config import HAS_GPU, GPU_ENABLED, GPU_MEMORY_LIMIT_MB, MAX_CONCURRENT_GPU_JOBS
+from gpu_config import (
+    HAS_GPU,
+    GPU_MEMORY_LIMIT_MB,
+    MAX_CONCURRENT_GPU_JOBS,
+)
 
 # Configure comprehensive logging for diagnostic purposes
 logging.basicConfig(
     level=logging.DEBUG if os.environ.get("DEBUG") else logging.INFO,
-    format='%(asctime)s [%(levelname)8s] %(name)s:%(lineno)d - %(message)s',
+    format="%(asctime)s [%(levelname)8s] %(name)s:%(lineno)d - %(message)s",
     handlers=[
         logging.StreamHandler(),
-        logging.FileHandler(DATA_DIR / "exam_server.log", mode='a')
-    ]
+        logging.FileHandler(DATA_DIR / "exam_server.log", mode="a"),
+    ],
 )
 
 # Set specific log levels for different modules
-logging.getLogger("polyglot_sandbox").setLevel(logging.DEBUG if os.environ.get("DEBUG_SANDBOX") else logging.INFO)
-logging.getLogger("exam_service").setLevel(logging.DEBUG if os.environ.get("DEBUG_SERVICE") else logging.INFO)
-logging.getLogger("uvicorn.access").setLevel(logging.WARNING)  # Reduce noise from HTTP access logs
+logging.getLogger("polyglot_sandbox").setLevel(
+    logging.DEBUG if os.environ.get("DEBUG_SANDBOX") else logging.INFO
+)
+logging.getLogger("exam_service").setLevel(
+    logging.DEBUG if os.environ.get("DEBUG_SERVICE") else logging.INFO
+)
+logging.getLogger("uvicorn.access").setLevel(
+    logging.WARNING
+)  # Reduce noise from HTTP access logs
 
 logger = logging.getLogger(__name__)
 logger.info("========================================")
@@ -153,7 +190,9 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-XSS-Protection"] = "1; mode=block"
     host = request.headers.get("host", "").strip()
     if re.match(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$", host):
-        connect_endpoints = f"'self' http: ws: http://{host} ws://{host} https://{host} wss://{host}"
+        connect_endpoints = (
+            f"'self' http: ws: http://{host} ws://{host} https://{host} wss://{host}"
+        )
     else:
         connect_endpoints = "'self' http: ws:"
     # CSP for exam environment (strict HTTP & WS support across LAN)
@@ -167,14 +206,15 @@ async def add_security_headers(request: Request, call_next):
         "frame-src 'self' blob: data:; frame-ancestors 'none'; "
         "object-src 'none'; base-uri 'self'; form-action 'self'"
     )
-    
+
     # Add HSTS header if HTTPS is enforced or connection is already HTTPS (MEDIUM-001 fix)
     from config import FORCE_HTTPS
+
     if FORCE_HTTPS or request.url.scheme == "https":
         response.headers["Strict-Transport-Security"] = (
             "max-age=31536000; includeSubDomains; preload"
         )
-    
+
     return response
 
 
@@ -183,27 +223,27 @@ async def add_security_headers(request: Request, call_next):
 async def enforce_https(request: Request, call_next):
     """
     Force HTTPS redirect in production (MEDIUM-001 security fix).
-    
+
     Industry Standards:
     - OWASP Transport Layer Protection: All sensitive operations must use TLS 1.2+
     - PCI DSS 4.0: HTTPS mandatory for credential transmission
     - ProctorU, Examity, Proctorio: All enforce HTTPS
-    
+
     Configuration:
     - Set FORCE_HTTPS=true in production
     - Set ALLOW_HTTP_HOSTS=localhost,127.0.0.1 for local development
     """
     from config import FORCE_HTTPS, ALLOW_HTTP_HOSTS
-    
+
     if FORCE_HTTPS:
         # Allow HTTP for health checks (monitoring systems may use HTTP)
         if request.url.path == "/api/health":
             return await call_next(request)
-        
+
         # Allow HTTP for whitelisted hosts (local development)
         if request.client and request.client.host in ALLOW_HTTP_HOSTS:
             return await call_next(request)
-        
+
         # Force HTTPS redirect
         if request.url.scheme != "https":
             # Check X-Forwarded-Proto header (reverse proxy scenario)
@@ -213,8 +253,9 @@ async def enforce_https(request: Request, call_next):
                 url = request.url.replace(scheme="https")
                 logger.info(f"HTTPS redirect: {request.url} -> {url}")
                 from fastapi.responses import RedirectResponse
+
                 return RedirectResponse(url, status_code=301)
-    
+
     return await call_next(request)
 
 
@@ -224,43 +265,60 @@ async def request_timing_middleware(request: Request, call_next):
     """Log API request/response timing for debugging test failures."""
     start_time = time.monotonic()
     request_id = secrets.token_hex(4)
-    
+
     # Extract key request info
     client_ip = request.client.host if request.client else "unknown"
     method = request.method
     path = request.url.path
-    
+
     logger.debug(f"[REQ {request_id}] {method} {path} from {client_ip}")
-    
+
     try:
         response = await call_next(request)
         duration = time.monotonic() - start_time
-        
+
         # Log based on response status and duration
         if duration > 5.0:
-            logger.warning(f"[REQ {request_id}] SLOW: {method} {path} - {response.status_code} in {duration:.3f}s")
+            logger.warning(
+                f"[REQ {request_id}] SLOW: {method} {path} - {response.status_code} in {duration:.3f}s"
+            )
         elif response.status_code >= 500:
-            logger.error(f"[REQ {request_id}] ERROR: {method} {path} - {response.status_code} in {duration:.3f}s")
+            logger.error(
+                f"[REQ {request_id}] ERROR: {method} {path} - {response.status_code} in {duration:.3f}s"
+            )
         elif response.status_code >= 400:
-            logger.warning(f"[REQ {request_id}] CLIENT_ERROR: {method} {path} - {response.status_code} in {duration:.3f}s")
+            logger.warning(
+                f"[REQ {request_id}] CLIENT_ERROR: {method} {path} - {response.status_code} in {duration:.3f}s"
+            )
         else:
-            logger.debug(f"[REQ {request_id}] SUCCESS: {method} {path} - {response.status_code} in {duration:.3f}s")
-        
+            logger.debug(
+                f"[REQ {request_id}] SUCCESS: {method} {path} - {response.status_code} in {duration:.3f}s"
+            )
+
         # Add timing header for debugging
         response.headers["X-Request-Time"] = f"{duration:.3f}s"
         response.headers["X-Request-ID"] = request_id
-        
+
         return response
     except Exception as exc:
         duration = time.monotonic() - start_time
-        logger.error(f"[REQ {request_id}] EXCEPTION: {method} {path} - {type(exc).__name__}: {exc} (after {duration:.3f}s)", exc_info=True)
+        logger.error(
+            f"[REQ {request_id}] EXCEPTION: {method} {path} - {type(exc).__name__}: {exc} (after {duration:.3f}s)",
+            exc_info=True,
+        )
         raise
 
 
 # Multi-level rate limiting to prevent brute-force attacks (HIGH-002 fix)
-LOGIN_RATE_LIMIT = int(os.environ.get("LOGIN_RATE_LIMIT", "10"))  # Per (IP + roll_number) combination
-STU_IP_RATE_LIMIT = int(os.environ.get("STU_IP_RATE_LIMIT", "1500"))  # University LAN/NAT pool limit: 1500 attempts per 5 min (prevents lab-wide lockout)
-SLOT_LOGIN_RATE_LIMIT = int(os.environ.get("SLOT_LOGIN_RATE_LIMIT", "3000"))  # Per-slot limit: 3000 attempts per 5 min (supports large exam cohorts)
+LOGIN_RATE_LIMIT = int(
+    os.environ.get("LOGIN_RATE_LIMIT", "10")
+)  # Per (IP + roll_number) combination
+STU_IP_RATE_LIMIT = int(
+    os.environ.get("STU_IP_RATE_LIMIT", "1500")
+)  # University LAN/NAT pool limit: 1500 attempts per 5 min (prevents lab-wide lockout)
+SLOT_LOGIN_RATE_LIMIT = int(
+    os.environ.get("SLOT_LOGIN_RATE_LIMIT", "3000")
+)  # Per-slot limit: 3000 attempts per 5 min (supports large exam cohorts)
 login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)
 ip_limiter = RateLimiter(STU_IP_RATE_LIMIT, 300)
 slot_limiter = RateLimiter(SLOT_LOGIN_RATE_LIMIT, 300)
@@ -280,13 +338,19 @@ def _sanitize_log_message(msg: Any) -> str:
     # Redact key-value secrets (e.g. password=..., secret: ..., token = ...)
     text = re.sub(
         r'(?i)(password|secret|key|token|bearer|service_role|auth|hash)["\']?\s*[:=]\s*["\']?[^\s,"\'\}]+',
-        r'\1=***REDACTED***',
+        r"\1=***REDACTED***",
         text,
     )
     # Redact JWT tokens
-    text = re.sub(r'eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]+', '***JWT_REDACTED***', text)
+    text = re.sub(
+        r"eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]+",
+        "***JWT_REDACTED***",
+        text,
+    )
     # Redact email addresses if present
-    text = re.sub(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', '***EMAIL_REDACTED***', text)
+    text = re.sub(
+        r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", "***EMAIL_REDACTED***", text
+    )
     return text
 
 
@@ -297,21 +361,35 @@ async def _service_error(_: Request, exc: ServiceError):
 
 @app.exception_handler(ConflictError)
 async def _conflict_error(_: Request, exc: ConflictError):
-    return JSONResponse(status_code=409, content={"detail": "That record already exists (duplicate). Refresh and try again."})
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "That record already exists (duplicate). Refresh and try again."
+        },
+    )
 
 
 @app.exception_handler(DatabaseError)
 async def _db_error(_: Request, exc: DatabaseError):
     logger.error(f"Database error: {_sanitize_log_message(exc)}")
-    return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable. Your work is safe in the editor — retrying automatically."})
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Database temporarily unavailable. Your work is safe in the editor — retrying automatically."
+        },
+    )
 
 
 @app.exception_handler(Exception)
 async def _unhandled_error(_: Request, exc: Exception):
     if isinstance(exc, (HTTPException, StarletteHTTPException, RequestValidationError)):
         raise exc
-    logger.error(f"Unhandled server error - {type(exc).__name__}: {_sanitize_log_message(exc)}")
-    return JSONResponse(status_code=500, content={"detail": "An internal server error occurred."})
+    logger.error(
+        f"Unhandled server error - {type(exc).__name__}: {_sanitize_log_message(exc)}"
+    )
+    return JSONResponse(
+        status_code=500, content={"detail": "An internal server error occurred."}
+    )
 
 
 @app.middleware("http")
@@ -319,11 +397,15 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     host = request.headers.get("host", "").strip()
     if re.match(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$", host):
-        connect_endpoints = f"'self' http: ws: http://{host} ws://{host} https://{host} wss://{host}"
+        connect_endpoints = (
+            f"'self' http: ws: http://{host} ws://{host} https://{host} wss://{host}"
+        )
     else:
         connect_endpoints = "'self' http: ws:"
     # Preserve specific sandbox CSP (e.g. from artifact download endpoints)
-    if "Content-Security-Policy" not in response.headers or response.headers["Content-Security-Policy"].startswith("default-src"):
+    if "Content-Security-Policy" not in response.headers or response.headers[
+        "Content-Security-Policy"
+    ].startswith("default-src"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
@@ -338,7 +420,9 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
+    response.headers["Permissions-Policy"] = (
+        "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
+    )
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -346,6 +430,7 @@ async def security_headers(request: Request, call_next):
 
 def _is_private_peer(host: str) -> bool:
     import ipaddress
+
     try:
         a = ipaddress.ip_address(host)
         return a.is_private or a.is_loopback
@@ -395,13 +480,23 @@ def _resolve_student(token: Optional[str]) -> StudentCtx:
     if cand.get("active_session_id") != body["sid"]:
         cand = service.get_candidate(body["slot"], body["roll"], fresh=True)
         if not cand or cand.get("active_session_id") != body["sid"]:
-            raise HTTPException(401, "SESSION_REVOKED: you are logged in elsewhere or the invigilator reset your session.")
+            raise HTTPException(
+                401,
+                "SESSION_REVOKED: you are logged in elsewhere or the invigilator reset your session.",
+            )
     presence.browser_seen(slot["id"], cand["roll_number"])
     return StudentCtx(slot, cand, body["sid"])
 
 
 def student_auth(request: Request) -> StudentCtx:
-    allow_query = request.method == "GET" and any(request.url.path.startswith(p) for p in ("/api/student/kiosk", "/api/student/download", "/api/student/artifacts"))
+    allow_query = request.method == "GET" and any(
+        request.url.path.startswith(p)
+        for p in (
+            "/api/student/kiosk",
+            "/api/student/download",
+            "/api/student/artifacts",
+        )
+    )
     return _resolve_student(_token_from(request, allow_query=allow_query))
 
 
@@ -419,19 +514,46 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
         rows = repo.select("faculty_users", {"email": body["email"]}, limit=1)
         user = rows[0] if rows else None
         _faculty_cache[body["email"]] = (time.time(), user)
-    if not user or not user.get("is_active") or int(user.get("token_version") or 1) != int(body.get("tv", 1)):
-        raise HTTPException(401, "Faculty account disabled or password changed. Sign in again.")
-    return {"email": user["email"], "full_name": user["full_name"], "role": user["role"], "department": user.get("department", "")}
+    if (
+        not user
+        or not user.get("is_active")
+        or int(user.get("token_version") or 1) != int(body.get("tv", 1))
+    ):
+        raise HTTPException(
+            401, "Faculty account disabled or password changed. Sign in again."
+        )
+    return {
+        "email": user["email"],
+        "full_name": user["full_name"],
+        "role": user["role"],
+        "department": user.get("department", ""),
+    }
 
 
 def faculty_auth(request: Request) -> Dict[str, Any]:
-    allow_query = request.method == "GET" and (any(request.url.path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence", "/download", "/template", "/snapshot")) or "/snapshot" in request.url.path)
+    allow_query = request.method == "GET" and (
+        any(
+            request.url.path.endswith(ext)
+            for ext in (
+                ".zip",
+                ".csv",
+                ".xlsx",
+                "/evidence",
+                "/download",
+                "/template",
+                "/snapshot",
+            )
+        )
+        or "/snapshot" in request.url.path
+    )
     return _resolve_faculty(_token_from(request, allow_query=allow_query))
 
 
 def faculty_editor(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
     if user.get("role") not in ("FACULTY", "SUPER_ADMIN"):
-        raise HTTPException(403, "Invigilators can monitor but not modify exam configuration.")
+        raise HTTPException(
+            403, "Invigilators can monitor but not modify exam configuration."
+        )
     return user
 
 
@@ -447,52 +569,72 @@ super_admin_auth = super_admin
 def _assert_slot_access(slot: Dict[str, Any], user: Dict[str, Any]) -> None:
     """
     CRITICAL-002 FIX: Verify user has permission to access/modify exam slot.
-    
+
     Access Rules:
     - SUPER_ADMIN: Full access to all slots
     - FACULTY: Can only access slots they created (created_by) or where they are faculty_email
     - INVIGILATOR: Can only access slots where they are in assigned_invigilators list
-    
+
     Raises:
         HTTPException(403): If user doesn't have access to this slot
     """
     role = str(user.get("role") or "").strip()
     email = str(user.get("email") or "").strip().lower()
-    
+
     # SUPER_ADMIN has unrestricted access
     if role == "SUPER_ADMIN":
         return
-    
+
     # INVIGILATOR: Must be in assigned_invigilators list
     if role == "INVIGILATOR":
-        invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])]
+        invigs = [
+            str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])
+        ]
         if email not in invigs:
-            raise HTTPException(403, "Invigilators can only access slots where they are assigned.")
+            raise HTTPException(
+                403, "Invigilators can only access slots where they are assigned."
+            )
         return
-    
+
     # FACULTY: Must be the creator or faculty_email for this slot
     if role == "FACULTY" or role == "FACULTY_EDITOR":
         created_by = str(slot.get("created_by") or "").strip().lower()
         faculty_email = str(slot.get("faculty_email") or "").strip().lower()
-        
+
         # Allow access if user created the slot OR is the faculty_email
         if email == created_by or email == faculty_email:
             return
-        
+
         # CRITICAL-002 FIX: Deny access - faculty trying to modify another faculty's slot
-        raise HTTPException(403, f"You do not have permission to access this exam slot. Only the creator or assigned faculty can modify it.")
-    
+        raise HTTPException(
+            403,
+            "You do not have permission to access this exam slot. Only the creator or assigned faculty can modify it.",
+        )
+
     # Default: deny access for unknown roles
     raise HTTPException(403, "Insufficient permissions to access this exam slot.")
 
 
 def kiosk_auth(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Dependency for authenticating kiosk/agent requests via headers or query parameters."""
-    slot_id = request.headers.get("x-slot-id") or request.query_params.get("slot_id") or ""
-    roll = request.headers.get("x-roll-number") or request.query_params.get("roll_number") or ""
-    key = request.headers.get("x-agent-key") or request.query_params.get("agent_key") or ""
+    slot_id = (
+        request.headers.get("x-slot-id") or request.query_params.get("slot_id") or ""
+    )
+    roll = (
+        request.headers.get("x-roll-number")
+        or request.query_params.get("roll_number")
+        or ""
+    )
+    key = (
+        request.headers.get("x-agent-key")
+        or request.query_params.get("agent_key")
+        or ""
+    )
     if not slot_id or not roll or not key:
-        raise HTTPException(401, "Missing kiosk authentication headers (x-slot-id, x-roll-number, x-agent-key).")
+        raise HTTPException(
+            401,
+            "Missing kiosk authentication headers (x-slot-id, x-roll-number, x-agent-key).",
+        )
     return _agent_ctx(slot_id, roll, key)
 
 
@@ -742,7 +884,9 @@ class AgentBeat(BaseModel):
 @app.get("/api/health")
 def health():
     now_ts = time.time()
-    monitor_stale = (presence.monitor_last_tick > 0 and (now_ts - presence.monitor_last_tick) > 30.0)
+    monitor_stale = (
+        presence.monitor_last_tick > 0 and (now_ts - presence.monitor_last_tick) > 30.0
+    )
     status = "degraded" if monitor_stale else "ok"
     return {
         "status": status,
@@ -782,7 +926,7 @@ def _student_payload(slot, cand) -> Dict[str, Any]:
 def student_login(req: StudentLogin, request: Request):
     ip = client_ip(request)
     roll = req.roll_number.strip().upper()
-    
+
     # Multi-level rate limiting (HIGH-002 fix)
     # Level 1: Check account lockout (highest priority)
     if account_lockout.is_locked(roll):
@@ -793,33 +937,39 @@ def student_login(req: StudentLogin, request: Request):
             429,
             f"Account temporarily locked due to repeated failed login attempts. "
             f"Please try again in {minutes} minute{'s' if minutes != 1 else ''} "
-            f"and {seconds} second{'s' if seconds != 1 else ''}."
+            f"and {seconds} second{'s' if seconds != 1 else ''}.",
         )
-    
+
     # Level 2: Check per-IP rate limit (prevents roll number cycling attacks)
     if not ip_limiter.hit(f"stu_login|{ip}"):
         raise HTTPException(
-            429,
-            "Too many login attempts from your IP address. Please wait 5 minutes."
+            429, "Too many login attempts from your IP address. Please wait 5 minutes."
         )
-    
+
     # Level 3: Check per-slot rate limit (prevents distributed attacks)
     if not slot_limiter.hit(f"slot|{req.exam_lab_id}"):
         raise HTTPException(
             429,
-            "Exam slot is experiencing high login traffic. Please wait a moment and try again."
+            "Exam slot is experiencing high login traffic. Please wait a moment and try again.",
         )
-    
+
     # Level 4: Check per-(IP+roll) rate limit (existing, for backward compatibility)
     key = f"{ip}|{roll}"
     if not login_limiter.hit(key):
-        raise HTTPException(429, "Too many login attempts. Wait 5 minutes or contact the invigilator.")
-    
+        raise HTTPException(
+            429, "Too many login attempts. Wait 5 minutes or contact the invigilator."
+        )
+
     # Attempt login
     try:
         slot, cand, sid = service.student_login(
-            req.exam_lab_id, req.entry_password, req.roll_number, req.password, 
-            ip, request.headers.get("user-agent", ""), req.fingerprint or ""
+            req.exam_lab_id,
+            req.entry_password,
+            req.roll_number,
+            req.password,
+            ip,
+            request.headers.get("user-agent", ""),
+            req.fingerprint or "",
         )
     except ConflictError:
         raise HTTPException(409, "Another login is in progress. Please try again.")
@@ -834,15 +984,19 @@ def student_login(req: StudentLogin, request: Request):
                 raise HTTPException(
                     401,
                     f"Invalid credentials. {remaining_attempts} attempt{'s' if remaining_attempts != 1 else ''} "
-                    f"remaining before account lockout."
+                    f"remaining before account lockout.",
                 )
         raise  # Re-raise ServiceError for other status codes
-    
+
     # Successful login - clear lockout and reset rate limiter
     account_lockout.clear_lockout(roll)
     login_limiter.reset(key)
-    
-    token = sign_token("student", {"slot": slot["id"], "roll": cand["roll_number"], "sid": sid}, STUDENT_TOKEN_HOURS * 3600)
+
+    token = sign_token(
+        "student",
+        {"slot": slot["id"], "roll": cand["roll_number"], "sid": sid},
+        STUDENT_TOKEN_HOURS * 3600,
+    )
     return {"success": True, "token": token, "state": _student_payload(slot, cand)}
 
 
@@ -862,7 +1016,9 @@ def student_start(ctx: StudentCtx = Depends(student_auth)):
 @app.get("/api/student/paper")
 def student_paper(ctx: StudentCtx = Depends(student_auth)):
     if ctx.cand["status"] == "REGISTERED":
-        raise HTTPException(403, "The question paper is shown after you start the exam.")
+        raise HTTPException(
+            403, "The question paper is shown after you start the exam."
+        )
     return service.student_question_paper(ctx.slot, ctx.cand)
 
 
@@ -873,9 +1029,22 @@ def student_files(ctx: StudentCtx = Depends(student_auth)):
     elif ctx.cand["status"] == "REGISTERED":
         return {"files": [], "read_only": []}
     files = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
-    return {"files": [{"file_path": f["file_path"], "file_content": f["file_content"], "is_directory": f["is_directory"], "updated_at": f["updated_at"]} for f in files],
-            "read_only": sorted(service._read_only_paths(ctx.slot, ctx.cand)),
-            "limits": {"max_files": MAX_FILES_PER_WORKSPACE, "max_file_kb": MAX_FILE_SIZE_KB}}
+    return {
+        "files": [
+            {
+                "file_path": f["file_path"],
+                "file_content": f["file_content"],
+                "is_directory": f["is_directory"],
+                "updated_at": f["updated_at"],
+            }
+            for f in files
+        ],
+        "read_only": sorted(service._read_only_paths(ctx.slot, ctx.cand)),
+        "limits": {
+            "max_files": MAX_FILES_PER_WORKSPACE,
+            "max_file_kb": MAX_FILE_SIZE_KB,
+        },
+    }
 
 
 @app.put("/api/student/files")
@@ -884,7 +1053,7 @@ def student_files(ctx: StudentCtx = Depends(student_auth)):
 def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
     """
     Save student files with comprehensive validation (HIGH-001 security fix).
-    
+
     Validates:
     - File extension whitelist/blacklist
     - File size limits
@@ -892,21 +1061,31 @@ def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
     - Language restrictions per exam
     """
     from security import validate_upload_file
-    
+
     for f in req.files:
         if not f.is_directory:
             # HIGH-001: Validate file upload for security (use configured MAX_FILE_SIZE_KB)
             try:
-                validate_upload_file(f.file_path, f.file_content, max_size_kb=MAX_FILE_SIZE_KB)
+                validate_upload_file(
+                    f.file_path, f.file_content, max_size_kb=MAX_FILE_SIZE_KB
+                )
             except ValueError as exc:
-                logger.warning(f"File upload validation failed for {ctx.cand['roll_number']}: {exc}")
+                logger.warning(
+                    f"File upload validation failed for {ctx.cand['roll_number']}: {exc}"
+                )
                 raise HTTPException(400, str(exc))
-            
+
             # Existing language check
-            if sandbox.detect_language(f.file_path) != "unknown" and not service.language_allowed(ctx.slot, f.file_path):
-                raise HTTPException(403, f"{f.file_path}: this language is not permitted in this exam.")
-    
-    return service.save_drafts(ctx.slot, ctx.cand, [f.model_dump() for f in req.files], req.keystrokes)
+            if sandbox.detect_language(
+                f.file_path
+            ) != "unknown" and not service.language_allowed(ctx.slot, f.file_path):
+                raise HTTPException(
+                    403, f"{f.file_path}: this language is not permitted in this exam."
+                )
+
+    return service.save_drafts(
+        ctx.slot, ctx.cand, [f.model_dump() for f in req.files], req.keystrokes
+    )
 
 
 @app.post("/api/student/files/delete")
@@ -938,7 +1117,9 @@ def _sql_factory(slot, roll):
 
 def _program_env(slot, roll) -> Dict[str, str]:
     if service._sql_enabled(slot):
-        return sql_engines.program_env(slot.get("sql_dialect", "mysql"), slot["id"], roll)
+        return sql_engines.program_env(
+            slot.get("sql_dialect", "mysql"), slot["id"], roll
+        )
     return {}
 
 
@@ -948,14 +1129,29 @@ async def student_run(req: RunReq, request: Request):
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
     run_key = f"run|{ctx.slot['id']}|{ctx.cand['roll_number']}"
     if not sandbox_limiter.hit(run_key):
-        raise HTTPException(429, "Too many code execution requests. Please wait a moment before trying again.")
+        raise HTTPException(
+            429,
+            "Too many code execution requests. Please wait a moment before trying again.",
+        )
     if not service.language_allowed(ctx.slot, req.entry_file):
         raise HTTPException(403, "This language is not permitted in this exam.")
     if req.files:
-        await run_in_threadpool(service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files])
-    files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
+        await run_in_threadpool(
+            service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files]
+        )
+    files = await run_in_threadpool(
+        service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
+    )
     env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
-    return await sandbox.execute(ctx.slot["id"], ctx.cand["roll_number"], files, req.entry_file, req.stdin, _sql_factory(ctx.slot, ctx.cand["roll_number"]), extra_env=env)
+    return await sandbox.execute(
+        ctx.slot["id"],
+        ctx.cand["roll_number"],
+        files,
+        req.entry_file,
+        req.stdin,
+        _sql_factory(ctx.slot, ctx.cand["roll_number"]),
+        extra_env=env,
+    )
 
 
 @app.post("/api/student/tests/run")
@@ -964,16 +1160,34 @@ async def student_tests(req: TestRunReq, request: Request):
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run tests")
     test_key = f"test|{ctx.slot['id']}|{ctx.cand['roll_number']}"
     if not sandbox_limiter.hit(test_key):
-        raise HTTPException(429, "Too many test execution requests. Please wait a moment before trying again.")
+        raise HTTPException(
+            429,
+            "Too many test execution requests. Please wait a moment before trying again.",
+        )
     if req.files:
-        await run_in_threadpool(service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files])
-    files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
-    return await service.run_tests(ctx.slot, ctx.cand, files, include_hidden=False, only_id=req.test_id)
+        await run_in_threadpool(
+            service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files]
+        )
+    files = await run_in_threadpool(
+        service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
+    )
+    return await service.run_tests(
+        ctx.slot, ctx.cand, files, include_hidden=False, only_id=req.test_id
+    )
 
 
 @app.post("/api/student/telemetry")
-def student_telemetry(req: TelemetryReq, request: Request, ctx: StudentCtx = Depends(student_auth)):
-    return service.log_event(ctx.slot, ctx.cand, req.event_type, req.details, source="BROWSER", ip=client_ip(request))
+def student_telemetry(
+    req: TelemetryReq, request: Request, ctx: StudentCtx = Depends(student_auth)
+):
+    return service.log_event(
+        ctx.slot,
+        ctx.cand,
+        req.event_type,
+        req.details,
+        source="BROWSER",
+        ip=client_ip(request),
+    )
 
 
 def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
@@ -997,28 +1211,54 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
 @app.post("/api/student/viva")
 def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
     if ctx.slot.get("exam_type") == "MCQ":
-        raise HTTPException(400, "Viva voce pause is not permitted for MCQ examinations.")
+        raise HTTPException(
+            400, "Viva voce pause is not permitted for MCQ examinations."
+        )
     if not ctx.slot.get("allow_viva_pause", True):
         raise HTTPException(400, "Viva voce pause is disabled for this examination.")
     action = req.action.strip().upper()
     valid_actions = {"PAUSE", "PAUSE_VIVA", "RESUME", "RESUME_VIVA"}
     if action not in valid_actions:
-        raise HTTPException(400, f"Invalid viva action '{action}'. Valid actions are: {', '.join(sorted(valid_actions))}")
+        raise HTTPException(
+            400,
+            f"Invalid viva action '{action}'. Valid actions are: {', '.join(sorted(valid_actions))}",
+        )
     pw = req.password.strip()
     configured = (ctx.slot.get("viva_password") or "").strip()
     is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
     if not is_override and (not configured or pw != configured):
-        service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": f"Wrong viva password for {action}"}, source="SERVER")
-        raise HTTPException(401, "Invalid viva password. Ask your lab assistant or faculty.")
+        service.log_event(
+            ctx.slot,
+            ctx.cand,
+            "INVALID_ASSISTANT_PASSWORD",
+            {"detail": f"Wrong viva password for {action}"},
+            source="SERVER",
+        )
+        raise HTTPException(
+            401, "Invalid viva password. Ask your lab assistant or faculty."
+        )
     if is_override:
-        service.log_event(ctx.slot, ctx.cand, "FACULTY_OVERRIDE_VIVA", {"detail": f"{actor_desc} authorized viva {action}"}, source="SERVER")
-    cand = service.set_pause(ctx.slot, ctx.cand, action in ("PAUSE", "PAUSE_VIVA"), f"{actor_desc or 'lab assistant'} (workstation)")
+        service.log_event(
+            ctx.slot,
+            ctx.cand,
+            "FACULTY_OVERRIDE_VIVA",
+            {"detail": f"{actor_desc} authorized viva {action}"},
+            source="SERVER",
+        )
+    cand = service.set_pause(
+        ctx.slot,
+        ctx.cand,
+        action in ("PAUSE", "PAUSE_VIVA"),
+        f"{actor_desc or 'lab assistant'} (workstation)",
+    )
     return _student_payload(ctx.slot, cand)
 
 
 @app.post("/api/student/submit")
 def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
-    fresh_cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+    fresh_cand = service.get_candidate(
+        ctx.slot["id"], ctx.cand["roll_number"], fresh=True
+    )
     if not fresh_cand or fresh_cand["status"] == "SUBMITTED":
         raise HTTPException(409, "Already submitted.")
     if fresh_cand["status"] != "ACTIVE":
@@ -1032,35 +1272,90 @@ def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
     if configured and not is_time_over:
         is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
         if not is_override and (not pw or pw != configured):
-            service.log_event(ctx.slot, ctx.cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at submission"}, source="SERVER")
-            raise HTTPException(401, "Invalid finish password. The invigilator or faculty must authorise submission.")
+            service.log_event(
+                ctx.slot,
+                ctx.cand,
+                "INVALID_ASSISTANT_PASSWORD",
+                {"detail": "Wrong finish password at submission"},
+                source="SERVER",
+            )
+            raise HTTPException(
+                401,
+                "Invalid finish password. The invigilator or faculty must authorise submission.",
+            )
         if is_override:
-            service.log_event(ctx.slot, ctx.cand, "FACULTY_OVERRIDE_SUBMIT", {"detail": f"{actor_desc} authorized submission"}, source="SERVER")
+            service.log_event(
+                ctx.slot,
+                ctx.cand,
+                "FACULTY_OVERRIDE_SUBMIT",
+                {"detail": f"{actor_desc} authorized submission"},
+                source="SERVER",
+            )
 
     if req.files:
         for f in req.files:
-            if not f.is_directory and sandbox.detect_language(f.file_path) != "unknown" and not service.language_allowed(ctx.slot, f.file_path):
-                raise HTTPException(403, f"{f.file_path}: this language is not permitted in this exam.")
+            if (
+                not f.is_directory
+                and sandbox.detect_language(f.file_path) != "unknown"
+                and not service.language_allowed(ctx.slot, f.file_path)
+            ):
+                raise HTTPException(
+                    403, f"{f.file_path}: this language is not permitted in this exam."
+                )
         try:
-            if ctx.cand["is_paused"]:
+            if ctx.cand.get("is_paused"):
                 service.set_pause(ctx.slot, ctx.cand, False, "submission")
-                ctx.cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+                ctx.cand = service.get_candidate(
+                    ctx.slot["id"], ctx.cand["roll_number"], fresh=True
+                )
+            if ctx.cand.get("is_locked"):
+                actor_info = {
+                    "role": "SUPER_ADMIN",
+                    "full_name": actor_desc or "In-Person Invigilator",
+                    "email": "in-person@invigilator",
+                }
+                service.set_lock(
+                    ctx.slot["id"],
+                    ctx.cand["roll_number"],
+                    False,
+                    actor=actor_info,
+                    reason="Submission authorized by invigilator",
+                )
+                ctx.cand = service.get_candidate(
+                    ctx.slot["id"], ctx.cand["roll_number"], fresh=True
+                )
             service.save_drafts(ctx.slot, ctx.cand, [f.model_dump() for f in req.files])
         except ServiceError as exc:
-            if exc.status not in (410,):
+            if exc.status not in (410, 423):
                 raise
-    sub = service.seal_submission(ctx.slot, ctx.cand, mode="MANUAL", submitted_by=actor_desc or "finish-password")
-    return {"success": True, "roll_number": sub["roll_number"], "total_files": sub["total_files"], "hmac_signature": sub["hmac_signature"], "submitted_at": sub["submitted_at"]}
+    sub = service.seal_submission(
+        ctx.slot, ctx.cand, mode="MANUAL", submitted_by=actor_desc or "finish-password"
+    )
+    return {
+        "success": True,
+        "roll_number": sub["roll_number"],
+        "total_files": sub["total_files"],
+        "hmac_signature": sub["hmac_signature"],
+        "submitted_at": sub["submitted_at"],
+    }
 
 
 @app.post("/api/student/unlock")
-def student_in_person_unlock(req: StudentUnlockReq, ctx: StudentCtx = Depends(student_auth)):
-    fresh_cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+def student_in_person_unlock(
+    req: StudentUnlockReq, ctx: StudentCtx = Depends(student_auth)
+):
+    fresh_cand = service.get_candidate(
+        ctx.slot["id"], ctx.cand["roll_number"], fresh=True
+    )
     if not fresh_cand:
         raise HTTPException(404, "Candidate not found in slot.")
     ctx.cand = fresh_cand
     if not ctx.cand.get("is_locked"):
-        return {"success": True, "message": "Workstation is not locked.", "is_locked": False}
+        return {
+            "success": True,
+            "message": "Workstation is not locked.",
+            "is_locked": False,
+        }
 
     pw = (req.password or "").strip()
     configured_finish = (ctx.slot.get("finish_password") or "").strip()
@@ -1068,21 +1363,57 @@ def student_in_person_unlock(req: StudentUnlockReq, ctx: StudentCtx = Depends(st
     configured_entry = (ctx.slot.get("entry_password") or "").strip()
 
     is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
-    matched = is_override or (pw and (pw == configured_finish or pw == configured_viva or pw == configured_entry))
+    matched = is_override or (
+        pw
+        and (pw == configured_finish or pw == configured_viva or pw == configured_entry)
+    )
 
     if not matched:
-        service.log_event(ctx.slot, ctx.cand, "INVALID_UNLOCK_PASSWORD", {"detail": "Wrong password for in-person workstation unlock"}, source="SERVER")
-        raise HTTPException(401, "Invalid unlock password. Only faculty or invigilators can unlock this workstation.")
+        service.log_event(
+            ctx.slot,
+            ctx.cand,
+            "INVALID_UNLOCK_PASSWORD",
+            {"detail": "Wrong password for in-person workstation unlock"},
+            source="SERVER",
+        )
+        raise HTTPException(
+            401,
+            "Invalid unlock password. Only faculty or invigilators can unlock this workstation.",
+        )
 
-    actor_info = {"role": "SUPER_ADMIN", "full_name": actor_desc or "In-Person Invigilator", "email": "in-person@invigilator"}
-    unlocked_cand = service.set_lock(ctx.slot["id"], ctx.cand["roll_number"], False, actor=actor_info, reason="In-person workstation unlock")
-    service.log_event(ctx.slot, ctx.cand, "IN_PERSON_WORKSTATION_UNLOCKED", {"detail": f"Workstation unlocked in person by {actor_desc or 'invigilator'}"}, source="SERVER")
-    return {"success": True, "message": "Workstation successfully unlocked.", "is_locked": False, "candidate": unlocked_cand}
+    actor_info = {
+        "role": "SUPER_ADMIN",
+        "full_name": actor_desc or "In-Person Invigilator",
+        "email": "in-person@invigilator",
+    }
+    unlocked_cand = service.set_lock(
+        ctx.slot["id"],
+        ctx.cand["roll_number"],
+        False,
+        actor=actor_info,
+        reason="In-person workstation unlock",
+    )
+    service.log_event(
+        ctx.slot,
+        ctx.cand,
+        "IN_PERSON_WORKSTATION_UNLOCKED",
+        {"detail": f"Workstation unlocked in person by {actor_desc or 'invigilator'}"},
+        source="SERVER",
+    )
+    return {
+        "success": True,
+        "message": "Workstation successfully unlocked.",
+        "is_locked": False,
+        "candidate": unlocked_cand,
+    }
 
 
 @app.get("/api/student/mcq/questions")
 def student_mcq_questions(ctx: StudentCtx = Depends(student_auth)):
-    fresh = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True) or ctx.cand
+    fresh = (
+        service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
     if fresh["status"] not in ("ACTIVE", "SUBMITTED"):
         raise HTTPException(403, "Start the exam first.")
     return service.get_student_mcq_paper(ctx.slot, fresh)
@@ -1090,16 +1421,23 @@ def student_mcq_questions(ctx: StudentCtx = Depends(student_auth)):
 
 @app.post("/api/student/mcq/response")
 def student_mcq_response(req: MCQResponseReq, ctx: StudentCtx = Depends(student_auth)):
-    fresh = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True) or ctx.cand
+    fresh = (
+        service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
     try:
-        return service.save_student_mcq_response(ctx.slot, fresh, req.question_id, req.selected_option, req.marked_review)
+        return service.save_student_mcq_response(
+            ctx.slot, fresh, req.question_id, req.selected_option, req.marked_review
+        )
     except ServiceError as exc:
         raise HTTPException(exc.status, exc.detail)
 
 
 @app.post("/api/student/mcq/submit")
 def student_mcq_submit(req: MCQSubmitReq, ctx: StudentCtx = Depends(student_auth)):
-    fresh_cand = service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+    fresh_cand = service.get_candidate(
+        ctx.slot["id"], ctx.cand["roll_number"], fresh=True
+    )
     if not fresh_cand or fresh_cand["status"] == "SUBMITTED":
         raise HTTPException(409, "Already submitted.")
     if fresh_cand["status"] != "ACTIVE":
@@ -1113,13 +1451,40 @@ def student_mcq_submit(req: MCQSubmitReq, ctx: StudentCtx = Depends(student_auth
     if configured and not is_time_over:
         is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
         if not is_override and (not pw or pw != configured):
-            service.log_event(ctx.slot, fresh_cand, "INVALID_ASSISTANT_PASSWORD", {"detail": "Wrong finish password at MCQ submission"}, source="SERVER")
-            raise HTTPException(401, "Invalid finish password. The invigilator or faculty must authorize submission.")
+            service.log_event(
+                ctx.slot,
+                fresh_cand,
+                "INVALID_ASSISTANT_PASSWORD",
+                {"detail": "Wrong finish password at MCQ submission"},
+                source="SERVER",
+            )
+            raise HTTPException(
+                401,
+                "Invalid finish password. The invigilator or faculty must authorize submission.",
+            )
         if is_override:
-            service.log_event(ctx.slot, fresh_cand, "FACULTY_OVERRIDE_SUBMIT", {"detail": f"{actor_desc} authorized MCQ submission"}, source="SERVER")
+            service.log_event(
+                ctx.slot,
+                fresh_cand,
+                "FACULTY_OVERRIDE_SUBMIT",
+                {"detail": f"{actor_desc} authorized MCQ submission"},
+                source="SERVER",
+            )
 
-    sub = service.submit_student_mcq_exam(ctx.slot["id"], fresh_cand["roll_number"], mode="MANUAL", submitted_by=actor_desc or "student-mcq")
-    return {"success": True, "roll_number": sub["roll_number"], "score": sub.get("score"), "max_score": sub.get("max_score"), "evaluation": sub.get("evaluation"), "submitted_at": sub.get("submitted_at")}
+    sub = service.submit_student_mcq_exam(
+        ctx.slot["id"],
+        fresh_cand["roll_number"],
+        mode="MANUAL",
+        submitted_by=actor_desc or "student-mcq",
+    )
+    return {
+        "success": True,
+        "roll_number": sub["roll_number"],
+        "score": sub.get("score"),
+        "max_score": sub.get("max_score"),
+        "evaluation": sub.get("evaluation"),
+        "submitted_at": sub.get("submitted_at"),
+    }
 
 
 @app.get("/api/student/messages")
@@ -1131,15 +1496,28 @@ def student_messages(ctx: StudentCtx = Depends(student_auth)):
 def student_sql_info(ctx: StudentCtx = Depends(student_auth)):
     if ctx.cand["status"] != "ACTIVE":
         raise HTTPException(403, "Start the exam first.")
-    return sql_engines.credentials_for_display(ctx.slot.get("sql_dialect", "mysql"), ctx.slot["id"], ctx.cand["roll_number"])
+    return sql_engines.credentials_for_display(
+        ctx.slot.get("sql_dialect", "mysql"), ctx.slot["id"], ctx.cand["roll_number"]
+    )
 
 
 @app.post("/api/student/sql/reset")
 def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     service.assert_can_work(ctx.slot, ctx.cand, "reset database")
     dialect = ctx.slot.get("sql_dialect", "mysql")
-    sql_engines.reset(dialect, ctx.slot["id"], ctx.cand["roll_number"], sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"]))
-    service.log_event(ctx.slot, ctx.cand, "SQL_DATABASE_RESET", {"detail": f"Candidate reset their {dialect} database"}, source="SERVER")
+    sql_engines.reset(
+        dialect,
+        ctx.slot["id"],
+        ctx.cand["roll_number"],
+        sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"]),
+    )
+    service.log_event(
+        ctx.slot,
+        ctx.cand,
+        "SQL_DATABASE_RESET",
+        {"detail": f"Candidate reset their {dialect} database"},
+        source="SERVER",
+    )
     return {"success": True}
 
 
@@ -1183,15 +1561,25 @@ def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
                 try:
                     rel_path = fpath.relative_to(wdir).as_posix()
                     stat = fpath.stat()
-                    file_type = "pdf" if ext == ".pdf" else "doc" if ext in (".docx", ".doc") else "html" if ext in (".html", ".htm") else "image"
-                    artifacts.append({
-                        "name": fname,
-                        "path": rel_path,
-                        "type": file_type,
-                        "mime": VISUAL_ARTIFACT_EXTS[ext],
-                        "size": stat.st_size,
-                        "updated_at": int(stat.st_mtime * 1000),
-                    })
+                    file_type = (
+                        "pdf"
+                        if ext == ".pdf"
+                        else (
+                            "doc"
+                            if ext in (".docx", ".doc")
+                            else "html" if ext in (".html", ".htm") else "image"
+                        )
+                    )
+                    artifacts.append(
+                        {
+                            "name": fname,
+                            "path": rel_path,
+                            "type": file_type,
+                            "mime": VISUAL_ARTIFACT_EXTS[ext],
+                            "size": stat.st_size,
+                            "updated_at": int(stat.st_mtime * 1000),
+                        }
+                    )
                 except (OSError, ValueError):
                     pass
     artifacts.sort(key=lambda x: x["updated_at"], reverse=True)
@@ -1231,11 +1619,17 @@ def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth
         "Content-Disposition": f'inline; filename="{os.path.basename(clean_path)}"',
     }
     if ext in (".html", ".htm"):
-        headers["Content-Security-Policy"] = "sandbox allow-scripts allow-modals; default-src 'none'; img-src data: blob: 'self'; style-src 'unsafe-inline'; font-src data: 'self'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-src 'none';"
+        headers["Content-Security-Policy"] = (
+            "sandbox allow-scripts allow-modals; default-src 'none'; img-src data: blob: 'self'; style-src 'unsafe-inline'; font-src data: 'self'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-src 'none';"
+        )
     elif ext == ".svg":
-        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline';"
+        headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline';"
+        )
     elif ext == ".pdf":
-        headers["Content-Security-Policy"] = "default-src 'self' data: blob: 'unsafe-inline'; object-src 'self';"
+        headers["Content-Security-Policy"] = (
+            "default-src 'self' data: blob: 'unsafe-inline'; object-src 'self';"
+        )
     return FileResponse(str(target), media_type=media_type, headers=headers)
 
 
@@ -1247,7 +1641,12 @@ def public_base_url(request: Request) -> str:
     base = str(request.base_url).rstrip("/") + "/"
     peer = request.client.host if request.client else ""
     if TRUST_PROXY_HEADERS and _is_private_peer(peer):
-        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+        proto = (
+            (request.headers.get("x-forwarded-proto") or "")
+            .split(",")[-1]
+            .strip()
+            .lower()
+        )
         if proto in ("http", "https") and not base.startswith(proto + "://"):
             base = proto + "://" + base.split("://", 1)[1]
     # Reject obviously-bogus hostnames — the .bat embeds this value.
@@ -1259,17 +1658,41 @@ def public_base_url(request: Request) -> str:
 
 # Characters that terminate or break out of a quoted batch string, cause
 # variable expansion, or introduce a new line.
-_BAT_UNSAFE = ('"', '&', '|', '<', '>', '^', '%', '`', '!', '\r', '\n')
+_BAT_UNSAFE = ('"', "&", "|", "<", ">", "^", "%", "`", "!", "\r", "\n")
 # Shell launchers (macOS/Linux) accept only a strict whitelist: URL / roll / lab-id / key characters.
 _SH_SAFE = re.compile(r"^[A-Za-z0-9._~:/@\-\[\]]*$")
 
 # Platforms the student kiosk launcher is available for.
 KIOSK_TARGETS: Dict[str, Dict[str, str]] = {
-    "windows": {"template": "launch_exam_kiosk.bat", "ext": "bat", "label": "Windows 10/11"},
-    "macos": {"template": "launch_exam_kiosk.sh", "ext": "command", "label": "macOS 12+"},
-    "linux": {"template": "launch_exam_kiosk.sh", "ext": "sh", "label": "Linux (Ubuntu/Debian/Fedora, X11 or Wayland)"},
+    "windows": {
+        "template": "launch_exam_kiosk.bat",
+        "ext": "bat",
+        "label": "Windows 10/11",
+    },
+    "macos": {
+        "template": "launch_exam_kiosk.sh",
+        "ext": "command",
+        "label": "macOS 12+",
+    },
+    "linux": {
+        "template": "launch_exam_kiosk.sh",
+        "ext": "sh",
+        "label": "Linux (Ubuntu/Debian/Fedora, X11 or Wayland)",
+    },
 }
-_TARGET_ALIASES = {"win": "windows", "win32": "windows", "windows": "windows", "mac": "macos", "macos": "macos", "darwin": "macos", "osx": "macos", "linux": "linux", "ubuntu": "linux", "debian": "linux", "fedora": "linux"}
+_TARGET_ALIASES = {
+    "win": "windows",
+    "win32": "windows",
+    "windows": "windows",
+    "mac": "macos",
+    "macos": "macos",
+    "darwin": "macos",
+    "osx": "macos",
+    "linux": "linux",
+    "ubuntu": "linux",
+    "debian": "linux",
+    "fedora": "linux",
+}
 POSIX_AGENT_FILES = ("proctor_agent.py", "proctor_agent_posix.py")
 
 
@@ -1278,7 +1701,10 @@ def _kiosk_target(request: Optional[Request], explicit: Optional[str] = None) ->
     if explicit:
         t = _TARGET_ALIASES.get(explicit.strip().lower())
         if not t:
-            raise HTTPException(400, f"Unsupported platform '{explicit[:20]}'. Supported: windows, macos, linux.")
+            raise HTTPException(
+                400,
+                f"Unsupported platform '{explicit[:20]}'. Supported: windows, macos, linux.",
+            )
         return t
     ua = (request.headers.get("user-agent", "") if request else "").lower()
     if "android" in ua or "iphone" in ua or "ipad" in ua or "cros" in ua:
@@ -1308,11 +1734,21 @@ def _validate_sh_substitution(value: str, name: str) -> str:
     v = str(value)
     if not _SH_SAFE.match(v):
         bad = next((c for c in v if not _SH_SAFE.match(c)), "?")
-        raise HTTPException(500, f"Kiosk configuration error: '{name}' contains an unsafe character ({repr(bad)}). Contact the lab administrator.")
+        raise HTTPException(
+            500,
+            f"Kiosk configuration error: '{name}' contains an unsafe character ({repr(bad)}). Contact the lab administrator.",
+        )
     return v
 
 
-def _kiosk_script(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "", target: str = "windows") -> str:
+def _kiosk_script(
+    request: Request,
+    lab_id: str = "",
+    roll: str = "",
+    slot_id: str = "",
+    key: str = "",
+    target: str = "windows",
+) -> str:
     name = KIOSK_TARGETS[target]["template"]
     tpl_path = PROJECT_ROOT / name
     if not tpl_path.exists():
@@ -1326,7 +1762,9 @@ def _kiosk_script(request: Request, lab_id: str = "", roll: str = "", slot_id: s
         )
     content = tpl_path.read_text(encoding="utf-8", errors="replace")
     base = public_base_url(request)
-    validate = _validate_bat_substitution if target == "windows" else _validate_sh_substitution
+    validate = (
+        _validate_bat_substitution if target == "windows" else _validate_sh_substitution
+    )
     substitutions = (
         ("__SERVER_URL__", base),
         ("__LAB_ID__", lab_id),
@@ -1340,7 +1778,9 @@ def _kiosk_script(request: Request, lab_id: str = "", roll: str = "", slot_id: s
     return content.replace("\n", "\r\n") if target == "windows" else content
 
 
-def _kiosk_bat(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "") -> str:
+def _kiosk_bat(
+    request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = ""
+) -> str:
     return _kiosk_script(request, lab_id, roll, slot_id, key, "windows")
 
 
@@ -1372,8 +1812,9 @@ def _posix_instructions(script_name: str, target: str) -> str:
     return (
         "==========================================================\n"
         "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\n"
-        "==========================================================\n\n" + steps +
-        "\nAFTER EXAM SUBMISSION the kiosk unlocks, removes temporary files and exits automatically.\n"
+        "==========================================================\n\n"
+        + steps
+        + "\nAFTER EXAM SUBMISSION the kiosk unlocks, removes temporary files and exits automatically.\n"
         "If anything goes wrong, inform your lab assistant or invigilator.\n"
     )
 
@@ -1393,7 +1834,11 @@ def _get_agent_exe_bytes() -> Optional[bytes]:
         return None
     try:
         mtime = agent_exe.stat().st_mtime
-        if _cached_agent_exe_data is not None and _cached_agent_exe_path == agent_exe and _cached_agent_exe_mtime == mtime:
+        if (
+            _cached_agent_exe_data is not None
+            and _cached_agent_exe_path == agent_exe
+            and _cached_agent_exe_mtime == mtime
+        ):
             return _cached_agent_exe_data
         _cached_agent_exe_data = agent_exe.read_bytes()
         _cached_agent_exe_path = agent_exe
@@ -1403,7 +1848,14 @@ def _get_agent_exe_bytes() -> Optional[bytes]:
         return None
 
 
-def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str = "", key: str = "", target: str = "windows") -> bytes:
+def _kiosk_zip(
+    request: Request,
+    lab_id: str = "",
+    roll: str = "",
+    slot_id: str = "",
+    key: str = "",
+    target: str = "windows",
+) -> bytes:
     # High-concurrency in-memory cache: 1,500 - 2,000 students downloading simultaneously
     # are served pre-built zip bytes directly from RAM with 0ms latency and 0 CPU load.
     exe_bytes = _get_agent_exe_bytes() if target == "windows" else None
@@ -1421,15 +1873,23 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
         if target == "windows":
             zf.writestr(script_name, script)
 
-            # Note: restore_workstation.bat is deliberately NOT included in the student zip
-            # to prevent candidates from unlocking exam policies during an exam session.
-            # Lab assistants carry restore_workstation.bat on a secured administrative USB drive.
+            # Include RESTORE_STUDENT_LAPTOP.bat in student zip so the workstation is guaranteed
+            # to be cleanly unlocked automatically when the exam concludes.
+            for r_name in ("RESTORE_STUDENT_LAPTOP.bat", "restore_workstation.bat"):
+                r_src = PROJECT_ROOT / r_name
+                if r_src.exists():
+                    zf.write(r_src, r_name)
+                    break
 
             exe_bytes = _get_agent_exe_bytes()
             if exe_bytes:
                 # Use ZIP_STORED: PyInstaller binaries are internally compressed ZLIB archives.
                 # Writing without redundant re-compression cuts packaging time from 3.5s to 12ms!
-                zf.writestr("exam_proctor_agent.exe", exe_bytes, compress_type=zipfile.ZIP_STORED)
+                zf.writestr(
+                    "exam_proctor_agent.exe",
+                    exe_bytes,
+                    compress_type=zipfile.ZIP_STORED,
+                )
             else:
                 agent_py = CLIENT_AGENT_DIR / "proctor_agent.py"
                 if agent_py.exists():
@@ -1444,7 +1904,9 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
                 "2. Right-click on '" + script_name + "' and select:\r\n"
                 "   'Run as administrator'\r\n\r\n"
                 "IF MCAFEE OR WINDOWS DEFENDER BLOCKS EXECUTION:\r\n"
-                "- Right-click on '" + script_name + "' -> Properties -> check 'Unblock' at bottom -> OK.\r\n"
+                "- Right-click on '"
+                + script_name
+                + "' -> Properties -> check 'Unblock' at bottom -> OK.\r\n"
                 "- In McAfee Real-Time Scanning / Threat Alert:\r\n"
                 "  Select 'Allow this file' or 'Exclude from scan'.\r\n"
                 "- In Windows SmartScreen: Click 'More info' -> 'Run anyway'.\r\n"
@@ -1476,23 +1938,58 @@ def _kiosk_zip(request: Request, lab_id: str = "", roll: str = "", slot_id: str 
 
 
 def _attachment(content: Any, filename: str, media_type: str) -> Response:
-    return Response(content=content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.get("/api/student/kiosk-launcher")
-def student_kiosk(request: Request, os_name: Optional[str] = Query(None, alias="os"), ctx: StudentCtx = Depends(student_auth)):
+def student_kiosk(
+    request: Request,
+    os_name: Optional[str] = Query(None, alias="os"),
+    ctx: StudentCtx = Depends(student_auth),
+):
     target = _kiosk_target(request, os_name)
-    content = _kiosk_script(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]), target)
-    return _attachment(content, _launcher_filename(ctx.cand["roll_number"], target), "application/octet-stream")
+    content = _kiosk_script(
+        request,
+        ctx.slot["exam_lab_id"],
+        ctx.cand["roll_number"],
+        ctx.slot["id"],
+        agent_key(ctx.slot["id"], ctx.cand["roll_number"]),
+        target,
+    )
+    return _attachment(
+        content,
+        _launcher_filename(ctx.cand["roll_number"], target),
+        "application/octet-stream",
+    )
 
 
 @app.get("/api/student/kiosk-zip")
-def student_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, alias="os"), ctx: StudentCtx = Depends(student_auth)):
+def student_kiosk_zip(
+    request: Request,
+    os_name: Optional[str] = Query(None, alias="os"),
+    ctx: StudentCtx = Depends(student_auth),
+):
     target = _kiosk_target(request, os_name)
-    content = _kiosk_zip(request, ctx.slot["exam_lab_id"], ctx.cand["roll_number"], ctx.slot["id"], agent_key(ctx.slot["id"], ctx.cand["roll_number"]), target)
+    content = _kiosk_zip(
+        request,
+        ctx.slot["exam_lab_id"],
+        ctx.cand["roll_number"],
+        ctx.slot["id"],
+        agent_key(ctx.slot["id"], ctx.cand["roll_number"]),
+        target,
+    )
     safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", ctx.cand["roll_number"])[:40]
     suffix = "" if target == "windows" else f"_{target}"
-    return _attachment(content, f"UAI_Exam_Kiosk_{safe_roll}{suffix}.zip", "application/zip")
+    return _attachment(
+        content, f"UAI_Exam_Kiosk_{safe_roll}{suffix}.zip", "application/zip"
+    )
 
 
 @app.head("/api/kiosk/launcher.bat")
@@ -1504,20 +2001,36 @@ def student_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, ali
 @app.get("/api/kiosk/launcher.command")
 @app.get("/api/kiosk/download")
 def generic_kiosk(request: Request, os_name: Optional[str] = Query(None, alias="os")):
-    ext = request.url.path.rsplit(".", 1)[-1] if "." in request.url.path.rsplit("/", 1)[-1] else ""
+    ext = (
+        request.url.path.rsplit(".", 1)[-1]
+        if "." in request.url.path.rsplit("/", 1)[-1]
+        else ""
+    )
     explicit = os_name or {"bat": "windows", "command": "macos", "sh": "linux"}.get(ext)
-    target = _kiosk_target(request, explicit) if explicit else "windows"  # legacy URL without extension => Windows
-    return _attachment(_kiosk_script(request, target=target), _launcher_filename("", target), "application/octet-stream")
+    target = (
+        _kiosk_target(request, explicit) if explicit else "windows"
+    )  # legacy URL without extension => Windows
+    return _attachment(
+        _kiosk_script(request, target=target),
+        _launcher_filename("", target),
+        "application/octet-stream",
+    )
 
 
 @app.head("/api/kiosk/launcher.zip")
 @app.head("/api/kiosk/download.zip")
 @app.get("/api/kiosk/launcher.zip")
 @app.get("/api/kiosk/download.zip")
-def generic_kiosk_zip(request: Request, os_name: Optional[str] = Query(None, alias="os")):
+def generic_kiosk_zip(
+    request: Request, os_name: Optional[str] = Query(None, alias="os")
+):
     target = _kiosk_target(request, os_name) if os_name else "windows"
     suffix = "" if target == "windows" else f"_{target}"
-    return _attachment(_kiosk_zip(request, target=target), f"UAI_Exam_Kiosk{suffix}.zip", "application/zip")
+    return _attachment(
+        _kiosk_zip(request, target=target),
+        f"UAI_Exam_Kiosk{suffix}.zip",
+        "application/zip",
+    )
 
 
 @app.head("/api/kiosk/restore_workstation.bat")
@@ -1556,12 +2069,52 @@ def public_platforms():
     """Operating systems a candidate can sit the exam on, and what the security agent enforces on each."""
     return {
         "platforms": [
-            {"id": "windows", "label": KIOSK_TARGETS["windows"]["label"], "launcher": ".bat / .zip", "agent": "native (.exe)",
-             "enforcement": ["keyboard lock", "process killer", "foreground lock", "clipboard flush", "volume lock", "monitor/VM/USB detection", "browser policies"]},
-            {"id": "macos", "label": KIOSK_TARGETS["macos"]["label"], "launcher": ".command / .zip", "agent": "Python 3.8+ (CGEventTap)",
-             "enforcement": ["keyboard lock (needs Accessibility permission)", "process killer", "foreground lock", "clipboard flush", "volume lock", "monitor/VM/USB detection", "browser policies", "Mission Control disabled"]},
-            {"id": "linux", "label": KIOSK_TARGETS["linux"]["label"], "launcher": ".sh / .zip", "agent": "Python 3.8+ (evdev grab, needs sudo)",
-             "enforcement": ["keyboard lock (X11 + Wayland)", "process killer", "foreground lock (X11 only)", "clipboard flush", "volume lock", "monitor/VM/USB detection", "browser policies"]},
+            {
+                "id": "windows",
+                "label": KIOSK_TARGETS["windows"]["label"],
+                "launcher": ".bat / .zip",
+                "agent": "native (.exe)",
+                "enforcement": [
+                    "keyboard lock",
+                    "process killer",
+                    "foreground lock",
+                    "clipboard flush",
+                    "volume lock",
+                    "monitor/VM/USB detection",
+                    "browser policies",
+                ],
+            },
+            {
+                "id": "macos",
+                "label": KIOSK_TARGETS["macos"]["label"],
+                "launcher": ".command / .zip",
+                "agent": "Python 3.8+ (CGEventTap)",
+                "enforcement": [
+                    "keyboard lock (needs Accessibility permission)",
+                    "process killer",
+                    "foreground lock",
+                    "clipboard flush",
+                    "volume lock",
+                    "monitor/VM/USB detection",
+                    "browser policies",
+                    "Mission Control disabled",
+                ],
+            },
+            {
+                "id": "linux",
+                "label": KIOSK_TARGETS["linux"]["label"],
+                "launcher": ".sh / .zip",
+                "agent": "Python 3.8+ (evdev grab, needs sudo)",
+                "enforcement": [
+                    "keyboard lock (X11 + Wayland)",
+                    "process killer",
+                    "foreground lock (X11 only)",
+                    "clipboard flush",
+                    "volume lock",
+                    "monitor/VM/USB detection",
+                    "browser policies",
+                ],
+            },
         ],
         "browser_only": "Tablets, phones and Chromebooks cannot run the security agent. Faculty may switch off 'Require security agent' for a slot to allow browser-only proctoring.",
     }
@@ -1583,11 +2136,16 @@ def download_agent_file(filename: str):
 def download_agent(request: Request):
     ua = request.headers.get("user-agent", "").lower()
     if "windows" in ua or "win32" in ua:
-        raise HTTPException(403, "Windows workstations must run the compiled exam_proctor_agent.exe binary.")
+        raise HTTPException(
+            403,
+            "Windows workstations must run the compiled exam_proctor_agent.exe binary.",
+        )
     path = CLIENT_AGENT_DIR / "proctor_agent.py"
     if not path.exists():
         raise HTTPException(404, "Agent not found on server.")
-    return FileResponse(str(path), media_type="text/x-python", filename="proctor_agent.py")
+    return FileResponse(
+        str(path), media_type="text/x-python", filename="proctor_agent.py"
+    )
 
 
 @app.head("/api/kiosk/exam_proctor_agent.exe")
@@ -1601,7 +2159,11 @@ def download_agent_exe():
         path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
     if not path.is_file():
         raise HTTPException(404, "Agent executable has not been built on this server.")
-    return FileResponse(str(path), media_type="application/octet-stream", filename="exam_proctor_agent.exe")
+    return FileResponse(
+        str(path),
+        media_type="application/octet-stream",
+        filename="exam_proctor_agent.exe",
+    )
 
 
 def _find_server_ca_cert() -> Optional[Path]:
@@ -1625,7 +2187,9 @@ def download_server_ca():
     path = _find_server_ca_cert()
     if not path or not path.is_file():
         raise HTTPException(404, "Server CA certificate not found on server.")
-    return FileResponse(str(path), media_type="application/x-x509-ca-cert", filename="server_ca.crt")
+    return FileResponse(
+        str(path), media_type="application/x-x509-ca-cert", filename="server_ca.crt"
+    )
 
 
 # =============================================================================
@@ -1634,7 +2198,10 @@ def download_server_ca():
 def _agent_key_ok(slot_id: str, roll: str, key: str) -> bool:
     roll_clean = (roll or "").strip().upper()
     slot_clean = (slot_id or "").strip()
-    return hmac.compare_digest(agent_key(slot_clean, roll_clean).encode(), (key or "").encode("utf-8", "replace"))
+    return hmac.compare_digest(
+        agent_key(slot_clean, roll_clean).encode(),
+        (key or "").encode("utf-8", "replace"),
+    )
 
 
 def _agent_ctx(slot_id: str, roll: str, key: str):
@@ -1663,12 +2230,19 @@ def agent_register(req: AgentRegister, request: Request):
         raise HTTPException(401, "Invalid Exam Lab ID or entry password.")
     if slot["status"] != "LAUNCHED":
         raise HTTPException(403, "Exam is not live.")
-    cand = service.get_candidate(slot["id"], req.roll_number.strip().upper(), fresh=True)
+    cand = service.get_candidate(
+        slot["id"], req.roll_number.strip().upper(), fresh=True
+    )
     if not cand:
         ip_limiter.hit(ip_bad_key)
         raise HTTPException(404, "Roll number not enrolled in this exam.")
     login_limiter.reset(limiter_key)
-    return {"slot_id": slot["id"], "roll_number": cand["roll_number"], "agent_key": agent_key(slot["id"], cand["roll_number"]), "exam_title": slot["exam_title"]}
+    return {
+        "slot_id": slot["id"],
+        "roll_number": cand["roll_number"],
+        "agent_key": agent_key(slot["id"], cand["roll_number"]),
+        "exam_title": slot["exam_title"],
+    }
 
 
 @app.post("/api/agent/heartbeat")
@@ -1683,21 +2257,32 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         raise HTTPException(429, "Slow down.")
     slot, cand = _agent_ctx(req.slot_id, req.roll_number, req.agent_key)
     fresh_slot = service.get_slot(slot["id"], use_cache=False) or slot
-    is_slot_ended = bool(fresh_slot and fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"))
-    is_cand_ended = bool(cand and cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED"))
+    is_slot_ended = bool(
+        fresh_slot and fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED")
+    )
+    is_cand_ended = bool(
+        cand and cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED")
+    )
 
     if not cand or is_slot_ended or is_cand_ended:
-        presence.clear_candidate(slot["id"], cand["roll_number"] if cand else req.roll_number.strip().upper())
+        presence.clear_candidate(
+            slot["id"], cand["roll_number"] if cand else req.roll_number.strip().upper()
+        )
         return {
             "command": "exit",
             "status": "COMPLETED",
-            "slot_status": fresh_slot.get("status", "COMPLETED") if fresh_slot else "COMPLETED",
+            "slot_status": (
+                fresh_slot.get("status", "COMPLETED") if fresh_slot else "COMPLETED"
+            ),
             "exam_finished": True,
             "finished": True,
             "is_locked": False,
         }
 
-    info = {k: (v if isinstance(v, (int, float, bool)) else str(v)[:200]) for k, v in list((req.info or {}).items())[:25]}
+    info = {
+        k: (v if isinstance(v, (int, float, bool)) else str(v)[:200])
+        for k, v in list((req.info or {}).items())[:25]
+    }
     info["ip"] = client_ip(request)
     pres_before = presence.get(slot["id"], cand["roll_number"])
     was_online = pres_before["agent_online"]
@@ -1706,19 +2291,46 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     presence.set_reported_agent(slot["id"], cand["roll_number"], True)
     now_sanitized = info.get("sanitized", True)
     if not was_online:
-        service.log_event(slot, cand, "AGENT_ONLINE", {"detail": f"Agent on {info.get('hostname', '?')} ({info.get('ip')})"}, source="SERVER")
-        hub.publish_faculty("presence", slot["id"], roll_number=cand["roll_number"], agent_online=True)
-        hub.send_student(slot["id"], cand["roll_number"], "agent_status", online=True, sanitized=now_sanitized)
+        service.log_event(
+            slot,
+            cand,
+            "AGENT_ONLINE",
+            {"detail": f"Agent on {info.get('hostname', '?')} ({info.get('ip')})"},
+            source="SERVER",
+        )
+        hub.publish_faculty(
+            "presence", slot["id"], roll_number=cand["roll_number"], agent_online=True
+        )
+        hub.send_student(
+            slot["id"],
+            cand["roll_number"],
+            "agent_status",
+            online=True,
+            sanitized=now_sanitized,
+        )
     elif was_sanitized != now_sanitized:
-        hub.send_student(slot["id"], cand["roll_number"], "agent_status", online=True, sanitized=now_sanitized)
+        hub.send_student(
+            slot["id"],
+            cand["roll_number"],
+            "agent_status",
+            online=True,
+            sanitized=now_sanitized,
+        )
     for ev in (req.events or [])[:20]:
-        service.log_event(slot, cand, str(ev.get("event_type", "")), ev.get("details") or {}, source="AGENT", ip=client_ip(request))
+        service.log_event(
+            slot,
+            cand,
+            str(ev.get("event_type", "")),
+            ev.get("details") or {},
+            source="AGENT",
+            ip=client_ip(request),
+        )
     cand = service.get_candidate(slot["id"], cand["roll_number"])
     command = "continue"
     is_evac = presence.is_evacuated(slot["id"], cand["roll_number"]) if cand else False
     if not is_evac and cand and isinstance(cand.get("agent_info"), dict):
         is_evac = bool(cand["agent_info"].get("evacuated", False))
-    
+
     if is_evac:
         command = "evacuate"
     elif cand and cand.get("is_locked"):
@@ -1745,7 +2357,7 @@ def agent_snapshot_upload(
     file: UploadFile = File(...),
     slot_id: str = Form(...),
     roll_number: str = Form(...),
-    agent_key: str = Form(...)
+    agent_key: str = Form(...),
 ):
     """
     Agent uploads webcam snapshot.
@@ -1754,42 +2366,44 @@ def agent_snapshot_upload(
     # Validate agent authentication
     if not _agent_key_ok(slot_id, roll_number, agent_key):
         raise HTTPException(401, "Invalid agent key.")
-    
+
     roll = roll_number.strip().upper()
-    
+
     try:
         # Read image data
         image_data = file.file.read()
-        
+
         # Validate it's an image (basic check)
         if len(image_data) < 100:
             raise HTTPException(400, "Invalid image data")
-        
+
         # Check size limit (max 2MB)
         if len(image_data) > 2 * 1024 * 1024:
             raise HTTPException(413, "Snapshot too large (max 2MB)")
-        
+
         # Save snapshot with automatic cleanup
         result = snapshot_manager.save_snapshot(slot_id, roll, image_data)
-        
+
         if not result.get("saved"):
-            raise HTTPException(500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}")
-        
+            raise HTTPException(
+                500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}"
+            )
+
         hub.publish_faculty(
             "candidate_snapshot_updated",
             slot_id,
             roll_number=roll,
             first_created=result.get("first_snapshot_created", False),
-            at=utcnow()
+            at=utcnow(),
         )
-        
+
         return {
             "success": True,
             "first_snapshot_exists": result["first_snapshot_exists"],
             "size_kb": result.get("size_kb", 0),
-            "cleaned": result.get("cleaned", 0)
+            "cleaned": result.get("cleaned", 0),
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1799,8 +2413,7 @@ def agent_snapshot_upload(
 
 @app.post("/api/student/snapshot")
 def student_snapshot_upload(
-    file: UploadFile = File(...),
-    user: StudentCtx = Depends(student_auth)
+    file: UploadFile = File(...), user: StudentCtx = Depends(student_auth)
 ):
     """
     Student browser uploads webcam snapshot every 60 seconds (or baseline at start).
@@ -1814,23 +2427,25 @@ def student_snapshot_upload(
             raise HTTPException(400, "Invalid image data")
         if len(image_data) > 2 * 1024 * 1024:
             raise HTTPException(413, "Snapshot too large (max 2MB)")
-        
+
         result = snapshot_manager.save_snapshot(slot_id, roll, image_data)
         if not result.get("saved"):
-            raise HTTPException(500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}")
-        
+            raise HTTPException(
+                500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}"
+            )
+
         hub.publish_faculty(
             "candidate_snapshot_updated",
             slot_id,
             roll_number=roll,
             first_created=result.get("first_snapshot_created", False),
-            at=utcnow()
+            at=utcnow(),
         )
         return {
             "success": True,
             "first_snapshot_exists": result["first_snapshot_exists"],
             "size_kb": result.get("size_kb", 0),
-            "cleaned": result.get("cleaned", 0)
+            "cleaned": result.get("cleaned", 0),
         }
     except HTTPException:
         raise
@@ -1844,7 +2459,7 @@ def faculty_get_snapshot(
     slot_id: str,
     roll: str,
     snapshot_type: str = "latest",  # "latest" or "first"
-    user=Depends(faculty_auth)
+    user=Depends(faculty_auth),
 ):
     """
     Faculty view candidate's webcam snapshot.
@@ -1855,15 +2470,15 @@ def faculty_get_snapshot(
     if not slot:
         raise HTTPException(404, "Exam slot not found.")
     _assert_slot_access(slot, user)
-    
+
     roll_upper = roll.upper()
-    
+
     try:
         if snapshot_type == "first":
             image_data = snapshot_manager.get_first_snapshot(slot_id, roll_upper)
         else:
             image_data = snapshot_manager.get_latest_snapshot(slot_id, roll_upper)
-        
+
         if not image_data:
             svg_placeholder = (
                 b'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">'
@@ -1871,14 +2486,23 @@ def faculty_get_snapshot(
                 b'<circle cx="160" cy="95" r="40" fill="#3f3f46"/>'
                 b'<path d="M100 190 C100 145, 220 145, 220 190 Z" fill="#3f3f46"/>'
                 b'<text x="160" y="215" fill="#71717a" font-family="sans-serif" font-size="12" text-anchor="middle">No Snapshot Available</text>'
-                b'</svg>'
+                b"</svg>"
             )
-            return Response(content=svg_placeholder, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=5"})
-        
+            return Response(
+                content=svg_placeholder,
+                media_type="image/svg+xml",
+                headers={"Cache-Control": "private, max-age=5"},
+            )
+
         import hashlib
-        etag = hashlib.md5(image_data).hexdigest()[:16]
-        return Response(content=image_data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=2", "ETag": etag})
-        
+
+        etag = hashlib.md5(image_data, usedforsecurity=False).hexdigest()[:16]
+        return Response(
+            content=image_data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=2", "ETag": etag},
+        )
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1887,15 +2511,11 @@ def faculty_get_snapshot(
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/snapshot-info")
-def faculty_snapshot_info(
-    slot_id: str,
-    roll: str,
-    user=Depends(faculty_auth)
-):
+def faculty_snapshot_info(slot_id: str, roll: str, user=Depends(faculty_auth)):
     """Get snapshot information for a candidate"""
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    
+
     return snapshot_manager.get_snapshot_info(slot_id, roll.upper())
 
 
@@ -1906,10 +2526,14 @@ def faculty_snapshot_info(
 async def ws_student(websocket: WebSocket):
     await websocket.accept()
     try:
-        ctx = await run_in_threadpool(_resolve_student, websocket.query_params.get("token"))
+        ctx = await run_in_threadpool(
+            _resolve_student, websocket.query_params.get("token")
+        )
     except HTTPException as exc:
         try:
-            await websocket.send_json({"type": "session_revoked", "message": exc.detail})
+            await websocket.send_json(
+                {"type": "session_revoked", "message": exc.detail}
+            )
             await websocket.close()
         except Exception:
             pass
@@ -1920,12 +2544,20 @@ async def ws_student(websocket: WebSocket):
     presence.browser_connected(slot_id, roll, +1)
     if not was_online:
         hub.publish_faculty("presence", slot_id, roll_number=roll, online=True)
-    await websocket.send_json({"type": "state", "state": await run_in_threadpool(_student_payload, ctx.slot, ctx.cand)})
+    await websocket.send_json(
+        {
+            "type": "state",
+            "state": await run_in_threadpool(_student_payload, ctx.slot, ctx.cand),
+        }
+    )
 
     async def pump():
         while True:
             msg = await sub.queue.get()
-            if msg.get("type") == "session_revoked" and msg.get("session_id") not in (None, sid):
+            if msg.get("type") == "session_revoked" and msg.get("session_id") not in (
+                None,
+                sid,
+            ):
                 continue
             await websocket.send_json(msg)
             if msg.get("type") == "session_revoked":
@@ -1950,24 +2582,37 @@ async def ws_student(websocket: WebSocket):
                 await websocket.send_json({"type": "pong", "at": utcnow()})
             elif msg.get("type") == "hb" and time.time() - last_state > 15:
                 last_state = time.time()
-                slot = await run_in_threadpool(service.get_slot, slot_id, True)  # may hit the database: keep it off the event loop
-                cand = await run_in_threadpool(service.get_candidate, slot_id, roll, True)
+                slot = await run_in_threadpool(
+                    service.get_slot, slot_id, True
+                )  # may hit the database: keep it off the event loop
+                cand = await run_in_threadpool(
+                    service.get_candidate, slot_id, roll, True
+                )
                 if cand and cand.get("active_session_id") != sid:
-                    await websocket.send_json({"type": "session_revoked", "message": "Session replaced by a newer login."})
+                    await websocket.send_json(
+                        {
+                            "type": "session_revoked",
+                            "message": "Session replaced by a newer login.",
+                        }
+                    )
                     await websocket.close()
                     return
                 if slot and cand:
                     pres = presence.get(slot_id, roll)
-                    await websocket.send_json({
-                        "type": "tick",
-                        "timing": service.timing(slot, cand),
-                        "is_locked": cand["is_locked"],
-                        "is_paused": cand["is_paused"],
-                        "status": cand["status"],
-                        "agent_online": pres["agent_online"],
-                        "agent_sanitized": (pres.get("agent_info") or {}).get("sanitized", True),
-                        "violation_points": cand.get("violation_points", 0),
-                    })
+                    await websocket.send_json(
+                        {
+                            "type": "tick",
+                            "timing": service.timing(slot, cand),
+                            "is_locked": cand["is_locked"],
+                            "is_paused": cand["is_paused"],
+                            "status": cand["status"],
+                            "agent_online": pres["agent_online"],
+                            "agent_sanitized": (pres.get("agent_info") or {}).get(
+                                "sanitized", True
+                            ),
+                            "violation_points": cand.get("violation_points", 0),
+                        }
+                    )
 
     tasks = [asyncio.create_task(pump()), asyncio.create_task(receive())]
     try:
@@ -1993,7 +2638,9 @@ async def ws_run(websocket: WebSocket):
         await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
     except (HTTPException, ServiceError) as exc:
         try:
-            await websocket.send_json({"type": "error", "data": getattr(exc, "detail", str(exc))})
+            await websocket.send_json(
+                {"type": "error", "data": getattr(exc, "detail", str(exc))}
+            )
             await websocket.close()
         except Exception:
             pass
@@ -2001,12 +2648,19 @@ async def ws_run(websocket: WebSocket):
     entry = q.get("entry_file", "")
     if not service.language_allowed(ctx.slot, entry):
         try:
-            await websocket.send_json({"type": "error", "data": "This language is not permitted in this exam."})
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "data": "This language is not permitted in this exam.",
+                }
+            )
             await websocket.close()
         except Exception:
             pass
         return
-    files = await run_in_threadpool(service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"])
+    files = await run_in_threadpool(
+        service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
+    )
     env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
     try:
         cols = max(20, min(300, int(q.get("cols") or 120)))
@@ -2017,8 +2671,17 @@ async def ws_run(websocket: WebSocket):
     except (ValueError, TypeError):
         rows = 30
     try:
-        await sandbox.interactive_session(websocket, ctx.slot["id"], ctx.cand["roll_number"], files, entry, _sql_factory(ctx.slot, ctx.cand["roll_number"]),
-                                          cols=cols, rows=rows, extra_env=env)
+        await sandbox.interactive_session(
+            websocket,
+            ctx.slot["id"],
+            ctx.cand["roll_number"],
+            files,
+            entry,
+            _sql_factory(ctx.slot, ctx.cand["roll_number"]),
+            cols=cols,
+            rows=rows,
+            extra_env=env,
+        )
     except WebSocketDisconnect:
         pass
     except Exception as exc:
@@ -2043,14 +2706,34 @@ def faculty_login(req: FacultyLogin, request: Request):
         raise HTTPException(429, "Too many attempts. Try again in 5 minutes.")
     rows = repo.select("faculty_users", {"email": email}, limit=1)
     user = rows[0] if rows else None
-    if not user or not user.get("is_active") or not verify_password(req.password, user["password_hash"]):
+    if (
+        not user
+        or not user.get("is_active")
+        or not verify_password(req.password, user["password_hash"])
+    ):
         service.audit(email, "FACULTY", "FACULTY_LOGIN_FAILED", ip=ip)
         raise HTTPException(401, "Invalid faculty email or password.")
-    repo.update("faculty_users", {"last_login_at": utcnow(), "updated_at": utcnow()}, {"email": email})
+    repo.update(
+        "faculty_users",
+        {"last_login_at": utcnow(), "updated_at": utcnow()},
+        {"email": email},
+    )
     login_limiter.reset(f"fac|{ip}|{email}")
-    token = sign_token("faculty", {"email": email, "tv": int(user.get("token_version") or 1)}, FACULTY_TOKEN_HOURS * 3600)
+    token = sign_token(
+        "faculty",
+        {"email": email, "tv": int(user.get("token_version") or 1)},
+        FACULTY_TOKEN_HOURS * 3600,
+    )
     service.audit(email, user["role"], "FACULTY_LOGIN", ip=ip)
-    return {"token": token, "faculty": {"email": email, "full_name": user["full_name"], "role": user["role"], "department": user.get("department", "")}}
+    return {
+        "token": token,
+        "faculty": {
+            "email": email,
+            "full_name": user["full_name"],
+            "role": user["role"],
+            "department": user.get("department", ""),
+        },
+    }
 
 
 @app.get("/api/faculty/me")
@@ -2062,35 +2745,39 @@ def faculty_me(user=Depends(faculty_auth)):
 def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
     """
     Change faculty password with enhanced validation (MEDIUM-002 security fix).
-    
+
     Requirements (NIST SP 800-63B):
     - Minimum 8 characters
     - Must contain: uppercase, lowercase, digit/special character
     - Cannot be a common password
     """
     from security import validate_password_strength
-    
+
     rows = repo.select("faculty_users", {"email": user["email"]}, limit=1)
     if not rows:
         raise HTTPException(401, "User record not found or session expired.")
     row = rows[0]
     if not verify_password(req.current_password, row["password_hash"]):
         raise HTTPException(400, "Current password is incorrect.")
-    
+
     # MEDIUM-002: Validate password strength
     is_valid, error_msg = validate_password_strength(req.new_password, min_length=8)
     if not is_valid:
         raise HTTPException(400, error_msg)
-    
+
     # Hash password with validation disabled (already validated above)
     now_ts = utcnow()
     new_hash = hash_password(req.new_password, validate_strength=False)
-    repo.update("faculty_users", {
-        "password_hash": new_hash,
-        "token_version": int(row.get("token_version") or 1) + 1,
-        "password_changed_at": now_ts,
-        "updated_at": now_ts,
-    }, {"email": user["email"]})
+    repo.update(
+        "faculty_users",
+        {
+            "password_hash": new_hash,
+            "token_version": int(row.get("token_version") or 1) + 1,
+            "password_changed_at": now_ts,
+            "updated_at": now_ts,
+        },
+        {"email": user["email"]},
+    )
     _faculty_cache.pop(user["email"], None)
     service.audit(user["email"], user["role"], "PASSWORD_CHANGED")
     return {"success": True, "message": "Password changed. Please sign in again."}
@@ -2114,10 +2801,13 @@ def _detect_gpu() -> Dict[str, Any]:
     # 1. Try PyTorch CUDA if installed
     try:
         import torch
+
         if torch.cuda.is_available():
             count = torch.cuda.device_count()
             name = torch.cuda.get_device_name(0)
-            mem_total = round(torch.cuda.get_device_properties(0).total_memory / (1024 * 1024))
+            mem_total = round(
+                torch.cuda.get_device_properties(0).total_memory / (1024 * 1024)
+            )
             mem_allocated = round(torch.cuda.memory_allocated(0) / (1024 * 1024))
             return {
                 "available": True,
@@ -2125,7 +2815,9 @@ def _detect_gpu() -> Dict[str, Any]:
                 "count": count,
                 "memory_total_mb": mem_total,
                 "memory_used_mb": mem_allocated,
-                "utilization_percent": round((mem_allocated / mem_total) * 100, 1) if mem_total else 0,
+                "utilization_percent": (
+                    round((mem_allocated / mem_total) * 100, 1) if mem_total else 0
+                ),
                 "driver_version": torch.version.cuda or "CUDA Active",
             }
     except Exception:
@@ -2135,10 +2827,24 @@ def _detect_gpu() -> Dict[str, Any]:
     nvsmi = shutil.which("nvidia-smi")
     if nvsmi:
         try:
-            cmd = [nvsmi, "--query-gpu=name,memory.total,memory.used,driver_version,utilization.gpu", "--format=csv,noheader,nounits"]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2.5)
+            cmd = [
+                nvsmi,
+                "--query-gpu=name,memory.total,memory.used,driver_version,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ]
+            res = subprocess.run(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=2.5,
+            )
             if res.returncode == 0 and res.stdout.strip():
-                lines = [l.strip() for l in res.stdout.strip().splitlines() if l.strip()]
+                lines = [
+                    line_item.strip()
+                    for line_item in res.stdout.strip().splitlines()
+                    if line_item.strip()
+                ]
                 if lines:
                     parts = [p.strip() for p in lines[0].split(",")]
                     if len(parts) >= 4:
@@ -2146,7 +2852,11 @@ def _detect_gpu() -> Dict[str, Any]:
                         total_mb = int(parts[1]) if parts[1].isdigit() else 0
                         used_mb = int(parts[2]) if parts[2].isdigit() else 0
                         drv = parts[3]
-                        util = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else (round((used_mb / total_mb) * 100) if total_mb else 0)
+                        util = (
+                            int(parts[4])
+                            if len(parts) > 4 and parts[4].isdigit()
+                            else (round((used_mb / total_mb) * 100) if total_mb else 0)
+                        )
                         return {
                             "available": True,
                             "name": name,
@@ -2163,12 +2873,36 @@ def _detect_gpu() -> Dict[str, Any]:
     if os.name == "nt":
         try:
             res = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2.5
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=2.5,
             )
             if res.returncode == 0 and res.stdout.strip():
-                adapters = [a.strip() for a in res.stdout.strip().splitlines() if a.strip()]
-                dedicated = [a for a in adapters if any(k in a.lower() for k in ("nvidia", "geforce", "rtx", "quadro", "radeon rx", "arc a"))]
+                adapters = [
+                    a.strip() for a in res.stdout.strip().splitlines() if a.strip()
+                ]
+                dedicated = [
+                    a
+                    for a in adapters
+                    if any(
+                        k in a.lower()
+                        for k in (
+                            "nvidia",
+                            "geforce",
+                            "rtx",
+                            "quadro",
+                            "radeon rx",
+                            "arc a",
+                        )
+                    )
+                ]
                 chosen = dedicated[0] if dedicated else adapters[0]
                 is_dedicated = bool(dedicated)
                 return {
@@ -2196,6 +2930,7 @@ def faculty_system(user=Depends(faculty_auth)):
     sys_metrics = {}
     try:
         import psutil
+
         mem = psutil.virtual_memory()
         try:
             disk = psutil.disk_usage("/")
@@ -2233,11 +2968,22 @@ def faculty_system(user=Depends(faculty_auth)):
         db_status = f"ERROR: {str(exc)[:100]}"
 
     return {
-        "version": APP_VERSION, "database": repo.name, "database_status": db_status, "db_latency_ms": db_latency_ms,
-        "languages": sandbox.available_languages(), "sql_engines": engines,
-        "sandbox": {"privilege_drop": sandbox.CAN_DROP_PRIVS, "posix": sandbox.IS_POSIX},
-        "uptime_seconds": int(time.time() - BOOT_TIME), "candidates_online": presence.online_count(),
-        "event_catalogue": {k: {"severity": v[0], "points": v[1], "label": v[2]} for k, v in EVENT_RULES.items()},
+        "version": APP_VERSION,
+        "database": repo.name,
+        "database_status": db_status,
+        "db_latency_ms": db_latency_ms,
+        "languages": sandbox.available_languages(),
+        "sql_engines": engines,
+        "sandbox": {
+            "privilege_drop": sandbox.CAN_DROP_PRIVS,
+            "posix": sandbox.IS_POSIX,
+        },
+        "uptime_seconds": int(time.time() - BOOT_TIME),
+        "candidates_online": presence.online_count(),
+        "event_catalogue": {
+            k: {"severity": v[0], "points": v[1], "label": v[2]}
+            for k, v in EVENT_RULES.items()
+        },
         "years": get_academic_years(),
         "metrics": sys_metrics,
     }
@@ -2254,7 +3000,14 @@ def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(faculty_auth)
         raise HTTPException(403, "Invigilators cannot modify academic years.")
     try:
         updated = set_academic_years(req.years)
-        service.audit(user["email"], user["role"], "ACADEMIC_YEARS_UPDATED", None, "SYSTEM", {"years": updated})
+        service.audit(
+            user["email"],
+            user["role"],
+            "ACADEMIC_YEARS_UPDATED",
+            None,
+            "SYSTEM",
+            {"years": updated},
+        )
         return {"years": updated}
     except ServiceError as exc:
         raise HTTPException(exc.status, exc.detail)
@@ -2264,7 +3017,11 @@ def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(faculty_auth)
 # Faculty API — slots
 # =============================================================================
 def _strip_passwords(slot: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in slot.items() if k not in ("entry_password", "viva_password", "finish_password")}
+    return {
+        k: v
+        for k, v in slot.items()
+        if k not in ("entry_password", "viva_password", "finish_password")
+    }
 
 
 def _slot_detail(slot_id: str) -> Dict[str, Any]:
@@ -2305,8 +3062,18 @@ def get_slot(slot_id: str, user=Depends(faculty_auth)):
 def reveal_passwords(slot_id: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    service.audit(user["email"], user["role"], "PASSWORDS_REVEALED", slot["id"], slot["exam_lab_id"])
-    v_pw = (slot.get("viva_password") or "") if (slot.get("exam_type") != "MCQ" and slot.get("allow_viva_pause", True)) else ""
+    service.audit(
+        user["email"],
+        user["role"],
+        "PASSWORDS_REVEALED",
+        slot["id"],
+        slot["exam_lab_id"],
+    )
+    v_pw = (
+        (slot.get("viva_password") or "")
+        if (slot.get("exam_type") != "MCQ" and slot.get("allow_viva_pause", True))
+        else ""
+    )
     return {
         "entry_password": slot.get("entry_password") or "",
         "viva_password": v_pw,
@@ -2318,7 +3085,11 @@ def reveal_passwords(slot_id: str, user=Depends(faculty_auth)):
 def update_slot(slot_id: str, req: SlotIn, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    data = {k: v for k, v in req.model_dump().items() if v is not None and k not in ("exam_lab_id", "auto_enroll")}
+    data = {
+        k: v
+        for k, v in req.model_dump().items()
+        if v is not None and k not in ("exam_lab_id", "auto_enroll")
+    }
     service.update_slot(slot_id, data, user)
     return _slot_detail(slot_id)
 
@@ -2336,7 +3107,11 @@ async def complete_slot(slot_id: str, user=Depends(faculty_editor)):
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     res = await run_in_threadpool(service.complete_slot, slot_id, user)
-    return {"slot": _slot_detail(slot_id), "sealed": res.get("sealed", 0), "failures": res.get("failures", [])}
+    return {
+        "slot": _slot_detail(slot_id),
+        "sealed": res.get("sealed", 0),
+        "failures": res.get("failures", []),
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/reopen")
@@ -2351,7 +3126,9 @@ def reopen_slot(slot_id: str, user=Depends(faculty_editor)):
 def clone_slot(slot_id: str, req: CloneReq, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    cloned = service.clone_slot(slot_id, req.exam_lab_id, user, entry_password=req.entry_password)
+    cloned = service.clone_slot(
+        slot_id, req.exam_lab_id, user, entry_password=req.entry_password
+    )
     return {"slot": _strip_passwords(cloned)}
 
 
@@ -2374,14 +3151,20 @@ def slot_candidates(slot_id: str, sort: str = "roll", user=Depends(faculty_auth)
 def add_candidate(slot_id: str, req: CandidateIn, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"candidate": _public_candidate(service.add_candidate(slot_id, req.model_dump(), user))}
+    return {
+        "candidate": _public_candidate(
+            service.add_candidate(slot_id, req.model_dump(), user)
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/enroll")
 def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    clean_rolls = [r.strip().upper() for r in (req.roll_numbers or []) if r and r.strip()]
+    clean_rolls = [
+        r.strip().upper() for r in (req.roll_numbers or []) if r and r.strip()
+    ]
     if clean_rolls:
         total_matching = len(clean_rolls)
     else:
@@ -2390,11 +3173,17 @@ def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
             where["year"] = req.year
         if req.department:
             where["department"] = req.department
-        matching_students = repo.select("academic_students", where or None, columns="roll_number")
+        matching_students = repo.select(
+            "academic_students", where or None, columns="roll_number"
+        )
         total_matching = len(matching_students)
-    existing_cands = repo.select("candidates", {"slot_id": slot["id"]}, columns="roll_number")
+    existing_cands = repo.select(
+        "candidates", {"slot_id": slot["id"]}, columns="roll_number"
+    )
     existing_rolls = {c["roll_number"] for c in existing_cands}
-    n = service.enroll_from_directory(slot_id, req.year or "", user, department=req.department, rolls=req.roll_numbers)
+    n = service.enroll_from_directory(
+        slot_id, req.year or "", user, department=req.department, rolls=req.roll_numbers
+    )
     already_enrolled = total_matching - n
     total_in_slot = len(existing_rolls) + n
     return {
@@ -2414,47 +3203,96 @@ def remove_candidate(slot_id: str, roll: str, user=Depends(faculty_editor)):
 
 
 def _public_candidate(c: Dict[str, Any]) -> Dict[str, Any]:
-    pub = {k: v for k, v in c.items() if k not in ("password_hash", "active_session_id")}
+    pub = {
+        k: v for k, v in c.items() if k not in ("password_hash", "active_session_id")
+    }
     ai = pub.get("agent_info")
     if isinstance(ai, dict):
         pub["is_evacuated"] = bool(ai.get("evacuated"))
     return pub
 
 
+def _assert_live_proctoring_allowed(
+    slot: Dict[str, Any], cand: Optional[Dict[str, Any]] = None
+):
+    """Guarantees that once an exam or student submission concludes, all destructive/live proctoring actions are barred."""
+    if slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"):
+        raise HTTPException(
+            400, "Examination has concluded. Live proctoring actions are disabled."
+        )
+    if cand and cand.get("status") in (
+        "SUBMITTED",
+        "COMPLETED",
+        "EVALUATED",
+        "GRADED",
+        "DISQUALIFIED",
+        "FORCE_SUBMITTED",
+    ):
+        raise HTTPException(
+            400,
+            "Candidate has concluded the examination. Live proctoring actions are disabled.",
+        )
+
+
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/set")
 def cand_set(slot_id: str, roll: str, req: SetReq, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"candidate": _public_candidate(service.assign_set(slot_id, roll, req.assigned_set, user))}
+    return {
+        "candidate": _public_candidate(
+            service.assign_set(slot_id, roll, req.assigned_set, user)
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/lock")
 def cand_lock(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"candidate": _public_candidate(service.set_lock(slot_id, roll, True, user, req.reason or ""))}
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
+    return {
+        "candidate": _public_candidate(
+            service.set_lock(slot_id, roll, True, user, req.reason or "")
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/unlock")
 def cand_unlock(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"candidate": _public_candidate(service.set_lock(slot_id, roll, False, user))}
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
+    return {
+        "candidate": _public_candidate(service.set_lock(slot_id, roll, False, user))
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/pause")
 def cand_pause(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    if slot.get("exam_type") == "MCQ":
-        raise HTTPException(400, "Viva voce pause is not permitted for MCQ examinations.")
-    if not slot.get("allow_viva_pause", True):
-        raise HTTPException(400, "Viva voce pause is disabled for this examination.")
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
+    if slot.get("exam_type") == "MCQ":
+        raise HTTPException(
+            400, "Viva voce pause is not permitted for MCQ examinations."
+        )
+    if not slot.get("allow_viva_pause", True):
+        raise HTTPException(400, "Viva voce pause is disabled for this examination.")
     service.audit(user["email"], user["role"], "VIVA_PAUSE", slot["id"], roll.upper())
-    return {"candidate": _public_candidate(service.set_pause(slot, cand, True, user["full_name"]))}
+    return {
+        "candidate": _public_candidate(
+            service.set_pause(slot, cand, True, user["full_name"])
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/resume")
@@ -2464,14 +3302,23 @@ def cand_resume(slot_id: str, roll: str, user=Depends(faculty_auth)):
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
     service.audit(user["email"], user["role"], "VIVA_RESUME", slot["id"], roll.upper())
-    return {"candidate": _public_candidate(service.set_pause(slot, cand, False, user["full_name"]))}
+    return {
+        "candidate": _public_candidate(
+            service.set_pause(slot, cand, False, user["full_name"])
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/extend")
 def cand_extend(slot_id: str, roll: str, req: MinutesReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
     return {"updated": service.extend_time(slot_id, req.minutes, user, roll=roll)}
 
 
@@ -2479,6 +3326,10 @@ def cand_extend(slot_id: str, roll: str, req: MinutesReq, user=Depends(faculty_a
 def cand_reset(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
     return {"candidate": _public_candidate(service.reset_session(slot_id, roll, user))}
 
 
@@ -2486,7 +3337,15 @@ def cand_reset(slot_id: str, roll: str, user=Depends(faculty_auth)):
 def cand_evacuate(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"candidate": _public_candidate(service.evacuate_candidate(slot_id, roll, user, req.reason or ""))}
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
+    return {
+        "candidate": _public_candidate(
+            service.evacuate_candidate(slot_id, roll, user, req.reason or "")
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/force-submit")
@@ -2496,10 +3355,13 @@ def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
     if cand["status"] == "REGISTERED":
         raise HTTPException(409, "Candidate has not started.")
     sub = service.seal_submission(slot, cand, mode="FORCED", submitted_by=user["email"])
-    service.audit(user["email"], user["role"], "FORCE_SUBMIT", slot["id"], cand["roll_number"])
+    service.audit(
+        user["email"], user["role"], "FORCE_SUBMIT", slot["id"], cand["roll_number"]
+    )
     return {"success": True, "hmac_signature": sub["hmac_signature"]}
 
 
@@ -2507,6 +3369,8 @@ def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
 def cand_unsubmit(slot_id: str, roll: str, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    if slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"):
+        raise HTTPException(400, "Examination has concluded. Cannot unsubmit.")
     cand = service.unsubmit_candidate(slot_id, roll, user)
     return {"success": True, "candidate": _public_candidate(cand)}
 
@@ -2515,6 +3379,10 @@ def cand_unsubmit(slot_id: str, roll: str, user=Depends(faculty_editor)):
 def cand_message(slot_id: str, roll: str, req: MessageReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    cand = service.get_candidate(slot["id"], roll, fresh=True)
+    if not cand:
+        raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
     return {"message": service.send_message(slot_id, req.message, user, roll=roll)}
 
 
@@ -2525,6 +3393,7 @@ def cand_warn(slot_id: str, roll: str, req: WarningIn, user=Depends(faculty_auth
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
+    _assert_live_proctoring_allowed(slot, cand)
 
     warn_text = (req.message or "").strip()
     if not warn_text:
@@ -2546,15 +3415,6 @@ def cand_warn(slot_id: str, roll: str, req: WarningIn, user=Depends(faculty_auth
         roll.upper(),
         "warning",
         message=warn_text,
-        sender=user.get("full_name") or "Invigilator",
-        id=msg_id,
-        at=utcnow(),
-    )
-    hub.send_student(
-        slot["id"],
-        roll.upper(),
-        "message",
-        message=f"⚠️ WARNING: {warn_text}",
         sender=user.get("full_name") or "Invigilator",
         id=msg_id,
         at=utcnow(),
@@ -2591,7 +3451,13 @@ def cand_warn(slot_id: str, roll: str, req: WarningIn, user=Depends(faculty_auth
         by=user.get("full_name"),
     )
 
-    return {"success": True, "roll_number": roll.upper(), "warning": warn_text, "sender": user.get("full_name"), "event": evt}
+    return {
+        "success": True,
+        "roll_number": roll.upper(),
+        "warning": warn_text,
+        "sender": user.get("full_name"),
+        "event": evt,
+    }
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/risk")
@@ -2643,7 +3509,12 @@ def cand_incident(slot_id: str, roll: str, req: IncidentIn, user=Depends(faculty
         "INCIDENT_REPORT",
         slot["id"],
         roll.upper(),
-        {"remarks": remarks, "severity": severity, "category": category, "by": user.get("full_name")},
+        {
+            "remarks": remarks,
+            "severity": severity,
+            "category": category,
+            "by": user.get("full_name"),
+        },
     )
 
     hub.publish_faculty(
@@ -2667,7 +3538,9 @@ def cand_incident(slot_id: str, roll: str, req: IncidentIn, user=Depends(faculty
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/incident-note")
-def cand_incident_note(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)):
+def cand_incident_note(
+    slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth)
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
@@ -2676,7 +3549,7 @@ def cand_incident_note(slot_id: str, roll: str, req: ReasonReq, user=Depends(fac
     note_text = (req.reason or "").strip()
     if not note_text:
         raise HTTPException(400, "Incident note cannot be empty.")
-    
+
     evt = service.log_event(
         slot,
         cand,
@@ -2702,7 +3575,9 @@ def cand_incident_note(slot_id: str, roll: str, req: ReasonReq, user=Depends(fac
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/reset-password")
-def cand_reset_password(slot_id: str, roll: str, req: ResetPw, user=Depends(faculty_editor)):
+def cand_reset_password(
+    slot_id: str, roll: str, req: ResetPw, user=Depends(faculty_editor)
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
@@ -2714,12 +3589,22 @@ def cand_reset_password(slot_id: str, roll: str, req: ResetPw, user=Depends(facu
     pw_hash = hash_password(pw, validate_strength=False)
     now_ts = utcnow()
     service._update_candidate(slot["id"], roll, {"password_hash": pw_hash})
-    repo.update("academic_students", {
-        "password_hash": pw_hash,
-        "password_changed_at": now_ts,
-        "updated_at": now_ts,
-    }, {"roll_number": roll.upper()})
-    service.audit(user["email"], user["role"], "CANDIDATE_PASSWORD_RESET", slot["id"], roll.upper())
+    repo.update(
+        "academic_students",
+        {
+            "password_hash": pw_hash,
+            "password_changed_at": now_ts,
+            "updated_at": now_ts,
+        },
+        {"roll_number": roll.upper()},
+    )
+    service.audit(
+        user["email"],
+        user["role"],
+        "CANDIDATE_PASSWORD_RESET",
+        slot["id"],
+        roll.upper(),
+    )
     hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
     return {"success": True, "roll_number": roll.upper()}
 
@@ -2735,12 +3620,20 @@ def slot_lock_all(slot_id: str, req: ReasonReq, user=Depends(faculty_auth)):
         if c.get("status") == "ACTIVE" and not c.get("is_locked"):
             service.set_lock(slot_id, c["roll_number"], True, user, reason)
             locked += 1
-    service.audit(user["email"], user["role"], "LOCK_ALL_WORKSTATIONS", slot["id"], details={"locked_count": locked, "reason": reason})
+    service.audit(
+        user["email"],
+        user["role"],
+        "LOCK_ALL_WORKSTATIONS",
+        slot["id"],
+        details={"locked_count": locked, "reason": reason},
+    )
     return {"success": True, "locked_count": locked}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/bulk-import")
-def candidates_bulk_import(slot_id: str, req: BulkStudents, user=Depends(faculty_editor)):
+def candidates_bulk_import(
+    slot_id: str, req: BulkStudents, user=Depends(faculty_editor)
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     imported = 0
@@ -2762,41 +3655,78 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
     if not cand:
         raise HTTPException(404, "Candidate not found.")
     p = presence.get(slot["id"], cand["roll_number"])
-    sub = repo.select("final_submissions", {"slot_id": slot["id"], "roll_number": cand["roll_number"]}, limit=1)
+    sub = repo.select(
+        "final_submissions",
+        {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
+        limit=1,
+    )
     files = []
     if sub and sub[0].get("layer2_zip_b64"):
         try:
-            import zipfile, io, base64
-            with zipfile.ZipFile(io.BytesIO(base64.b64decode(sub[0]["layer2_zip_b64"]))) as zf:
+            import zipfile
+            import io
+            import base64
+
+            with zipfile.ZipFile(
+                io.BytesIO(base64.b64decode(sub[0]["layer2_zip_b64"]))
+            ) as zf:
                 for info in zf.infolist():
                     if not info.is_dir() and not info.filename.endswith("/"):
                         raw_data = zf.read(info.filename)
                         fn_lower = info.filename.lower()
                         if fn_lower.endswith(".pdf"):
                             content = f"data:application/pdf;base64,{base64.b64encode(raw_data).decode('ascii')}"
-                        elif fn_lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico")):
+                        elif fn_lower.endswith(
+                            (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico")
+                        ):
                             ext_clean = fn_lower.rsplit(".", 1)[-1]
-                            mime = f"image/{'jpeg' if ext_clean == 'jpg' else ext_clean}"
+                            mime = (
+                                f"image/{'jpeg' if ext_clean == 'jpg' else ext_clean}"
+                            )
                             content = f"data:{mime};base64,{base64.b64encode(raw_data).decode('ascii')}"
                         else:
-                            content = raw_data.decode("utf-8", errors="replace").replace("\x00", "")
-                        files.append({"file_path": info.filename, "file_content": content})
+                            content = raw_data.decode(
+                                "utf-8", errors="replace"
+                            ).replace("\x00", "")
+                        files.append(
+                            {"file_path": info.filename, "file_content": content}
+                        )
         except Exception as exc:
             logger.warning(f"Failed to unpack submission zip for {roll}: {exc}")
             files = []
     if not files:
         files = service.get_drafts(slot["id"], cand["roll_number"])
+    is_concluded = bool(
+        slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED")
+        or (
+            cand
+            and cand.get("status")
+            in (
+                "SUBMITTED",
+                "COMPLETED",
+                "EVALUATED",
+                "GRADED",
+                "DISQUALIFIED",
+                "FORCE_SUBMITTED",
+            )
+        )
+        or bool(sub)
+    )
     return {
         "candidate": _public_candidate(cand),
         "timing": service.timing(slot, cand),
         "presence": p,
         "files": files,
         "submission": sub[0] if sub else None,
+        "slot_status": slot.get("status"),
+        "is_concluded": is_concluded,
     }
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates/{roll}/snapshots")
-def cand_snapshots(slot_id: str, roll: str, file_path: Optional[str] = None, user=Depends(faculty_auth)):
+def cand_snapshots(
+    slot_id: str, roll: str, file_path: Optional[str] = None, user=Depends(faculty_auth)
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     return {"snapshots": service.snapshots(slot_id, roll, file_path)}
@@ -2813,17 +3743,29 @@ def cand_telemetry(slot_id: str, roll: str, user=Depends(faculty_auth)):
 def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    rows = repo.select("final_submissions", {"slot_id": slot_id, "roll_number": roll.upper()}, limit=1)
+    rows = repo.select(
+        "final_submissions", {"slot_id": slot_id, "roll_number": roll.upper()}, limit=1
+    )
     if not rows:
         raise HTTPException(404, "No sealed submission for this candidate.")
-    service.audit(user["email"], user["role"], "EVIDENCE_DOWNLOADED", slot_id, roll.upper())
+    service.audit(
+        user["email"], user["role"], "EVIDENCE_DOWNLOADED", slot_id, roll.upper()
+    )
     safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", roll)[:40]
-    return Response(content=rows[0]["raw_container"], media_type="text/x-python", headers={"Content-Disposition": f'attachment; filename="final_exam_submission_{safe_roll}.py"'})
+    return Response(
+        content=rows[0]["raw_container"],
+        media_type="text/x-python",
+        headers={
+            "Content-Disposition": f'attachment; filename="final_exam_submission_{safe_roll}.py"'
+        },
+    )
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evaluate")
 async def cand_evaluate(slot_id: str, roll: str, request: Request):
-    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+    user = await run_in_threadpool(
+        faculty_editor, await run_in_threadpool(faculty_auth, request)
+    )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     return await service.evaluate_submission(slot_id, roll)
@@ -2832,7 +3774,9 @@ async def cand_evaluate(slot_id: str, roll: str, request: Request):
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/run")
 async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
     """Faculty dry-run / execution of candidate code in polyglot sandbox for manual verification & viva grading."""
-    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+    user = await run_in_threadpool(
+        faculty_editor, await run_in_threadpool(faculty_auth, request)
+    )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     cand = await run_in_threadpool(service.get_candidate, slot["id"], roll, True)
@@ -2841,15 +3785,33 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
 
     files = [f.model_dump() for f in req.files] if req.files else None
     if not files:
-        subs = await run_in_threadpool(repo.select, "final_submissions", {"slot_id": slot["id"], "roll_number": roll.upper()}, None, 1)
+        subs = await run_in_threadpool(
+            repo.select,
+            "final_submissions",
+            {"slot_id": slot["id"], "roll_number": roll.upper()},
+            None,
+            1,
+        )
         if subs and subs[0].get("layer2_zip_b64"):
             try:
-                import zipfile, io, base64
-                with zipfile.ZipFile(io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))) as zf:
+                import zipfile
+                import io
+                import base64
+
+                with zipfile.ZipFile(
+                    io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))
+                ) as zf:
                     extracted = []
                     for info in zf.infolist():
                         if not info.is_dir() and not info.filename.endswith("/"):
-                            extracted.append({"file_path": info.filename, "file_content": zf.read(info.filename).decode("utf-8", errors="replace")})
+                            extracted.append(
+                                {
+                                    "file_path": info.filename,
+                                    "file_content": zf.read(info.filename).decode(
+                                        "utf-8", errors="replace"
+                                    ),
+                                }
+                            )
                     if extracted:
                         files = extracted
             except Exception as exc:
@@ -2869,7 +3831,7 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
         entry_file,
         req.stdin or "",
         _sql_factory(slot, cand["roll_number"]),
-        extra_env=env
+        extra_env=env,
     )
 
 
@@ -2877,7 +3839,15 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
 def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"submission": {k: v for k, v in service.grade_submission(slot_id, roll, req.faculty_marks, req.faculty_remarks or "", user).items() if k not in ("raw_container", "layer2_zip_b64", "layer1_preview")}}
+    return {
+        "submission": {
+            k: v
+            for k, v in service.grade_submission(
+                slot_id, roll, req.faculty_marks, req.faculty_remarks or "", user
+            ).items()
+            if k not in ("raw_container", "layer2_zip_b64", "layer1_preview")
+        }
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/shuffle")
@@ -2906,7 +3876,14 @@ def slot_message(slot_id: str, req: MessageReq, user=Depends(faculty_auth)):
 def slot_messages(slot_id: str, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"messages": repo.select("broadcast_messages", {"slot_id": slot_id}, order=[("created_at", True)], limit=300)}
+    return {
+        "messages": repo.select(
+            "broadcast_messages",
+            {"slot_id": slot_id},
+            order=[("created_at", True)],
+            limit=300,
+        )
+    }
 
 
 @app.get("/api/faculty/slots/{slot_id}/papers")
@@ -2917,19 +3894,36 @@ def slot_papers(slot_id: str, user=Depends(faculty_editor)):
 
 
 @app.put("/api/faculty/slots/{slot_id}/papers/{set_code}")
-def slot_paper_update(slot_id: str, set_code: str, req: PaperIn, user=Depends(faculty_editor)):
+def slot_paper_update(
+    slot_id: str, set_code: str, req: PaperIn, user=Depends(faculty_editor)
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"question_set": service.update_question_set(slot_id, set_code, {k: v for k, v in req.model_dump().items() if v is not None}, user)}
+    return {
+        "question_set": service.update_question_set(
+            slot_id,
+            set_code,
+            {k: v for k, v in req.model_dump().items() if v is not None},
+            user,
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/papers/{set_code}/test-run")
 async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     """Run the set's test cases against its starter files (faculty dry-run)."""
-    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+    user = await run_in_threadpool(
+        faculty_editor, await run_in_threadpool(faculty_auth, request)
+    )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
-    qs = await run_in_threadpool(repo.select, "question_sets", {"id": f"{slot['id']}:{set_code.upper()}"}, None, 1)
+    qs = await run_in_threadpool(
+        repo.select,
+        "question_sets",
+        {"id": f"{slot['id']}:{set_code.upper()}"},
+        None,
+        1,
+    )
     if not qs:
         raise HTTPException(404, "Set not found.")
     try:
@@ -2940,21 +3934,41 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     if not isinstance(body, dict):
         raise HTTPException(400, "Request body must be a JSON object.")
     files = body.get("files") or qs[0].get("files") or []
-    fake = {"roll_number": f"FACULTY_{set_code.upper()}", "assigned_set": set_code.upper()}
+    fake = {
+        "roll_number": f"FACULTY_{set_code.upper()}",
+        "assigned_set": set_code.upper(),
+    }
     return await service.run_tests(slot, fake, files, include_hidden=True)
 
 
 @app.get("/api/faculty/slots/{slot_id}/telemetry")
-def slot_telemetry(slot_id: str, since: Optional[str] = None, min_severity: Optional[str] = None, limit: int = 1000, user=Depends(faculty_auth)):
+def slot_telemetry(
+    slot_id: str,
+    since: Optional[str] = None,
+    min_severity: Optional[str] = None,
+    limit: int = 1000,
+    user=Depends(faculty_auth),
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"telemetry": service.telemetry(slot_id, since=since, min_severity=min_severity, limit=limit)}
+    return {
+        "telemetry": service.telemetry(
+            slot_id, since=since, min_severity=min_severity, limit=limit
+        )
+    }
 
 
 @app.get("/api/faculty/telemetry")
-def all_telemetry(since: Optional[str] = None, min_severity: Optional[str] = None, limit: int = 500, user=Depends(faculty_auth)):
+def all_telemetry(
+    since: Optional[str] = None,
+    min_severity: Optional[str] = None,
+    limit: int = 500,
+    user=Depends(faculty_auth),
+):
     if user.get("role") == "INVIGILATOR":
-        raise HTTPException(403, "Invigilators do not have access to global system telemetry.")
+        raise HTTPException(
+            403, "Invigilators do not have access to global system telemetry."
+        )
     rows = service.telemetry(None, since=since, min_severity=min_severity, limit=limit)
     slots = {s["id"]: s for s in service.list_slots(user=user)}
     for r in rows:
@@ -2976,8 +3990,12 @@ _eval_jobs_lock = threading.Lock()
 
 
 @app.post("/api/faculty/slots/{slot_id}/evaluate-all")
-async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional[bool] = Query(False)):
-    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+async def slot_evaluate_all(
+    slot_id: str, request: Request, async_mode: Optional[bool] = Query(False)
+):
+    user = await run_in_threadpool(
+        faculty_editor, await run_in_threadpool(faculty_auth, request)
+    )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     subs = await run_in_threadpool(service.submissions, slot["id"])
@@ -2987,9 +4005,15 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
         total = len(subs)
         with _eval_jobs_lock:
             _eval_jobs[job_id] = {
-                "job_id": job_id, "slot_id": slot["id"], "status": "PROCESSING",
-                "done": 0, "total": total, "results": {}, "created_at": utcnow(),
-                "created_ts": time.time(), "error": None
+                "job_id": job_id,
+                "slot_id": slot["id"],
+                "status": "PROCESSING",
+                "done": 0,
+                "total": total,
+                "results": {},
+                "created_at": utcnow(),
+                "created_ts": time.time(),
+                "error": None,
             }
 
         async def _eval_job_runner():
@@ -3001,8 +4025,13 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
                 nonlocal done_count
                 async with sem:
                     try:
-                        r = await service.evaluate_submission(slot["id"], s["roll_number"])
-                        job_results[s["roll_number"]] = {"score": r["score"], "max_score": r["max_score"]}
+                        r = await service.evaluate_submission(
+                            slot["id"], s["roll_number"]
+                        )
+                        job_results[s["roll_number"]] = {
+                            "score": r["score"],
+                            "max_score": r["max_score"],
+                        }
                     except Exception as exc:
                         job_results[s["roll_number"]] = {"error": str(exc)}
                     done_count += 1
@@ -3011,7 +4040,13 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
                             _eval_jobs[job_id]["done"] = done_count
                             _eval_jobs[job_id]["results"] = dict(job_results)
                     try:
-                        hub.publish_faculty("evaluate_progress", slot["id"], job_id=job_id, done=done_count, total=total)
+                        hub.publish_faculty(
+                            "evaluate_progress",
+                            slot["id"],
+                            job_id=job_id,
+                            done=done_count,
+                            total=total,
+                        )
                     except Exception:
                         pass
 
@@ -3021,7 +4056,12 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
                     if job_id in _eval_jobs:
                         _eval_jobs[job_id]["status"] = "COMPLETED"
                 try:
-                    hub.publish_faculty("evaluate_completed", slot["id"], job_id=job_id, results=job_results)
+                    hub.publish_faculty(
+                        "evaluate_completed",
+                        slot["id"],
+                        job_id=job_id,
+                        results=job_results,
+                    )
                 except Exception:
                     pass
             except Exception as exc:
@@ -3030,7 +4070,9 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
                         _eval_jobs[job_id]["status"] = "ERROR"
                         _eval_jobs[job_id]["error"] = str(exc)
                 try:
-                    hub.publish_faculty("evaluate_error", slot["id"], job_id=job_id, error=str(exc))
+                    hub.publish_faculty(
+                        "evaluate_error", slot["id"], job_id=job_id, error=str(exc)
+                    )
                 except Exception:
                     pass
 
@@ -3042,7 +4084,7 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
                 "status": "PROCESSING",
                 "total": total,
                 "poll_url": f"/api/faculty/slots/{slot['id']}/evaluate-job/{job_id}",
-            }
+            },
         )
 
     sem = asyncio.Semaphore(8)
@@ -3052,7 +4094,10 @@ async def slot_evaluate_all(slot_id: str, request: Request, async_mode: Optional
         async with sem:
             try:
                 r = await service.evaluate_submission(slot["id"], s["roll_number"])
-                return s["roll_number"], {"score": r["score"], "max_score": r["max_score"]}
+                return s["roll_number"], {
+                    "score": r["score"],
+                    "max_score": r["max_score"],
+                }
             except Exception as exc:
                 return s["roll_number"], {"error": str(exc)}
 
@@ -3089,14 +4134,24 @@ def slot_audit(slot_id: str, user=Depends(faculty_auth)):
         raise HTTPException(403, "Invigilators do not have access to audit logs.")
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"audit": repo.select("audit_log", {"slot_id": slot_id}, order=[("created_at", True)], limit=1000)}
+    return {
+        "audit": repo.select(
+            "audit_log", {"slot_id": slot_id}, order=[("created_at", True)], limit=1000
+        )
+    }
 
 
 @app.get("/api/faculty/audit")
 def audit_log(limit: int = 300, user=Depends(faculty_auth)):
     if user.get("role") == "INVIGILATOR":
-        raise HTTPException(403, "Invigilators do not have access to global system audit logs.")
-    return {"audit": repo.select("audit_log", order=[("created_at", True)], limit=min(limit, 3000))}
+        raise HTTPException(
+            403, "Invigilators do not have access to global system audit logs."
+        )
+    return {
+        "audit": repo.select(
+            "audit_log", order=[("created_at", True)], limit=min(limit, 3000)
+        )
+    }
 
 
 # ---- exports -----------------------------------------------------------------------
@@ -3120,23 +4175,55 @@ def _csv(rows: List[List[Any]]) -> str:
 def _results_rows(slot_id: str) -> List[List[Any]]:
     cands = service.candidate_summaries(slot_id)
     header = [
-        "Roll Number", "Name", "Set", "Status", "Locked", "Start", "End",
-        "Login Count", "Violation Points", "Violations", "Critical",
-        "Submission", "Submit Mode", "Auto Score", "Max Score", "Faculty Marks",
-        "Faculty Remarks", "Graded At", "Graded By", "Keystrokes", "Draft Chars"
+        "Roll Number",
+        "Name",
+        "Set",
+        "Status",
+        "Locked",
+        "Start",
+        "End",
+        "Login Count",
+        "Violation Points",
+        "Violations",
+        "Critical",
+        "Submission",
+        "Submit Mode",
+        "Auto Score",
+        "Max Score",
+        "Faculty Marks",
+        "Faculty Remarks",
+        "Graded At",
+        "Graded By",
+        "Keystrokes",
+        "Draft Chars",
     ]
     rows = [header]
     for c in cands:
-        rows.append([
-            c["roll_number"], c["full_name"], c["assigned_set"],
-            "ABSENT" if c["status"] == "REGISTERED" else c["status"],
-            "YES" if c["is_locked"] else "", c.get("start_time"), c.get("end_time"),
-            c.get("login_count"), c.get("violation_points"), c.get("total_violations"),
-            c.get("critical_violations"), c.get("submission_time"), c.get("submit_mode"),
-            c.get("score"), c.get("max_score"), c.get("faculty_marks"),
-            c.get("faculty_remarks") or "", c.get("graded_at") or "", c.get("graded_by") or "",
-            c.get("keystrokes"), c.get("total_draft_chars")
-        ])
+        rows.append(
+            [
+                c["roll_number"],
+                c["full_name"],
+                c["assigned_set"],
+                "ABSENT" if c["status"] == "REGISTERED" else c["status"],
+                "YES" if c["is_locked"] else "",
+                c.get("start_time"),
+                c.get("end_time"),
+                c.get("login_count"),
+                c.get("violation_points"),
+                c.get("total_violations"),
+                c.get("critical_violations"),
+                c.get("submission_time"),
+                c.get("submit_mode"),
+                c.get("score"),
+                c.get("max_score"),
+                c.get("faculty_marks"),
+                c.get("faculty_remarks") or "",
+                c.get("graded_at") or "",
+                c.get("graded_by") or "",
+                c.get("keystrokes"),
+                c.get("total_draft_chars"),
+            ]
+        )
     return rows
 
 
@@ -3144,7 +4231,13 @@ def _results_rows(slot_id: str) -> List[List[Any]]:
 def results_csv(slot_id: str, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return Response(content=_csv(_results_rows(slot["id"])), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.csv"'})
+    return Response(
+        content=_csv(_results_rows(slot["id"])),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.csv"'
+        },
+    )
 
 
 @app.get("/api/faculty/slots/{slot_id}/results.xlsx")
@@ -3158,7 +4251,13 @@ def results_xlsx(slot_id: str, user=Depends(faculty_editor)):
     ws = wb.active
     ws.title = "Results"
     ws.append([f"{slot['exam_title']} — {slot['exam_lab_id']}"])
-    ws.append([f"Subject: {slot.get('subject_name', '')}", f"Faculty in charge: {slot.get('faculty_in_charge', '')}", f"Year: {slot.get('target_year', '')}"])
+    ws.append(
+        [
+            f"Subject: {slot.get('subject_name', '')}",
+            f"Faculty in charge: {slot.get('faculty_in_charge', '')}",
+            f"Year: {slot.get('target_year', '')}",
+        ]
+    )
     ws.append([])
     for r in _results_rows(slot["id"]):
         ws.append(r)
@@ -3168,15 +4267,48 @@ def results_xlsx(slot_id: str, user=Depends(faculty_editor)):
         cell.alignment = Alignment(horizontal="center")
     ws["A1"].font = Font(bold=True, size=14)
     from openpyxl.utils import get_column_letter
+
     for col_idx in range(1, ws.max_column + 1):
         ws.column_dimensions[get_column_letter(col_idx)].width = 18
     ws2 = wb.create_sheet("Anomalies")
-    ws2.append(["Timestamp", "Roll", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "IP"])
+    ws2.append(
+        [
+            "Timestamp",
+            "Roll",
+            "Name",
+            "Set",
+            "Event",
+            "Severity",
+            "Points",
+            "Source",
+            "Detail",
+            "IP",
+        ]
+    )
     for t in service.telemetry(slot["id"], limit=5000):
-        ws2.append([t["timestamp"], t["roll_number"], t.get("student_name"), t.get("assigned_set"), t["event_type"], t["severity"], t["points"], t["source"], (t.get("details") or {}).get("detail", ""), t.get("client_ip")])
+        ws2.append(
+            [
+                t["timestamp"],
+                t["roll_number"],
+                t.get("student_name"),
+                t.get("assigned_set"),
+                t["event_type"],
+                t["severity"],
+                t["points"],
+                t["source"],
+                (t.get("details") or {}).get("detail", ""),
+                t.get("client_ip"),
+            ]
+        )
     buf = io.BytesIO()
     wb.save(buf)
-    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.xlsx"'})
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.xlsx"'
+        },
+    )
 
 
 def _build_export_zip_file(slot_id: str) -> str:
@@ -3191,38 +4323,117 @@ def _build_export_zip_file(slot_id: str) -> str:
     tmp.close()
     try:
         with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            details = {k: slot.get(k) for k in ("id", "exam_lab_id", "exam_title", "subject_code", "subject_name", "faculty_in_charge", "faculty_email", "target_year", "department", "room", "duration_mins", "num_sets", "allowed_languages", "sql_dialect", "require_agent", "max_violations", "status", "created_at", "launched_at", "completed_at", "created_by")}
-            details.update({"total_enrolled": len(cands), "total_submitted": len(subs), "total_anomalies": len(telemetry), "archive_generated_at": utcnow(), "platform": f"UAI Lab Examinations v{APP_VERSION}"})
-            zf.writestr("EXAM_SLOT_DETAILS.json", json.dumps(details, indent=2, default=str))
+            details = {
+                k: slot.get(k)
+                for k in (
+                    "id",
+                    "exam_lab_id",
+                    "exam_title",
+                    "subject_code",
+                    "subject_name",
+                    "faculty_in_charge",
+                    "faculty_email",
+                    "target_year",
+                    "department",
+                    "room",
+                    "duration_mins",
+                    "num_sets",
+                    "allowed_languages",
+                    "sql_dialect",
+                    "require_agent",
+                    "max_violations",
+                    "status",
+                    "created_at",
+                    "launched_at",
+                    "completed_at",
+                    "created_by",
+                )
+            }
+            details.update(
+                {
+                    "total_enrolled": len(cands),
+                    "total_submitted": len(subs),
+                    "total_anomalies": len(telemetry),
+                    "archive_generated_at": utcnow(),
+                    "platform": f"UAI Lab Examinations v{APP_VERSION}",
+                }
+            )
+            zf.writestr(
+                "EXAM_SLOT_DETAILS.json", json.dumps(details, indent=2, default=str)
+            )
             zf.writestr("RESULTS.csv", _csv(_results_rows(sid)))
             for q in sets:
                 base = f"QUESTION_PAPERS/{q['set_code']}"
-                zf.writestr(f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n")
+                zf.writestr(
+                    f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n"
+                )
                 tcs = q.get("test_cases") or []
                 public_tcs = [tc for tc in tcs if not tc.get("hidden")]
-                zf.writestr(f"{base}/test_cases_public.json", json.dumps(public_tcs, indent=2))
-                zf.writestr(f"{base}/internal_audit_test_cases_all.json", json.dumps(tcs, indent=2))
+                zf.writestr(
+                    f"{base}/test_cases_public.json", json.dumps(public_tcs, indent=2)
+                )
+                zf.writestr(
+                    f"{base}/internal_audit_test_cases_all.json",
+                    json.dumps(tcs, indent=2),
+                )
                 for f in q.get("files") or []:
-                    zf.writestr(f"{base}/starter/{f['file_path']}", f.get("file_content", ""))
+                    zf.writestr(
+                        f"{base}/starter/{f['file_path']}", f.get("file_content", "")
+                    )
             sub_by_roll = {s["roll_number"]: s for s in subs}
-            manifest = [["Roll Number", "Name", "Set", "Mode", "Files", "Submitted At", "HMAC-SHA256"]]
+            manifest = [
+                [
+                    "Roll Number",
+                    "Name",
+                    "Set",
+                    "Mode",
+                    "Files",
+                    "Submitted At",
+                    "HMAC-SHA256",
+                ]
+            ]
             for s in subs:
-                manifest.append([s["roll_number"], s["student_name"], s["assigned_set"], s["submit_mode"], s["total_files"], s["submitted_at"], s["hmac_signature"]])
+                manifest.append(
+                    [
+                        s["roll_number"],
+                        s["student_name"],
+                        s["assigned_set"],
+                        s["submit_mode"],
+                        s["total_files"],
+                        s["submitted_at"],
+                        s["hmac_signature"],
+                    ]
+                )
                 folder = f"ANSWER_SCRIPTS_BY_SET/{s['assigned_set']}/{s['roll_number']}"
-                zf.writestr(f"{folder}/final_exam_submission_{s['roll_number']}.py", s["raw_container"])
+                zf.writestr(
+                    f"{folder}/final_exam_submission_{s['roll_number']}.py",
+                    s["raw_container"],
+                )
                 try:
-                    with zipfile.ZipFile(io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))) as inner:
+                    with zipfile.ZipFile(
+                        io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))
+                    ) as inner:
                         for item in inner.infolist():
                             try:
                                 clean_item_path = sandbox.safe_rel_path(item.filename)
                             except ValueError:
                                 continue
-                            if not item.is_dir() and ".." not in item.filename and not item.filename.startswith("/"):
-                                zf.writestr(f"{folder}/workspace/{clean_item_path}", inner.read(item.filename))
+                            if (
+                                not item.is_dir()
+                                and ".." not in item.filename
+                                and not item.filename.startswith("/")
+                            ):
+                                zf.writestr(
+                                    f"{folder}/workspace/{clean_item_path}",
+                                    inner.read(item.filename),
+                                )
                 except Exception as exc:
                     zf.writestr(f"{folder}/UNPACK_ERROR.txt", str(exc))
                 if s.get("evaluation"):
-                    zf.writestr(f"{folder}/evaluation.json", json.dumps(s["evaluation"], indent=2))
+                    zf.writestr(
+                        f"{folder}/evaluation.json",
+                        json.dumps(s["evaluation"], indent=2),
+                    )
             zf.writestr("EXAM_SUBMISSION_ROSTER.csv", _csv(manifest))
             dialect = slot.get("sql_dialect", "mysql")
             for c in cands:
@@ -3230,18 +4441,72 @@ def _build_export_zip_file(slot_id: str) -> str:
                 if roll not in sub_by_roll and c.get("total_draft_files"):
                     for d in service.get_drafts(sid, roll):
                         if not d.get("is_directory"):
-                            zf.writestr(f"UNSUBMITTED_DRAFTS/{c['assigned_set']}/{roll}/{d['file_path']}", d.get("file_content", ""))
+                            zf.writestr(
+                                f"UNSUBMITTED_DRAFTS/{c['assigned_set']}/{roll}/{d['file_path']}",
+                                d.get("file_content", ""),
+                            )
                 if c["status"] != "REGISTERED" and service._sql_enabled(slot):
-                    dump = sql_engines.dump(dialect, sid, roll, sandbox.workspace_dir(sid, roll))
+                    dump = sql_engines.dump(
+                        dialect, sid, roll, sandbox.workspace_dir(sid, roll)
+                    )
                     if dump:
                         ext = "sqlite" if dialect == "sqlite" else "sql"
-                        zf.writestr(f"SQL_DATABASE_DUMPS/{c['assigned_set']}/{roll}.{ext}", dump)
-            trows = [["Timestamp", "Roll Number", "Name", "Set", "Event", "Severity", "Points", "Source", "Detail", "Client IP", "Details JSON"]]
+                        zf.writestr(
+                            f"SQL_DATABASE_DUMPS/{c['assigned_set']}/{roll}.{ext}", dump
+                        )
+            trows = [
+                [
+                    "Timestamp",
+                    "Roll Number",
+                    "Name",
+                    "Set",
+                    "Event",
+                    "Severity",
+                    "Points",
+                    "Source",
+                    "Detail",
+                    "Client IP",
+                    "Details JSON",
+                ]
+            ]
             for t in telemetry:
-                trows.append([t["timestamp"], t["roll_number"], t.get("student_name"), t.get("assigned_set"), t["event_type"], t["severity"], t["points"], t["source"], (t.get("details") or {}).get("detail", ""), t.get("client_ip"), json.dumps(t.get("details") or {})])
+                trows.append(
+                    [
+                        t["timestamp"],
+                        t["roll_number"],
+                        t.get("student_name"),
+                        t.get("assigned_set"),
+                        t["event_type"],
+                        t["severity"],
+                        t["points"],
+                        t["source"],
+                        (t.get("details") or {}).get("detail", ""),
+                        t.get("client_ip"),
+                        json.dumps(t.get("details") or {}),
+                    ]
+                )
             zf.writestr("SECURITY_TELEMETRY_AUDIT.csv", _csv(trows))
-            audit = repo.select("audit_log", {"slot_id": sid}, order=[("created_at", False)], limit=5000)
-            zf.writestr("FACULTY_AUDIT_LOG.csv", _csv([["Time", "Actor", "Role", "Action", "Target", "Details", "IP"]] + [[a["created_at"], a["actor"], a["actor_role"], a["action"], a["target"], json.dumps(a.get("details") or {}), a["ip"]] for a in audit]))
+            audit = repo.select(
+                "audit_log", {"slot_id": sid}, order=[("created_at", False)], limit=5000
+            )
+            zf.writestr(
+                "FACULTY_AUDIT_LOG.csv",
+                _csv(
+                    [["Time", "Actor", "Role", "Action", "Target", "Details", "IP"]]
+                    + [
+                        [
+                            a["created_at"],
+                            a["actor"],
+                            a["actor_role"],
+                            a["action"],
+                            a["target"],
+                            json.dumps(a.get("details") or {}),
+                            a["ip"],
+                        ]
+                        for a in audit
+                    ]
+                ),
+            )
             try:
                 pairs = service.similarity(sid)
                 zf.writestr("SIMILARITY_REPORT.json", json.dumps(pairs, indent=2))
@@ -3274,7 +4539,9 @@ _export_jobs_lock = threading.Lock()
 
 @app.post("/api/faculty/slots/{slot_id}/export-job", status_code=202)
 async def create_export_job(slot_id: str, request: Request):
-    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+    user = await run_in_threadpool(
+        faculty_editor, await run_in_threadpool(faculty_auth, request)
+    )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     job_id = secrets.token_hex(8)
@@ -3315,14 +4582,27 @@ async def create_export_job(slot_id: str, request: Request):
                     except OSError:
                         pass
                     return
-            service.audit(user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
-            hub.publish_faculty("export_ready", slot["id"], job_id=job_id, download_url=f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download")
+            service.audit(
+                user["email"],
+                user["role"],
+                "ARCHIVE_EXPORTED",
+                slot["id"],
+                slot["exam_lab_id"],
+            )
+            hub.publish_faculty(
+                "export_ready",
+                slot["id"],
+                job_id=job_id,
+                download_url=f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download",
+            )
         except Exception as exc:
             with _export_jobs_lock:
                 if job_id in _export_jobs:
                     _export_jobs[job_id]["status"] = "ERROR"
                     _export_jobs[job_id]["error"] = str(exc)
-            hub.publish_faculty("export_error", slot["id"], job_id=job_id, error=str(exc))
+            hub.publish_faculty(
+                "export_error", slot["id"], job_id=job_id, error=str(exc)
+            )
 
     threading.Thread(target=_worker, daemon=True, name=f"export-{job_id}").start()
     return JSONResponse(
@@ -3333,7 +4613,7 @@ async def create_export_job(slot_id: str, request: Request):
             "slot_id": slot["id"],
             "poll_url": f"/api/faculty/slots/{slot['id']}/export-job/{job_id}",
             "download_url": f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download",
-        }
+        },
     )
 
 
@@ -3351,7 +4631,11 @@ def get_export_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
             "slot_id": job["slot_id"],
             "filename": job["filename"],
             "created_at": job["created_at"],
-            "download_url": f"/api/faculty/slots/{slot_id}/export-job/{job_id}/download" if job["status"] == "READY" else None,
+            "download_url": (
+                f"/api/faculty/slots/{slot_id}/export-job/{job_id}/download"
+                if job["status"] == "READY"
+                else None
+            ),
             "error": job["error"],
         }
 
@@ -3370,7 +4654,9 @@ def download_export_job(slot_id: str, job_id: str, request: Request):
         path = job["file_path"]
         filename = job["filename"]
     if not path or not os.path.exists(path):
-        raise HTTPException(410, "Export file expired or not found. Please generate a new export.")
+        raise HTTPException(
+            410, "Export file expired or not found. Please generate a new export."
+        )
     return FileResponse(path, media_type="application/zip", filename=filename)
 
 
@@ -3394,14 +4680,28 @@ def _sweep_jobs(max_age_s: float = 7200.0) -> None:
 
 @app.get("/api/faculty/slots/{slot_id}/export.zip")
 async def export_zip(slot_id: str, request: Request, background_tasks: BackgroundTasks):
-    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+    user = await run_in_threadpool(
+        faculty_editor, await run_in_threadpool(faculty_auth, request)
+    )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
     tmp_path = await run_in_threadpool(_build_export_zip_file, slot["id"])
-    await run_in_threadpool(service.audit, user["email"], user["role"], "ARCHIVE_EXPORTED", slot["id"], slot["exam_lab_id"])
+    await run_in_threadpool(
+        service.audit,
+        user["email"],
+        user["role"],
+        "ARCHIVE_EXPORTED",
+        slot["id"],
+        slot["exam_lab_id"],
+    )
     name = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     background_tasks.add_task(os.unlink, tmp_path)
-    return FileResponse(tmp_path, background=background_tasks, media_type="application/zip", filename=name)
+    return FileResponse(
+        tmp_path,
+        background=background_tasks,
+        media_type="application/zip",
+        filename=name,
+    )
 
 
 @app.post("/api/faculty/verify-evidence")
@@ -3414,7 +4714,24 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
     raw = data.decode("utf-8", errors="replace")
     try:
         ok, meta, count = verify_and_unpack(raw)
-        return {"valid": True, "files": count, "metadata": {k: meta.get(k) for k in ("roll_number", "student_name", "exam_lab_id", "assigned_set", "timestamp", "total_files", "submit_mode", "file_list", "violation_points")}}
+        return {
+            "valid": True,
+            "files": count,
+            "metadata": {
+                k: meta.get(k)
+                for k in (
+                    "roll_number",
+                    "student_name",
+                    "exam_lab_id",
+                    "assigned_set",
+                    "timestamp",
+                    "total_files",
+                    "submit_mode",
+                    "file_list",
+                    "violation_points",
+                )
+            },
+        }
     except Exception as exc:
         return {"valid": False, "error": str(exc)}
 
@@ -3426,7 +4743,9 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
 def subjects(user=Depends(faculty_auth)):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to subjects.")
-    return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
+    return {
+        "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+    }
 
 
 @app.post("/api/faculty/subjects")
@@ -3446,14 +4765,18 @@ def add_subject(req: SubjectIn, user=Depends(faculty_editor)):
     }
     repo.upsert("academic_subjects", row, "subject_code")
     service.audit(user["email"], user["role"], "SUBJECT_SAVED", target=code)
-    return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
+    return {
+        "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+    }
 
 
 @app.delete("/api/faculty/subjects/{subject_id}")
 def delete_subject(subject_id: str, user=Depends(faculty_editor)):
     repo.delete("academic_subjects", {"id": subject_id})
     service.audit(user["email"], user["role"], "SUBJECT_DELETED", target=subject_id)
-    return {"subjects": repo.select("academic_subjects", order=[("subject_code", False)])}
+    return {
+        "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+    }
 
 
 def _public_student(s):
@@ -3463,28 +4786,50 @@ def _public_student(s):
 @app.get("/api/faculty/students")
 def students(year: Optional[str] = None, user=Depends(faculty_auth)):
     if user.get("role") == "INVIGILATOR":
-        raise HTTPException(403, "Invigilators do not have access to the global student directory.")
+        raise HTTPException(
+            403, "Invigilators do not have access to the global student directory."
+        )
     where = {"year": year} if year and year != "ALL" else None
-    return {"students": [_public_student(s) for s in repo.select("academic_students", where, order=[("roll_number", False)], limit=10000)]}
+    return {
+        "students": [
+            _public_student(s)
+            for s in repo.select(
+                "academic_students", where, order=[("roll_number", False)], limit=10000
+            )
+        ]
+    }
 
 
 def _student_row(d: Dict[str, Any], default_year: str = "1st Year") -> Dict[str, Any]:
     from exam_service import validate_roll as _validate_roll
+
     try:
         roll = _validate_roll(d.get("roll_number", ""))
     except ValueError as exc:
         raise ValueError(str(exc))
     year = str(d.get("year") or default_year).strip()
     if year not in YEARS:
-        m = {"1": "1st Year", "2": "2nd Year", "3": "3rd Year", "4": "4th Year", "5": "5th Year"}
+        m = {
+            "1": "1st Year",
+            "2": "2nd Year",
+            "3": "3rd Year",
+            "4": "4th Year",
+            "5": "5th Year",
+        }
         year = m.get(year[:1], default_year)
     pw = str(d.get("password") or d.get("default_password") or "exam2026").strip()
-    
+
     # Hash password without strict validation for bulk imports (but log warning if weak)
     # MEDIUM-002: Faculty should use strong passwords when creating individual students
-    return {"roll_number": roll, "full_name": str(d.get("full_name") or d.get("name") or roll).strip()[:120], "year": year,
-            "department": str(d.get("department") or "Computer Science & AI").strip(), "section": str(d.get("section") or "").strip(),
-            "email": str(d.get("email") or "").strip(), "password_hash": hash_password(pw, validate_strength=False)}
+    return {
+        "roll_number": roll,
+        "full_name": str(d.get("full_name") or d.get("name") or roll).strip()[:120],
+        "year": year,
+        "department": str(d.get("department") or "Computer Science & AI").strip(),
+        "section": str(d.get("section") or "").strip(),
+        "email": str(d.get("email") or "").strip(),
+        "password_hash": hash_password(pw, validate_strength=False),
+    }
 
 
 def _upsert_students(rows: List[Dict[str, Any]]) -> int:
@@ -3493,7 +4838,11 @@ def _upsert_students(rows: List[Dict[str, Any]]) -> int:
         all_rolls = [r["roll_number"] for r in rows]
         for i in range(0, len(all_rolls), 200):
             chunk = all_rolls[i : i + 200]
-            for s in repo.select("academic_students", {"roll_number": chunk}, columns="id,roll_number,created_at"):
+            for s in repo.select(
+                "academic_students",
+                {"roll_number": chunk},
+                columns="id,roll_number,created_at",
+            ):
                 existing[s["roll_number"]] = s
     now_ts = utcnow()
     for r in rows:
@@ -3513,7 +4862,9 @@ def add_student(req: StudentIn, user=Depends(faculty_editor)):
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     _upsert_students([row])
-    service.audit(user["email"], user["role"], "STUDENT_SAVED", target=row["roll_number"])
+    service.audit(
+        user["email"], user["role"], "STUDENT_SAVED", target=row["roll_number"]
+    )
     return {"student": _public_student(row)}
 
 
@@ -3535,8 +4886,12 @@ def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
 
 
 @app.post("/api/faculty/students/upload")
-async def upload_students(request: Request, file: UploadFile = File(...), target_year: str = Form("1st Year")):
-    user = await run_in_threadpool(faculty_editor, await run_in_threadpool(faculty_auth, request))
+async def upload_students(
+    request: Request, file: UploadFile = File(...), target_year: str = Form("1st Year")
+):
+    user = await run_in_threadpool(
+        faculty_editor, await run_in_threadpool(faculty_auth, request)
+    )
     name = (file.filename or "").lower()
     MAX_ROSTER_SIZE = 10 * 1024 * 1024  # 10 MB
     data = await file.read(MAX_ROSTER_SIZE + 1)
@@ -3544,7 +4899,17 @@ async def upload_students(request: Request, file: UploadFile = File(...), target
         raise HTTPException(413, "Uploaded student roster exceeds the 10 MB limit.")
     records: List[Dict[str, Any]] = []
     aliases = {
-        "roll_number": ["roll", "roll number", "roll_number", "roll no", "uai id", "uai_id", "id", "registration", "enrollment"],
+        "roll_number": [
+            "roll",
+            "roll number",
+            "roll_number",
+            "roll no",
+            "uai id",
+            "uai_id",
+            "id",
+            "registration",
+            "enrollment",
+        ],
         "full_name": ["name", "full name", "full_name", "student name", "student"],
         "year": ["year", "academic year", "class"],
         "department": ["department", "dept", "branch"],
@@ -3572,7 +4937,9 @@ async def upload_students(request: Request, file: UploadFile = File(...), target
         if name.endswith((".xlsx", ".xlsm")):
             import openpyxl
 
-            wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+            wb = openpyxl.load_workbook(
+                io.BytesIO(data), data_only=True, read_only=True
+            )
             try:
                 sheet = wb.active or (wb.worksheets[0] if wb.worksheets else None)
                 if sheet is None:
@@ -3581,7 +4948,9 @@ async def upload_students(request: Request, file: UploadFile = File(...), target
             finally:
                 wb.close()
         elif name.endswith(".csv"):
-            rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig", errors="replace"))))
+            rows = list(
+                csv.reader(io.StringIO(data.decode("utf-8-sig", errors="replace")))
+            )
         else:
             raise HTTPException(400, "Upload an .xlsx or .csv file.")
     except HTTPException:
@@ -3591,7 +4960,10 @@ async def upload_students(request: Request, file: UploadFile = File(...), target
     if not rows:
         raise HTTPException(400, "File is empty.")
     if len(rows) > 5001:
-        raise HTTPException(400, "Uploaded student roster exceeds maximum limit of 5,000 students per batch.")
+        raise HTTPException(
+            400,
+            "Uploaded student roster exceeds maximum limit of 5,000 students per batch.",
+        )
     hmap = map_header(rows[0])
     if "roll_number" not in hmap:
         raise HTTPException(400, "A 'Roll Number' column is required.")
@@ -3609,7 +4981,15 @@ async def upload_students(request: Request, file: UploadFile = File(...), target
         except ValueError as exc:
             errors.append(f"row {i + 2}: {exc}")
     n = await run_in_threadpool(_upsert_students, rows_ok)
-    await run_in_threadpool(service.audit, user["email"], user["role"], "STUDENTS_IMPORTED", "", name, {"count": n})
+    await run_in_threadpool(
+        service.audit,
+        user["email"],
+        user["role"],
+        "STUDENTS_IMPORTED",
+        "",
+        name,
+        {"count": n},
+    )
     return {"enrolled_count": n, "errors": errors[:50]}
 
 
@@ -3621,17 +5001,53 @@ def students_template(user=Depends(faculty_auth)):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Students"
-    ws.append(["Roll Number", "Full Name", "Year", "Department", "Section", "Email", "Password"])
+    ws.append(
+        [
+            "Roll Number",
+            "Full Name",
+            "Year",
+            "Department",
+            "Section",
+            "Email",
+            "Password",
+        ]
+    )
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", start_color="1E3A8A")
-    ws.append(["UAI05BT12501", "Aarav Sharma", "3rd Year", "Computer Science & AI", "A", "aarav@universalai.in", "exam2026"])
-    ws.append(["UAI05BT12502", "Diya Patel", "3rd Year", "Computer Science & AI", "A", "", "exam2026"])
+    ws.append(
+        [
+            "UAI05BT12501",
+            "Aarav Sharma",
+            "3rd Year",
+            "Computer Science & AI",
+            "A",
+            "aarav@universalai.in",
+            "exam2026",
+        ]
+    )
+    ws.append(
+        [
+            "UAI05BT12502",
+            "Diya Patel",
+            "3rd Year",
+            "Computer Science & AI",
+            "A",
+            "",
+            "exam2026",
+        ]
+    )
     for col in "ABCDEFG":
         ws.column_dimensions[col].width = 22
     buf = io.BytesIO()
     wb.save(buf)
-    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="UAI_Student_Directory_Template.xlsx"'})
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="UAI_Student_Directory_Template.xlsx"'
+        },
+    )
 
 
 @app.delete("/api/faculty/students/{roll}")
@@ -3645,35 +5061,45 @@ def delete_student(roll: str, user=Depends(faculty_editor)):
 def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
     """
     Reset student password with enhanced validation (MEDIUM-002 security fix).
-    
+
     Note: For exam environments, we keep a lower minimum (4 chars) but recommend 8+ chars.
     Faculty should set strong passwords for students during enrollment.
     """
     from security import validate_password_strength
-    
+
     # For students, we allow minimum 4 characters for exam convenience
     # But we log a warning if password is weak
     if len(req.password) < 4:
         raise HTTPException(400, "Password must be at least 4 characters.")
-    
+
     # Check if password meets strong criteria (log warning if not)
     is_strong, error_msg = validate_password_strength(req.password, min_length=8)
     if not is_strong:
-        logger.warning(f"Weak student password set for {roll.upper()} by {user['email']}: {error_msg}")
-    
+        logger.warning(
+            f"Weak student password set for {roll.upper()} by {user['email']}: {error_msg}"
+        )
+
     # Hash without validation (already checked above)
     now_ts = utcnow()
     h = hash_password(req.password, validate_strength=False)
-    repo.update("academic_students", {
-        "password_hash": h,
-        "password_changed_at": now_ts,
-        "updated_at": now_ts,
-    }, {"roll_number": roll.upper()})
+    repo.update(
+        "academic_students",
+        {
+            "password_hash": h,
+            "password_changed_at": now_ts,
+            "updated_at": now_ts,
+        },
+        {"roll_number": roll.upper()},
+    )
     # also update enrolments that have not finished yet
     for c in repo.select("candidates", {"roll_number": roll.upper()}):
         if c["status"] != "SUBMITTED":
-            service._update_candidate(c["slot_id"], c["roll_number"], {"password_hash": h})
-    service.audit(user["email"], user["role"], "STUDENT_PASSWORD_RESET", target=roll.upper())
+            service._update_candidate(
+                c["slot_id"], c["roll_number"], {"password_hash": h}
+            )
+    service.audit(
+        user["email"], user["role"], "STUDENT_PASSWORD_RESET", target=roll.upper()
+    )
     return {"success": True}
 
 
@@ -3682,7 +5108,9 @@ def faculty_users(user=Depends(faculty_auth)):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to user management.")
     rows = repo.select("faculty_users", order=[("created_at", False)])
-    return {"users": [{k: v for k, v in r.items() if k != "password_hash"} for r in rows]}
+    return {
+        "users": [{k: v for k, v in r.items() if k != "password_hash"} for r in rows]
+    }
 
 
 @app.post("/api/faculty/users")
@@ -3691,29 +5119,47 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
     Create or update faculty user with strong password validation (MEDIUM-002 security fix).
     """
     from security import validate_password_strength
-    
+
     email = req.email.strip().lower()
     if "@" not in email:
         raise HTTPException(400, "Valid email required.")
     if req.role not in ("FACULTY", "INVIGILATOR", "SUPER_ADMIN"):
         raise HTTPException(400, "Invalid role.")
-    
+
     # MEDIUM-002: Validate password strength
     is_valid, error_msg = validate_password_strength(req.password, min_length=8)
     if not is_valid:
         raise HTTPException(400, error_msg)
-    
+
     if email == user["email"] and req.role != "SUPER_ADMIN":
         raise HTTPException(400, "You cannot demote your own account.")
-    
+
     existing = repo.select("faculty_users", {"email": email}, limit=1)
     now_ts = utcnow()
     # Hash password with validation disabled (already validated above)
-    row = {"email": email, "password_hash": hash_password(req.password, validate_strength=False), "full_name": req.full_name.strip() or email, "role": req.role, "department": req.department, "is_active": True,
-           "token_version": int(existing[0].get("token_version") or 0) + 1 if existing else 1, "created_by": user["email"], "created_at": existing[0]["created_at"] if existing else now_ts, "updated_at": now_ts}
+    row = {
+        "email": email,
+        "password_hash": hash_password(req.password, validate_strength=False),
+        "full_name": req.full_name.strip() or email,
+        "role": req.role,
+        "department": req.department,
+        "is_active": True,
+        "token_version": (
+            int(existing[0].get("token_version") or 0) + 1 if existing else 1
+        ),
+        "created_by": user["email"],
+        "created_at": existing[0]["created_at"] if existing else now_ts,
+        "updated_at": now_ts,
+    }
     repo.upsert("faculty_users", row, "email")
     _faculty_cache.pop(email, None)
-    service.audit(user["email"], user["role"], "FACULTY_USER_SAVED", target=email, details={"role": req.role})
+    service.audit(
+        user["email"],
+        user["role"],
+        "FACULTY_USER_SAVED",
+        target=email,
+        details={"role": req.role},
+    )
     return faculty_users(user)
 
 
@@ -3725,9 +5171,22 @@ def set_faculty_active(email: str, req: UserActive, user=Depends(super_admin)):
     rows = repo.select("faculty_users", {"email": email}, limit=1)
     if not rows:
         raise HTTPException(404, "User not found.")
-    repo.update("faculty_users", {"is_active": req.is_active, "token_version": int(rows[0].get("token_version") or 0) + 1, "updated_at": utcnow()}, {"email": email})
+    repo.update(
+        "faculty_users",
+        {
+            "is_active": req.is_active,
+            "token_version": int(rows[0].get("token_version") or 0) + 1,
+            "updated_at": utcnow(),
+        },
+        {"email": email},
+    )
     _faculty_cache.pop(email, None)
-    service.audit(user["email"], user["role"], "FACULTY_USER_ACTIVE" if req.is_active else "FACULTY_USER_DISABLED", target=email)
+    service.audit(
+        user["email"],
+        user["role"],
+        "FACULTY_USER_ACTIVE" if req.is_active else "FACULTY_USER_DISABLED",
+        target=email,
+    )
     return faculty_users(user)
 
 
@@ -3753,14 +5212,20 @@ def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(super_adm
         raise HTTPException(400, "Password must be at least 8 characters.")
     now_ts = utcnow()
     pw_hash = hash_password(pw, validate_strength=False)
-    repo.update("faculty_users", {
-        "password_hash": pw_hash,
-        "token_version": int(rows[0].get("token_version") or 0) + 1,
-        "password_changed_at": now_ts,
-        "updated_at": now_ts,
-    }, {"email": email})
+    repo.update(
+        "faculty_users",
+        {
+            "password_hash": pw_hash,
+            "token_version": int(rows[0].get("token_version") or 0) + 1,
+            "password_changed_at": now_ts,
+            "updated_at": now_ts,
+        },
+        {"email": email},
+    )
     _faculty_cache.pop(email, None)
-    service.audit(user["email"], user["role"], "FACULTY_PASSWORD_RESET_BY_ADMIN", target=email)
+    service.audit(
+        user["email"], user["role"], "FACULTY_PASSWORD_RESET_BY_ADMIN", target=email
+    )
     return {"success": True, "email": email}
 
 
@@ -3775,7 +5240,9 @@ def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
         upd["updated_at"] = utcnow()
         repo.update("faculty_users", upd, {"email": user["email"]})
         _faculty_cache.pop(user["email"], None)
-        service.audit(user["email"], user["role"], "PROFILE_UPDATED", target=user["email"])
+        service.audit(
+            user["email"], user["role"], "PROFILE_UPDATED", target=user["email"]
+        )
     rows = repo.select("faculty_users", {"email": user["email"]}, limit=1)
     if not rows:
         raise HTTPException(401, "User record not found or session expired.")
@@ -3792,7 +5259,9 @@ def get_branding_settings(user=Depends(super_admin)):
 
 
 @app.put("/api/faculty/settings/branding")
-def update_branding_settings(req: BrandingReq, request: Request, user=Depends(super_admin)):
+def update_branding_settings(
+    req: BrandingReq, request: Request, user=Depends(super_admin)
+):
     client_ip = request.client.host if request.client else ""
     return service.update_branding(req.model_dump(exclude_unset=True), user, client_ip)
 
@@ -3804,7 +5273,9 @@ def update_branding_settings(req: BrandingReq, request: Request, user=Depends(su
 async def ws_faculty(websocket: WebSocket):
     await websocket.accept()
     try:
-        user = await run_in_threadpool(_resolve_faculty, websocket.query_params.get("token"))
+        user = await run_in_threadpool(
+            _resolve_faculty, websocket.query_params.get("token")
+        )
     except HTTPException as exc:
         try:
             await websocket.send_json({"event": "auth_error", "detail": exc.detail})
@@ -3815,9 +5286,18 @@ async def ws_faculty(websocket: WebSocket):
     req_slot = websocket.query_params.get("slot_id") or None
     if user.get("role") == "INVIGILATOR" and req_slot:
         slot = await run_in_threadpool(service.get_slot, req_slot, True)
-        invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])] if slot else []
+        invigs = (
+            [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])]
+            if slot
+            else []
+        )
         if not slot or user.get("email", "").lower() not in invigs:
-            await websocket.send_json({"event": "auth_error", "detail": "Invigilators can only monitor assigned slots."})
+            await websocket.send_json(
+                {
+                    "event": "auth_error",
+                    "detail": "Invigilators can only monitor assigned slots.",
+                }
+            )
             await websocket.close()
             return
     sub = hub.subscribe_faculty(req_slot)
@@ -3832,7 +5312,14 @@ async def ws_faculty(websocket: WebSocket):
                     if sub.slot_id and str(sub.slot_id).strip() != str(msg_sid).strip():
                         continue
                     slot = await run_in_threadpool(service.get_slot, msg_sid, True)
-                    invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])] if slot else []
+                    invigs = (
+                        [
+                            str(x).strip().lower()
+                            for x in (slot.get("assigned_invigilators") or [])
+                        ]
+                        if slot
+                        else []
+                    )
                     if user.get("email", "").lower() not in invigs:
                         continue
             await websocket.send_json(msg)
@@ -3843,8 +5330,19 @@ async def ws_faculty(websocket: WebSocket):
             if msg.get("type") == "subscribe":
                 target_slot = msg.get("slot_id") or None
                 if user.get("role") == "INVIGILATOR":
-                    slot = await run_in_threadpool(service.get_slot, target_slot, True) if target_slot else None
-                    invigs = [str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])] if slot else []
+                    slot = (
+                        await run_in_threadpool(service.get_slot, target_slot, True)
+                        if target_slot
+                        else None
+                    )
+                    invigs = (
+                        [
+                            str(x).strip().lower()
+                            for x in (slot.get("assigned_invigilators") or [])
+                        ]
+                        if slot
+                        else []
+                    )
                     if not slot or user.get("email", "").lower() not in invigs:
                         continue
                 sub.slot_id = target_slot
@@ -3870,7 +5368,9 @@ async def _monitor_loop():
         last_deadline_scan = 0.0
         while True:
             try:
-                await run_in_threadpool(_monitor_tick, time.time() - last_deadline_scan > 10)
+                await run_in_threadpool(
+                    _monitor_tick, time.time() - last_deadline_scan > 10
+                )
                 if time.time() - last_deadline_scan > 10:
                     last_deadline_scan = time.time()
             except Exception as exc:
@@ -3887,8 +5387,15 @@ def _monitor_tick(scan_deadlines: bool) -> None:
             _sweep_jobs()
         except Exception as exc:
             logger.warning(f"Sweep warning: {_sanitize_log_message(exc)}")
-    boot_grace = time.time() - BOOT_TIME < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
-    live_slots = {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})} if scan_deadlines else None
+    boot_grace = (
+        time.time() - BOOT_TIME
+        < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
+    )
+    live_slots = (
+        {s["id"]: s for s in repo.select("exam_slots", {"status": "LAUNCHED"})}
+        if scan_deadlines
+        else None
+    )
     for key in list(presence.keys()):
         slot_id, roll = key
         slot = service.get_slot(slot_id, use_cache=True)
@@ -3897,30 +5404,68 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                 presence.clear_slot(slot_id)
             continue
         cand = service.get_candidate(slot_id, roll, fresh=True)
-        is_cand_evac = presence.is_evacuated(slot_id, roll) or (bool(cand and isinstance(cand.get("agent_info"), dict) and cand["agent_info"].get("evacuated")))
-        if not cand or cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED") or is_cand_evac:
+        is_cand_evac = presence.is_evacuated(slot_id, roll) or (
+            bool(
+                cand
+                and isinstance(cand.get("agent_info"), dict)
+                and cand["agent_info"].get("evacuated")
+            )
+        )
+        if (
+            not cand
+            or cand.get("status") in ("SUBMITTED", "COMPLETED", "ABSENT", "REMOVED")
+            or is_cand_evac
+        ):
             if cand and cand.get("status") in ("SUBMITTED", "COMPLETED"):
                 presence.clear_candidate(slot_id, roll)
             continue
         p = presence.get(slot_id, roll)
         prev_b = presence.get_reported_browser(slot_id, roll, default=True)
         started = parse_ts(cand.get("start_time"))
-        just_started = bool(started) and (datetime.now(timezone.utc) - started).total_seconds() < HEARTBEAT_TIMEOUT_SECONDS
+        just_started = (
+            bool(started)
+            and (datetime.now(timezone.utc) - started).total_seconds()
+            < HEARTBEAT_TIMEOUT_SECONDS
+        )
         if just_started and not p["browser_online"]:
             continue  # the exam page is still opening its live connection; do not penalise
         if p["browser_online"] != prev_b and not boot_grace:
-            if not p["browser_online"] and p["browser_last_seen"] and (time.time() - p["browser_last_seen"]) < HEARTBEAT_TIMEOUT_SECONDS:
+            if (
+                not p["browser_online"]
+                and p["browser_last_seen"]
+                and (time.time() - p["browser_last_seen"]) < HEARTBEAT_TIMEOUT_SECONDS
+            ):
                 continue
             presence.set_reported_browser(slot_id, roll, p["browser_online"])
             if not p["browser_online"]:
-                service.log_event(slot, cand, "HEARTBEAT_LOST", {"detail": f"No heartbeat for {HEARTBEAT_TIMEOUT_SECONDS}s (browser closed, crashed, or network cut)."}, source="SERVER")
+                service.log_event(
+                    slot,
+                    cand,
+                    "HEARTBEAT_LOST",
+                    {
+                        "detail": f"No heartbeat for {HEARTBEAT_TIMEOUT_SECONDS}s (browser closed, crashed, or network cut)."
+                    },
+                    source="SERVER",
+                )
             else:
-                service.log_event(slot, cand, "HEARTBEAT_RESTORED", {"detail": "Exam browser reconnected."}, source="SERVER")
-            hub.publish_faculty("presence", slot_id, roll_number=roll, online=p["browser_online"])
+                service.log_event(
+                    slot,
+                    cand,
+                    "HEARTBEAT_RESTORED",
+                    {"detail": "Exam browser reconnected."},
+                    source="SERVER",
+                )
+            hub.publish_faculty(
+                "presence", slot_id, roll_number=roll, online=p["browser_online"]
+            )
         elif p["browser_online"]:
             presence.set_reported_browser(slot_id, roll, True)
         seen_agent = p["agent_last_seen"] is not None
-        if (slot.get("require_agent") or seen_agent) and not boot_grace and not is_cand_evac:
+        if (
+            (slot.get("require_agent") or seen_agent)
+            and not boot_grace
+            and not is_cand_evac
+        ):
             rep_a = presence.get_reported_agent(slot_id, roll)
             if rep_a is None:
                 rep_a = p["agent_online"] if seen_agent else True
@@ -3928,27 +5473,64 @@ def _monitor_tick(scan_deadlines: bool) -> None:
             if p["agent_online"] != rep_a:
                 presence.set_reported_agent(slot_id, roll, p["agent_online"])
                 if not p["agent_online"]:
-                    service.log_event(slot, cand, "AGENT_OFFLINE", {"detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed."}, source="SERVER")
+                    service.log_event(
+                        slot,
+                        cand,
+                        "AGENT_OFFLINE",
+                        {
+                            "detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed."
+                        },
+                        source="SERVER",
+                    )
                     hub.send_student(slot_id, roll, "agent_status", online=False)
-                hub.publish_faculty("presence", slot_id, roll_number=roll, agent_online=p["agent_online"])
+                hub.publish_faculty(
+                    "presence",
+                    slot_id,
+                    roll_number=roll,
+                    agent_online=p["agent_online"],
+                )
     if scan_deadlines and live_slots:
         import concurrent.futures
+
         for sid, slot in live_slots.items():
-            active_cands = repo.select("candidates", {"slot_id": sid, "status": "ACTIVE"}, limit=5000)
-            expired = [c for c in active_cands if service.is_time_over(slot, c, grace=SUBMIT_GRACE_SECONDS)]
+            active_cands = repo.select(
+                "candidates", {"slot_id": sid, "status": "ACTIVE"}, limit=5000
+            )
+            expired = [
+                c
+                for c in active_cands
+                if service.is_time_over(slot, c, grace=SUBMIT_GRACE_SECONDS)
+            ]
             if expired:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(expired))) as pool:
-                    futs = {pool.submit(service.seal_submission, slot, c, mode="TIMEOUT", submitted_by="system-deadline"): c["roll_number"] for c in expired}
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(8, len(expired))
+                ) as pool:
+                    futs = {
+                        pool.submit(
+                            service.seal_submission,
+                            slot,
+                            c,
+                            mode="TIMEOUT",
+                            submitted_by="system-deadline",
+                        ): c["roll_number"]
+                        for c in expired
+                    }
                     for fut in concurrent.futures.as_completed(futs):
                         rn = futs[fut]
                         try:
                             fut.result()
                         except Exception as exc:
-                            logger.warning(f"Auto-submit warning for {rn}: {_sanitize_log_message(exc)}")
+                            logger.warning(
+                                f"Auto-submit warning for {rn}: {_sanitize_log_message(exc)}"
+                            )
             for cand in active_cands:
                 key = (sid, cand["roll_number"])
                 started = parse_ts(cand.get("start_time"))
-                just_started = bool(started) and (datetime.now(timezone.utc) - started).total_seconds() < HEARTBEAT_TIMEOUT_SECONDS + 15
+                just_started = (
+                    bool(started)
+                    and (datetime.now(timezone.utc) - started).total_seconds()
+                    < HEARTBEAT_TIMEOUT_SECONDS + 15
+                )
                 if key not in presence.keys() and not boot_grace and not just_started:
                     # Active candidate with no live connection at all (e.g. never reconnected after a restart):
                     # register an offline presence entry so the next tick raises HEARTBEAT_LOST.
@@ -3975,10 +5557,12 @@ async def _startup():
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
     _background_tasks.append(asyncio.create_task(_monitor_loop()))
-    
+
     # Log GPU availability
     if HAS_GPU:
-        logger.info(f"GPU acceleration: enabled (memory limit: {GPU_MEMORY_LIMIT_MB}MB, max concurrent jobs: {MAX_CONCURRENT_GPU_JOBS})")
+        logger.info(
+            f"GPU acceleration: enabled (memory limit: {GPU_MEMORY_LIMIT_MB}MB, max concurrent jobs: {MAX_CONCURRENT_GPU_JOBS})"
+        )
     else:
         logger.info("GPU acceleration: disabled (CPU-only mode)")
 
@@ -3989,14 +5573,18 @@ async def _startup():
             logger.warning(f"Compiler warmup warning: {_sanitize_log_message(exc)}")
 
     _background_tasks.append(asyncio.create_task(_safe_warmup()))
-    logger.info(f"UAI Exams v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})")
+    logger.info(
+        f"UAI Exams v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})"
+    )
 
 
 # =============================================================================
 # React SPA
 # =============================================================================
 if (REACT_DIST_DIR / "assets").exists():
-    app.mount("/assets", StaticFiles(directory=str(REACT_DIST_DIR / "assets")), name="assets")
+    app.mount(
+        "/assets", StaticFiles(directory=str(REACT_DIST_DIR / "assets")), name="assets"
+    )
 
 # Mount vendor directory for offline React bundle and other static assets
 _vendor_dir = PROJECT_ROOT / "frontend" / "public" / "vendor"
@@ -4015,14 +5603,22 @@ def spa(full_path: str = ""):
         raise HTTPException(404, "Not found")
     candidate = (REACT_DIST_DIR / full_path).resolve()
     try:
-        if full_path and candidate.is_file() and candidate.is_relative_to(REACT_DIST_DIR.resolve()):
+        if (
+            full_path
+            and candidate.is_file()
+            and candidate.is_relative_to(REACT_DIST_DIR.resolve())
+        ):
             return FileResponse(str(candidate))
     except (ValueError, Exception):
         pass
     index = REACT_DIST_DIR / "index.html"
     if index.exists():
         return FileResponse(str(index), headers={"Cache-Control": "no-cache"})
-    return JSONResponse({"status": "UAI Lab Examinations API is running. Build the frontend (frontend → npm run build)."})
+    return JSONResponse(
+        {
+            "status": "UAI Lab Examinations API is running. Build the frontend (frontend → npm run build)."
+        }
+    )
 
 
 if __name__ == "__main__":

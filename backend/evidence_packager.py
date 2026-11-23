@@ -111,14 +111,18 @@ def package_draft_files(
     Build dual-layer evidence container directly from candidate drafts.
     Returns dictionary with raw_container, hmac_signature, b64_zip, metadata, and preview.
     """
-    key_bytes = secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
+    key_bytes = (
+        secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
+    )
     file_entries: List[Tuple[str, bytes]] = []
 
     # 1. Filter and prepare entries
     for item in draft_files:
         if not isinstance(item, dict) or item.get("is_directory"):
             continue
-        raw_path = str(item.get("file_path") or "").replace("\\", "/").strip().lstrip("/")
+        raw_path = (
+            str(item.get("file_path") or "").replace("\\", "/").strip().lstrip("/")
+        )
         if not raw_path or ".." in raw_path.split("/") or ":" in raw_path:
             continue
         rel_path = raw_path
@@ -134,12 +138,14 @@ def package_draft_files(
         if isinstance(raw_content, str):
             if raw_content.startswith("data:") and ";base64," in raw_content:
                 try:
-                    content_bytes = base64.b64decode(raw_content.split(";base64,", 1)[1])
+                    content_bytes = base64.b64decode(
+                        raw_content.split(";base64,", 1)[1]
+                    )
                 except Exception:
                     content_bytes = raw_content.encode("utf-8")
             elif raw_content.startswith("__BASE64__:"):
                 try:
-                    content_bytes = base64.b64decode(raw_content[len("__BASE64__:"):])
+                    content_bytes = base64.b64decode(raw_content[len("__BASE64__:") :])
                 except Exception:
                     content_bytes = raw_content.encode("utf-8")
             else:
@@ -182,15 +188,29 @@ def package_draft_files(
             text_content = f"# [Binary file preserved in Layer 2 ZIP archive; omitted from preview: {rel_path} ({size_bytes} bytes)]"
         else:
             try:
-                text_content = data.decode("utf-8", errors="replace").replace("\x00", "")
+                text_content = data.decode("utf-8", errors="replace").replace(
+                    "\x00", ""
+                )
             except Exception:
-                text_content = f"# [Binary data omitted from preview: {size_bytes} bytes]"
+                text_content = (
+                    f"# [Binary data omitted from preview: {size_bytes} bytes]"
+                )
         # Sanitize layer 1 to prevent injection of evidence container boundary markers
-        text_content = text_content.replace('"""', r'\"\"\"').replace("\x00", "")
-        text_content = re.sub(r'WORKSPACE_ARCHIVE_B64\s*=', 'WORKSPACE_ARCHIVE_B64_PREVIEW =', text_content)
-        text_content = re.sub(r'METADATA_JSON\s*=', 'METADATA_JSON_PREVIEW =', text_content)
-        text_content = re.sub(r'#\s*INTEGRITY_BLOCK_', '# INTEGRITY_PREVIEW_', text_content)
-        text_content = re.sub(r'HMAC_SIGNATURE\s*=', 'HMAC_SIGNATURE_PREVIEW =', text_content)
+        text_content = text_content.replace('"""', r"\"\"\"").replace("\x00", "")
+        text_content = re.sub(
+            r"WORKSPACE_ARCHIVE_B64\s*=",
+            "WORKSPACE_ARCHIVE_B64_PREVIEW =",
+            text_content,
+        )
+        text_content = re.sub(
+            r"METADATA_JSON\s*=", "METADATA_JSON_PREVIEW =", text_content
+        )
+        text_content = re.sub(
+            r"#\s*INTEGRITY_BLOCK_", "# INTEGRITY_PREVIEW_", text_content
+        )
+        text_content = re.sub(
+            r"HMAC_SIGNATURE\s*=", "HMAC_SIGNATURE_PREVIEW =", text_content
+        )
         layer1_lines.append(text_content)
         layer1_lines.append("")
 
@@ -201,17 +221,33 @@ def package_draft_files(
         student_info.get("timestamp") or datetime.now(timezone.utc).isoformat()
     )
     metadata = {
-        "roll_number": str(student_info.get("roll_number", "UNKNOWN")).replace("\x00", ""),
-        "student_name": str(student_info.get("student_name", "UNKNOWN")).replace("\x00", ""),
+        "roll_number": str(student_info.get("roll_number", "UNKNOWN")).replace(
+            "\x00", ""
+        ),
+        "student_name": str(student_info.get("student_name", "UNKNOWN")).replace(
+            "\x00", ""
+        ),
         "timestamp": timestamp_str,
         "total_files": total_files,
         "file_list": [rel for rel, _ in file_entries],
-        "file_sha256": {rel: hashlib.sha256(data).hexdigest() for rel, data in file_entries},
+        "file_sha256": {
+            rel: hashlib.sha256(data).hexdigest() for rel, data in file_entries
+        },
         "violations": student_info.get("violations", []),
         "platform": "UAI_Lab_Examinations_v7",
     }
-    for key in ("assigned_set", "exam_lab_id", "exam_title", "subject", "faculty_in_charge", "submit_mode",
-                "timing", "violation_points", "login_count", "keystrokes"):
+    for key in (
+        "assigned_set",
+        "exam_lab_id",
+        "exam_title",
+        "subject",
+        "faculty_in_charge",
+        "submit_mode",
+        "timing",
+        "violation_points",
+        "login_count",
+        "keystrokes",
+    ):
         if key in student_info:
             val = student_info[key]
             metadata[key] = val.replace("\x00", "") if isinstance(val, str) else val
@@ -253,7 +289,9 @@ METADATA_JSON = """
 {metadata_json}
 """
 '''
-    body = body.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").rstrip("\n")
+    body = (
+        body.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").rstrip("\n")
+    )
     marker_uuid = str(uuid.uuid4())
     signature = hmac.new(key_bytes, body.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -297,37 +335,43 @@ def verify_and_unpack(
     Verify HMAC signature of evidence container.
     If valid and extract_dir is provided, extracts workspace files safely (Zip Slip protected).
     """
-    key_bytes = secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
+    key_bytes = (
+        secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
+    )
     # Prefer the LAST occurrence of signatures, manifests and metadata (immune to layer-1 injection)
-    sig_matches = list(re.finditer(
-        r'HMAC_SIGNATURE\s*=\s*["\']([a-f0-9]{64})["\']', evidence_text
-    ))
+    sig_matches = list(
+        re.finditer(r'HMAC_SIGNATURE\s*=\s*["\']([a-f0-9]{64})["\']', evidence_text)
+    )
     if not sig_matches:
         sig_matches = list(re.finditer(r"# SIGNATURE:\s*([a-f0-9]{64})", evidence_text))
     if not sig_matches:
         raise ValueError("Missing HMAC signature in evidence file")
     extracted_sig = sig_matches[-1].group(1)
 
-    zip_matches = list(re.finditer(
-        r'WORKSPACE_ARCHIVE_B64\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL
-    ))
+    zip_matches = list(
+        re.finditer(
+            r'WORKSPACE_ARCHIVE_B64\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL
+        )
+    )
     if not zip_matches:
         raise ValueError("Missing WORKSPACE_ARCHIVE_B64 layer in evidence file")
     zip_b64 = zip_matches[-1].group(1).strip()
 
-    meta_matches = list(re.finditer(r'METADATA_JSON\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL))
+    meta_matches = list(
+        re.finditer(r'METADATA_JSON\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL)
+    )
     if not meta_matches:
         raise ValueError("Missing METADATA_JSON layer in evidence file")
     metadata_json = meta_matches[-1].group(1).strip()
     metadata = json.loads(metadata_json)
 
-    marker_matches = list(re.finditer(
-        r"\n# INTEGRITY_BLOCK_([a-zA-Z0-9_\-]+)_START", evidence_text
-    ))
+    marker_matches = list(
+        re.finditer(r"\n# INTEGRITY_BLOCK_([a-zA-Z0-9_\-]+)_START", evidence_text)
+    )
     if not marker_matches:
-        marker_matches = list(re.finditer(
-            r"# INTEGRITY_BLOCK_([a-zA-Z0-9_\-]+)_START", evidence_text
-        ))
+        marker_matches = list(
+            re.finditer(r"# INTEGRITY_BLOCK_([a-zA-Z0-9_\-]+)_START", evidence_text)
+        )
 
     if marker_matches:
         last_marker = marker_matches[-1]
