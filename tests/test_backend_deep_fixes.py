@@ -40,8 +40,18 @@ def test_verify_token_malformed_payloads():
     import hmac
 
     def _make_token(payload_obj):
-        raw = base64.urlsafe_b64encode(json.dumps(payload_obj).encode()).rstrip(b"=").decode()
-        sig = base64.urlsafe_b64encode(hmac.new(APP_SECRET_KEY, raw.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+        raw = (
+            base64.urlsafe_b64encode(json.dumps(payload_obj).encode())
+            .rstrip(b"=")
+            .decode()
+        )
+        sig = (
+            base64.urlsafe_b64encode(
+                hmac.new(APP_SECRET_KEY, raw.encode(), hashlib.sha256).digest()
+            )
+            .rstrip(b"=")
+            .decode()
+        )
         return f"{raw}.{sig}"
 
     # Non-dict payload (e.g. list or string)
@@ -50,13 +60,26 @@ def test_verify_token_malformed_payloads():
     assert verify_token(_make_token(12345), "student") is None
 
     # Invalid exp
-    assert verify_token(_make_token({"k": "student", "exp": "invalid_exp"}), "student") is None
+    assert (
+        verify_token(_make_token({"k": "student", "exp": "invalid_exp"}), "student")
+        is None
+    )
 
     # Expired token
-    assert verify_token(_make_token({"k": "student", "exp": int(time.time()) - 10}), "student") is None
+    assert (
+        verify_token(
+            _make_token({"k": "student", "exp": int(time.time()) - 10}), "student"
+        )
+        is None
+    )
 
     # Wrong kind
-    assert verify_token(_make_token({"k": "faculty", "exp": int(time.time()) + 100}), "student") is None
+    assert (
+        verify_token(
+            _make_token({"k": "faculty", "exp": int(time.time()) + 100}), "student"
+        )
+        is None
+    )
 
     # Valid token
     tok = sign_token("student", {"slot": "s1", "roll": "r1", "sid": "123"}, 60)
@@ -67,9 +90,10 @@ def test_verify_token_malformed_payloads():
 def test_database_update_empty_values(tmp_path):
     db_file = tmp_path / "test_empty_upd.db"
     db = SQLiteBackend(str(db_file))
-    db.insert("academic_subjects", [
-        {"id": "sub1", "subject_code": "CS101", "subject_name": "CS 1"}
-    ])
+    db.insert(
+        "academic_subjects",
+        [{"id": "sub1", "subject_code": "CS101", "subject_name": "CS 1"}],
+    )
     # Empty values must return existing row without syntax error
     rows = db.update("academic_subjects", values={}, where={"id": "sub1"})
     assert len(rows) == 1 and rows[0]["subject_code"] == "CS101"
@@ -155,7 +179,9 @@ def test_evidence_packager_path_traversal_and_languages():
 
 def test_grading_output_matches_edge_cases():
     # Mode normalization
-    assert output_matches("hello world", "hello   world", mode="ignore-whitespace") is True
+    assert (
+        output_matches("hello world", "hello   world", mode="ignore-whitespace") is True
+    )
     assert output_matches("hello world", "HELLO WORLD", mode="ignore_case") is True
 
     # Contains with empty expected
@@ -172,23 +198,58 @@ async def test_run_tests_ignores_non_runnable_notes(tmp_path, monkeypatch):
     # Setup dummy slot & candidate in database
     slot_id = "slot_runnable_test"
     roll = "RUNNABLE01"
-    repo.insert("exam_slots", {
-        "id": slot_id, "exam_lab_id": "UAIEXAM-RUNNABLE", "exam_title": "Runnable Test",
-        "entry_password": "p", "viva_password": "v", "finish_password": "f",
-        "num_sets": 1, "status": "LAUNCHED", "created_by": "test", "created_at": "2026-01-01T00:00:00+00:00",
-        "updated_at": "2026-01-01T00:00:00+00:00", "duration_mins": 60,
-    })
-    repo.insert("question_sets", {
-        "id": f"{slot_id}:SET_A", "slot_id": slot_id, "set_code": "SET_A",
-        "title": "Set A", "description": "desc",
-        "test_cases": [{"id": "t1", "name": "T1", "stdin": "", "expected_output": "passed\n", "match": "exact", "marks": 10}],
-        "updated_at": "2026-01-01T00:00:00+00:00",
-    })
-    repo.insert("candidates", {
-        "id": "c_runnable", "slot_id": slot_id, "roll_number": roll, "full_name": "Test",
-        "password_hash": "hash", "assigned_set": "SET_A", "status": "ACTIVE",
-        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
-    })
+    repo.insert(
+        "exam_slots",
+        {
+            "id": slot_id,
+            "exam_lab_id": "UAIEXAM-RUNNABLE",
+            "exam_title": "Runnable Test",
+            "entry_password": "p",
+            "viva_password": "v",
+            "finish_password": "f",
+            "num_sets": 1,
+            "status": "LAUNCHED",
+            "created_by": "test",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00",
+            "duration_mins": 60,
+        },
+    )
+    repo.insert(
+        "question_sets",
+        {
+            "id": f"{slot_id}:SET_A",
+            "slot_id": slot_id,
+            "set_code": "SET_A",
+            "title": "Set A",
+            "description": "desc",
+            "test_cases": [
+                {
+                    "id": "t1",
+                    "name": "T1",
+                    "stdin": "",
+                    "expected_output": "passed\n",
+                    "match": "exact",
+                    "marks": 10,
+                }
+            ],
+            "updated_at": "2026-01-01T00:00:00+00:00",
+        },
+    )
+    repo.insert(
+        "candidates",
+        {
+            "id": "c_runnable",
+            "slot_id": slot_id,
+            "roll_number": roll,
+            "full_name": "Test",
+            "password_hash": "hash",
+            "assigned_set": "SET_A",
+            "status": "ACTIVE",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00",
+        },
+    )
 
     # Workspace has notes.txt BEFORE solution.py
     files = [
@@ -219,19 +280,46 @@ def test_timing_and_max_violations_none_safe():
     # Ensure log_event handles None max_violations
     slot_id = "s_none"
     roll = "R_NONE"
-    repo.insert("exam_slots", {
-        "id": slot_id, "exam_lab_id": "UAIEXAM-SNONE", "exam_title": "None Test",
-        "entry_password": "p", "viva_password": "v", "finish_password": "f",
-        "num_sets": 1, "status": "DRAFT", "created_by": "test", "created_at": "2026-01-01T00:00:00+00:00",
-        "updated_at": "2026-01-01T00:00:00+00:00", "duration_mins": 60, "max_violations": 10,
-    })
-    repo.insert("candidates", {
-        "id": "c_none", "slot_id": slot_id, "roll_number": roll, "full_name": "Test None",
-        "password_hash": "hash", "assigned_set": "SET_A", "status": "REGISTERED",
-        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
-    })
+    repo.insert(
+        "exam_slots",
+        {
+            "id": slot_id,
+            "exam_lab_id": "UAIEXAM-SNONE",
+            "exam_title": "None Test",
+            "entry_password": "p",
+            "viva_password": "v",
+            "finish_password": "f",
+            "num_sets": 1,
+            "status": "DRAFT",
+            "created_by": "test",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00",
+            "duration_mins": 60,
+            "max_violations": 10,
+        },
+    )
+    repo.insert(
+        "candidates",
+        {
+            "id": "c_none",
+            "slot_id": slot_id,
+            "roll_number": roll,
+            "full_name": "Test None",
+            "password_hash": "hash",
+            "assigned_set": "SET_A",
+            "status": "REGISTERED",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00",
+        },
+    )
     slot_row = {"id": slot_id, "status": "DRAFT", "max_violations": None}
-    cand_row = {"slot_id": slot_id, "roll_number": roll, "status": "REGISTERED", "is_locked": False, "is_paused": False}
+    cand_row = {
+        "slot_id": slot_id,
+        "roll_number": roll,
+        "status": "REGISTERED",
+        "is_locked": False,
+        "is_paused": False,
+    }
     ret = service.log_event(slot_row, cand_row, "TAB_SWITCH", {}, source="SERVER")
     assert ret["max_violations"] == 10
 
@@ -256,6 +344,7 @@ def test_polyglot_sem_loop_switching():
 
 def test_sqlite_engine_dump_wal_and_clean_reset(tmp_path):
     import sqlite3
+
     db_file = tmp_path / "lab_workspace.sqlite"
     conn = sqlite3.connect(str(db_file))
     conn.execute("PRAGMA journal_mode=WAL")

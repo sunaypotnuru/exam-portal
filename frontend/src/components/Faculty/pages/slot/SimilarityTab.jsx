@@ -4,7 +4,6 @@ import { GitCompare } from 'lucide-react';
 import { SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
-import { registerJellyFishTheme } from '../../../../services/editorExtensions';
 
 export default function SimilarityTab({ slot }) {
   const toast = useToast();
@@ -59,7 +58,6 @@ export default function SimilarityTab({ slot }) {
           <div style={{ height: '65vh' }}>
             <DiffEditor height="100%"
               theme="vs"
-              beforeMount={registerJellyFishTheme}
               original={compare.a} modified={compare.b} options={{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }} />
           </div>
         </Modal>

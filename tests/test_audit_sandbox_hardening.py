@@ -59,7 +59,9 @@ async def test_sandbox_uid_permissions_and_leak_prevention():
     """Verify that sandbox_uids.json is protected with 0600 and within valid UID range."""
     slot = "audit-slot"
     roll = "UIDTEST01"
-    wdir, uid = ps.prepare_workspace(slot, roll, [{"file_path": "test.txt", "file_content": "hello"}])
+    wdir, uid = ps.prepare_workspace(
+        slot, roll, [{"file_path": "test.txt", "file_content": "hello"}]
+    )
 
     if ps.CAN_DROP_PRIVS:
         assert uid is not None
@@ -68,7 +70,9 @@ async def test_sandbox_uid_permissions_and_leak_prevention():
         assert uid_file.exists()
         st = os.stat(uid_file)
         # Permissions must be restricted to 0600 (owner rw only, no group/other read)
-        assert (st.st_mode & 0o077) == 0, f"sandbox_uids.json is world-readable! mode: {oct(st.st_mode)}"
+        assert (
+            st.st_mode & 0o077
+        ) == 0, f"sandbox_uids.json is world-readable! mode: {oct(st.st_mode)}"
 
 
 @pytest.mark.asyncio

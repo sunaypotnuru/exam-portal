@@ -14,6 +14,7 @@ import polyglot_sandbox as ps
 def reset_rate_limiters():
     """Reset all rate limiters before each test to prevent test interference."""
     from main import ip_limiter, slot_limiter, login_limiter, account_lockout
+
     ip_limiter._hits.clear()
     slot_limiter._hits.clear()
     login_limiter._hits.clear()
@@ -30,7 +31,9 @@ def reset_rate_limiters():
 def test_sitecustomize_hook_matplotlib_capture():
     """Verify that sitecustomize hook intercepts matplotlib plt.show() and atexit headless plotting."""
     hook_dir = Path(__file__).resolve().parent.parent / "backend" / "sandbox_hooks"
-    assert (hook_dir / "sitecustomize.py").exists(), "sitecustomize.py must exist in backend/sandbox_hooks"
+    assert (
+        hook_dir / "sitecustomize.py"
+    ).exists(), "sitecustomize.py must exist in backend/sandbox_hooks"
 
     with tempfile.TemporaryDirectory() as tmpdir:
         test_py = Path(tmpdir) / "test_plot.py"
@@ -45,10 +48,18 @@ plt.show()
         )
 
         env = dict(os.environ)
-        env["PYTHONPATH"] = f"{hook_dir}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
+        env["PYTHONPATH"] = f"{hook_dir}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(
+            os.pathsep
+        )
         env["MPLBACKEND"] = "Agg"
 
-        res = subprocess.run([sys.executable, str(test_py)], cwd=tmpdir, env=env, capture_output=True, text=True)
+        res = subprocess.run(
+            [sys.executable, str(test_py)],
+            cwd=tmpdir,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         assert "[Plot saved to workspace: plot_1.png]" in res.stderr
         assert (Path(tmpdir) / "plot_1.png").exists()
         assert (Path(tmpdir) / "plot_1.png").stat().st_size > 100
@@ -60,7 +71,12 @@ def test_student_artifacts_api_workflow(client, fac):
     client.post(
         "/api/faculty/students",
         headers=fac,
-        json={"roll_number": "UAIVIZ001", "full_name": "Viz Tester", "year": "2nd Year", "password": "pw-test"},
+        json={
+            "roll_number": "UAIVIZ001",
+            "full_name": "Viz Tester",
+            "year": "2nd Year",
+            "password": "pw-test",
+        },
     )
     r = client.post(
         "/api/faculty/slots",
@@ -83,7 +99,9 @@ def test_student_artifacts_api_workflow(client, fac):
     slot = r.json()["slot"]
     client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac)
 
-    r = student_login(client, slot["exam_lab_id"], "UAIVIZ001", "pw-test", entry="enter-viz")
+    r = student_login(
+        client, slot["exam_lab_id"], "UAIVIZ001", "pw-test", entry="enter-viz"
+    )
     assert r.status_code == 200
     token = r.json()["token"]
     h = auth(r)
@@ -100,11 +118,17 @@ def test_student_artifacts_api_workflow(client, fac):
     wdir = ps.workspace_dir(slot["id"], "UAIVIZ001")
     wdir.mkdir(parents=True, exist_ok=True)
     sample_png = wdir / "plot_1.png"
-    sample_png.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82")
+    sample_png.write_bytes(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
     sample_bmp = wdir / "output.bmp"
-    sample_bmp.write_bytes(b"BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x01\x00\x18\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\x00")
+    sample_bmp.write_bytes(
+        b"BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x01\x00\x18\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\x00"
+    )
     sample_html = wdir / "dashboard.html"
-    sample_html.write_text("<!DOCTYPE html><html><body><h1>ML Report</h1></body></html>", encoding="utf-8")
+    sample_html.write_text(
+        "<!DOCTYPE html><html><body><h1>ML Report</h1></body></html>", encoding="utf-8"
+    )
 
     # Also write a non-visual file to ensure it gets filtered out of visual artifacts
     (wdir / "model.py").write_text("print('python code')", encoding="utf-8")
@@ -150,7 +174,9 @@ def test_student_artifacts_api_workflow(client, fac):
     assert "Content-Security-Policy" in dl_html.headers
 
     # 7. Security: Path traversal rejected
-    bad_traversal = client.get(f"/api/student/artifacts/..%2F..%2Fsecret.txt?token={token}")
+    bad_traversal = client.get(
+        f"/api/student/artifacts/..%2F..%2Fsecret.txt?token={token}"
+    )
     assert bad_traversal.status_code in (400, 403, 404)
 
     # 8. Security: Non-visual file extension rejected
@@ -189,10 +215,18 @@ plt.show()
         )
 
         env = dict(os.environ)
-        env["PYTHONPATH"] = f"{hook_dir}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
+        env["PYTHONPATH"] = f"{hook_dir}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(
+            os.pathsep
+        )
         env["MPLBACKEND"] = "Agg"
 
-        res = subprocess.run([sys.executable, str(test_py)], cwd=tmpdir, env=env, capture_output=True, text=True)
+        res = subprocess.run(
+            [sys.executable, str(test_py)],
+            cwd=tmpdir,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         assert "[Plot saved to workspace: plot_1.png]" in res.stderr
         assert "[Plot saved to workspace: plot_2.png]" in res.stderr
         assert (Path(tmpdir) / "plot_1.png").exists()
@@ -206,7 +240,12 @@ def test_visual_artifacts_multi_format_support(client, fac):
     client.post(
         "/api/faculty/students",
         headers=fac,
-        json={"roll_number": "UAIFMT001", "full_name": "Format Tester", "year": "3rd Year", "password": "pw-fmt"},
+        json={
+            "roll_number": "UAIFMT001",
+            "full_name": "Format Tester",
+            "year": "3rd Year",
+            "password": "pw-fmt",
+        },
     )
     r = client.post(
         "/api/faculty/slots",
@@ -229,7 +268,9 @@ def test_visual_artifacts_multi_format_support(client, fac):
     slot = r.json()["slot"]
     client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac)
 
-    r = student_login(client, slot["exam_lab_id"], "UAIFMT001", "pw-fmt", entry="enter-fmt")
+    r = student_login(
+        client, slot["exam_lab_id"], "UAIFMT001", "pw-fmt", entry="enter-fmt"
+    )
     assert r.status_code == 200
     token = r.json()["token"]
     h = auth(r)
@@ -240,10 +281,15 @@ def test_visual_artifacts_multi_format_support(client, fac):
 
     # Write SVG and JPEG artifacts
     svg_file = wdir / "vector_chart.svg"
-    svg_file.write_text('<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="blue"/></svg>', encoding="utf-8")
+    svg_file.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="blue"/></svg>',
+        encoding="utf-8",
+    )
 
     jpg_file = wdir / "photo.jpg"
-    jpg_file.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xdb\x00C\x00\xff\xd9")
+    jpg_file.write_bytes(
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xdb\x00C\x00\xff\xd9"
+    )
 
     res = client.get("/api/student/artifacts", headers=h)
     assert res.status_code == 200
@@ -266,6 +312,7 @@ def test_visual_artifacts_multi_format_support(client, fac):
 def test_polyglot_sandbox_env_qt_and_java_headless():
     """Verify that sandbox env configures QT_QPA_PLATFORM offscreen and Java runs with -Djava.awt.headless=true."""
     import tempfile
+
     with tempfile.TemporaryDirectory() as tmpdir:
         wdir = Path(tmpdir)
         env = ps._sandbox_env(wdir)
@@ -274,7 +321,10 @@ def test_polyglot_sandbox_env_qt_and_java_headless():
 
         # Check Java build plan
         java_src = wdir / "PlotApp.java"
-        java_src.write_text("public class PlotApp { public static void main(String[] args) {} }", encoding="utf-8")
+        java_src.write_text(
+            "public class PlotApp { public static void main(String[] args) {} }",
+            encoding="utf-8",
+        )
         if ps.LANGUAGES.get("java", {}).get("bin"):
             plan = ps.build_plan("java", "PlotApp.java", wdir)
             assert "-Djava.awt.headless=true" in plan.run_cmd
@@ -316,7 +366,12 @@ def test_pdf_and_document_workflow(client, fac):
     client.post(
         "/api/faculty/students",
         headers=fac,
-        json={"roll_number": roll, "full_name": "PDF Doc Student", "year": "3rd Year", "password": "pw-pdf"},
+        json={
+            "roll_number": roll,
+            "full_name": "PDF Doc Student",
+            "year": "3rd Year",
+            "password": "pw-pdf",
+        },
     )
     r = client.post(
         "/api/faculty/slots",
@@ -342,7 +397,9 @@ def test_pdf_and_document_workflow(client, fac):
 
     # Minimal valid synthetic PDF payload
     raw_pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\nxref\n0 4\n0000000000 65535 f\n0000000009 00000 n\n0000000056 00000 n\n0000000111 00000 n\ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n160\n%%EOF"
-    pdf_b64 = "data:application/pdf;base64," + base64.b64encode(raw_pdf_bytes).decode("ascii")
+    pdf_b64 = "data:application/pdf;base64," + base64.b64encode(raw_pdf_bytes).decode(
+        "ascii"
+    )
 
     # Faculty saves question paper with Problem_Statement.pdf
     save_res = client.put(
@@ -352,8 +409,16 @@ def test_pdf_and_document_workflow(client, fac):
             "title": "Set A - Data Science Problem",
             "description": "Please read Problem_Statement.pdf and implement solution.py",
             "files": [
-                {"file_path": "Problem_Statement.pdf", "file_content": pdf_b64, "read_only": True},
-                {"file_path": "solution.py", "file_content": "# Solution code\nprint('Done')", "read_only": False},
+                {
+                    "file_path": "Problem_Statement.pdf",
+                    "file_content": pdf_b64,
+                    "read_only": True,
+                },
+                {
+                    "file_path": "solution.py",
+                    "file_content": "# Solution code\nprint('Done')",
+                    "read_only": False,
+                },
             ],
             "test_cases": [],
             "questions": [],
@@ -362,10 +427,15 @@ def test_pdf_and_document_workflow(client, fac):
     assert save_res.status_code == 200, save_res.text
 
     # Launch slot
-    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
+    assert (
+        client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code
+        == 200
+    )
 
     # Student login and start
-    login_resp = student_login(client, slot["exam_lab_id"], roll, "pw-pdf", entry="enter-pdf")
+    login_resp = student_login(
+        client, slot["exam_lab_id"], roll, "pw-pdf", entry="enter-pdf"
+    )
     raw_tok = login_resp.json()["token"]
     h = auth(login_resp)
     start_res = client.post("/api/student/start", headers=h)
@@ -381,7 +451,9 @@ def test_pdf_and_document_workflow(client, fac):
     # 2. Verify artifacts endpoint lists Problem_Statement.pdf as type=pdf
     art_res = client.get("/api/student/artifacts", headers=h)
     assert art_res.status_code == 200
-    pdf_arts = [a for a in art_res.json()["artifacts"] if a["path"] == "Problem_Statement.pdf"]
+    pdf_arts = [
+        a for a in art_res.json()["artifacts"] if a["path"] == "Problem_Statement.pdf"
+    ]
     assert len(pdf_arts) == 1
     assert pdf_arts[0]["type"] == "pdf"
     assert pdf_arts[0]["mime"] == "application/pdf"
@@ -393,7 +465,9 @@ def test_pdf_and_document_workflow(client, fac):
     assert pdf_get.content.startswith(b"%PDF-")
 
     # 4. Stream artifact via Query Token (for iframe preview)
-    pdf_query = client.get(f"/api/student/artifacts/Problem_Statement.pdf?token={raw_tok}")
+    pdf_query = client.get(
+        f"/api/student/artifacts/Problem_Statement.pdf?token={raw_tok}"
+    )
     assert pdf_query.status_code == 200
     assert "application/pdf" in pdf_query.headers.get("content-type", "")
     assert pdf_query.content == raw_pdf_bytes
@@ -401,15 +475,24 @@ def test_pdf_and_document_workflow(client, fac):
     # 5. Verify packaging in final submission
     container = package_draft_files(
         draft_files=[
-            {"file_path": "Problem_Statement.pdf", "file_content": pdf_b64, "is_directory": False},
-            {"file_path": "solution.py", "file_content": "print('Done')", "is_directory": False},
+            {
+                "file_path": "Problem_Statement.pdf",
+                "file_content": pdf_b64,
+                "is_directory": False,
+            },
+            {
+                "file_path": "solution.py",
+                "file_content": "print('Done')",
+                "is_directory": False,
+            },
         ],
-        student_info={"roll_number": roll, "full_name": "PDF Doc Student", "slot_id": slot["id"]},
+        student_info={
+            "roll_number": roll,
+            "full_name": "PDF Doc Student",
+            "slot_id": slot["id"],
+        },
     )
     assert container["total_files"] == 2
     is_valid, metadata, total_files = verify_and_unpack(container["raw_container"])
     assert is_valid is True
     assert "Problem_Statement.pdf" in metadata["file_list"]
-
-
-

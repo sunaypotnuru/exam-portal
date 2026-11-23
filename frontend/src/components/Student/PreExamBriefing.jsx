@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   CheckCircle, Clock, Lock, Play, Shield, ShieldAlert, Wifi, WifiOff, LogOut,
-  ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2, Sun, Moon, Sparkles,
+  ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2, Sun, Moon,
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
@@ -60,17 +60,17 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('uai_theme');
-      if (stored === 'dark' || stored === 'jellyfish' || stored === 'light') return stored;
+      if (stored === 'dark' || stored === 'light') return stored;
     }
     return 'light';
   });
 
   const cycleTheme = () => {
-    const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'jellyfish' : 'light';
+    const next = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
     try { localStorage.setItem('uai_theme', next); } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast', 'theme-jellyfish');
+      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
       document.body.classList.add(`theme-${next}`);
       document.documentElement.setAttribute('data-theme', next);
     }
@@ -130,11 +130,11 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
               type="button"
               className="stu-btn stu-btn-ghost sm"
               onClick={cycleTheme}
-              title={`Current theme: ${theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to toggle.`}
+              title={`Current theme: ${theme === 'dark' ? 'Dark' : 'Light'}. Click to toggle.`}
               style={{ fontSize: '0.74rem', padding: '4px 8px' }}
             >
-              {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
-              {' '}{theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
+              {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : <Sun size={13} color="#f59e0b" />}
+              {' '}{theme === 'dark' ? 'Dark' : 'Light'}
             </button>
             <span className="stu-chip"><Shield size={14} /> LOCKDOWN PORTAL</span>
           </div>

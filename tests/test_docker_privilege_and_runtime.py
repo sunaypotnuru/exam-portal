@@ -1,4 +1,5 @@
 """Test suite for Docker Polyglot Runtime, Student Curricula Libraries, and Sandbox Privilege Dropping."""
+
 import asyncio
 import os
 import stat
@@ -32,7 +33,11 @@ def test_student_curricula_libraries_importable():
         ("openpyxl", "OpenPyXL"),
     ]
     missing = []
-    is_in_docker = os.path.exists("/.dockerenv") or bool(os.environ.get("DOCKER_CONTAINER")) or ps.CAN_DROP_PRIVS
+    is_in_docker = (
+        os.path.exists("/.dockerenv")
+        or bool(os.environ.get("DOCKER_CONTAINER"))
+        or ps.CAN_DROP_PRIVS
+    )
     for module_name, display_name in required_libraries:
         if module_name == "tensorflow" and not is_in_docker:
             # Heavy deep learning framework (TensorFlow) is mandatory in the production Docker container,
@@ -56,7 +61,10 @@ async def test_polyglot_privilege_dropping_and_permissions():
     slot_id = "SLOT_PRIV_AUDIT"
     roll = "ROLL_AUDIT_01"
     files = [
-        {"file_path": "audit.py", "file_content": "import os\nuid = getattr(os, 'getuid', lambda: 0)()\nprint('CURRENT_UID=' + str(uid))\n"}
+        {
+            "file_path": "audit.py",
+            "file_content": "import os\nuid = getattr(os, 'getuid', lambda: 0)()\nprint('CURRENT_UID=' + str(uid))\n",
+        }
     ]
 
     try:
@@ -69,20 +77,26 @@ async def test_polyglot_privilege_dropping_and_permissions():
 
             st = os.stat(wdir)
             mode = stat.S_IMODE(st.st_mode)
-            assert st.st_uid == uid, f"Workspace owner {st.st_uid} must match allocated UID {uid}"
-            assert mode == 0o700, f"Workspace permissions must be 0o700, found {oct(mode)}"
+            assert (
+                st.st_uid == uid
+            ), f"Workspace owner {st.st_uid} must match allocated UID {uid}"
+            assert (
+                mode == 0o700
+            ), f"Workspace permissions must be 0o700, found {oct(mode)}"
 
             manifest = wdir / ".manifest.json"
             if manifest.exists():
                 m_mode = stat.S_IMODE(os.stat(manifest).st_mode)
-                assert m_mode == 0o600, f"Manifest file must be 0o600, found {oct(m_mode)}"
+                assert (
+                    m_mode == 0o600
+                ), f"Manifest file must be 0o600, found {oct(m_mode)}"
 
         res = await ps.execute(slot_id, roll, files, "audit.py")
         assert res["exit_code"] == 0, f"Execution failed: {res}"
 
         if ps.CAN_DROP_PRIVS:
-            assert f"CURRENT_UID={uid}" in res["stdout"], (
-                f"Student program did not drop privileges to UID {uid}. Output: {res['stdout']}"
-            )
+            assert (
+                f"CURRENT_UID={uid}" in res["stdout"]
+            ), f"Student program did not drop privileges to UID {uid}. Output: {res['stdout']}"
     finally:
         ps.purge_workspace(slot_id, roll)

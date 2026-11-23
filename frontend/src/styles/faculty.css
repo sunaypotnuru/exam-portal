@@ -399,7 +399,7 @@ button:disabled, button[disabled], button.banned {
   .f-sidebar { width: 210px; }
 }
 
-/* ======================== FACULTY JELLYFISH DARK THEME ======================== */
+/* ======================== FACULTY DARK THEME ======================== */
 body.theme-dark .faculty-root { background: #131421; color: #e2e8f0; }
 body.theme-dark .f-code-editor { background: #131421; }
 body.theme-dark .f-test-io pre { background: #131421; color: #e2e8f0; border-color: #232541; }

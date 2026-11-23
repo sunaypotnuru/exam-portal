@@ -11,7 +11,6 @@ import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
 import { facultyApi, downloadUrl } from '../../services/api';
 import { useLiveEvent } from '../../hooks/useFacultySocket';
-import { registerJellyFishTheme } from '../../services/editorExtensions';
 
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 
@@ -627,7 +626,6 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               ) : (
                 <Editor height="100%"
                   theme="vs"
-                  beforeMount={registerJellyFishTheme}
                   path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
                   value={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
                   options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: 'on' }} />

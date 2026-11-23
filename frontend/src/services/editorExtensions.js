@@ -1,11 +1,10 @@
 /**
  * EXAMPROCTOR v7.0 CLOUD — MONACO VS CODE EXTENSIONS & COMPREHENSIVE INTELLISENSE
- * Implements 5 popular VS Code extensions directly inside the browser editor:
- * 1. JellyFish Theme (pawelzborkar.jellyfish)
- * 2. Obsidian Dark Theme (Modern dark IDE palette)
- * 3. Error Lens (usernamehw.errorlens) - Inline error/warning highlighting
- * 4. Auto Close Tag (formulahendry.auto-close-tag) - Automatic HTML/XML tag closing
- * 5. Universal Polyglot IntelliSense & Auto-Completion:
+ * Implements VS Code extensions directly inside the browser editor:
+ * 1. Obsidian Dark Theme (Modern dark IDE palette)
+ * 2. Error Lens (usernamehw.errorlens) - Inline error/warning highlighting
+ * 3. Auto Close Tag (formulahendry.auto-close-tag) - Automatic HTML/XML tag closing
+ * 4. Universal Polyglot IntelliSense & Auto-Completion:
  *    - Python: Deep Learning (Torch, TF), Data Science (NumPy, Pandas, Sklearn, Matplotlib, Seaborn, Scipy, Statsmodels), Standard Library (os, sys, math, random, re, json)
  *    - C / C++: STL containers (vector, map, set, string, queue, stack), algorithm, cmath, iostream, std:: completions
  *    - Java: java.util.*, Scanner, ArrayList, HashMap, Math, Arrays, Collections, String methods
@@ -15,55 +14,7 @@
  */
 
 // =============================================================================
-// 1. JellyFish Theme Definition (Pawel Borkar Official Palette)
-// =============================================================================
-let themeRegistered = false;
-export function registerJellyFishTheme(monaco) {
-  if (themeRegistered) return;
-  themeRegistered = true;
-  monaco.editor.defineTheme('jellyfish', {
-    base: 'vs-dark',
-    inherit: true,
-    rules: [
-      { token: '', foreground: 'e2e8f0', background: '131421' },
-      { token: 'comment', foreground: '6272a4', fontStyle: 'italic' },
-      { token: 'keyword', foreground: '00e8c6', fontStyle: 'bold' },
-      { token: 'keyword.control', foreground: '9b6bdf' },
-      { token: 'operator', foreground: '00e8c6' },
-      { token: 'string', foreground: 'f1fa8c' },
-      { token: 'string.escape', foreground: '9b6bdf' },
-      { token: 'number', foreground: 'ff79c6' },
-      { token: 'type', foreground: '8be9fd', fontStyle: 'italic' },
-      { token: 'class', foreground: '8be9fd' },
-      { token: 'function', foreground: '50fa7b' },
-      { token: 'identifier', foreground: 'e2e8f0' },
-      { token: 'variable', foreground: 'ffb86c' },
-      { token: 'variable.parameter', foreground: 'ffb86c', fontStyle: 'italic' },
-      { token: 'delimiter', foreground: '9b6bdf' },
-      { token: 'tag', foreground: 'ff79c6', fontStyle: 'bold' },
-      { token: 'tag.id', foreground: '8be9fd' },
-      { token: 'attribute.name', foreground: '00e8c6' },
-      { token: 'attribute.value', foreground: 'f1fa8c' }
-    ],
-    colors: {
-      'editor.background': '#131421',
-      'editor.foreground': '#e2e8f0',
-      'editorCursor.foreground': '#00e8c6',
-      'editor.lineHighlightBackground': '#1b1c31',
-      'editorLineNumber.foreground': '#6272a4',
-      'editorLineNumber.activeForeground': '#00e8c6',
-      'editor.selectionBackground': '#23254180',
-      'editor.inactiveSelectionBackground': '#23254140',
-      'editorIndentGuide.background': '#232541',
-      'editorIndentGuide.activeBackground': '#00e8c6',
-      'editorBracketMatch.background': '#00e8c630',
-      'editorBracketMatch.border': '#00e8c6'
-    }
-  });
-}
-
-// =============================================================================
-// 1b. Obsidian Dark Theme Definition
+// 1. Obsidian Dark Theme Definition
 // =============================================================================
 let obsidianDarkThemeRegistered = false;
 export function registerObsidianDarkTheme(monaco) {

@@ -1,4 +1,5 @@
 """Test suite verifying Web Preview, HTML multi-file bundling, and React component workflows."""
+
 import pytest
 from conftest import auth, student_login
 
@@ -9,7 +10,12 @@ def web_student(client, fac):
     client.post(
         "/api/faculty/students",
         headers=fac,
-        json={"roll_number": "WEBDEV01", "full_name": "Web Developer", "year": "3rd Year", "password": "pw-web"},
+        json={
+            "roll_number": "WEBDEV01",
+            "full_name": "Web Developer",
+            "year": "3rd Year",
+            "password": "pw-web",
+        },
     )
     r = client.post(
         "/api/faculty/slots",
@@ -32,8 +38,15 @@ def web_student(client, fac):
     )
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
-    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
-    h = auth(student_login(client, slot["exam_lab_id"], "WEBDEV01", "pw-web", entry="enter-web"))
+    assert (
+        client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code
+        == 200
+    )
+    h = auth(
+        student_login(
+            client, slot["exam_lab_id"], "WEBDEV01", "pw-web", entry="enter-web"
+        )
+    )
     assert client.post("/api/student/start", headers=h).json()["status"] == "ACTIVE"
     return h
 
@@ -69,7 +82,10 @@ export default function App() {
 
     files_res = client.get("/api/student/files", headers=web_student)
     assert files_res.status_code == 200
-    f_map = {f["file_path"]: f.get("file_content", "") for f in files_res.json().get("files", [])}
+    f_map = {
+        f["file_path"]: f.get("file_content", "")
+        for f in files_res.json().get("files", [])
+    }
     assert "index.html" in f_map
     assert "style.css" in f_map
     assert "App.jsx" in f_map

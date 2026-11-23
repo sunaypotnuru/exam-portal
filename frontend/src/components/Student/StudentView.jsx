@@ -25,7 +25,7 @@ import { isPreviewable } from '../../services/webviewUtils';
 const PREVIEW_TAB = '__preview__';
 
 const MOD = isMac() ? 'Cmd' : 'Ctrl';
-import { registerJellyFishTheme, registerObsidianDarkTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
+import { registerObsidianDarkTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
 
 const LANG_BY_EXT = {
   py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript',
@@ -128,7 +128,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('uai_theme');
-      if (stored === 'dark' || stored === 'jellyfish' || stored === 'light') return stored;
+      if (stored === 'dark' || stored === 'light') return stored;
     }
     return 'light';
   });
@@ -143,7 +143,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       localStorage.setItem('uai_theme', theme);
     } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast', 'theme-jellyfish');
+      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
       document.body.classList.add(`theme-${theme}`);
       document.documentElement.setAttribute('data-theme', theme);
     }
@@ -462,7 +462,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   // ---- editor wiring ----------------------------------------------------------------
   const beforeMount = (monaco) => {
-    registerJellyFishTheme(monaco);
     registerObsidianDarkTheme(monaco);
     registerPylanceIntelliSense(monaco);
   };
@@ -1187,9 +1186,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               {' '}{showQuestion ? 'Hide Question' : 'View Question'}
             </button>
           )}
-          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'jellyfish' : 'light'))} title={`Current: ${theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}>
-            {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
-            {' '}{theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
+          <button className="stu-btn stu-btn-ghost sm" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))} title={`Current: ${theme === 'dark' ? 'Dark' : 'Light'}. Click to toggle.`}>
+            {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : <Sun size={13} color="#f59e0b" />}
+            {' '}{theme === 'dark' ? 'Dark' : 'Light'}
           </button>
           <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isBinary(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={reenterFs} title="Fullscreen"><Maximize2 size={14} /></button>
@@ -1519,7 +1518,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                       path={activeFile}
                       language={monacoLang(activeFile)}
                       value={contents[activeFile] ?? ''}
-                      theme={theme === 'dark' ? 'obsidian-dark' : theme === 'jellyfish' ? 'jellyfish' : 'vs'}
+                      theme={theme === 'dark' ? 'obsidian-dark' : 'vs'}
                       beforeMount={beforeMount}
                       onMount={onMount}
                       onChange={handleChange}

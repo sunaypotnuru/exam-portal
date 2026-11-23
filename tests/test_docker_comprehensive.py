@@ -5,6 +5,7 @@ Tests all 14 programming languages and system functionality in Docker
 These tests require a running Docker container at localhost:8000.
 Run with: pytest test_docker_comprehensive.py -v
 """
+
 import pytest
 import requests
 import time
@@ -30,8 +31,7 @@ def is_docker_available():
 
 # Skip all tests if Docker is not available
 pytestmark = pytest.mark.skipif(
-    not is_docker_available(),
-    reason="Docker container not running at localhost:8000"
+    not is_docker_available(), reason="Docker container not running at localhost:8000"
 )
 
 
@@ -42,13 +42,15 @@ def admin_token():
         response = requests.post(
             f"{BASE_URL}/api/faculty/login",
             json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
-            timeout=5
+            timeout=5,
         )
-        
+
         if response.status_code == 503:
             pytest.skip("Server is degraded (503) - skipping Docker tests")
-        
-        assert response.status_code == 200, f"Admin login failed: {response.status_code} - {response.text}"
+
+        assert (
+            response.status_code == 200
+        ), f"Admin login failed: {response.status_code} - {response.text}"
         return response.json()["token"]
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
         pytest.skip(f"Cannot connect to Docker container: {e}")
@@ -64,8 +66,9 @@ def admin_headers(admin_token):
 def test_slot(admin_headers):
     """Create a test exam slot for language testing"""
     import uuid
+
     unique_id = str(uuid.uuid4())[:8]
-    
+
     response = requests.post(
         f"{BASE_URL}/api/faculty/slots",
         headers=admin_headers,
@@ -76,20 +79,24 @@ def test_slot(admin_headers):
             "entry_password": "DockerTest123!",
             "viva_password": "VivaTest123!",
             "finish_password": "FinishTest123!",
-            "require_agent": False  # Disable agent requirement for Docker tests
-        }
+            "require_agent": False,  # Disable agent requirement for Docker tests
+        },
     )
-    
+
     if response.status_code != 200:
         print(f"Slot creation failed: {response.status_code}")
         print(f"Response: {response.text}")
-        pytest.skip(f"Could not create test slot: {response.status_code} - {response.text}")
-    
+        pytest.skip(
+            f"Could not create test slot: {response.status_code} - {response.text}"
+        )
+
     response_data = response.json()
     # The response has structure: {'slot': {...}, 'enrolled': 0}
-    slot_data = response_data.get('slot', response_data)
+    slot_data = response_data.get("slot", response_data)
     # Store the full lab_id for student login
-    slot_data['_full_lab_id'] = slot_data.get('exam_lab_id', f"UAIEXAM-DOCKER-TEST-{unique_id}")
+    slot_data["_full_lab_id"] = slot_data.get(
+        "exam_lab_id", f"UAIEXAM-DOCKER-TEST-{unique_id}"
+    )
     return slot_data
 
 
@@ -97,8 +104,9 @@ def test_slot(admin_headers):
 def test_student(admin_headers, test_slot):
     """Create and login a test student"""
     import uuid
+
     unique_roll = f"DT{str(uuid.uuid4())[:6].upper()}"
-    
+
     # Create student
     create_resp = requests.post(
         f"{BASE_URL}/api/faculty/students",
@@ -107,13 +115,15 @@ def test_student(admin_headers, test_slot):
             "roll_number": unique_roll,
             "password": "DockerTest123!",
             "full_name": "Docker Test Student",
-            "year": "Test Year"
-        }
+            "year": "Test Year",
+        },
     )
-    
+
     if create_resp.status_code != 200:
-        print(f"Student creation failed: {create_resp.status_code} - {create_resp.text}")
-    
+        print(
+            f"Student creation failed: {create_resp.status_code} - {create_resp.text}"
+        )
+
     # Enroll student in the slot
     enroll_resp = requests.post(
         f"{BASE_URL}/api/faculty/slots/{test_slot['id']}/candidates",
@@ -121,57 +131,55 @@ def test_student(admin_headers, test_slot):
         json={
             "roll_number": unique_roll,
             "full_name": "Docker Test Student",
-            "password": "DockerTest123!"
-        }
+            "password": "DockerTest123!",
+        },
     )
-    
+
     if enroll_resp.status_code != 200:
-        print(f"Student enrollment failed: {enroll_resp.status_code} - {enroll_resp.text}")
-    
+        print(
+            f"Student enrollment failed: {enroll_resp.status_code} - {enroll_resp.text}"
+        )
+
     # Launch slot (now that student is enrolled)
     launch_resp = requests.post(
-        f"{BASE_URL}/api/faculty/slots/{test_slot['id']}/launch",
-        headers=admin_headers
+        f"{BASE_URL}/api/faculty/slots/{test_slot['id']}/launch", headers=admin_headers
     )
-    
+
     if launch_resp.status_code != 200:
         print(f"Slot launch failed: {launch_resp.status_code} - {launch_resp.text}")
-    
+
     # Student login with entry_password
-    exam_lab_id = test_slot.get('exam_lab_id')
-    
+    exam_lab_id = test_slot.get("exam_lab_id")
+
     login_resp = requests.post(
         f"{BASE_URL}/api/student/login",
         json={
             "exam_lab_id": exam_lab_id,
             "roll_number": unique_roll,
             "password": "DockerTest123!",
-            "entry_password": "DockerTest123!"  # Add entry_password from slot
-        }
+            "entry_password": "DockerTest123!",  # Add entry_password from slot
+        },
     )
-    
+
     if login_resp.status_code != 200:
         print(f"Student login failed: {login_resp.status_code} - {login_resp.text}")
         pytest.skip(f"Could not login student: {login_resp.status_code}")
-    
+
     token = login_resp.json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
-    
+
     # Start exam
-    start_resp = requests.post(
-        f"{BASE_URL}/api/student/start",
-        headers=headers
-    )
-    
+    start_resp = requests.post(f"{BASE_URL}/api/student/start", headers=headers)
+
     if start_resp.status_code != 200:
         print(f"Exam start failed: {start_resp.status_code} - {start_resp.text}")
-    
+
     return {"token": token, "roll": unique_roll, "headers": headers}
 
 
 class TestDockerHealth:
     """Test Docker container health and basic functionality"""
-    
+
     def test_health_endpoint(self):
         """Health check endpoint should respond"""
         response = requests.get(f"{BASE_URL}/api/health", timeout=5)
@@ -179,22 +187,21 @@ class TestDockerHealth:
         data = response.json()
         # Health endpoint returns "ok" or "degraded", not "healthy"
         assert data["status"] in ["ok", "healthy", "degraded"]
-    
+
     def test_database_connection(self, admin_headers):
         """Database should be accessible"""
         response = requests.get(
-            f"{BASE_URL}/api/faculty/students",
-            headers=admin_headers
+            f"{BASE_URL}/api/faculty/students", headers=admin_headers
         )
         assert response.status_code == 200
         assert "students" in response.json()
-    
+
     def test_mysql_available(self):
         """MySQL container should be healthy"""
         # Test through health endpoint which checks DB
         response = requests.get(f"{BASE_URL}/api/health")
         assert response.status_code == 200
-    
+
     def test_postgres_available(self):
         """PostgreSQL container should be healthy"""
         response = requests.get(f"{BASE_URL}/api/health")
@@ -203,263 +210,279 @@ class TestDockerHealth:
 
 class TestLanguageSupport:
     """Test all 14 programming languages work in Docker"""
-    
+
     def test_python_execution(self, test_student):
         """Python code execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
+
         # Upload Python file
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "test.py",
-                    "file_content": "print('Python works!')",
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "test.py",
+                        "file_content": "print('Python works!')",
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         # Execute
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.py"}
+            json={"entry_file": "test.py"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
         assert "Python works!" in result["stdout"]
-    
+
     def test_javascript_execution(self, test_student):
         """JavaScript (Node.js) execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "test.js",
-                    "file_content": "console.log('JavaScript works!');",
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "test.js",
+                        "file_content": "console.log('JavaScript works!');",
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.js"}
+            json={"entry_file": "test.js"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
         assert "JavaScript works!" in result["stdout"]
-    
+
     def test_c_compilation_and_execution(self, test_student):
         """C compilation and execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
-        c_code = '''
+
+        c_code = """
 #include <stdio.h>
 int main() {
     printf("C works!\\n");
     return 0;
 }
-'''
-        
+"""
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "test.c",
-                    "file_content": c_code,
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "test.c",
+                        "file_content": c_code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.c"}
+            json={"entry_file": "test.c"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
         assert "C works!" in result["stdout"]
-    
+
     def test_cpp_compilation_and_execution(self, test_student):
         """C++ compilation and execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
-        cpp_code = '''
+
+        cpp_code = """
 #include <iostream>
 int main() {
     std::cout << "C++ works!" << std::endl;
     return 0;
 }
-'''
-        
+"""
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "test.cpp",
-                    "file_content": cpp_code,
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "test.cpp",
+                        "file_content": cpp_code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.cpp"}
+            json={"entry_file": "test.cpp"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
         assert "C++ works!" in result["stdout"]
-    
+
     def test_java_compilation_and_execution(self, test_student):
         """Java compilation and execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
-        java_code = '''
+
+        java_code = """
 public class Main {
     public static void main(String[] args) {
         System.out.println("Java works!");
     }
 }
-'''
-        
+"""
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "Main.java",
-                    "file_content": java_code,
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "Main.java",
+                        "file_content": java_code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "Main.java"}
+            json={"entry_file": "Main.java"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
         assert "Java works!" in result["stdout"]
-    
+
     def test_typescript_execution(self, test_student):
         """TypeScript execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
-        ts_code = '''
+
+        ts_code = """
 const message: string = "TypeScript works!";
 console.log(message);
-'''
-        
+"""
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "test.ts",
-                    "file_content": ts_code,
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "test.ts",
+                        "file_content": ts_code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.ts"}
+            json={"entry_file": "test.ts"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
         assert "TypeScript works!" in result["stdout"]
-    
+
     def test_go_execution(self, test_student):
         """Go execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
-        go_code = '''
+
+        go_code = """
 package main
 import "fmt"
 func main() {
     fmt.Println("Go works!")
 }
-'''
-        
+"""
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "main.go",
-                    "file_content": go_code,
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "main.go",
+                        "file_content": go_code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "main.go"}
+            json={"entry_file": "main.go"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
         assert "Go works!" in result["stdout"]
-    
+
     def test_rust_execution(self, test_student):
         """Rust execution in Docker"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
-        rust_code = '''
+
+        rust_code = """
 fn main() {
     println!("Rust works!");
 }
-'''
-        
+"""
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
             json={
-                "files": [{
-                    "file_path": "main.rs",
-                    "file_content": rust_code,
-                    "is_directory": False
-                }]
-            }
+                "files": [
+                    {
+                        "file_path": "main.rs",
+                        "file_content": rust_code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "main.rs"}
+            json={"entry_file": "main.rs"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
@@ -468,45 +491,61 @@ fn main() {
 
 class TestDependencies:
     """Test that all required libraries are installed in Docker"""
-    
+
     def test_python_numpy(self, test_student):
         """NumPy library available"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
+
         code = "import numpy as np; print(np.__version__)"
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
-            json={"files": [{"file_path": "test.py", "file_content": code, "is_directory": False}]}
+            json={
+                "files": [
+                    {
+                        "file_path": "test.py",
+                        "file_content": code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.py"}
+            json={"entry_file": "test.py"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
-    
+
     def test_python_pandas(self, test_student):
         """Pandas library available"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
+
         code = "import pandas as pd; print(pd.__version__)"
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
-            json={"files": [{"file_path": "test.py", "file_content": code, "is_directory": False}]}
+            json={
+                "files": [
+                    {
+                        "file_path": "test.py",
+                        "file_content": code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.py"}
+            json={"entry_file": "test.py"},
         )
-        
+
         assert response.status_code == 200
         result = response.json()
         assert result["exit_code"] == 0
@@ -514,31 +553,39 @@ class TestDependencies:
 
 class TestSecurity:
     """Test security features in Docker"""
-    
+
     def test_sandbox_isolation(self, test_student):
         """Sandbox should prevent file system access"""
         headers = {"Authorization": f"Bearer {test_student['token']}"}
-        
-        malicious_code = '''
+
+        malicious_code = """
 import os
 try:
     os.system('cat /etc/passwd')
 except:
     print('Blocked')
-'''
-        
+"""
+
         requests.put(
             f"{BASE_URL}/api/student/files",
             headers=headers,
-            json={"files": [{"file_path": "test.py", "file_content": malicious_code, "is_directory": False}]}
+            json={
+                "files": [
+                    {
+                        "file_path": "test.py",
+                        "file_content": malicious_code,
+                        "is_directory": False,
+                    }
+                ]
+            },
         )
-        
+
         response = requests.post(
             f"{BASE_URL}/api/student/run",
             headers=headers,
-            json={"entry_file": "test.py"}
+            json={"entry_file": "test.py"},
         )
-        
+
         # Should complete without exposing system files
         assert response.status_code == 200
 

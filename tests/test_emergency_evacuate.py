@@ -26,26 +26,36 @@ from security import agent_key
 @pytest.fixture
 def evac_env():
     uid = uuid.uuid4().hex[:6].upper()
-    slot = service.create_slot({
-        "exam_lab_id": f"UAI-EVAC-{uid}",
-        "exam_title": "Emergency Evacuate Lab",
-        "faculty_in_charge": "Dr. Invigilator",
-        "entry_password": "enter-pw",
-        "viva_password": "viva-pw",
-        "finish_password": "finish-pw",
-        "duration_mins": 90,
-        "num_sets": 1,
-    }, {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"})
+    slot = service.create_slot(
+        {
+            "exam_lab_id": f"UAI-EVAC-{uid}",
+            "exam_title": "Emergency Evacuate Lab",
+            "faculty_in_charge": "Dr. Invigilator",
+            "entry_password": "enter-pw",
+            "viva_password": "viva-pw",
+            "finish_password": "finish-pw",
+            "duration_mins": 90,
+            "num_sets": 1,
+        },
+        {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"},
+    )
 
     roll = f"EVAC-{uid}"
-    cand = service.add_candidate(slot["id"], {
-        "roll_number": roll,
-        "full_name": "Evacuation Test Student",
-        "password": "cand-pw",
-        "assigned_set": "SET_A",
-    }, {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"})
+    cand = service.add_candidate(
+        slot["id"],
+        {
+            "roll_number": roll,
+            "full_name": "Evacuation Test Student",
+            "password": "cand-pw",
+            "assigned_set": "SET_A",
+        },
+        {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"},
+    )
 
-    service.launch_slot(slot["id"], {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"})
+    service.launch_slot(
+        slot["id"],
+        {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"},
+    )
     slot = service.get_slot(slot["id"])
 
     return slot, cand
@@ -53,30 +63,53 @@ def evac_env():
 
 def test_evacuate_registered_candidate_rejected(evac_env):
     slot, cand = evac_env
-    faculty_user = {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"}
+    faculty_user = {
+        "email": "faculty@uai.edu",
+        "role": "FACULTY",
+        "full_name": "Dr. Invigilator",
+    }
     # Candidate status is REGISTERED (not yet started)
     with pytest.raises(ServiceError) as exc_info:
-        service.evacuate_candidate(slot["id"], cand["roll_number"], faculty_user, "Hardware froze")
+        service.evacuate_candidate(
+            slot["id"], cand["roll_number"], faculty_user, "Hardware froze"
+        )
     assert exc_info.value.status == 409
 
 
 def test_evacuate_active_candidate_flow(evac_env):
     slot, cand = evac_env
-    faculty_user = {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"}
+    faculty_user = {
+        "email": "faculty@uai.edu",
+        "role": "FACULTY",
+        "full_name": "Dr. Invigilator",
+    }
     roll = cand["roll_number"]
 
     # Student logs in and starts exam
     slot, cand, session_id = service.student_login(
-        slot["exam_lab_id"], "enter-pw", roll, "cand-pw", "127.0.0.1", "Mozilla/5.0", "fp-123"
+        slot["exam_lab_id"],
+        "enter-pw",
+        roll,
+        "cand-pw",
+        "127.0.0.1",
+        "Mozilla/5.0",
+        "fp-123",
     )
     cand = service.start_exam(slot, cand)
     assert cand["status"] == "ACTIVE"
     assert cand["active_session_id"] == session_id
 
     # Student saves some code drafts
-    service.save_drafts(slot, cand, [
-        {"file_path": "solution.py", "file_content": "print('hello exam evacuation world')"}
-    ])
+    service.save_drafts(
+        slot,
+        cand,
+        [
+            {
+                "file_path": "solution.py",
+                "file_content": "print('hello exam evacuation world')",
+            }
+        ],
+    )
 
     # Invigilator triggers emergency workstation evacuation
     reason = "Student laptop keyboard/screen froze during exam"
@@ -97,7 +130,10 @@ def test_evacuate_active_candidate_flow(evac_env):
     assert drafts[0]["file_content"] == "print('hello exam evacuation world')"
 
     # 4. Timeline event recorded in security_telemetry
-    events = repo.select("security_telemetry", {"slot_id": slot["id"], "event_type": "EMERGENCY_EVACUATE"})
+    events = repo.select(
+        "security_telemetry",
+        {"slot_id": slot["id"], "event_type": "EMERGENCY_EVACUATE"},
+    )
     assert len(events) >= 1
     assert events[0]["roll_number"] == roll
 
@@ -106,8 +142,13 @@ def test_evacuate_active_candidate_flow(evac_env):
     mock_request.client.host = "127.0.0.1"
     key = agent_key(slot["id"], roll)
     beat_resp = agent_heartbeat(
-        AgentBeat(slot_id=slot["id"], roll_number=roll, agent_key=key, info={"hostname": "stu-pc"}),
-        mock_request
+        AgentBeat(
+            slot_id=slot["id"],
+            roll_number=roll,
+            agent_key=key,
+            info={"hostname": "stu-pc"},
+        ),
+        mock_request,
     )
     assert beat_resp["command"] == "evacuate"
     assert beat_resp["status"] == "EVACUATED"
@@ -120,7 +161,13 @@ def test_evacuate_active_candidate_flow(evac_env):
 
     # 7. Student can re-login on a new or restarted workstation
     new_slot, new_cand, new_session_id = service.student_login(
-        slot["exam_lab_id"], "enter-pw", roll, "cand-pw", "127.0.0.1", "Mozilla/5.0", "fp-456"
+        slot["exam_lab_id"],
+        "enter-pw",
+        roll,
+        "cand-pw",
+        "127.0.0.1",
+        "Mozilla/5.0",
+        "fp-456",
     )
     assert new_cand["status"] == "ACTIVE"
     assert new_cand["active_session_id"] == new_session_id
@@ -134,12 +181,22 @@ def test_evacuate_active_candidate_flow(evac_env):
 
 def test_api_cand_evacuate_endpoint(evac_env):
     slot, cand = evac_env
-    faculty_user = {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"}
+    faculty_user = {
+        "email": "faculty@uai.edu",
+        "role": "FACULTY",
+        "full_name": "Dr. Invigilator",
+    }
     roll = cand["roll_number"]
 
     # Start candidate
     slot, cand, _ = service.student_login(
-        slot["exam_lab_id"], "enter-pw", roll, "cand-pw", "127.0.0.1", "Mozilla/5.0", "fp-test"
+        slot["exam_lab_id"],
+        "enter-pw",
+        roll,
+        "cand-pw",
+        "127.0.0.1",
+        "Mozilla/5.0",
+        "fp-test",
     )
     service.start_exam(slot, cand)
 
@@ -156,12 +213,22 @@ def test_api_cand_evacuate_endpoint(evac_env):
 
 def test_evacuate_submitted_and_locked_states(evac_env):
     slot, cand = evac_env
-    faculty_user = {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"}
+    faculty_user = {
+        "email": "faculty@uai.edu",
+        "role": "FACULTY",
+        "full_name": "Dr. Invigilator",
+    }
     roll = cand["roll_number"]
 
     # Start candidate
     slot, cand, _ = service.student_login(
-        slot["exam_lab_id"], "enter-pw", roll, "cand-pw", "127.0.0.1", "Mozilla/5.0", "fp-test2"
+        slot["exam_lab_id"],
+        "enter-pw",
+        roll,
+        "cand-pw",
+        "127.0.0.1",
+        "Mozilla/5.0",
+        "fp-test2",
     )
     service.start_exam(slot, cand)
 
@@ -170,7 +237,9 @@ def test_evacuate_submitted_and_locked_states(evac_env):
     locked_cand = service.get_candidate(slot["id"], roll)
     assert locked_cand["is_locked"] is True
     assert locked_cand["status"] == "ACTIVE"
-    evac_locked = service.evacuate_candidate(slot["id"], roll, faculty_user, "Hardware malfunction while locked")
+    evac_locked = service.evacuate_candidate(
+        slot["id"], roll, faculty_user, "Hardware malfunction while locked"
+    )
     assert evac_locked.get("agent_info", {}).get("evacuated") is True
 
     # 2. Candidate who has SUBMITTED cannot be evacuated
@@ -179,6 +248,8 @@ def test_evacuate_submitted_and_locked_states(evac_env):
     assert sub_cand["status"] == "SUBMITTED"
 
     with pytest.raises(ServiceError) as exc_info:
-        service.evacuate_candidate(slot["id"], roll, faculty_user, "Attempt evacuate submitted")
+        service.evacuate_candidate(
+            slot["id"], roll, faculty_user, "Attempt evacuate submitted"
+        )
     assert exc_info.value.status == 409
     assert "already submitted" in exc_info.value.detail.lower()

@@ -31,45 +31,61 @@ M, L = px.MAC, px.LX
 # -----------------------------------------------------------------------------
 # macOS key policy
 # -----------------------------------------------------------------------------
-@pytest.mark.parametrize("code,flags,fragment", [
-    (M["TAB"], CMD, "Cmd+Tab"),
-    (M["GRAVE"], CMD, "Cmd+`"),
-    (M["SPACE"], CMD, "Spotlight"),
-    (M["ESC"], CMD | OPT, "Force Quit"),
-    (M["Q"], CMD, "Cmd+Q"),
-    (M["H"], CMD, "hide"),
-    (M["M"], CMD, "minimise"),
-    (M["W"], CMD, "close"),
-    (M["T"], CMD, "Cmd+T/N"),
-    (M["N"], CMD | SHIFT, "Cmd+T/N"),
-    (M["3"], CMD | SHIFT, "screenshot"),
-    (M["4"], CMD | SHIFT, "screenshot"),
-    (M["5"], CMD | SHIFT, "screenshot"),
-    (M["6"], CMD | SHIFT, "screenshot"),
-    (M["F"], CMD | CTRL, "Cmd+Ctrl+F"),
-    (M["D"], CMD | OPT, "Dock"),
-    (M["F12"], 0, "DevTools"),
-    (M["I"], CMD | OPT, "DevTools"),
-    (M["UP"], CTRL, "Mission Control"),
-    (M["LEFT"], CTRL, "Mission Control"),
-    (M["F3"], 0, "Function key"),
-    (M["2"], CMD, "tab switch"),
-    (M["L"], CMD, "dialog"),
-])
+@pytest.mark.parametrize(
+    "code,flags,fragment",
+    [
+        (M["TAB"], CMD, "Cmd+Tab"),
+        (M["GRAVE"], CMD, "Cmd+`"),
+        (M["SPACE"], CMD, "Spotlight"),
+        (M["ESC"], CMD | OPT, "Force Quit"),
+        (M["Q"], CMD, "Cmd+Q"),
+        (M["H"], CMD, "hide"),
+        (M["M"], CMD, "minimise"),
+        (M["W"], CMD, "close"),
+        (M["T"], CMD, "Cmd+T/N"),
+        (M["N"], CMD | SHIFT, "Cmd+T/N"),
+        (M["3"], CMD | SHIFT, "screenshot"),
+        (M["4"], CMD | SHIFT, "screenshot"),
+        (M["5"], CMD | SHIFT, "screenshot"),
+        (M["6"], CMD | SHIFT, "screenshot"),
+        (M["F"], CMD | CTRL, "Cmd+Ctrl+F"),
+        (M["D"], CMD | OPT, "Dock"),
+        (M["F12"], 0, "DevTools"),
+        (M["I"], CMD | OPT, "DevTools"),
+        (M["UP"], CTRL, "Mission Control"),
+        (M["LEFT"], CTRL, "Mission Control"),
+        (M["F3"], 0, "Function key"),
+        (M["2"], CMD, "tab switch"),
+        (M["L"], CMD, "dialog"),
+    ],
+)
 def test_mac_blocked_shortcuts(code, flags, fragment):
     res = px.mac_key_policy(code, flags, browser_fg=True)
     assert res is not None, f"code {code} flags {flags:#x} should be blocked"
     assert fragment.lower() in res[1].lower()
 
 
-@pytest.mark.parametrize("code,flags", [
-    (M["C"], CMD), (M["Z"], CMD), (M["A"], CMD), (M["F"], CMD), (M["G"], CMD),  # normal editing
-    (M["LEFT"], CMD), (M["RIGHT"], CMD),   # line start/end in the editor
-    (M["LEFT"], OPT), (M["RIGHT"], OPT),   # word navigation
-    (M["A"], 0), (M["SPACE"], 0), (M["RETURN"], 0), (M["TAB"], 0),
-    (M["COMMA"], 0), (M["E"], OPT),         # Option-letter typing (accents)
-    (M["RETURN"], CMD),                     # Cmd+Enter = run in the exam IDE
-])
+@pytest.mark.parametrize(
+    "code,flags",
+    [
+        (M["C"], CMD),
+        (M["Z"], CMD),
+        (M["A"], CMD),
+        (M["F"], CMD),
+        (M["G"], CMD),  # normal editing
+        (M["LEFT"], CMD),
+        (M["RIGHT"], CMD),  # line start/end in the editor
+        (M["LEFT"], OPT),
+        (M["RIGHT"], OPT),  # word navigation
+        (M["A"], 0),
+        (M["SPACE"], 0),
+        (M["RETURN"], 0),
+        (M["TAB"], 0),
+        (M["COMMA"], 0),
+        (M["E"], OPT),  # Option-letter typing (accents)
+        (M["RETURN"], CMD),  # Cmd+Enter = run in the exam IDE
+    ],
+)
 def test_mac_allowed_shortcuts(code, flags):
     assert px.mac_key_policy(code, flags, browser_fg=True) is None
 
@@ -77,9 +93,16 @@ def test_mac_allowed_shortcuts(code, flags):
 def test_mac_save_and_paste_depend_on_browser_focus():
     assert px.mac_key_policy(M["S"], CMD, browser_fg=True) is None  # IDE "Save all"
     assert px.mac_key_policy(M["S"], CMD, browser_fg=False) is not None
-    assert px.mac_key_policy(M["V"], CMD, browser_fg=True) is None  # in-editor paste (clipboard is flushed by the agent)
-    assert px.mac_key_policy(M["V"], CMD, browser_fg=False)[0] == "CLIPBOARD_PASTE_BLOCKED"
-    assert px.mac_key_policy(M["V"], CMD | OPT, browser_fg=True)[0] == "CLIPBOARD_PASTE_BLOCKED"
+    assert (
+        px.mac_key_policy(M["V"], CMD, browser_fg=True) is None
+    )  # in-editor paste (clipboard is flushed by the agent)
+    assert (
+        px.mac_key_policy(M["V"], CMD, browser_fg=False)[0] == "CLIPBOARD_PASTE_BLOCKED"
+    )
+    assert (
+        px.mac_key_policy(M["V"], CMD | OPT, browser_fg=True)[0]
+        == "CLIPBOARD_PASTE_BLOCKED"
+    )
 
 
 # -----------------------------------------------------------------------------
@@ -89,41 +112,59 @@ def lx(code, ctrl=False, shift=False, alt=False, meta=False, fg=True):
     return px.linux_key_policy(code, ctrl, shift, alt, meta, fg)
 
 
-@pytest.mark.parametrize("kwargs,fragment", [
-    (dict(code=L["LMETA"]), "Super"),
-    (dict(code=L["RMETA"]), "Super"),
-    (dict(code=L["D"], meta=True), "Super+key"),
-    (dict(code=L["TAB"], alt=True), "Alt+Tab"),
-    (dict(code=L["F4"], alt=True), "Alt+Function"),
-    (dict(code=L["F3"], ctrl=True, alt=True), "Ctrl+Alt"),   # VT switch
-    (dict(code=L["T"], ctrl=True, alt=True), "Ctrl+Alt"),    # open terminal
-    (dict(code=L["DELETE"], ctrl=True, alt=True), "Ctrl+Alt"),
-    (dict(code=L["SYSRQ"]), "PrintScreen"),
-    (dict(code=L["F12"]), "DevTools"),
-    (dict(code=L["I"], ctrl=True, shift=True), "DevTools"),
-    (dict(code=L["U"], ctrl=True), "DevTools"),
-    (dict(code=L["ESC"], ctrl=True, shift=True), "Esc"),
-    (dict(code=L["TAB"], ctrl=True), "Ctrl+Tab"),
-    (dict(code=L["T"], ctrl=True), "browser shortcut"),
-    (dict(code=L["N"], ctrl=True, shift=True), "browser shortcut"),
-    (dict(code=L["O"], ctrl=True), "dialog"),
-    (dict(code=L["COMPOSE"]), "Context menu"),
-    (dict(code=115), "Media"),   # KEY_VOLUMEUP
-    (dict(code=116), "Media"),   # KEY_POWER
-])
+@pytest.mark.parametrize(
+    "kwargs,fragment",
+    [
+        (dict(code=L["LMETA"]), "Super"),
+        (dict(code=L["RMETA"]), "Super"),
+        (dict(code=L["D"], meta=True), "Super+key"),
+        (dict(code=L["TAB"], alt=True), "Alt+Tab"),
+        (dict(code=L["F4"], alt=True), "Alt+Function"),
+        (dict(code=L["F3"], ctrl=True, alt=True), "Ctrl+Alt"),  # VT switch
+        (dict(code=L["T"], ctrl=True, alt=True), "Ctrl+Alt"),  # open terminal
+        (dict(code=L["DELETE"], ctrl=True, alt=True), "Ctrl+Alt"),
+        (dict(code=L["SYSRQ"]), "PrintScreen"),
+        (dict(code=L["F12"]), "DevTools"),
+        (dict(code=L["I"], ctrl=True, shift=True), "DevTools"),
+        (dict(code=L["U"], ctrl=True), "DevTools"),
+        (dict(code=L["ESC"], ctrl=True, shift=True), "Esc"),
+        (dict(code=L["TAB"], ctrl=True), "Ctrl+Tab"),
+        (dict(code=L["T"], ctrl=True), "browser shortcut"),
+        (dict(code=L["N"], ctrl=True, shift=True), "browser shortcut"),
+        (dict(code=L["O"], ctrl=True), "dialog"),
+        (dict(code=L["COMPOSE"]), "Context menu"),
+        (dict(code=115), "Media"),  # KEY_VOLUMEUP
+        (dict(code=116), "Media"),  # KEY_POWER
+    ],
+)
 def test_linux_blocked_shortcuts(kwargs, fragment):
     res = lx(**kwargs)
     assert res is not None, kwargs
     assert fragment.lower() in res[1].lower()
 
 
-@pytest.mark.parametrize("kwargs", [
-    dict(code=L["A"]), dict(code=L["SPACE"]), dict(code=L["ENTER"]), dict(code=L["BACKSPACE"]), dict(code=L["TAB"]),
-    dict(code=L["C"], ctrl=True), dict(code=L["Z"], ctrl=True), dict(code=L["A"], ctrl=True), dict(code=L["F"], ctrl=True),
-    dict(code=L["ENTER"], ctrl=True),          # run in the exam IDE
-    dict(code=L["Q"]),                         # AltGr+Q (RALT is never a tracked modifier) must type a character
-    dict(code=L["E"], shift=True), dict(code=L["LEFT"], ctrl=True), dict(code=L["F2"]), dict(code=L["F5"]),
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(code=L["A"]),
+        dict(code=L["SPACE"]),
+        dict(code=L["ENTER"]),
+        dict(code=L["BACKSPACE"]),
+        dict(code=L["TAB"]),
+        dict(code=L["C"], ctrl=True),
+        dict(code=L["Z"], ctrl=True),
+        dict(code=L["A"], ctrl=True),
+        dict(code=L["F"], ctrl=True),
+        dict(code=L["ENTER"], ctrl=True),  # run in the exam IDE
+        dict(
+            code=L["Q"]
+        ),  # AltGr+Q (RALT is never a tracked modifier) must type a character
+        dict(code=L["E"], shift=True),
+        dict(code=L["LEFT"], ctrl=True),
+        dict(code=L["F2"]),
+        dict(code=L["F5"]),
+    ],
+)
 def test_linux_allowed_shortcuts(kwargs):
     assert lx(**kwargs) is None, kwargs
 
@@ -141,7 +182,9 @@ def test_linux_save_and_paste_depend_on_browser_focus():
 # -----------------------------------------------------------------------------
 class RecordingGuard(px.LinuxKeyboardGuard):
     def __init__(self):
-        super().__init__(on_block=lambda r: self.blocked.append(r), is_browser_fg=lambda: True)
+        super().__init__(
+            on_block=lambda r: self.blocked.append(r), is_browser_fg=lambda: True
+        )
         self.blocked, self.out = [], []
 
     def _emit(self, etype, code, value):
@@ -162,12 +205,19 @@ def test_guard_swallows_blocked_chord_including_repeat_and_release():
     g = RecordingGuard()
     g.key(L["LALT"], 1)
     g.key(L["TAB"], 1)
-    g.key(L["TAB"], 2)   # auto-repeat
+    g.key(L["TAB"], 2)  # auto-repeat
     g.key(L["TAB"], 0)
     g.key(L["LALT"], 0)
     forwarded = [(c, v) for _t, c, v in g.out]
-    assert (L["TAB"], 1) not in forwarded and (L["TAB"], 2) not in forwarded and (L["TAB"], 0) not in forwarded
-    assert forwarded == [(L["LALT"], 1), (L["LALT"], 0)]      # modifiers are never left stuck
+    assert (
+        (L["TAB"], 1) not in forwarded
+        and (L["TAB"], 2) not in forwarded
+        and (L["TAB"], 0) not in forwarded
+    )
+    assert forwarded == [
+        (L["LALT"], 1),
+        (L["LALT"], 0),
+    ]  # modifiers are never left stuck
     assert len(g.blocked) == 1 and g.blocked[0][0] == "KEYBOARD_TRAP_BLOCKED"
 
 
@@ -183,7 +233,7 @@ def test_guard_swallows_super_press_and_release():
 def test_guard_altgr_chord_is_not_a_shortcut():
     g = RecordingGuard()
     g.key(L["RALT"], 1)
-    g.key(L["Q"], 1)   # AltGr+Q = '@' on many layouts
+    g.key(L["Q"], 1)  # AltGr+Q = '@' on many layouts
     assert (1, L["Q"], 1) in g.out and not g.blocked
 
 
@@ -196,50 +246,107 @@ def test_guard_passes_syn_events_through():
 # -----------------------------------------------------------------------------
 # process matching
 # -----------------------------------------------------------------------------
-@pytest.mark.parametrize("name,path", [
-    ("discord", ""), ("Discord", "/opt/discord/Discord"), ("firefox", "/usr/lib/firefox/firefox"), ("slack", ""),
-    ("code", "/usr/share/code/code"), ("anydesk", ""), ("obs", ""), ("teamviewer", ""), ("claude", ""),
-    ("msedge", "/opt/microsoft/msedge/msedge"), ("chromium", "/usr/lib/chromium/chromium"), ("opera", ""),
-    ("cody", ""), ("supermaven", ""),
-    ("Electron", "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"),
-    ("Messages", "/System/Applications/Messages.app/Contents/MacOS/Messages"),
-    ("Safari", "/Applications/Safari.app/Contents/MacOS/Safari"),
-    ("Slack Helper", "/Applications/Slack.app/Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper"),
-    ("ngrok", "/usr/local/bin/ngrok"),
-    ("cloudflared", "/usr/bin/cloudflared"),
-    ("socat", "/usr/bin/socat"),
-    ("localtunnel", ""),
-])
+@pytest.mark.parametrize(
+    "name,path",
+    [
+        ("discord", ""),
+        ("Discord", "/opt/discord/Discord"),
+        ("firefox", "/usr/lib/firefox/firefox"),
+        ("slack", ""),
+        ("code", "/usr/share/code/code"),
+        ("anydesk", ""),
+        ("obs", ""),
+        ("teamviewer", ""),
+        ("claude", ""),
+        ("msedge", "/opt/microsoft/msedge/msedge"),
+        ("chromium", "/usr/lib/chromium/chromium"),
+        ("opera", ""),
+        ("cody", ""),
+        ("supermaven", ""),
+        ("Electron", "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"),
+        ("Messages", "/System/Applications/Messages.app/Contents/MacOS/Messages"),
+        ("Safari", "/Applications/Safari.app/Contents/MacOS/Safari"),
+        (
+            "Slack Helper",
+            "/Applications/Slack.app/Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper",
+        ),
+        ("ngrok", "/usr/local/bin/ngrok"),
+        ("cloudflared", "/usr/bin/cloudflared"),
+        ("socat", "/usr/bin/socat"),
+        ("localtunnel", ""),
+    ],
+)
 def test_blacklisted_processes_are_matched(name, path):
     assert px.is_blacklisted_posix(name, path), (name, path)
 
 
-@pytest.mark.parametrize("name,path", [
-    ("chrome", "/opt/google/chrome/chrome"), ("Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-    ("Google Chrome Helper", "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"),
-    ("python3", "/usr/bin/python3"), ("bash", "/bin/bash"), ("sudo", "/usr/bin/sudo"), ("systemd", "/sbin/init"),
-    ("paste", "/usr/bin/paste"),            # coreutils - must never be mistaken for the macOS "Paste" app
-    ("mail", "/usr/bin/mail"), ("tor", "/usr/bin/tor"), ("peek", ""),
-    ("Terminal", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
-    ("", ""),
-    # macOS system app background extension workers — they have .app paths but must never be killed
-    ("com.apple.Notes.WidgetExtension", "/System/Applications/Notes.app/Contents/PlugIns/com.apple.Notes.WidgetExtension.appex/Contents/MacOS/com.apple.Notes.WidgetExtension"),
-    ("SafariWidgetExtension", "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/PlugIns/SafariWidgetExtension.appex/Contents/MacOS/SafariWidgetExtension"),
-    ("ScreenshotControls", "/System/Applications/Utilities/Screenshot.app/Contents/PlugIns/ScreenshotControls.appex/Contents/MacOS/ScreenshotControls"),
-    ("Messages Assistant Extension", "/System/Applications/Messages.app/Contents/PlugIns/Messages Assistant Extension.appex/Contents/MacOS/Messages Assistant Extension"),
-])
+@pytest.mark.parametrize(
+    "name,path",
+    [
+        ("chrome", "/opt/google/chrome/chrome"),
+        (
+            "Google Chrome",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ),
+        (
+            "Google Chrome Helper",
+            "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+        ),
+        ("python3", "/usr/bin/python3"),
+        ("bash", "/bin/bash"),
+        ("sudo", "/usr/bin/sudo"),
+        ("systemd", "/sbin/init"),
+        (
+            "paste",
+            "/usr/bin/paste",
+        ),  # coreutils - must never be mistaken for the macOS "Paste" app
+        ("mail", "/usr/bin/mail"),
+        ("tor", "/usr/bin/tor"),
+        ("peek", ""),
+        (
+            "Terminal",
+            "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+        ),
+        ("", ""),
+        # macOS system app background extension workers — they have .app paths but must never be killed
+        (
+            "com.apple.Notes.WidgetExtension",
+            "/System/Applications/Notes.app/Contents/PlugIns/com.apple.Notes.WidgetExtension.appex/Contents/MacOS/com.apple.Notes.WidgetExtension",
+        ),
+        (
+            "SafariWidgetExtension",
+            "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/PlugIns/SafariWidgetExtension.appex/Contents/MacOS/SafariWidgetExtension",
+        ),
+        (
+            "ScreenshotControls",
+            "/System/Applications/Utilities/Screenshot.app/Contents/PlugIns/ScreenshotControls.appex/Contents/MacOS/ScreenshotControls",
+        ),
+        (
+            "Messages Assistant Extension",
+            "/System/Applications/Messages.app/Contents/PlugIns/Messages Assistant Extension.appex/Contents/MacOS/Messages Assistant Extension",
+        ),
+    ],
+)
 def test_safe_processes_are_never_matched(name, path):
     assert not px.is_blacklisted_posix(name, path), (name, path)
 
 
 def test_mac_only_names_match_bundles_but_not_bare_executables():
-    assert px.is_blacklisted_posix("Paste", "/Applications/Paste.app/Contents/MacOS/Paste")
+    assert px.is_blacklisted_posix(
+        "Paste", "/Applications/Paste.app/Contents/MacOS/Paste"
+    )
     assert not px.is_blacklisted_posix("paste", "")
 
 
 def test_protected_pids_cover_self_and_pid1():
     import os
-    procs = [(1, 0, "init", ""), (50, 1, "bash", ""), (os.getpid(), 50, "python3", ""), (900, 1, "discord", "")]
+
+    procs = [
+        (1, 0, "init", ""),
+        (50, 1, "bash", ""),
+        (os.getpid(), 50, "python3", ""),
+        (900, 1, "discord", ""),
+    ]
     keep = px.protected_pids(procs)
     assert {1, 50, os.getpid()} <= keep and 900 not in keep
 
@@ -249,40 +356,55 @@ def test_protected_pids_cover_self_and_pid1():
 # -----------------------------------------------------------------------------
 def test_server_origin():
     assert px.server_origin("http://10.0.0.5:8000/") == "http://10.0.0.5:8000"
-    assert px.server_origin("https://exam.lab.local/path?q=1") == "https://exam.lab.local"
+    assert (
+        px.server_origin("https://exam.lab.local/path?q=1") == "https://exam.lab.local"
+    )
     assert px.server_origin("not a url") == ""
 
 
 def test_browser_policy_contents():
     pol = px.build_browser_policy("http://10.0.0.5:8000/")
     assert pol["DeveloperToolsAvailability"] == 2
-    assert pol["URLBlocklist"] == ["*"] and pol["URLAllowlist"] == ["http://10.0.0.5:8000"]
-    assert pol["IncognitoModeAvailability"] == 1 and pol["BrowserGuestModeEnabled"] is False
+    assert pol["URLBlocklist"] == ["*"] and pol["URLAllowlist"] == [
+        "http://10.0.0.5:8000"
+    ]
+    assert (
+        pol["IncognitoModeAvailability"] == 1
+        and pol["BrowserGuestModeEnabled"] is False
+    )
     assert pol["ExtensionInstallBlocklist"] == ["*"]
 
 
 def test_linux_policy_apply_and_restore(tmp_path, monkeypatch):
     chrome_top = tmp_path / "etc" / "opt" / "chrome"
     chrome_top.mkdir(parents=True)
-    dirs = (str(chrome_top / "policies" / "managed"), str(tmp_path / "etc" / "chromium" / "policies" / "managed"))
+    dirs = (
+        str(chrome_top / "policies" / "managed"),
+        str(tmp_path / "etc" / "chromium" / "policies" / "managed"),
+    )
     monkeypatch.setattr(px, "IS_MAC", False)
     monkeypatch.setattr(px, "LINUX_POLICY_DIRS", dirs)
     state = tmp_path / "state"
     written = px.policy_apply("http://10.0.0.5:8000/", str(state))
-    assert len(written) == 1 and written[0].endswith(px.POLICY_FILE)   # chromium is not installed -> untouched
+    assert len(written) == 1 and written[0].endswith(
+        px.POLICY_FILE
+    )  # chromium is not installed -> untouched
     data = json.loads(Path(written[0]).read_text())
     assert data["URLAllowlist"] == ["http://10.0.0.5:8000"]
     assert json.loads((state / "policy_state.json").read_text())["written"] == written
     removed = px.policy_restore(str(state))
     assert removed == written and not Path(written[0]).exists()
-    assert px.policy_restore(str(state)) == []   # idempotent
+    assert px.policy_restore(str(state)) == []  # idempotent
 
 
 def test_mac_policy_apply_and_restore(tmp_path, monkeypatch):
-    plists = (str(tmp_path / "Managed Preferences" / "com.google.Chrome.plist"), str(tmp_path / "Managed Preferences" / "com.microsoft.Edge.plist"))
+    plists = (
+        str(tmp_path / "Managed Preferences" / "com.google.Chrome.plist"),
+        str(tmp_path / "Managed Preferences" / "com.microsoft.Edge.plist"),
+    )
     monkeypatch.setattr(px, "IS_MAC", True)
     monkeypatch.setattr(px, "MAC_POLICY_PLISTS", plists)
-    monkeypatch.setattr(px, "_run", lambda *a, **k: (0, ""))   # no killall cfprefsd
+    monkeypatch.setattr(px, "_run", lambda *a, **k: (0, ""))  # no killall cfprefsd
     written = px.policy_apply("https://exam.lab.local/", str(tmp_path / "state"))
     assert sorted(written) == sorted(plists)
     with open(plists[0], "rb") as fh:
@@ -300,14 +422,24 @@ def test_policy_requires_root(monkeypatch, capsys):
 # helpers
 # -----------------------------------------------------------------------------
 def test_app_bundle_name():
-    assert px.app_bundle_name("/Applications/Visual Studio Code.app/Contents/MacOS/Electron") == "visual studio code"
+    assert (
+        px.app_bundle_name(
+            "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"
+        )
+        == "visual studio code"
+    )
     assert px.app_bundle_name("/usr/bin/python3") == ""
 
 
 def test_kill_tree_orders_children_before_parent(monkeypatch):
     killed = []
     monkeypatch.setattr(px.os, "kill", lambda pid, sig: killed.append(pid))
-    procs = [(10, 1, "a", ""), (11, 10, "b", ""), (12, 11, "c", ""), (99, 1, "other", "")]
+    procs = [
+        (10, 1, "a", ""),
+        (11, 10, "b", ""),
+        (12, 11, "c", ""),
+        (99, 1, "other", ""),
+    ]
     px.kill_tree(10, procs)
     assert killed == [12, 11, 10]
 
@@ -321,14 +453,18 @@ posix_only = pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX h
 @posix_only
 def test_process_snapshot_sees_this_process():
     import os
+
     assert os.getpid() in {p[0] for p in px.process_snapshot()}
 
 
 @posix_only
 def test_watchdog_class_builds_and_reports_capabilities(tmp_path):
     import proctor_agent
+
     sys.modules.setdefault("proctor_agent", proctor_agent)
-    wd = px.make_watchdog("http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path))
+    wd = px.make_watchdog(
+        "http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path)
+    )
     try:
         info = wd._live_info()
         assert "monitors" in info and "keyboard_lock" in info
@@ -343,6 +479,7 @@ def test_watchdog_class_builds_and_reports_capabilities(tmp_path):
 def test_keyboard_backends_share_the_run_signature():
     """Regression: the watchdog calls backend.run(running, on_ready) for BOTH macOS and Linux backends."""
     import inspect
+
     for cls in (px.MacEventTap, px.LinuxKeyboardGuard):
         params = list(inspect.signature(cls.run).parameters)
         assert params == ["self", "running", "on_ready"], (cls.__name__, params)
@@ -351,6 +488,7 @@ def test_keyboard_backends_share_the_run_signature():
 @posix_only
 def test_linux_guard_refuses_politely_without_root():
     import os
+
     if os.geteuid() == 0:
         pytest.skip("running as root")
     msg = px.LinuxKeyboardGuard(lambda r: None, lambda: True).run(lambda: True)
@@ -373,7 +511,10 @@ def test_macos_trackpad_gestures_configuration():
     }
     assert expected_int_keys.issubset(set(WatchdogClass._TRACKPAD_INT_KEYS))
     assert "com.apple.AppleMultitouchTrackpad" in WatchdogClass._TRACKPAD_DOMAINS
-    assert "com.apple.driver.AppleBluetoothMultitouch.trackpad" in WatchdogClass._TRACKPAD_DOMAINS
+    assert (
+        "com.apple.driver.AppleBluetoothMultitouch.trackpad"
+        in WatchdogClass._TRACKPAD_DOMAINS
+    )
 
 
 @posix_only
@@ -383,19 +524,32 @@ def test_macos_trackpad_lock_and_restore_cycle(tmp_path):
         pytest.skip("macOS-only live defaults test")
 
     import proctor_agent
+
     sys.modules.setdefault("proctor_agent", proctor_agent)
-    wd = px.make_watchdog("http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path))
+    wd = px.make_watchdog(
+        "http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path)
+    )
 
     state_file = tmp_path / "dock_state.json"
     # Call _dock_lock
     wd._dock_lock()
     assert state_file.is_file(), "dock_state.json should be written by _dock_lock"
     saved = json.loads(state_file.read_text())
-    assert "com.apple.AppleMultitouchTrackpad:TrackpadThreeFingerHorizSwipeGesture" in saved
+    assert (
+        "com.apple.AppleMultitouchTrackpad:TrackpadThreeFingerHorizSwipeGesture"
+        in saved
+    )
     assert "dock:mcx-expose-disabled" in saved
 
     # Verify defaults were written to 0
-    rc, val = px._run(["defaults", "read", "com.apple.AppleMultitouchTrackpad", "TrackpadThreeFingerHorizSwipeGesture"])
+    rc, val = px._run(
+        [
+            "defaults",
+            "read",
+            "com.apple.AppleMultitouchTrackpad",
+            "TrackpadThreeFingerHorizSwipeGesture",
+        ]
+    )
     assert rc == 0 and val.strip() == "0"
 
     # Call _dock_restore
@@ -407,39 +561,83 @@ def test_macos_trackpad_lock_and_restore_cycle(tmp_path):
 def test_exam_browsers_strictly_chrome():
     """Requirement 1: EXAM_BROWSERS must be strictly Google Chrome (no Edge, no Chromium)."""
     expected = {
-        "chrome", "google-chrome", "google-chrome-stable", "google chrome", "google chrome helper",
+        "chrome",
+        "google-chrome",
+        "google-chrome-stable",
+        "google chrome",
+        "google chrome helper",
         "chrome_crashpad_handler",
     }
     assert px.EXAM_BROWSERS == expected
-    for forbidden in ("msedge", "microsoft edge", "microsoft-edge", "microsoft-edge-stable", "chromium", "chromium-browser", "chromium-bin"):
+    for forbidden in (
+        "msedge",
+        "microsoft edge",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+        "chromium",
+        "chromium-browser",
+        "chromium-bin",
+    ):
         assert forbidden not in px.EXAM_BROWSERS
 
 
 def test_blacklist_posix_comprehensive_browsers_and_ai():
     """Requirement 2 & 3: BLACKLIST_POSIX contains Edge, Opera, Brave, Vivaldi, Arc, and modern AI tools."""
     for b in (
-        "msedge", "microsoft edge", "microsoft-edge", "microsoft-edge-stable", "msedgeview2",
-        "opera", "opera gx", "opera_gx", "operagx",
-        "brave", "brave-browser", "brave browser",
-        "vivaldi", "vivaldi-bin",
-        "arc", "arc browser",
-        "chromium", "chromium-browser", "chromium-bin",
+        "msedge",
+        "microsoft edge",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+        "msedgeview2",
+        "opera",
+        "opera gx",
+        "opera_gx",
+        "operagx",
+        "brave",
+        "brave-browser",
+        "brave browser",
+        "vivaldi",
+        "vivaldi-bin",
+        "arc",
+        "arc browser",
+        "chromium",
+        "chromium-browser",
+        "chromium-bin",
     ):
         assert b in px.BLACKLIST_POSIX, f"Browser {b} should be in BLACKLIST_POSIX"
 
     for ai in (
-        "cody", "supermaven", "continue", "mitmproxy", "mitmweb", "mitmdump",
-        "cluely", "interviewcoder", "finalroundai", "deepseek", "grok",
-        "chatbox", "cherrystudio", "warp", "copilot", "chatgpt", "claude",
+        "cody",
+        "supermaven",
+        "continue",
+        "mitmproxy",
+        "mitmweb",
+        "mitmdump",
+        "cluely",
+        "interviewcoder",
+        "finalroundai",
+        "deepseek",
+        "grok",
+        "chatbox",
+        "cherrystudio",
+        "warp",
+        "copilot",
+        "chatgpt",
+        "claude",
     ):
-        assert ai in px.BLACKLIST_POSIX, f"AI/cheat app {ai} should be in BLACKLIST_POSIX"
+        assert (
+            ai in px.BLACKLIST_POSIX
+        ), f"AI/cheat app {ai} should be in BLACKLIST_POSIX"
 
 
 def test_is_blacklisted_posix_matches_all_required_threats():
     """Verify is_blacklisted_posix triggers on Edge, Opera variants, Cody, Supermaven, Mitmproxy, Warp, etc."""
     threats = [
         ("msedge", "/opt/microsoft/msedge/msedge"),
-        ("Microsoft Edge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        (
+            "Microsoft Edge",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ),
         ("opera", "/usr/bin/opera"),
         ("opera gx", "/Applications/Opera GX.app/Contents/MacOS/Opera GX"),
         ("opera_gx", "/usr/bin/opera_gx"),
@@ -450,7 +648,10 @@ def test_is_blacklisted_posix_matches_all_required_threats():
         ("continue", "/usr/bin/continue"),
         ("mitmproxy", "/usr/local/bin/mitmproxy"),
         ("cluely", "/usr/bin/cluely"),
-        ("interviewcoder", "/Applications/InterviewCoder.app/Contents/MacOS/InterviewCoder"),
+        (
+            "interviewcoder",
+            "/Applications/InterviewCoder.app/Contents/MacOS/InterviewCoder",
+        ),
         ("finalroundai", "/Applications/FinalRoundAI.app/Contents/MacOS/FinalRoundAI"),
         ("deepseek", "/usr/bin/deepseek"),
         ("grok", "/usr/bin/grok"),
@@ -459,7 +660,9 @@ def test_is_blacklisted_posix_matches_all_required_threats():
         ("warp", "/Applications/Warp.app/Contents/MacOS/Warp"),
     ]
     for name, path in threats:
-        assert px.is_blacklisted_posix(name, path), f"Expected {name} ({path}) to be blacklisted"
+        assert px.is_blacklisted_posix(
+            name, path
+        ), f"Expected {name} ({path}) to be blacklisted"
 
 
 def test_dock_autohide_and_keys():
@@ -490,8 +693,11 @@ def test_linux_panel_suppression_mock(tmp_path, monkeypatch):
     monkeypatch.setattr(px, "_run", mock_run)
 
     import proctor_agent
+
     sys.modules.setdefault("proctor_agent", proctor_agent)
-    wd = px.make_watchdog("http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path))
+    wd = px.make_watchdog(
+        "http://localhost:8000", "slot-1", "ROLL1", "key", str(tmp_path)
+    )
     wd._fg_supported = True
 
     # Call _dock_lock on Linux
@@ -518,8 +724,11 @@ def test_linux_panel_suppression_mock(tmp_path, monkeypatch):
 def test_focus_exam_window_strictly_chrome(monkeypatch):
     """Requirement 5: Verify _focus_exam_window only focuses Google Chrome."""
     import proctor_agent
+
     sys.modules.setdefault("proctor_agent", proctor_agent)
-    wd = px.make_watchdog("http://localhost:8000", "slot-1", "ROLL1", "key", str(wd_tmp := "/tmp"))
+    wd = px.make_watchdog(
+        "http://localhost:8000", "slot-1", "ROLL1", "key", str(wd_tmp := "/tmp")
+    )
 
     # On macOS
     mac_cmds = []
@@ -535,6 +744,7 @@ def test_focus_exam_window_strictly_chrome(monkeypatch):
     linux_cmds = []
     monkeypatch.setattr(px, "IS_MAC", False)
     wd._fg_supported = True
+
     def mock_linux_run(cmd, **kw):
         linux_cmds.append(cmd)
         if "getwindowname" in cmd:
@@ -542,25 +752,34 @@ def test_focus_exam_window_strictly_chrome(monkeypatch):
         if "search" in cmd:
             return (0, "99999")
         return (0, "")
+
     monkeypatch.setattr(px, "_run", mock_linux_run)
     wd._focus_exam_window()
     # Check for windowactivate with --sync flag (actual implementation uses --sync)
-    assert any(c[:2] == ["xdotool", "windowactivate"] and "99999" in c for c in linux_cmds), f"Expected windowactivate command with window ID 99999, got: {linux_cmds}"
+    assert any(
+        c[:2] == ["xdotool", "windowactivate"] and "99999" in c for c in linux_cmds
+    ), f"Expected windowactivate command with window ID 99999, got: {linux_cmds}"
     assert "edge" not in str(linux_cmds)
 
 
 def test_is_kiosk_chrome_process_disambiguation(monkeypatch):
     """Requirement 6: Verify Chrome kiosk session vs rogue multi-profile disambiguation."""
     kiosk_cmd = "/opt/google/chrome/chrome --kiosk --user-data-dir=/tmp/kiosk_profile http://localhost:8000/?kiosk=1"
-    rogue_cmd = "/opt/google/chrome/chrome --user-data-dir=/home/student/.config/google-chrome"
+    rogue_cmd = (
+        "/opt/google/chrome/chrome --user-data-dir=/home/student/.config/google-chrome"
+    )
     plain_cmd = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-    monkeypatch.setattr(px, "get_process_cmdline", lambda pid: {
-        100: kiosk_cmd,
-        200: rogue_cmd,
-        300: plain_cmd,
-        400: "",
-    }.get(pid, ""))
+    monkeypatch.setattr(
+        px,
+        "get_process_cmdline",
+        lambda pid: {
+            100: kiosk_cmd,
+            200: rogue_cmd,
+            300: plain_cmd,
+            400: "",
+        }.get(pid, ""),
+    )
 
     assert px.is_kiosk_chrome_process(100, server_host="localhost") is True
     assert px.is_kiosk_chrome_process(200, server_host="localhost") is False
@@ -576,7 +795,9 @@ def test_posix_window_title_blacklist_and_exam_filter():
     assert "cheat engine" in px.BLACKLIST_WINDOW_TITLES
     assert "devtools" in px.BLACKLIST_WINDOW_TITLES
 
-    wd = px._make_watchdog_class()("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+    wd = px._make_watchdog_class()(
+        "http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state"
+    )
     assert wd._is_exam_title("UAI Lab Examinations")
     assert wd._is_exam_title("Online Exam Portal")
 
@@ -611,8 +832,14 @@ def test_remote_access_tools_detection_posix():
     remote_tools = [
         ("anydesk", "/usr/bin/anydesk"),
         ("teamviewer", "/opt/teamviewer/tv_bin/teamviewerd"),
-        ("chrome-remote-desktop-host", "/opt/google/chrome-remote-desktop/chrome-remote-desktop-host"),
-        ("remoting-me2me-host", "/opt/google/chrome-remote-desktop/remoting-me2me-host"),
+        (
+            "chrome-remote-desktop-host",
+            "/opt/google/chrome-remote-desktop/chrome-remote-desktop-host",
+        ),
+        (
+            "remoting-me2me-host",
+            "/opt/google/chrome-remote-desktop/remoting-me2me-host",
+        ),
         ("vncviewer", "/usr/bin/vncviewer"),
         ("vncserver", "/usr/bin/vncserver"),
         ("tigervncserver", "/usr/bin/tigervncserver"),
@@ -664,7 +891,9 @@ def test_zero_audio_disruption_posix():
             # Subsequent duplicate lock announcement should be suppressed
             mock_thread.reset_mock()
             wd._speak("Your exam is locked. Contact the invigilator.")
-            assert not mock_thread.called, "Duplicate lock announcements must be suppressed"
+            assert (
+                not mock_thread.called
+            ), "Duplicate lock announcements must be suppressed"
 
 
 def test_agent_package_modules_and_factory():
@@ -718,6 +947,7 @@ def test_linux_workspace_and_touchpad_dock_lock():
     wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
 
     calls = []
+
     def mock_run(cmd, **kwargs):
         calls.append(cmd)
         if "num-workspaces" in cmd and "get" in cmd:
@@ -729,27 +959,60 @@ def test_linux_workspace_and_touchpad_dock_lock():
         if "disable-while-typing" in cmd and "range" in cmd:
             return 0, "type b"
         if cmd == ["xinput", "list"]:
-            return 0, "⎡ Virtual core pointer\n⎜   ↳ SynPS/2 Synaptics TouchPad id=11 [slave pointer (2)]"
+            return (
+                0,
+                "⎡ Virtual core pointer\n⎜   ↳ SynPS/2 Synaptics TouchPad id=11 [slave pointer (2)]",
+            )
         return 0, ""
 
-    with patch.object(px, "IS_MAC", False), patch.object(px, "IS_LINUX", True), \
-         patch.object(px, "_have", lambda tool: tool in ("gsettings", "xinput")), \
-         patch.object(px, "_run", side_effect=mock_run):
+    with patch.object(px, "IS_MAC", False), patch.object(
+        px, "IS_LINUX", True
+    ), patch.object(
+        px, "_have", lambda tool: tool in ("gsettings", "xinput")
+    ), patch.object(
+        px, "_run", side_effect=mock_run
+    ):
         wd._dock_lock()
 
         # Check saved values
-        assert wd._dock_saved.get("gsettings:org.gnome.desktop.wm.preferences:num-workspaces") == "4"
-        assert wd._dock_saved.get("gsettings:org.gnome.shell.overrides:dynamic-workspaces") == "true"
+        assert (
+            wd._dock_saved.get(
+                "gsettings:org.gnome.desktop.wm.preferences:num-workspaces"
+            )
+            == "4"
+        )
+        assert (
+            wd._dock_saved.get("gsettings:org.gnome.shell.overrides:dynamic-workspaces")
+            == "true"
+        )
 
         # Check that num-workspaces was set to 1 (locking workspaces to eliminate multi-finger swiping)
-        set_workspace_calls = [c for c in calls if c[:4] == ["gsettings", "set", "org.gnome.desktop.wm.preferences", "num-workspaces"]]
+        set_workspace_calls = [
+            c
+            for c in calls
+            if c[:4]
+            == [
+                "gsettings",
+                "set",
+                "org.gnome.desktop.wm.preferences",
+                "num-workspaces",
+            ]
+        ]
         assert len(set_workspace_calls) == 1
         assert set_workspace_calls[0][4] == "1"
 
         # Check that xinput horizontal scroll was disabled and 2-finger vertical scroll enabled
         xinput_calls = [c for c in calls if c[:2] == ["xinput", "set-prop"]]
         assert any("libinput Horizontal Scroll Enabled" in c for c in xinput_calls)
-        assert ["xinput", "set-prop", "11", "libinput Scroll Method Enabled", "1", "0", "0"] in xinput_calls
+        assert [
+            "xinput",
+            "set-prop",
+            "11",
+            "libinput Scroll Method Enabled",
+            "1",
+            "0",
+            "0",
+        ] in xinput_calls
 
 
 def test_linux_trackpad_disabled_when_mouse_present():
@@ -758,6 +1021,7 @@ def test_linux_trackpad_disabled_when_mouse_present():
     wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
 
     calls = []
+
     def mock_run(cmd, **kwargs):
         calls.append(cmd)
         if cmd == ["xinput", "list"]:
@@ -768,14 +1032,13 @@ def test_linux_trackpad_disabled_when_mouse_present():
             )
         return 0, ""
 
-    with patch.object(px, "IS_MAC", False), patch.object(px, "IS_LINUX", True), \
-         patch.object(px, "_have", lambda tool: tool in ("xinput",)), \
-         patch.object(px, "_run", side_effect=mock_run):
+    with patch.object(px, "IS_MAC", False), patch.object(
+        px, "IS_LINUX", True
+    ), patch.object(px, "_have", lambda tool: tool in ("xinput",)), patch.object(
+        px, "_run", side_effect=mock_run
+    ):
         wd._dock_lock()
 
         assert wd._dock_saved.get("xinput:11:Device Enabled") == "1"
         set_prop_calls = [c for c in calls if c[:2] == ["xinput", "set-prop"]]
         assert ["xinput", "set-prop", "11", "Device Enabled", "0"] in set_prop_calls
-
-
-

@@ -313,6 +313,16 @@ class ExamService:
         logger = logging.getLogger("exam_service")
 
         try:
+            if not ip and details and isinstance(details, dict):
+                ip = str(details.get("ip") or details.get("client_ip") or "")
+            if not ip and slot_id and target:
+                try:
+                    c = self.get_candidate(slot_id, target)
+                    if c and c.get("last_ip"):
+                        ip = c["last_ip"]
+                except Exception:
+                    pass
+
             audit_entry = {
                 "id": _id("a"),
                 "actor": actor,
@@ -1530,6 +1540,7 @@ class ExamService:
         roll_number: str,
         mode: str = "MANUAL",
         submitted_by: str = "",
+        ip: str = "",
     ) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
         roll = roll_number.strip().upper()
@@ -1656,6 +1667,7 @@ class ExamService:
             except Exception:
                 pass
 
+        client_ip = ip or cand.get("last_ip") or ""
         self.log_event(
             slot,
             cand,
@@ -1665,6 +1677,17 @@ class ExamService:
                 "evaluation": evaluation,
             },
             source="SERVER",
+            ip=client_ip,
+        )
+        self.audit(
+            actor=submitted_by
+            or ("SYSTEM" if mode != "MANUAL" else cand["roll_number"]),
+            role="STUDENT" if mode == "MANUAL" else "SYSTEM",
+            action="EXAM_SUBMITTED",
+            slot_id=slot["id"],
+            target=cand["roll_number"],
+            details={"mode": mode, "score": final_score, "max_score": max_score},
+            ip=client_ip,
         )
         hub.send_student(
             slot["id"],
@@ -2299,7 +2322,18 @@ class ExamService:
                 raise ServiceError(
                     401, "Invalid Exam Lab ID, entry password, roll number or password."
                 )
-            if cand["status"] == "SUBMITTED":
+            if cand["status"] in ("SUBMITTED", "COMPLETED", "TERMINATED"):
+                self.audit(
+                    clean_roll,
+                    "STUDENT",
+                    "LOGIN_BLOCKED_POST_SUBMISSION",
+                    slot["id"],
+                    clean_roll,
+                    {
+                        "detail": f"Attempted login after exam was submitted ({cand['status']})"
+                    },
+                    ip,
+                )
                 raise ServiceError(403, "You have already submitted this examination.")
             if (
                 cand["status"] == "REGISTERED"
@@ -3038,6 +3072,13 @@ class ExamService:
             ):
                 details["label"] = f"Pre-exam cleanup: {details.get('label') or label}"
 
+        client_ip = (
+            ip
+            or (cand.get("last_ip") if isinstance(cand, dict) else "")
+            or (details.get("ip") if isinstance(details, dict) else "")
+            or (details.get("client_ip") if isinstance(details, dict) else "")
+            or ""
+        )
         row = {
             "id": _id("t"),
             "slot_id": slot["id"],
@@ -3047,7 +3088,7 @@ class ExamService:
             "points": effective_points,
             "source": source[:20],
             "details": details,
-            "client_ip": ip or "",
+            "client_ip": client_ip,
             "timestamp": utcnow(),
         }
         repo.insert("security_telemetry", row)
@@ -3634,7 +3675,7 @@ class ExamService:
 
     # ------------------------------------------------------------------ submission
     def seal_submission(
-        self, slot, cand, mode: str = "MANUAL", submitted_by: str = ""
+        self, slot, cand, mode: str = "MANUAL", submitted_by: str = "", ip: str = ""
     ) -> Dict[str, Any]:
         if slot.get("status") == "DRAFT":
             raise ServiceError(
@@ -3649,6 +3690,7 @@ class ExamService:
                 cand["roll_number"],
                 mode=mode_clean,
                 submitted_by=submitted_by,
+                ip=ip,
             )
         with self.lock_for(*key):
             cand = self.get_candidate(slot["id"], cand["roll_number"], fresh=True)
@@ -3755,6 +3797,7 @@ class ExamService:
             "SLOT_COMPLETED": "AUTO_SUBMITTED",
         }
         ev = ev_map.get(mode_clean, "EXAM_SUBMITTED")
+        client_ip = ip or cand.get("last_ip") or ""
         self.log_event(
             slot,
             cand,
@@ -3764,6 +3807,21 @@ class ExamService:
                 "hmac": evidence["hmac_signature"][:16],
             },
             source="SERVER",
+            ip=client_ip,
+        )
+        self.audit(
+            actor=submitted_by
+            or ("SYSTEM" if mode_clean != "MANUAL" else cand["roll_number"]),
+            role="STUDENT" if mode_clean == "MANUAL" else "SYSTEM",
+            action=ev,
+            slot_id=slot["id"],
+            target=cand["roll_number"],
+            details={
+                "mode": mode_clean,
+                "files": evidence.get("total_files", 0),
+                "hmac": evidence.get("hmac_signature", "")[:16],
+            },
+            ip=client_ip,
         )
         hub.send_student(
             slot["id"],

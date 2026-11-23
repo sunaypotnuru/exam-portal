@@ -2,12 +2,14 @@
 Verifies that student machine learning and deep learning scripts compile, train,
 evaluate, and generate headless Matplotlib/Seaborn plots cleanly inside the sandbox.
 """
+
 import os
 import pytest
 from conftest import auth, student_login
 
 try:
     import tensorflow as tf
+
     HAS_TF = True
 except ImportError:
     HAS_TF = False
@@ -19,7 +21,12 @@ def dl_student(client, fac):
     client.post(
         "/api/faculty/students",
         headers=fac,
-        json={"roll_number": "DLSTUDENT01", "full_name": "DL Researcher", "year": "4th Year", "password": "pw-dl"},
+        json={
+            "roll_number": "DLSTUDENT01",
+            "full_name": "DL Researcher",
+            "year": "4th Year",
+            "password": "pw-dl",
+        },
     )
     r = client.post(
         "/api/faculty/slots",
@@ -42,8 +49,15 @@ def dl_student(client, fac):
     )
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
-    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
-    h = auth(student_login(client, slot["exam_lab_id"], "DLSTUDENT01", "pw-dl", entry="enter-dl"))
+    assert (
+        client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code
+        == 200
+    )
+    h = auth(
+        student_login(
+            client, slot["exam_lab_id"], "DLSTUDENT01", "pw-dl", entry="enter-dl"
+        )
+    )
     assert client.post("/api/student/start", headers=h).json()["status"] == "ACTIVE"
     return h
 
@@ -52,10 +66,18 @@ def test_tensorflow_neural_net_and_plot(client, dl_student):
     """Run a real TensorFlow/Keras training loop that saves a training loss plot."""
     # Check if tensorflow is available in the current environment
     check_code = "import importlib.util; print('TF_OK' if importlib.util.find_spec('tensorflow') else 'NO_TF')"
-    client.put("/api/student/files", headers=dl_student, json={"files": [{"file_path": "check.py", "file_content": check_code}]})
-    chk = client.post("/api/student/run", headers=dl_student, json={"entry_file": "check.py"}).json()
+    client.put(
+        "/api/student/files",
+        headers=dl_student,
+        json={"files": [{"file_path": "check.py", "file_content": check_code}]},
+    )
+    chk = client.post(
+        "/api/student/run", headers=dl_student, json={"entry_file": "check.py"}
+    ).json()
     if "TF_OK" not in chk.get("stdout", ""):
-        pytest.skip("TensorFlow is not installed in the local host test environment (installed inside Docker).")
+        pytest.skip(
+            "TensorFlow is not installed in the local host test environment (installed inside Docker)."
+        )
 
     dl_script = """
 import os
@@ -122,7 +144,9 @@ plt.show()
     assert plot_art["size"] > 1000
 
     # Verify download of generated image artifact
-    img_res = client.get(f"/api/student/artifacts/{plot_art['path']}", headers=dl_student)
+    img_res = client.get(
+        f"/api/student/artifacts/{plot_art['path']}", headers=dl_student
+    )
     assert img_res.status_code == 200
     assert img_res.headers.get("content-type") == "image/png"
     assert img_res.content[:8] == b"\x89PNG\r\n\x1a\n", "Must be a valid PNG binary"

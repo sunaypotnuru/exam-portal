@@ -19,11 +19,15 @@ def test_config_orders_dotenv_before_data_dir():
     """Verify config.py calls _load_dotenv before initializing DATA_DIR."""
     config_path = Path(config.__file__).resolve()
     content = config_path.read_text(encoding="utf-8")
-    dotenv_idx = content.find("_load_dotenv(PROJECT_ROOT / \".env\")")
+    dotenv_idx = content.find('_load_dotenv(PROJECT_ROOT / ".env")')
     data_dir_idx = content.find("DATA_DIR = Path(")
-    assert dotenv_idx != -1, "_load_dotenv(PROJECT_ROOT / '.env') must exist in config.py"
+    assert (
+        dotenv_idx != -1
+    ), "_load_dotenv(PROJECT_ROOT / '.env') must exist in config.py"
     assert data_dir_idx != -1, "DATA_DIR = Path(...) must exist in config.py"
-    assert dotenv_idx < data_dir_idx, "_load_dotenv must be executed before DATA_DIR assignment"
+    assert (
+        dotenv_idx < data_dir_idx
+    ), "_load_dotenv must be executed before DATA_DIR assignment"
 
 
 def test_config_data_dir_reflects_dotenv_value(tmp_path):
@@ -46,7 +50,9 @@ import config
 assert Path(config.DATA_DIR).resolve() == Path(r"{custom_dir}").resolve(), f"DATA_DIR mismatch: {{config.DATA_DIR}}"
 print("DATA_DIR_OK")
 """
-    proc = subprocess.run([sys.executable, "-c", code], env=sub_env, capture_output=True, text=True)
+    proc = subprocess.run(
+        [sys.executable, "-c", code], env=sub_env, capture_output=True, text=True
+    )
     assert proc.returncode == 0, f"STDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
     assert "DATA_DIR_OK" in proc.stdout
 
@@ -109,7 +115,11 @@ def test_add_candidate_rejects_dangerous_roll():
         actor,
     )
     with pytest.raises(ServiceError) as exc_info:
-        service.add_candidate(slot["id"], {"roll_number": 'HACK"&calc&"', "full_name": "Attacker"}, actor=actor)
+        service.add_candidate(
+            slot["id"],
+            {"roll_number": 'HACK"&calc&"', "full_name": "Attacker"},
+            actor=actor,
+        )
     assert exc_info.value.status == 400
     assert "unsupported characters" in str(exc_info.value.detail).lower()
 
@@ -127,7 +137,9 @@ def test_kiosk_bat_rejects_unsafe_roll(tmp_path, monkeypatch):
     req.base_url = "http://localhost:8000/"
     req.headers = {}
     with pytest.raises(HTTPException) as exc_info:
-        _kiosk_bat(req, lab_id="LAB-1", roll='SAFE"&calc', slot_id="slot-1", key="safe-key")
+        _kiosk_bat(
+            req, lab_id="LAB-1", roll='SAFE"&calc', slot_id="slot-1", key="safe-key"
+        )
     assert exc_info.value.status_code == 500
     assert "contains an unsafe character" in exc_info.value.detail
 
@@ -146,6 +158,7 @@ def test_kiosk_bat_rejects_unsafe_server_url():
 def test_kiosk_bat_raises_when_template_missing(tmp_path, monkeypatch):
     """Verify _kiosk_bat raises HTTPException 500 if launch_exam_kiosk.bat is missing."""
     import main
+
     monkeypatch.setattr(main, "PROJECT_ROOT", tmp_path / "nonexistent_root")
     monkeypatch.setattr(main, "BASE_DIR", tmp_path / "nonexistent_base")
     req = MagicMock()
@@ -170,7 +183,9 @@ def test_kiosk_bat_still_works_for_safe_values(client):
     """Verify downloading kiosk launcher works normally for valid configuration."""
     r = client.get("/api/kiosk/launcher.bat")
     assert r.status_code == 200
-    assert 'attachment; filename="UAI_Exam_Kiosk.bat"' in r.headers.get("Content-Disposition", "")
+    assert 'attachment; filename="UAI_Exam_Kiosk.bat"' in r.headers.get(
+        "Content-Disposition", ""
+    )
     content = r.text
     # The 5 placeholders must be gone and the URL must be embedded
     for placeholder in (
@@ -189,10 +204,13 @@ def test_kiosk_zip_sanitizes_roll_filename():
     import io
     import zipfile
     from main import _kiosk_zip
+
     req = MagicMock()
     req.base_url = "http://localhost:8000/"
     req.headers = {}
-    zip_bytes = _kiosk_zip(req, lab_id="LAB-1", roll="TEST/EVIL", slot_id="slot-1", key="key123")
+    zip_bytes = _kiosk_zip(
+        req, lab_id="LAB-1", roll="TEST/EVIL", slot_id="slot-1", key="key123"
+    )
     zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
     names = zf.namelist()
     assert any(n.startswith("UAI_Exam_Kiosk_TEST_EVIL.bat") for n in names)
@@ -202,6 +220,7 @@ def test_kiosk_zip_sanitizes_roll_filename():
 def test_enroll_from_directory_skips_invalid_rolls(monkeypatch):
     """Verify enroll_from_directory ignores invalid rolls present in legacy database."""
     from database import repo
+
     actor = {"email": "admin@example.test", "role": "SUPER_ADMIN"}
     slot = service.create_slot(
         {
@@ -218,14 +237,20 @@ def test_enroll_from_directory_skips_invalid_rolls(monkeypatch):
     )
     # Mock academic_students to return one invalid roll and one valid roll
     fake_students = [
-        {"roll_number": 'LEGACY"&calc', "full_name": "Bad Roll", "password_hash": "hash1"},
+        {
+            "roll_number": 'LEGACY"&calc',
+            "full_name": "Bad Roll",
+            "password_hash": "hash1",
+        },
         {"roll_number": "VALID001", "full_name": "Good Roll", "password_hash": "hash2"},
     ]
     orig_select = repo.select
+
     def mock_select(table, *args, **kwargs):
         if table == "academic_students":
             return fake_students
         return orig_select(table, *args, **kwargs)
+
     monkeypatch.setattr(repo, "select", mock_select)
     enrolled = service.enroll_from_directory(slot["id"], "1st Year", actor, quiet=True)
     assert enrolled == 1

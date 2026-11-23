@@ -440,14 +440,17 @@ def _is_private_peer(host: str) -> bool:
 
 
 def client_ip(request: Request) -> str:
-    peer = request.client.host if (request and request.client) else ""
-    if TRUST_PROXY_HEADERS and request and _is_private_peer(peer):
-        xfwd = request.headers.get("x-forwarded-for")
-        if xfwd:
-            return xfwd.split(",")[-1].strip()
-        xreal = request.headers.get("x-real-ip")
-        if xreal:
-            return xreal.strip()
+    if not request:
+        return ""
+    peer = request.client.host if request.client else ""
+    xfwd = request.headers.get("x-forwarded-for")
+    if xfwd:
+        first = xfwd.split(",")[0].strip()
+        if first:
+            return first
+    xreal = request.headers.get("x-real-ip")
+    if xreal and xreal.strip():
+        return xreal.strip()
     return peer
 
 
@@ -1301,12 +1304,18 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
 
 
 @app.post("/api/student/submit")
-def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
+def student_submit(
+    req: SubmitReq, request: Request, ctx: StudentCtx = Depends(student_auth)
+):
     fresh_cand = service.get_candidate(
         ctx.slot["id"], ctx.cand["roll_number"], fresh=True
     )
-    if not fresh_cand or fresh_cand["status"] == "SUBMITTED":
-        raise HTTPException(409, "Already submitted.")
+    if not fresh_cand or fresh_cand["status"] in (
+        "SUBMITTED",
+        "COMPLETED",
+        "TERMINATED",
+    ):
+        raise HTTPException(409, "Already submitted. Examination is sealed.")
     if fresh_cand["status"] != "ACTIVE":
         raise HTTPException(409, "Exam not started.")
     ctx.cand = fresh_cand
@@ -1375,7 +1384,11 @@ def student_submit(req: SubmitReq, ctx: StudentCtx = Depends(student_auth)):
             if exc.status not in (410, 423):
                 raise
     sub = service.seal_submission(
-        ctx.slot, ctx.cand, mode="MANUAL", submitted_by=actor_desc or "finish-password"
+        ctx.slot,
+        ctx.cand,
+        mode="MANUAL",
+        submitted_by=actor_desc or "finish-password",
+        ip=client_ip(request),
     )
     return {
         "success": True,
@@ -1488,12 +1501,18 @@ def student_mcq_response(req: MCQResponseReq, ctx: StudentCtx = Depends(student_
 
 
 @app.post("/api/student/mcq/submit")
-def student_mcq_submit(req: MCQSubmitReq, ctx: StudentCtx = Depends(student_auth)):
+def student_mcq_submit(
+    req: MCQSubmitReq, request: Request, ctx: StudentCtx = Depends(student_auth)
+):
     fresh_cand = service.get_candidate(
         ctx.slot["id"], ctx.cand["roll_number"], fresh=True
     )
-    if not fresh_cand or fresh_cand["status"] == "SUBMITTED":
-        raise HTTPException(409, "Already submitted.")
+    if not fresh_cand or fresh_cand["status"] in (
+        "SUBMITTED",
+        "COMPLETED",
+        "TERMINATED",
+    ):
+        raise HTTPException(409, "Already submitted. Examination is sealed.")
     if fresh_cand["status"] != "ACTIVE":
         raise HTTPException(409, "Exam not started.")
 
@@ -1530,6 +1549,7 @@ def student_mcq_submit(req: MCQSubmitReq, ctx: StudentCtx = Depends(student_auth
         fresh_cand["roll_number"],
         mode="MANUAL",
         submitted_by=actor_desc or "student-mcq",
+        ip=client_ip(request),
     )
     return {
         "success": True,
@@ -3405,7 +3425,9 @@ def cand_evacuate(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/force-submit")
-def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
+def cand_force_submit(
+    slot_id: str, roll: str, request: Request, user=Depends(faculty_auth)
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
@@ -3414,9 +3436,17 @@ def cand_force_submit(slot_id: str, roll: str, user=Depends(faculty_auth)):
     _assert_live_proctoring_allowed(slot, cand)
     if cand["status"] == "REGISTERED":
         raise HTTPException(409, "Candidate has not started.")
-    sub = service.seal_submission(slot, cand, mode="FORCED", submitted_by=user["email"])
+    ip = client_ip(request)
+    sub = service.seal_submission(
+        slot, cand, mode="FORCED", submitted_by=user["email"], ip=ip
+    )
     service.audit(
-        user["email"], user["role"], "FORCE_SUBMIT", slot["id"], cand["roll_number"]
+        user["email"],
+        user["role"],
+        "FORCE_SUBMIT",
+        slot["id"],
+        cand["roll_number"],
+        ip=ip,
     )
     return {"success": True, "hmac_signature": sub["hmac_signature"]}
 

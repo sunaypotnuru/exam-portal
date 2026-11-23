@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, Lock, Mail, ArrowRight } from 'lucide-react';
+import { AlertCircle, Lock, Mail, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import Sidebar from './Sidebar';
@@ -45,6 +45,7 @@ function FacultyLogin({ onLogin }) {
   const { branding } = useBranding() || {};
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (e) => {
@@ -82,7 +83,38 @@ function FacultyLogin({ onLogin }) {
           <div className="f-input-icon"><Mail size={15} /><input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@institution.edu" /></div>
         </label>
         <label className="f-field"><span>Password</span>
-          <div className="f-input-icon"><Lock size={15} /><input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" /></div>
+          <div className="f-input-icon" style={{ position: 'relative' }}>
+            <Lock size={15} />
+            <input
+              type={showPassword ? 'text' : 'password'}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              style={{ paddingRight: 36 }}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              style={{
+                position: 'absolute',
+                right: 8,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                background: 'none',
+                border: 'none',
+                color: '#94a3b8',
+                cursor: 'pointer',
+                padding: 4,
+                display: 'flex',
+                alignItems: 'center',
+                zIndex: 2,
+              }}
+              title={showPassword ? 'Hide password' : 'Show password'}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
         </label>
         <button className="f-btn f-btn-primary f-btn-block" disabled={busy}>{busy ? 'Signing in…' : <>Sign in <ArrowRight size={16} /></>}</button>
         <p className="f-muted" style={{ fontSize: '.75rem', marginTop: 14 }}>Access is restricted to authorised faculty. Every action is recorded in the audit log.</p>

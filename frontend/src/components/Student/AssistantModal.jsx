@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Key, AlertTriangle } from 'lucide-react';
+import { Key, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 
 const COPY = {
   PAUSE: ['Pause for viva voce', 'The lab assistant enters the slot’s VIVA password to pause this workstation. The exam timer stops while paused.', 'Pause exam'],
@@ -9,6 +9,7 @@ const COPY = {
 
 export default function AssistantModal({ action, onConfirm, onClose, examSummary }) {
   const [pw, setPw] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(action !== 'SUBMIT');
@@ -89,7 +90,38 @@ export default function AssistantModal({ action, onConfirm, onClose, examSummary
 
         <label className="stu-field" style={{ marginTop: 14 }}>
           <span>{action === 'SUBMIT' ? 'Invigilator finish password *' : 'Lab assistant viva password *'}</span>
-          <div className="stu-input-wrap"><Key size={16} /><input type="password" autoFocus required value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Enter password…" /></div>
+          <div className="stu-input-wrap" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <Key size={16} />
+            <input
+              type={showPw ? 'text' : 'password'}
+              autoFocus
+              required
+              value={pw}
+              onChange={(e) => setPw(e.target.value)}
+              placeholder="Enter password…"
+              style={{ flex: 1, paddingRight: '36px' }}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPw((v) => !v)}
+              aria-label={showPw ? 'Hide password' : 'Show password'}
+              title={showPw ? 'Hide password' : 'Show password'}
+              style={{
+                position: 'absolute',
+                right: '8px',
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: '#94a3b8',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '4px',
+              }}
+            >
+              {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
         </label>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>

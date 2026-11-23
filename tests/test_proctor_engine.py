@@ -4,8 +4,12 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 # Add project roots
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "client_agent")))
+sys.path.insert(
+    0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend"))
+)
+sys.path.insert(
+    0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "client_agent"))
+)
 
 import proctor_agent
 import proctor_agent_posix
@@ -22,7 +26,7 @@ class TestClientAgentProctoring(unittest.TestCase):
         self.assertTrue(proctor_agent.is_blacklisted_process("opendevin.exe"))
         self.assertTrue(proctor_agent.is_blacklisted_process("devin.exe"))
         self.assertTrue(proctor_agent.is_blacklisted_process("claude-code.exe"))
-        
+
         # Communication
         self.assertTrue(proctor_agent.is_blacklisted_process("discord.exe"))
         self.assertTrue(proctor_agent.is_blacklisted_process("telegram.exe"))
@@ -62,10 +66,22 @@ class TestClientAgentProctoring(unittest.TestCase):
         self.assertTrue(proctor_agent.is_blacklisted_process("tor.exe"))
 
     def test_posix_blacklist(self):
-        self.assertTrue(proctor_agent_posix.is_blacklisted_posix("autoclicker", "/usr/bin/autoclicker"))
-        self.assertTrue(proctor_agent_posix.is_blacklisted_posix("tinytask", "/usr/bin/tinytask"))
-        self.assertTrue(proctor_agent_posix.is_blacklisted_posix("chatgpt", "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"))
-        self.assertTrue(proctor_agent_posix.is_blacklisted_posix("discord", "/usr/bin/discord"))
+        self.assertTrue(
+            proctor_agent_posix.is_blacklisted_posix(
+                "autoclicker", "/usr/bin/autoclicker"
+            )
+        )
+        self.assertTrue(
+            proctor_agent_posix.is_blacklisted_posix("tinytask", "/usr/bin/tinytask")
+        )
+        self.assertTrue(
+            proctor_agent_posix.is_blacklisted_posix(
+                "chatgpt", "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"
+            )
+        )
+        self.assertTrue(
+            proctor_agent_posix.is_blacklisted_posix("discord", "/usr/bin/discord")
+        )
         self.assertTrue(proctor_agent_posix.is_blacklisted_posix("obs", "/usr/bin/obs"))
 
 
@@ -83,10 +99,12 @@ class TestBackendThreatEngine(unittest.TestCase):
             "CAMERA_BLOCKED",
             "FACULTY_WARNING",
             "INVIGILATOR_WARNING",
-            "LOCKDOWN_THRESHOLD_EXCEEDED"
+            "LOCKDOWN_THRESHOLD_EXCEEDED",
         ]
         for anomaly in new_anomalies:
-            self.assertIn(anomaly, EVENT_RULES, f"{anomaly} should be classified in EVENT_RULES")
+            self.assertIn(
+                anomaly, EVENT_RULES, f"{anomaly} should be classified in EVENT_RULES"
+            )
             sev, pts, label = EVENT_RULES[anomaly]
             self.assertIn(sev, ["LOW", "MEDIUM", "HIGH", "CRITICAL"])
             self.assertIsInstance(pts, int)
@@ -126,17 +144,27 @@ class TestBackendThreatEngine(unittest.TestCase):
     def test_send_warning_broadcast(self):
         slot = {"id": "s_100", "faculty_in_charge": "Prof. Smith"}
         cand = {"roll_number": "ROLL_42", "full_name": "Test Student"}
-        actor = {"email": "prof@univ.edu", "full_name": "Prof. Smith", "role": "FACULTY"}
+        actor = {
+            "email": "prof@univ.edu",
+            "full_name": "Prof. Smith",
+            "role": "FACULTY",
+        }
 
-        with patch.object(service, "require_slot", return_value=slot), \
-             patch.object(service, "_assert_actor_slot_access"), \
-             patch.object(service, "get_candidate", return_value=cand), \
-             patch.object(service, "log_event"), \
-             patch.object(service, "audit"), \
-             patch("database.repo.insert"), \
-             patch("events.hub.send_student") as mock_send_student:
+        with patch.object(service, "require_slot", return_value=slot), patch.object(
+            service, "_assert_actor_slot_access"
+        ), patch.object(service, "get_candidate", return_value=cand), patch.object(
+            service, "log_event"
+        ), patch.object(
+            service, "audit"
+        ), patch(
+            "database.repo.insert"
+        ), patch(
+            "events.hub.send_student"
+        ) as mock_send_student:
 
-            res = service.send_warning("s_100", "ROLL_42", "Cease looking away from screen.", actor)
+            res = service.send_warning(
+                "s_100", "ROLL_42", "Cease looking away from screen.", actor
+            )
             self.assertTrue(res["success"])
             self.assertEqual(res["roll_number"], "ROLL_42")
             mock_send_student.assert_called_once()

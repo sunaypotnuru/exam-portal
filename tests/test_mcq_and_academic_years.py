@@ -36,7 +36,11 @@ def test_academic_years_service_and_api():
 
 def test_lab_slot_viva_pause_conditional():
     """Verify that LAB slots allow disabling viva pause and conditionally enforce passwords."""
-    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Super Admin"}
+    admin_actor = {
+        "email": SUPER_ADMIN_EMAIL,
+        "role": "SUPER_ADMIN",
+        "full_name": "Super Admin",
+    }
 
     # 1. LAB slot with allow_viva_pause=False only needs entry and finish passwords
     slot_no_viva_data = {
@@ -73,7 +77,11 @@ def test_lab_slot_viva_pause_conditional():
 
 def test_mcq_slot_creation_and_jumbling():
     """Verify MCQ slot creation, deterministic anti-cheating question and option jumbling, and absence of answer keys."""
-    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Super Admin"}
+    admin_actor = {
+        "email": SUPER_ADMIN_EMAIL,
+        "role": "SUPER_ADMIN",
+        "full_name": "Super Admin",
+    }
     lab_id = f"TEST-MCQ-{int(time.time())}"
 
     mcq_slot_data = {
@@ -101,8 +109,18 @@ def test_mcq_slot_creation_and_jumbling():
     assert len(set_a["questions"]) >= 5
 
     # Register two adjacent candidates in Set A
-    cand_a_data = {"roll_number": "21BCE1001", "full_name": "Alice Smith", "password": "AlicePassword123", "assigned_set": "SET_A"}
-    cand_b_data = {"roll_number": "21BCE1002", "full_name": "Bob Jones", "password": "BobPassword123", "assigned_set": "SET_A"}
+    cand_a_data = {
+        "roll_number": "21BCE1001",
+        "full_name": "Alice Smith",
+        "password": "AlicePassword123",
+        "assigned_set": "SET_A",
+    }
+    cand_b_data = {
+        "roll_number": "21BCE1002",
+        "full_name": "Bob Jones",
+        "password": "BobPassword123",
+        "assigned_set": "SET_A",
+    }
     cand_a = service.add_candidate(slot["id"], cand_a_data, admin_actor)
     cand_b = service.add_candidate(slot["id"], cand_b_data, admin_actor)
 
@@ -127,12 +145,18 @@ def test_mcq_slot_creation_and_jumbling():
     # 3. Anti-cheating: Candidate B sitting next to Candidate A gets a different question order or option order
     paper_b = service.get_student_mcq_paper(slot, cand_b)
     q_ids_b = [q["id"] for q in paper_b["questions"]]
-    assert q_ids_a1 != q_ids_b, f"Candidate A order {q_ids_a1} should differ from Candidate B {q_ids_b} to prevent adjacent cheating!"
+    assert (
+        q_ids_a1 != q_ids_b
+    ), f"Candidate A order {q_ids_a1} should differ from Candidate B {q_ids_b} to prevent adjacent cheating!"
 
 
 def test_mcq_auto_grading_and_negative_marking():
     """Verify that student MCQ responses are auto-graded correctly with negative marking deductions."""
-    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Super Admin"}
+    admin_actor = {
+        "email": SUPER_ADMIN_EMAIL,
+        "role": "SUPER_ADMIN",
+        "full_name": "Super Admin",
+    }
     lab_id = f"TEST-GRADE-{int(time.time())}"
 
     mcq_slot_data = {
@@ -148,7 +172,11 @@ def test_mcq_auto_grading_and_negative_marking():
     }
     slot = service.create_slot(mcq_slot_data, admin_actor)
 
-    cand_data = {"roll_number": "21BCE2001", "full_name": "Charlie Brown", "password": "CharliePassword123"}
+    cand_data = {
+        "roll_number": "21BCE2001",
+        "full_name": "Charlie Brown",
+        "password": "CharliePassword123",
+    }
     cand = service.add_candidate(slot["id"], cand_data, admin_actor)
 
     slot = service.launch_slot(slot["id"], admin_actor)
@@ -160,7 +188,9 @@ def test_mcq_auto_grading_and_negative_marking():
     service.save_student_mcq_response(slot, cand, "q2", selected_option="A")
 
     # Seal / Submit MCQ exam
-    sub = service.submit_student_mcq_exam(slot["id"], cand["roll_number"], mode="MANUAL")
+    sub = service.submit_student_mcq_exam(
+        slot["id"], cand["roll_number"], mode="MANUAL"
+    )
 
     eval_data = sub["evaluation"]
     assert eval_data["attempted"] == 2
@@ -177,7 +207,11 @@ def test_mcq_auto_grading_and_negative_marking():
 
 def test_student_state_exposes_mcq_and_viva_flags():
     """Verify that student_state payload correctly communicates exam_type and viva pause allowances."""
-    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Super Admin"}
+    admin_actor = {
+        "email": SUPER_ADMIN_EMAIL,
+        "role": "SUPER_ADMIN",
+        "full_name": "Super Admin",
+    }
     lab_id = f"TEST-STATE-{int(time.time())}"
 
     # MCQ Slot
@@ -191,7 +225,11 @@ def test_student_state_exposes_mcq_and_viva_flags():
         "duration_mins": 30,
     }
     slot = service.create_slot(slot_data, admin_actor)
-    cand_data = {"roll_number": "21BCE3001", "full_name": "Grace Hopper", "password": "GracePassword123"}
+    cand_data = {
+        "roll_number": "21BCE3001",
+        "full_name": "Grace Hopper",
+        "password": "GracePassword123",
+    }
     cand = service.add_candidate(slot["id"], cand_data, admin_actor)
 
     state = service.student_state(slot, cand)
@@ -202,28 +240,46 @@ def test_student_state_exposes_mcq_and_viva_flags():
 
 def test_viva_endpoint_rejections_for_mcq_and_disabled_slots():
     """Verify that student /api/student/viva endpoint rejects MCQ exams and LAB exams with allow_viva_pause=False."""
-    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Super Admin"}
-    
+    admin_actor = {
+        "email": SUPER_ADMIN_EMAIL,
+        "role": "SUPER_ADMIN",
+        "full_name": "Super Admin",
+    }
+
     # 1. MCQ exam slot
-    mcq_slot = service.create_slot({
-        "exam_lab_id": f"TEST-MCQ-VIVA-{int(time.time())}",
-        "exam_title": "MCQ Viva Reject Test",
-        "faculty_in_charge": "Dr. Lamport",
-        "entry_password": "entry-test-1",
-        "finish_password": "finish-test-1",
-        "exam_type": "MCQ",
-        "duration_mins": 30,
-    }, admin_actor)
-    cand_mcq = service.add_candidate(mcq_slot["id"], {"roll_number": "21BCE4001", "full_name": "Dave", "password": "DavePassword123"}, admin_actor)
+    mcq_slot = service.create_slot(
+        {
+            "exam_lab_id": f"TEST-MCQ-VIVA-{int(time.time())}",
+            "exam_title": "MCQ Viva Reject Test",
+            "faculty_in_charge": "Dr. Lamport",
+            "entry_password": "entry-test-1",
+            "finish_password": "finish-test-1",
+            "exam_type": "MCQ",
+            "duration_mins": 30,
+        },
+        admin_actor,
+    )
+    cand_mcq = service.add_candidate(
+        mcq_slot["id"],
+        {
+            "roll_number": "21BCE4001",
+            "full_name": "Dave",
+            "password": "DavePassword123",
+        },
+        admin_actor,
+    )
     service.launch_slot(mcq_slot["id"], admin_actor)
 
     # Login student
-    r_login = client.post("/api/student/login", json={
-        "exam_lab_id": mcq_slot["exam_lab_id"],
-        "roll_number": cand_mcq["roll_number"],
-        "password": "DavePassword123",
-        "entry_password": "entry-test-1",
-    })
+    r_login = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": mcq_slot["exam_lab_id"],
+            "roll_number": cand_mcq["roll_number"],
+            "password": "DavePassword123",
+            "entry_password": "entry-test-1",
+        },
+    )
     assert r_login.status_code == 200
     token = r_login.json()["token"]
     hdr = {"Authorization": f"Bearer {token}"}
@@ -231,7 +287,11 @@ def test_viva_endpoint_rejections_for_mcq_and_disabled_slots():
     client.post("/api/student/start", headers=hdr)
 
     # Attempt to pause viva on MCQ slot -> must be HTTP 400
-    r_viva = client.post("/api/student/viva", json={"action": "PAUSE", "password": "anypassword"}, headers=hdr)
+    r_viva = client.post(
+        "/api/student/viva",
+        json={"action": "PAUSE", "password": "anypassword"},
+        headers=hdr,
+    )
     assert r_viva.status_code == 400
     assert "Viva voce pause is not permitted for MCQ" in r_viva.json()["detail"]
 
@@ -254,32 +314,46 @@ def test_faculty_system_metrics_endpoint(client, fac):
 
 def test_mcq_paper_api_leak_protection_and_set_expansion(client, fac):
     """Verify that student /api/student/paper protects answer keys and expanding sets populates MCQ templates."""
-    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Super Admin"}
-    mcq_slot = service.create_slot({
-        "exam_lab_id": f"TEST-MCQ-EXPAND-{int(time.time())}",
-        "exam_title": "MCQ Expansion & Paper Protection",
-        "faculty_in_charge": "Dr. Dijkstra",
-        "entry_password": "entry-test-exp",
-        "finish_password": "finish-test-exp",
-        "exam_type": "MCQ",
-        "duration_mins": 45,
-        "num_sets": 1,
-    }, admin_actor)
+    admin_actor = {
+        "email": SUPER_ADMIN_EMAIL,
+        "role": "SUPER_ADMIN",
+        "full_name": "Super Admin",
+    }
+    mcq_slot = service.create_slot(
+        {
+            "exam_lab_id": f"TEST-MCQ-EXPAND-{int(time.time())}",
+            "exam_title": "MCQ Expansion & Paper Protection",
+            "faculty_in_charge": "Dr. Dijkstra",
+            "entry_password": "entry-test-exp",
+            "finish_password": "finish-test-exp",
+            "exam_type": "MCQ",
+            "duration_mins": 45,
+            "num_sets": 1,
+        },
+        admin_actor,
+    )
 
-    cand = service.add_candidate(mcq_slot["id"], {
-        "roll_number": "21BCE8888",
-        "full_name": "Test Student",
-        "password": "Password#123",
-    }, admin_actor)
+    cand = service.add_candidate(
+        mcq_slot["id"],
+        {
+            "roll_number": "21BCE8888",
+            "full_name": "Test Student",
+            "password": "Password#123",
+        },
+        admin_actor,
+    )
     service.launch_slot(mcq_slot["id"], admin_actor)
 
     # Student logs in and queries /api/student/paper
-    r_login = client.post("/api/student/login", json={
-        "exam_lab_id": mcq_slot["exam_lab_id"],
-        "roll_number": cand["roll_number"],
-        "password": "Password#123",
-        "entry_password": "entry-test-exp",
-    })
+    r_login = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": mcq_slot["exam_lab_id"],
+            "roll_number": cand["roll_number"],
+            "password": "Password#123",
+            "entry_password": "entry-test-exp",
+        },
+    )
     assert r_login.status_code == 200
     token = r_login.json()["token"]
     hdr = {"Authorization": f"Bearer {token}"}
@@ -294,16 +368,19 @@ def test_mcq_paper_api_leak_protection_and_set_expansion(client, fac):
         assert "answer" not in q
 
     # Now faculty expands sets on a DRAFT slot from 1 to 3
-    draft_slot = service.create_slot({
-        "exam_lab_id": f"TEST-MCQ-DRAFT-{int(time.time())}",
-        "exam_title": "MCQ Draft Set Expansion",
-        "faculty_in_charge": "Dr. Dijkstra",
-        "entry_password": "entry-test-exp2",
-        "finish_password": "finish-test-exp2",
-        "exam_type": "MCQ",
-        "duration_mins": 45,
-        "num_sets": 1,
-    }, admin_actor)
+    draft_slot = service.create_slot(
+        {
+            "exam_lab_id": f"TEST-MCQ-DRAFT-{int(time.time())}",
+            "exam_title": "MCQ Draft Set Expansion",
+            "faculty_in_charge": "Dr. Dijkstra",
+            "entry_password": "entry-test-exp2",
+            "finish_password": "finish-test-exp2",
+            "exam_type": "MCQ",
+            "duration_mins": 45,
+            "num_sets": 1,
+        },
+        admin_actor,
+    )
     updated_slot = service.update_slot(draft_slot["id"], {"num_sets": 3}, admin_actor)
     assert updated_slot["num_sets"] == 3
     q_sets = service.get_question_sets(draft_slot["id"])
@@ -316,27 +393,40 @@ def test_mcq_paper_api_leak_protection_and_set_expansion(client, fac):
 
 def test_faculty_cand_pause_gating(client, fac):
     """Verify that faculty /api/faculty/slots/{slot_id}/candidates/{roll}/pause rejects MCQ and disabled slots."""
-    admin_actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN", "full_name": "Super Admin"}
-    mcq_slot = service.create_slot({
-        "exam_lab_id": f"TEST-MCQ-PAUSE-{int(time.time())}",
-        "exam_title": "MCQ Pause Gating",
-        "faculty_in_charge": "Dr. Dijkstra",
-        "entry_password": "entry-test-pause",
-        "finish_password": "finish-test-pause",
-        "exam_type": "MCQ",
-        "duration_mins": 45,
-    }, admin_actor)
+    admin_actor = {
+        "email": SUPER_ADMIN_EMAIL,
+        "role": "SUPER_ADMIN",
+        "full_name": "Super Admin",
+    }
+    mcq_slot = service.create_slot(
+        {
+            "exam_lab_id": f"TEST-MCQ-PAUSE-{int(time.time())}",
+            "exam_title": "MCQ Pause Gating",
+            "faculty_in_charge": "Dr. Dijkstra",
+            "entry_password": "entry-test-pause",
+            "finish_password": "finish-test-pause",
+            "exam_type": "MCQ",
+            "duration_mins": 45,
+        },
+        admin_actor,
+    )
 
-    cand = service.add_candidate(mcq_slot["id"], {
-        "roll_number": "21BCE9999",
-        "full_name": "Test Student 2",
-        "password": "Password#123",
-    }, admin_actor)
+    cand = service.add_candidate(
+        mcq_slot["id"],
+        {
+            "roll_number": "21BCE9999",
+            "full_name": "Test Student 2",
+            "password": "Password#123",
+        },
+        admin_actor,
+    )
     service.launch_slot(mcq_slot["id"], admin_actor)
     service.start_exam(mcq_slot, cand)
 
     # Faculty attempts to pause MCQ candidate -> 400
-    r_pause = client.post(f"/api/faculty/slots/{mcq_slot['id']}/candidates/{cand['roll_number']}/pause", headers=fac)
+    r_pause = client.post(
+        f"/api/faculty/slots/{mcq_slot['id']}/candidates/{cand['roll_number']}/pause",
+        headers=fac,
+    )
     assert r_pause.status_code == 400
     assert "Viva voce pause is not permitted for MCQ" in r_pause.json()["detail"]
-

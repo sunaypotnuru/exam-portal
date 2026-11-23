@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import ExamLogo from '../Common/ExamLogo';
-import { AlertOctagon, Clock, Key, Maximize2, PhoneCall, ShieldAlert, WifiOff, Hourglass, Unlock } from 'lucide-react';
+import { AlertOctagon, Clock, Key, Maximize2, PhoneCall, ShieldAlert, WifiOff, Hourglass, Unlock, Eye, EyeOff } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
 const InstitutionHeader = ({ state }) => (
@@ -19,6 +19,7 @@ const InstitutionHeader = ({ state }) => (
 export default function LockdownOverlay({ state, isFullscreen, connected, disconnectedSecs, agentOnline, timeOver, onReenterFullscreen, onResumeViva, onUnlocked }) {
   const [showUnlockModal, setShowUnlockModal] = useState(false);
   const [unlockPw, setUnlockPw] = useState('');
+  const [showUnlockPw, setShowUnlockPw] = useState(false);
   const [unlockErr, setUnlockErr] = useState('');
   const [unlocking, setUnlocking] = useState(false);
 
@@ -154,24 +155,45 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
                 </div>
               )}
               <form onSubmit={handleInPersonUnlock} data-allow-paste="true">
-                <input
-                  type="password"
-                  autoFocus
-                  placeholder="Enter Password"
-                  value={unlockPw}
-                  onChange={(e) => setUnlockPw(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 6,
-                    border: '1px solid #475569',
-                    background: '#0f172a',
-                    color: '#f8fafc',
-                    fontSize: 14,
-                    marginBottom: 16,
-                    boxSizing: 'border-box',
-                  }}
-                />
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: 16 }}>
+                  <input
+                    type={showUnlockPw ? 'text' : 'password'}
+                    autoFocus
+                    placeholder="Enter Password"
+                    value={unlockPw}
+                    onChange={(e) => setUnlockPw(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 40px 10px 14px',
+                      borderRadius: 6,
+                      border: '1px solid #475569',
+                      background: '#0f172a',
+                      color: '#f8fafc',
+                      fontSize: 14,
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowUnlockPw((v) => !v)}
+                    aria-label={showUnlockPw ? 'Hide password' : 'Show password'}
+                    title={showUnlockPw ? 'Hide password' : 'Show password'}
+                    style={{
+                      position: 'absolute',
+                      right: '10px',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: '#94a3b8',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '4px',
+                    }}
+                  >
+                    {showUnlockPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                   <button
                     type="button"

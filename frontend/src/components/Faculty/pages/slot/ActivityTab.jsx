@@ -65,9 +65,9 @@ export default function ActivityTab({ slot }) {
           {filteredAudit.length === 0 ? <Empty text="No actions recorded." /> : (
             <div className="f-table-wrap" style={{ maxHeight: 560 }}>
               <table className="f-table">
-                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
+                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>IP Address</th></tr></thead>
                 <tbody>{filteredAudit.map((a) => (
-                  <tr key={a.id}><td className="nowrap">{fmtDateTime(a.created_at)}</td><td>{a.actor}<div className="f-sub">{a.actor_role}</div></td><td><span className="f-tag">{a.action}</span></td><td className="mono">{a.target}</td></tr>
+                  <tr key={a.id}><td className="nowrap">{fmtDateTime(a.created_at)}</td><td>{a.actor}<div className="f-sub">{a.actor_role}</div></td><td><span className="f-tag">{a.action}</span></td><td className="mono">{a.target}</td><td className="mono" style={{ fontSize: '.82rem' }}>{a.ip || '—'}</td></tr>
                 ))}</tbody>
               </table>
             </div>

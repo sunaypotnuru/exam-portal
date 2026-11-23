@@ -83,4 +83,3 @@ except OSError as e:
     stdout = res.get("stdout", "")
     assert "LOOPBACK_ALLOWED_SUCCESS" in stdout
     assert "Network is unreachable" not in stdout
-

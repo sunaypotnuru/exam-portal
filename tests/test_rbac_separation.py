@@ -9,7 +9,10 @@ def test_rbac_complete_separation(client):
     # 1. Super Admin
     super_admin_email = "admin@example.test"
     super_admin_pw = "TestAdmin#2026"
-    r = client.post("/api/faculty/login", json={"email": super_admin_email, "password": super_admin_pw})
+    r = client.post(
+        "/api/faculty/login",
+        json={"email": super_admin_email, "password": super_admin_pw},
+    )
     assert r.status_code == 200
     admin_token = r.json()["token"]
     admin_hdr = {"Authorization": f"Bearer {admin_token}"}
@@ -18,37 +21,49 @@ def test_rbac_complete_separation(client):
     # Create a FACULTY user via super admin
     fac_email = "faculty.owner@example.test"
     fac_pw = "FacultySecure#123"
-    r = client.post("/api/faculty/users", json={
-        "email": fac_email,
-        "password": fac_pw,
-        "full_name": "Prof. Alan Turing",
-        "role": "FACULTY",
-        "department": "Computer Science & AI"
-    }, headers=admin_hdr)
+    r = client.post(
+        "/api/faculty/users",
+        json={
+            "email": fac_email,
+            "password": fac_pw,
+            "full_name": "Prof. Alan Turing",
+            "role": "FACULTY",
+            "department": "Computer Science & AI",
+        },
+        headers=admin_hdr,
+    )
     assert r.status_code == 200, r.text
 
     # Create an INVIGILATOR user via super admin
     invig_email = "invigilator.duty@example.test"
     invig_pw = "Invigilator#Secure2026"
-    r = client.post("/api/faculty/users", json={
-        "email": invig_email,
-        "password": invig_pw,
-        "full_name": "Dr. Proctor Smith",
-        "role": "INVIGILATOR",
-        "department": "Computer Science & AI"
-    }, headers=admin_hdr)
+    r = client.post(
+        "/api/faculty/users",
+        json={
+            "email": invig_email,
+            "password": invig_pw,
+            "full_name": "Dr. Proctor Smith",
+            "role": "INVIGILATOR",
+            "department": "Computer Science & AI",
+        },
+        headers=admin_hdr,
+    )
     assert r.status_code == 200, r.text
 
     # Create a SECOND INVIGILATOR user who is NOT assigned to the test slot
     unassigned_invig_email = "unassigned.invig@example.test"
     unassigned_invig_pw = "Invigilator#Secure2026"
-    r = client.post("/api/faculty/users", json={
-        "email": unassigned_invig_email,
-        "password": unassigned_invig_pw,
-        "full_name": "Dr. Unassigned Proctor",
-        "role": "INVIGILATOR",
-        "department": "Computer Science & AI"
-    }, headers=admin_hdr)
+    r = client.post(
+        "/api/faculty/users",
+        json={
+            "email": unassigned_invig_email,
+            "password": unassigned_invig_pw,
+            "full_name": "Dr. Unassigned Proctor",
+            "role": "INVIGILATOR",
+            "department": "Computer Science & AI",
+        },
+        headers=admin_hdr,
+    )
     assert r.status_code == 200, r.text
 
     # Login as FACULTY
@@ -59,14 +74,19 @@ def test_rbac_complete_separation(client):
     assert r.json()["faculty"]["role"] == "FACULTY"
 
     # Login as ASSIGNED INVIGILATOR
-    r = client.post("/api/faculty/login", json={"email": invig_email, "password": invig_pw})
+    r = client.post(
+        "/api/faculty/login", json={"email": invig_email, "password": invig_pw}
+    )
     assert r.status_code == 200
     invig_token = r.json()["token"]
     invig_hdr = {"Authorization": f"Bearer {invig_token}"}
     assert r.json()["faculty"]["role"] == "INVIGILATOR"
 
     # Login as UNASSIGNED INVIGILATOR
-    r = client.post("/api/faculty/login", json={"email": unassigned_invig_email, "password": unassigned_invig_pw})
+    r = client.post(
+        "/api/faculty/login",
+        json={"email": unassigned_invig_email, "password": unassigned_invig_pw},
+    )
     assert r.status_code == 200
     unassigned_invig_token = r.json()["token"]
     unassigned_invig_hdr = {"Authorization": f"Bearer {unassigned_invig_token}"}
@@ -93,16 +113,24 @@ def test_rbac_complete_separation(client):
     # 2. FACULTY CHECKS
     # -------------------------------------------------------------
     # Faculty CANNOT modify branding
-    r = client.put("/api/faculty/settings/branding", json={"institution_name": "Hacked"}, headers=fac_hdr)
+    r = client.put(
+        "/api/faculty/settings/branding",
+        json={"institution_name": "Hacked"},
+        headers=fac_hdr,
+    )
     assert r.status_code == 403
 
     # Faculty CANNOT create or delete other faculty users
-    r = client.post("/api/faculty/users", json={
-        "email": "hacked@example.test",
-        "password": "Password#123",
-        "full_name": "Hacker",
-        "role": "FACULTY"
-    }, headers=fac_hdr)
+    r = client.post(
+        "/api/faculty/users",
+        json={
+            "email": "hacked@example.test",
+            "password": "Password#123",
+            "full_name": "Hacker",
+            "role": "FACULTY",
+        },
+        headers=fac_hdr,
+    )
     assert r.status_code == 403
 
     # Faculty CAN create their own slot with assigned invigilator
@@ -118,7 +146,7 @@ def test_rbac_complete_separation(client):
         "entry_password": "entry-test-123",
         "viva_password": "viva-test-123",
         "finish_password": "finish-test-123",
-        "allowed_languages": ["python"]
+        "allowed_languages": ["python"],
     }
     r = client.post("/api/faculty/slots", json=slot_payload, headers=fac_hdr)
     assert r.status_code == 200, r.text
@@ -131,12 +159,16 @@ def test_rbac_complete_separation(client):
 
     # Faculty CAN add a candidate to the slot
     cand_roll = "2026CS999"
-    r = client.post(f"/api/faculty/slots/{slot_id}/candidates", json={
-        "roll_number": cand_roll,
-        "full_name": "Grace Hopper",
-        "password": "examPassword#2026",
-        "assigned_set": "SET_A"
-    }, headers=fac_hdr)
+    r = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates",
+        json={
+            "roll_number": cand_roll,
+            "full_name": "Grace Hopper",
+            "password": "examPassword#2026",
+            "assigned_set": "SET_A",
+        },
+        headers=fac_hdr,
+    )
     assert r.status_code == 200
 
     # -------------------------------------------------------------
@@ -147,7 +179,9 @@ def test_rbac_complete_separation(client):
     assert r.status_code == 403
 
     # Invigilator CANNOT edit slot settings
-    r = client.put(f"/api/faculty/slots/{slot_id}", json={"duration_mins": 999}, headers=invig_hdr)
+    r = client.put(
+        f"/api/faculty/slots/{slot_id}", json={"duration_mins": 999}, headers=invig_hdr
+    )
     assert r.status_code == 403
 
     # Invigilator CANNOT delete slot
@@ -165,14 +199,19 @@ def test_rbac_complete_separation(client):
     assert r.status_code == 403
 
     # Invigilator CANNOT update question papers
-    r = client.put(f"/api/faculty/slots/{slot_id}/papers/SET_A", json={"title": "Hacked Paper"}, headers=invig_hdr)
+    r = client.put(
+        f"/api/faculty/slots/{slot_id}/papers/SET_A",
+        json={"title": "Hacked Paper"},
+        headers=invig_hdr,
+    )
     assert r.status_code == 403
 
     # Invigilator CANNOT grade or alter marks
-    r = client.put(f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/marks", json={
-        "faculty_marks": 100,
-        "faculty_remarks": "Proctor altered marks"
-    }, headers=invig_hdr)
+    r = client.put(
+        f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/marks",
+        json={"faculty_marks": 100, "faculty_remarks": "Proctor altered marks"},
+        headers=invig_hdr,
+    )
     assert r.status_code == 403
 
     # Invigilator CANNOT access user management
@@ -204,7 +243,9 @@ def test_rbac_complete_separation(client):
     r = client.get(f"/api/faculty/slots/{slot_id}", headers=unassigned_invig_hdr)
     assert r.status_code == 403
 
-    r = client.get(f"/api/faculty/slots/{slot_id}/candidates", headers=unassigned_invig_hdr)
+    r = client.get(
+        f"/api/faculty/slots/{slot_id}/candidates", headers=unassigned_invig_hdr
+    )
     assert r.status_code == 403
 
     # -------------------------------------------------------------
@@ -223,7 +264,7 @@ def test_rbac_complete_separation(client):
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn",
         json={"message": "Please look straight at your screen. Second warning."},
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 200
     assert r.json()["success"] is True
@@ -235,9 +276,9 @@ def test_rbac_complete_separation(client):
         json={
             "remarks": "Candidate observed whispering to neighboring bench at desk 14.",
             "severity": "HIGH",
-            "category": "COMMUNICATION_TALKING"
+            "category": "COMMUNICATION_TALKING",
         },
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 200
     assert r.json()["success"] is True
@@ -247,7 +288,7 @@ def test_rbac_complete_separation(client):
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/lock",
         json={"reason": "Suspicious communication"},
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 200
     assert r.json()["candidate"]["is_locked"] is True
@@ -256,7 +297,7 @@ def test_rbac_complete_separation(client):
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/unlock",
         json={},
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 200
     assert r.json()["candidate"]["is_locked"] is False
@@ -267,7 +308,14 @@ def test_rbac_complete_separation(client):
 
     # To test pause/resume, candidate logs in and starts exam
     from conftest import student_login
-    r = student_login(client, "RBAC-SLOT-01", cand_roll, password="examPassword#2026", entry="entry-test-123")
+
+    r = student_login(
+        client,
+        "RBAC-SLOT-01",
+        cand_roll,
+        password="examPassword#2026",
+        entry="entry-test-123",
+    )
     assert r.status_code == 200, r.text
     stu_hdr = {"Authorization": f"Bearer {r.json()['token']}"}
     r = client.post("/api/student/start", headers=stu_hdr)
@@ -278,7 +326,7 @@ def test_rbac_complete_separation(client):
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/pause",
         json={},
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 200
     assert r.json()["candidate"]["is_paused"] is True
@@ -287,7 +335,7 @@ def test_rbac_complete_separation(client):
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/resume",
         json={},
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 200
     assert r.json()["candidate"]["is_paused"] is False
@@ -296,7 +344,7 @@ def test_rbac_complete_separation(client):
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/force-submit",
         json={},
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 200
     assert r.json()["success"] is True
@@ -305,7 +353,7 @@ def test_rbac_complete_separation(client):
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/unsubmit",
         json={},
-        headers=invig_hdr
+        headers=invig_hdr,
     )
     assert r.status_code == 403
 

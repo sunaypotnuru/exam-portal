@@ -41,23 +41,6 @@ body.theme-dark {
   --l-muted: #9496a1;
 }
 
-body.theme-jellyfish {
-  /* Pawel Borkar JellyFish official palette */
-  --d-bg: #131421;
-  --d-panel: #1b1c31;
-  --d-panel-2: #232541;
-  --d-border: #232541;
-  --d-text: #e2e8f0;
-  --d-muted: #94a3b8;
-  --d-accent: #00e8c6;
-  --d-accent-alt: #9b6bdf;
-  --l-bg: #131421;
-  --l-card: #1b1c31;
-  --l-border: #232541;
-  --l-text: #e2e8f0;
-  --l-muted: #94a3b8;
-}
-
 /* Obsidian Dark components */
 body.theme-dark .f-card,
 body.theme-dark .f-slot-card,
@@ -92,42 +75,6 @@ body.theme-dark .f-search {
 body.theme-dark .f-sidebar {
   background: #111015;
   border-right-color: #26252e;
-}
-
-/* JellyFish components */
-body.theme-jellyfish .f-card,
-body.theme-jellyfish .f-slot-card,
-body.theme-jellyfish .f-slot-header,
-body.theme-jellyfish .f-table,
-body.theme-jellyfish .f-stat,
-body.theme-jellyfish .f-toggle,
-body.theme-jellyfish .f-modal,
-body.theme-jellyfish .f-drawer,
-body.theme-jellyfish .f-chip {
-  background: #1b1c31;
-  color: #e2e8f0;
-  border-color: #232541;
-}
-
-body.theme-jellyfish .f-table th {
-  background: #232541;
-  color: #94a3b8;
-  border-bottom-color: #232541;
-}
-
-body.theme-jellyfish .f-field input,
-body.theme-jellyfish .f-field select,
-body.theme-jellyfish .f-field textarea,
-body.theme-jellyfish .f-input,
-body.theme-jellyfish .f-search {
-  background: #131421;
-  color: #e2e8f0;
-  border-color: #232541;
-}
-
-body.theme-jellyfish .f-sidebar {
-  background: #1b1c31;
-  border-right-color: #232541;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

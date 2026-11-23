@@ -19,6 +19,7 @@ sys.path.insert(0, str(CLIENT_AGENT_DIR))
 
 try:
     import proctor_agent as pa
+
     HAS_AGENT = True
 except ImportError:
     HAS_AGENT = False
@@ -67,7 +68,8 @@ class TestTrackpadGestureBlocking:
 
         # Extract the ptp_keys tuple from disable_touchpad_gestures()
         import re
-        pattern = r'ptp_keys\s*=\s*\((.*?)\)'
+
+        pattern = r"ptp_keys\s*=\s*\((.*?)\)"
         match = re.search(pattern, content, re.DOTALL)
         assert match, "Could not find ptp_keys tuple in disable_touchpad_gestures()"
 
@@ -97,7 +99,9 @@ class TestTrackpadGestureBlocking:
         ]
 
         for key in required_elan_keys:
-            assert f'"{key}"' in content, f"ELAN key '{key}' not found in disable_touchpad_gestures()"
+            assert (
+                f'"{key}"' in content
+            ), f"ELAN key '{key}' not found in disable_touchpad_gestures()"
 
         print(f"✅ All ELAN tap gesture keys are being disabled")
 
@@ -117,11 +121,13 @@ class TestTrackpadGestureBlocking:
             "3FingerTap",  # Explicit tap key
             "4FingerTap",  # Explicit tap key
             "ThreeFingerAction",  # Action mapping
-            "FourFingerAction",   # Action mapping
+            "FourFingerAction",  # Action mapping
         ]
 
         for key in required_syn_keys:
-            assert f'"{key}"' in content, f"Synaptics key '{key}' not found in disable_touchpad_gestures()"
+            assert (
+                f'"{key}"' in content
+            ), f"Synaptics key '{key}' not found in disable_touchpad_gestures()"
 
         print(f"✅ All Synaptics tap gesture keys are being disabled")
 
@@ -134,8 +140,12 @@ class TestTrackpadGestureBlocking:
 
         # Check for EdgeUI policy keys
         assert '"AllowEdgeSwipe"' in content, "AllowEdgeSwipe policy not found"
-        assert '"TurnOffMultitaskingGestures"' in content, "TurnOffMultitaskingGestures policy not found"
-        assert 'SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI' in content, "EdgeUI policy path not found"
+        assert (
+            '"TurnOffMultitaskingGestures"' in content
+        ), "TurnOffMultitaskingGestures policy not found"
+        assert (
+            "SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI" in content
+        ), "EdgeUI policy path not found"
 
         # Verify it's set in both HKCU and HKLM
         assert "HKEY_CURRENT_USER" in content, "HKCU hive not used"
@@ -168,7 +178,9 @@ class TestTrackpadGestureBlocking:
 
         # Check for vendor process restart
         assert "ETDCtrl.exe" in content, "ETDCtrl.exe (ELAN) not being restarted"
-        assert "ETDCtrlHelper.exe" in content, "ETDCtrlHelper.exe (ELAN) not being restarted"
+        assert (
+            "ETDCtrlHelper.exe" in content
+        ), "ETDCtrlHelper.exe (ELAN) not being restarted"
         assert "SynTPEnh.exe" in content, "SynTPEnh.exe (Synaptics) not being restarted"
         assert "taskkill" in content, "taskkill command not used"
 
@@ -182,11 +194,14 @@ class TestTrackpadGestureBlocking:
             content = f.read()
 
         # Check for global gesture setting
-        assert r'"Control Panel\Desktop"' in content, "Control Panel Desktop path not found"
+        assert (
+            r'"Control Panel\Desktop"' in content
+        ), "Control Panel Desktop path not found"
         assert '"TouchGestureSetting"' in content, "TouchGestureSetting not found"
 
         # Verify it's being set to 0 (disabled)
         import re
+
         pattern = r'SetValueEx\([^,]+,\s*"TouchGestureSetting"[^)]+,\s*0\)'
         assert re.search(pattern, content), "TouchGestureSetting not being set to 0"
 
@@ -196,13 +211,18 @@ class TestTrackpadGestureBlocking:
     def test_restore_function_completeness(self):
         """Verify restore_touchpad_gestures() restores all disabled settings."""
         import re  # Import re module
+
         agent_file = CLIENT_AGENT_DIR / "proctor_agent.py"
         with open(agent_file, encoding="utf-8") as f:
             content = f.read()
 
         # Split into disable and restore sections
-        disable_func_match = re.search(r'def disable_touchpad_gestures\(\).*?(?=\ndef\s)', content, re.DOTALL)
-        restore_func_match = re.search(r'def restore_touchpad_gestures\(\).*?(?=\ndef\s)', content, re.DOTALL)
+        disable_func_match = re.search(
+            r"def disable_touchpad_gestures\(\).*?(?=\ndef\s)", content, re.DOTALL
+        )
+        restore_func_match = re.search(
+            r"def restore_touchpad_gestures\(\).*?(?=\ndef\s)", content, re.DOTALL
+        )
 
         assert disable_func_match, "disable_touchpad_gestures() function not found"
         assert restore_func_match, "restore_touchpad_gestures() function not found"
@@ -221,7 +241,9 @@ class TestTrackpadGestureBlocking:
         ]
 
         for component in components_to_restore:
-            assert component in restore_section, f"Restore function missing {component} restoration"
+            assert (
+                component in restore_section
+            ), f"Restore function missing {component} restoration"
 
         print("✅ Restore function comprehensively restores all disabled settings")
 
@@ -233,20 +255,31 @@ class TestTrackpadGestureBlocking:
             content = f.read()
 
         # Check for _touchpad_orig_settings dictionary
-        assert "_touchpad_orig_settings" in content, "_touchpad_orig_settings dictionary not found"
-        assert "global _touchpad_orig_settings" in content, "_touchpad_orig_settings not declared as global"
+        assert (
+            "_touchpad_orig_settings" in content
+        ), "_touchpad_orig_settings dictionary not found"
+        assert (
+            "global _touchpad_orig_settings" in content
+        ), "_touchpad_orig_settings not declared as global"
 
         # Verify QueryValueEx is called to read original values
-        assert "QueryValueEx" in content, "Original values not being queried before modification"
+        assert (
+            "QueryValueEx" in content
+        ), "Original values not being queried before modification"
 
         # Check that original values are stored (use looser pattern)
         import re
-        pattern = r'_touchpad_orig_settings'
+
+        pattern = r"_touchpad_orig_settings"
         matches = re.findall(pattern, content)
         # Should have many references (saves and restores)
-        assert len(matches) > 15, f"Only {len(matches)} references to _touchpad_orig_settings (expected >15)"
+        assert (
+            len(matches) > 15
+        ), f"Only {len(matches)} references to _touchpad_orig_settings (expected >15)"
 
-        print(f"✅ Original settings are being preserved ({len(matches)} total references found)")
+        print(
+            f"✅ Original settings are being preserved ({len(matches)} total references found)"
+        )
 
     def test_documentation_clarity(self):
         """Verify function docstrings clearly explain what is blocked."""
@@ -256,10 +289,9 @@ class TestTrackpadGestureBlocking:
 
         # Extract disable_touchpad_gestures docstring
         import re
+
         docstring_match = re.search(
-            r'def disable_touchpad_gestures\(\)[^"]*"""(.*?)"""',
-            content,
-            re.DOTALL
+            r'def disable_touchpad_gestures\(\)[^"]*"""(.*?)"""', content, re.DOTALL
         )
         assert docstring_match, "disable_touchpad_gestures() docstring not found"
 
@@ -278,7 +310,9 @@ class TestTrackpadGestureBlocking:
         for term in required_terms:
             if isinstance(term, tuple):
                 # Check that both parts are present
-                assert all(t in docstring for t in term), f"Docstring missing key terms: {term}"
+                assert all(
+                    t in docstring for t in term
+                ), f"Docstring missing key terms: {term}"
             else:
                 assert term in docstring, f"Docstring missing key term: {term}"
 
@@ -297,15 +331,19 @@ class TestTrackpadPointerNotBlocked:
         # These keys/methods would disable the entire trackpad pointer - they should NOT be present
         forbidden_operations = [
             "TouchpadEnabled",  # Dell/HP disable key
-            "TouchPadOff",      # Generic disable key
-            "Disable_Device",   # Device disable
-            "DevicePresent",    # Device presence flag
+            "TouchPadOff",  # Generic disable key
+            "Disable_Device",  # Device disable
+            "DevicePresent",  # Device presence flag
         ]
 
         for operation in forbidden_operations:
-            assert operation not in content, f"DANGER: Found '{operation}' which would disable the entire trackpad!"
+            assert (
+                operation not in content
+            ), f"DANGER: Found '{operation}' which would disable the entire trackpad!"
 
-        print("✅ Trackpad pointer functionality is NOT being disabled (correct behavior)")
+        print(
+            "✅ Trackpad pointer functionality is NOT being disabled (correct behavior)"
+        )
 
     def test_only_gestures_blocked_not_pointer(self):
         """Verify documentation explicitly states pointer is not blocked."""
@@ -323,11 +361,16 @@ class TestTrackpadPointerNotBlocked:
 
         # Verify we're setting gesture keys to 0, not disabling device
         import re
-        # Count all SetValueEx calls that involve gesture/tap/swipe keys
-        gesture_disables = len(re.findall(r'winreg\.SetValueEx', content))
-        assert gesture_disables >= 5, f"Only {gesture_disables} SetValueEx calls found (expected >= 5)"
 
-        print(f"✅ Only multi-finger gestures are blocked, not the pointer ({gesture_disables} registry operations)")
+        # Count all SetValueEx calls that involve gesture/tap/swipe keys
+        gesture_disables = len(re.findall(r"winreg\.SetValueEx", content))
+        assert (
+            gesture_disables >= 5
+        ), f"Only {gesture_disables} SetValueEx calls found (expected >= 5)"
+
+        print(
+            f"✅ Only multi-finger gestures are blocked, not the pointer ({gesture_disables} registry operations)"
+        )
 
 
 class TestSecurityEffectiveness:
@@ -350,9 +393,13 @@ class TestSecurityEffectiveness:
         ]
 
         found_keys = [key for key in tap_keys if f'"{key}"' in content]
-        assert len(found_keys) >= 3, f"Insufficient three-finger tap blocking (found: {found_keys})"
+        assert (
+            len(found_keys) >= 3
+        ), f"Insufficient three-finger tap blocking (found: {found_keys})"
 
-        print(f"✅ Three-finger tap gestures comprehensively blocked ({len(found_keys)} keys)")
+        print(
+            f"✅ Three-finger tap gestures comprehensively blocked ({len(found_keys)} keys)"
+        )
 
     @pytest.mark.skipif(not IS_WINDOWS, reason="Windows-only tests")
     def test_four_finger_tap_to_show_desktop_blocked(self):
@@ -371,9 +418,13 @@ class TestSecurityEffectiveness:
         ]
 
         found_keys = [key for key in tap_keys if f'"{key}"' in content]
-        assert len(found_keys) >= 3, f"Insufficient four-finger tap blocking (found: {found_keys})"
+        assert (
+            len(found_keys) >= 3
+        ), f"Insufficient four-finger tap blocking (found: {found_keys})"
 
-        print(f"✅ Four-finger tap gestures comprehensively blocked ({len(found_keys)} keys)")
+        print(
+            f"✅ Four-finger tap gestures comprehensively blocked ({len(found_keys)} keys)"
+        )
 
     @pytest.mark.skipif(not IS_WINDOWS, reason="Windows-only tests")
     def test_all_vendor_touchpad_drivers_covered(self):

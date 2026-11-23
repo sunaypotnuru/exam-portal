@@ -447,3 +447,64 @@ def test_faculty_force_submit_locks_workspace(client, fac, tamper_env):
         ).status_code
         == 403
     )
+
+    # Candidate CANNOT login again after force-submit
+    relogin = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": tamper_env["lab_id"],
+            "entry_password": tamper_env["entry_pw"],
+            "roll_number": tamper_env["c2"],
+            "password": "pw-tamper-02",
+        },
+        headers={"User-Agent": desktop_ua, "X-Forwarded-For": "192.168.1.155"},
+    )
+    assert relogin.status_code == 403
+    assert "already submitted" in relogin.text.lower()
+
+
+def test_workstation_ip_tracked_in_audit_and_candidates(client, fac, tamper_env):
+    """Verifies candidate workstation IP is saved to candidates and audit logs."""
+    workstation_ip = "192.168.1.201"
+    desktop_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/122.0.0.0"
+
+    login_res = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": tamper_env["lab_id"],
+            "entry_password": tamper_env["entry_pw"],
+            "roll_number": tamper_env["c1"],
+            "password": "pw-tamper-01",
+            "fingerprint": "fp-ip-test",
+        },
+        headers={"User-Agent": desktop_ua, "X-Forwarded-For": workstation_ip},
+    )
+    assert login_res.status_code == 200
+    h = auth(login_res)
+
+    # 1. Candidate record has last_ip set
+    cand_info = service.get_candidate(tamper_env["slot_id"], tamper_env["c1"])
+    assert cand_info["last_ip"] == workstation_ip
+
+    # 2. Candidate starts exam and submits telemetry
+    client.post("/api/student/start", headers=h)
+    client.post(
+        "/api/student/telemetry",
+        headers={**h, "X-Forwarded-For": workstation_ip},
+        json={"event_type": "TAB_SWITCH", "details": {"count": 1}},
+    )
+
+    # 3. Check telemetry client_ip
+    telem = service.telemetry(tamper_env["slot_id"], tamper_env["c1"])
+    assert any(t.get("client_ip") == workstation_ip for t in telem)
+
+    # 4. Check audit log for candidate actions
+    slot_audit_res = client.get(
+        f"/api/faculty/slots/{tamper_env['slot_id']}/audit", headers=fac
+    )
+    assert slot_audit_res.status_code == 200
+    audits = slot_audit_res.json()["audit"]
+    # At least one audit record targets c1 and has the workstation IP
+    c1_audits = [a for a in audits if a.get("target") == tamper_env["c1"]]
+    assert len(c1_audits) > 0
+    assert any(a.get("ip") == workstation_ip for a in c1_audits)

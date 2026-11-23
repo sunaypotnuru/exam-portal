@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Clock, Bookmark, ArrowLeft, ArrowRight,
-  RotateCcw, Send, CheckCircle2, Sparkles,
-  Sun, Moon
+  RotateCcw, Send, CheckCircle2,
+  Sun, Moon, Eye, EyeOff
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
@@ -42,12 +42,13 @@ export default function StudentMCQView({
   const [isFullscreen, setIsFullscreen] = useState(true);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [finishPw, setFinishPw] = useState('');
+  const [showFinishPw, setShowFinishPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('uai_theme');
-      if (stored === 'dark' || stored === 'jellyfish' || stored === 'light') return stored;
+      if (stored === 'dark' || stored === 'light') return stored;
     }
     return 'light';
   });
@@ -57,14 +58,14 @@ export default function StudentMCQView({
       localStorage.setItem('uai_theme', theme);
     } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
-      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast', 'theme-jellyfish');
+      document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
       document.body.classList.add(`theme-${theme}`);
       document.documentElement.setAttribute('data-theme', theme);
     }
   }, [theme]);
 
   const cycleTheme = () => {
-    setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'jellyfish' : 'light'));
+    setTheme((t) => (t === 'light' ? 'dark' : 'light'));
   };
 
   // Timer calculations anchored to server tick
@@ -266,38 +267,37 @@ export default function StudentMCQView({
   });
 
   const isDark = theme === 'dark';
-  const isJellyfish = theme === 'jellyfish';
 
   const mcqColors = {
-    bg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f8fafc',
-    headerBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
-    headerBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
-    text: isDark ? '#f3f4f6' : isJellyfish ? '#e2e8f0' : '#0f172a',
-    muted: isDark ? '#9496a1' : isJellyfish ? '#94a3b8' : '#64748b',
-    border: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
-    cardBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
-    optBg: isDark ? '#16151b' : isJellyfish ? '#1b1c31' : '#ffffff',
-    optBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#cbd5e1',
-    optSelectedBg: isDark ? 'rgba(59, 130, 246, 0.15)' : isJellyfish ? 'rgba(0, 232, 198, 0.12)' : '#eff6ff',
-    optSelectedBorder: isDark ? '#3b82f6' : isJellyfish ? '#00e8c6' : '#2563eb',
-    optSelectedText: isDark ? '#60a5fa' : isJellyfish ? '#00e8c6' : '#1d4ed8',
-    optLetterBg: isDark ? '#16151b' : isJellyfish ? '#232541' : '#f1f5f9',
-    optLetterColor: isDark ? '#9496a1' : isJellyfish ? '#cbd5e1' : '#475569',
-    codeBg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f1f5f9',
-    codeText: isDark ? '#f3f4f6' : isJellyfish ? '#e2e8f0' : '#0f172a',
-    codeBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
-    paletteBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
-    paletteLegendBg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f8fafc',
-    modalBg: isDark ? '#111015' : isJellyfish ? '#1b1c31' : '#ffffff',
-    modalCardBg: isDark ? '#060608' : isJellyfish ? '#131421' : '#f1f5f9',
-    modalBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#e2e8f0',
-    inputBg: isDark ? '#16151b' : isJellyfish ? '#131421' : '#ffffff',
-    inputBorder: isDark ? '#26252e' : isJellyfish ? '#232541' : '#cbd5e1',
-    inputText: isDark ? '#f3f4f6' : isJellyfish ? '#e2e8f0' : '#0f172a',
-    timerBg: remaining < 300 ? 'rgba(239, 68, 68, 0.2)' : (isDark ? '#16151b' : isJellyfish ? '#131421' : '#f1f5f9'),
-    timerBorder: remaining < 300 ? '#ef4444' : (isDark ? '#26252e' : isJellyfish ? '#232541' : '#cbd5e1'),
-    timerColor: remaining < 300 ? '#ef4444' : (isDark ? '#60a5fa' : isJellyfish ? '#00e8c6' : '#0284c7'),
-    accent: isDark ? '#3b82f6' : isJellyfish ? '#00e8c6' : '#0284c7',
+    bg: isDark ? '#060608' : '#f8fafc',
+    headerBg: isDark ? '#111015' : '#ffffff',
+    headerBorder: isDark ? '#26252e' : '#e2e8f0',
+    text: isDark ? '#f3f4f6' : '#0f172a',
+    muted: isDark ? '#9496a1' : '#64748b',
+    border: isDark ? '#26252e' : '#e2e8f0',
+    cardBg: isDark ? '#111015' : '#ffffff',
+    optBg: isDark ? '#16151b' : '#ffffff',
+    optBorder: isDark ? '#26252e' : '#cbd5e1',
+    optSelectedBg: isDark ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff',
+    optSelectedBorder: isDark ? '#3b82f6' : '#2563eb',
+    optSelectedText: isDark ? '#60a5fa' : '#1d4ed8',
+    optLetterBg: isDark ? '#16151b' : '#f1f5f9',
+    optLetterColor: isDark ? '#9496a1' : '#475569',
+    codeBg: isDark ? '#060608' : '#f1f5f9',
+    codeText: isDark ? '#f3f4f6' : '#0f172a',
+    codeBorder: isDark ? '#26252e' : '#e2e8f0',
+    paletteBg: isDark ? '#111015' : '#ffffff',
+    paletteLegendBg: isDark ? '#060608' : '#f8fafc',
+    modalBg: isDark ? '#111015' : '#ffffff',
+    modalCardBg: isDark ? '#060608' : '#f1f5f9',
+    modalBorder: isDark ? '#26252e' : '#e2e8f0',
+    inputBg: isDark ? '#16151b' : '#ffffff',
+    inputBorder: isDark ? '#26252e' : '#cbd5e1',
+    inputText: isDark ? '#f3f4f6' : '#0f172a',
+    timerBg: remaining < 300 ? 'rgba(239, 68, 68, 0.2)' : (isDark ? '#16151b' : '#f1f5f9'),
+    timerBorder: remaining < 300 ? '#ef4444' : (isDark ? '#26252e' : '#cbd5e1'),
+    timerColor: remaining < 300 ? '#ef4444' : (isDark ? '#60a5fa' : '#0284c7'),
+    accent: isDark ? '#3b82f6' : '#0284c7',
   };
 
   if (loading && !paper) {
@@ -357,11 +357,11 @@ export default function StudentMCQView({
             type="button"
             className="stu-btn stu-btn-ghost sm"
             onClick={cycleTheme}
-            title={`Current: ${theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}. Click to cycle.`}
+            title={`Current: ${theme === 'dark' ? 'Dark' : 'Light'}. Click to toggle.`}
             style={{ fontSize: '0.74rem', padding: '4px 8px' }}
           >
-            {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : theme === 'jellyfish' ? <Sparkles size={13} color="#a78bfa" /> : <Sun size={13} color="#f59e0b" />}
-            {' '}{theme === 'dark' ? 'Dark' : theme === 'jellyfish' ? 'JellyFish' : 'Daylight'}
+            {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : <Sun size={13} color="#f59e0b" />}
+            {' '}{theme === 'dark' ? 'Dark' : 'Light'}
           </button>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontWeight: 600, fontSize: '.88rem', color: mcqColors.text }}>{state.full_name}</div>
@@ -769,21 +769,44 @@ export default function StudentMCQView({
                 <label style={{ display: 'block', fontSize: '.82rem', fontWeight: 600, color: mcqColors.muted, marginBottom: 6 }}>
                   Invigilator Finish Password (if required):
                 </label>
-                <input
-                  type="password"
-                  placeholder="Enter finish password if given by proctor"
-                  value={finishPw}
-                  onChange={(e) => setFinishPw(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 6,
-                    background: mcqColors.inputBg,
-                    border: `1px solid ${mcqColors.inputBorder}`,
-                    color: mcqColors.inputText,
-                    fontFamily: 'monospace'
-                  }}
-                />
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <input
+                    type={showFinishPw ? 'text' : 'password'}
+                    placeholder="Enter finish password if given by proctor"
+                    value={finishPw}
+                    onChange={(e) => setFinishPw(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 36px 8px 12px',
+                      borderRadius: 6,
+                      background: mcqColors.inputBg,
+                      border: `1px solid ${mcqColors.inputBorder}`,
+                      color: mcqColors.inputText,
+                      fontFamily: 'monospace',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFinishPw((v) => !v)}
+                    aria-label={showFinishPw ? 'Hide password' : 'Show password'}
+                    title={showFinishPw ? 'Hide password' : 'Show password'}
+                    style={{
+                      position: 'absolute',
+                      right: '8px',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: mcqColors.muted,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '4px'
+                    }}
+                  >
+                    {showFinishPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>

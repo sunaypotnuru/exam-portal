@@ -10,8 +10,10 @@ from database import SupabaseBackend
 
 
 def test_supabase_auto_adapts_to_missing_columns():
-    backend = SupabaseBackend(rest_url="https://mock.supabase.co/rest/v1", key="mock-service-key")
-    
+    backend = SupabaseBackend(
+        rest_url="https://mock.supabase.co/rest/v1", key="mock-service-key"
+    )
+
     # Mock httpx client response: first call returns PGRST204 for missing column 'assigned_invigilators',
     # second call succeeds with representation.
     mock_err_resp = MagicMock()
@@ -25,8 +27,12 @@ def test_supabase_auto_adapts_to_missing_columns():
     backend.client.request = MagicMock(side_effect=[mock_err_resp, mock_ok_resp])
 
     # Attempt to update assigned_invigilators
-    updated = backend.update("exam_slots", {"assigned_invigilators": ["proctor@uai.in"], "exam_title": "Test Slot"}, where={"id": "slot-123"})
-    
+    updated = backend.update(
+        "exam_slots",
+        {"assigned_invigilators": ["proctor@uai.in"], "exam_title": "Test Slot"},
+        where={"id": "slot-123"},
+    )
+
     assert len(updated) == 1
     assert updated[0]["id"] == "slot-123"
     # The missing column was saved in local fallback cache and re-enriched
@@ -35,7 +41,9 @@ def test_supabase_auto_adapts_to_missing_columns():
 
 
 def test_supabase_auto_adapts_to_missing_tables():
-    backend = SupabaseBackend(rest_url="https://mock.supabase.co/rest/v1", key="mock-service-key")
+    backend = SupabaseBackend(
+        rest_url="https://mock.supabase.co/rest/v1", key="mock-service-key"
+    )
 
     mock_err_resp = MagicMock()
     mock_err_resp.status_code = 404
@@ -44,7 +52,11 @@ def test_supabase_auto_adapts_to_missing_tables():
     backend.client.request = MagicMock(return_value=mock_err_resp)
 
     # Upsert into system_settings should not crash; it should fall back gracefully
-    res = backend.upsert("system_settings", [{"key": "portal_title", "value": "Custom University Exams"}], on_conflict="key")
+    res = backend.upsert(
+        "system_settings",
+        [{"key": "portal_title", "value": "Custom University Exams"}],
+        on_conflict="key",
+    )
     assert len(res) == 1
     assert res[0]["value"] == "Custom University Exams"
     assert "system_settings" in backend._missing_tables

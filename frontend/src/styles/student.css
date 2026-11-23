@@ -198,8 +198,6 @@ body.theme-contrast .stu-login-bg .stu-btn-primary:hover:not(:disabled) {
 body.theme-dark .ide-breadcrumbs { background: #18192a; border-bottom: 1px solid #232541; color: #8ea0bd; }
 body.theme-dark .ide-breadcrumbs .breadcrumb-item { color: #8ea0bd; }
 body.theme-dark .ide-breadcrumbs .breadcrumb-item.active { color: #f8fafc; }
-body.theme-jellyfish .ide-breadcrumbs { background: #181a29; border-bottom: 1px solid #282a44; color: #a5b4fc; }
-body.theme-jellyfish .ide-breadcrumbs .breadcrumb-item.active { color: #ffffff; }
 body.theme-contrast .ide-breadcrumbs { background: #000000; border-bottom: 1px solid #3b82f6; color: #94a3b8; }
 body.theme-contrast .ide-breadcrumbs .breadcrumb-item.active { color: #ffffff; }
 .ide-tab { display: flex; align-items: center; gap: 7px; padding: 0 12px; border-right: 1px solid var(--d-border); color: #64748b; font-family: var(--font-mono); font-size: .78rem; cursor: pointer; border-top: 2px solid transparent; white-space: nowrap; }
@@ -1042,7 +1040,7 @@ body.theme-light .stu-select {
   color: #0f172a;
 }
 
-/* ======================== PAWEL BORKAR JELLYFISH DARK THEME ======================== */
+/* ======================== DARK THEME ======================== */
 body.theme-dark .stu-center {
   background: #131421;
   color: #e2e8f0;

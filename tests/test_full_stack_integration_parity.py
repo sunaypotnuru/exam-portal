@@ -2,7 +2,6 @@ import uuid
 import pytest
 
 
-
 @pytest.fixture
 def parity_slot(client, fac):
     uid = uuid.uuid4().hex[:6].upper()
@@ -11,27 +10,35 @@ def parity_slot(client, fac):
     roll1 = f"PAR1_{uid}"
 
     for roll, name in [(roll0, f"Tester 0 {uid}"), (roll1, f"Tester 1 {uid}")]:
-        client.post("/api/faculty/students", headers=fac, json={
-            "roll_number": roll,
-            "full_name": name,
-            "year": "1st Year",
-            "password": "pw-parity",
-        })
-    r = client.post("/api/faculty/slots", headers=fac, json={
-        "exam_lab_id": lab_id,
-        "exam_title": f"Parity Verification Exam {uid}",
-        "subject_id": "sub-001",
-        "faculty_in_charge": "Dr. Parity",
-        "target_year": "1st Year",
-        "entry_password": "enter-parity",
-        "viva_password": "viva-parity",
-        "finish_password": "finish-parity",
-        "duration_mins": 30,
-        "num_sets": 1,
-        "sql_dialect": "sqlite",
-        "max_violations": 6,
-        "auto_enroll": True,
-    })
+        client.post(
+            "/api/faculty/students",
+            headers=fac,
+            json={
+                "roll_number": roll,
+                "full_name": name,
+                "year": "1st Year",
+                "password": "pw-parity",
+            },
+        )
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": lab_id,
+            "exam_title": f"Parity Verification Exam {uid}",
+            "subject_id": "sub-001",
+            "faculty_in_charge": "Dr. Parity",
+            "target_year": "1st Year",
+            "entry_password": "enter-parity",
+            "viva_password": "viva-parity",
+            "finish_password": "finish-parity",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "sql_dialect": "sqlite",
+            "max_violations": 6,
+            "auto_enroll": True,
+        },
+    )
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
     client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac)
@@ -78,7 +85,9 @@ def test_full_stack_api_alignment(client, fac, parity_slot):
     assert "submissions" in r.json()
 
     # 6. Faculty - similarity returns { "pairs": ... }
-    r = client.get(f"/api/faculty/slots/{slot_id}/similarity?threshold=0.5", headers=fac)
+    r = client.get(
+        f"/api/faculty/slots/{slot_id}/similarity?threshold=0.5", headers=fac
+    )
     assert r.status_code == 200
     assert "pairs" in r.json()
 
@@ -88,18 +97,24 @@ def test_full_stack_api_alignment(client, fac, parity_slot):
     assert "audit" in r.json()
 
     # 8. Faculty - candidate files returns { "files": ..., "candidate": ..., "timing": ... }
-    r = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/files", headers=fac)
+    r = client.get(
+        f"/api/faculty/slots/{slot_id}/candidates/{roll0}/files", headers=fac
+    )
     assert r.status_code == 200
     assert "files" in r.json()
     assert "candidate" in r.json()
 
     # 9. Faculty - candidate snapshots returns { "snapshots": ... }
-    r = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/snapshots", headers=fac)
+    r = client.get(
+        f"/api/faculty/slots/{slot_id}/candidates/{roll0}/snapshots", headers=fac
+    )
     assert r.status_code == 200
     assert "snapshots" in r.json()
 
     # 10. Faculty - candidate telemetry returns { "telemetry": ... }
-    r = client.get(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/telemetry", headers=fac)
+    r = client.get(
+        f"/api/faculty/slots/{slot_id}/candidates/{roll0}/telemetry", headers=fac
+    )
     assert r.status_code == 200
     assert "telemetry" in r.json()
 
@@ -112,13 +127,16 @@ def test_student_lifecycle_autosave_unsubmit_flow(client, fac, parity_slot):
     roll0 = parity_slot["test_roll0"]
 
     # 1. Student Login
-    login_res = client.post("/api/student/login", json={
-        "exam_lab_id": parity_slot["exam_lab_id"],
-        "entry_password": "enter-parity",
-        "roll_number": roll0,
-        "password": "pw-parity",
-        "fingerprint": f"fp_{roll0}"
-    })
+    login_res = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": parity_slot["exam_lab_id"],
+            "entry_password": "enter-parity",
+            "roll_number": roll0,
+            "password": "pw-parity",
+            "fingerprint": f"fp_{roll0}",
+        },
+    )
     assert login_res.status_code == 200
     body = login_res.json()
     assert body["success"] is True
@@ -138,10 +156,16 @@ def test_student_lifecycle_autosave_unsubmit_flow(client, fac, parity_slot):
     assert "set_code" in pres
 
     # 4. Student save draft
-    save_res = client.put("/api/student/files", headers=stu_headers, json={
-        "files": [{"file_path": "solution.py", "file_content": "print('hello world')"}],
-        "keystrokes": 20
-    })
+    save_res = client.put(
+        "/api/student/files",
+        headers=stu_headers,
+        json={
+            "files": [
+                {"file_path": "solution.py", "file_content": "print('hello world')"}
+            ],
+            "keystrokes": 20,
+        },
+    )
     assert save_res.status_code == 200
 
     # Verify drafts persisted
@@ -150,29 +174,43 @@ def test_student_lifecycle_autosave_unsubmit_flow(client, fac, parity_slot):
     assert sol_file["file_content"] == "print('hello world')"
 
     # 5. Student submit using slot's finish_password
-    sub_res = client.post("/api/student/submit", headers=stu_headers, json={
-        "password": "finish-parity",
-        "files": [{"file_path": "solution.py", "file_content": "print('hello world submitted')"}]
-    })
+    sub_res = client.post(
+        "/api/student/submit",
+        headers=stu_headers,
+        json={
+            "password": "finish-parity",
+            "files": [
+                {
+                    "file_path": "solution.py",
+                    "file_content": "print('hello world submitted')",
+                }
+            ],
+        },
+    )
     assert sub_res.status_code == 200
     assert sub_res.json()["success"] is True
     assert "hmac_signature" in sub_res.json()
 
     # 6. Faculty Unsubmit Flow
-    unsub_res = client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll0}/unsubmit", headers=fac)
+    unsub_res = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/{roll0}/unsubmit", headers=fac
+    )
     assert unsub_res.status_code == 200
     unsub_body = unsub_res.json()
     assert unsub_body["success"] is True
     assert unsub_body["candidate"]["status"] == "ACTIVE"
 
     # 7. Student signs in again to resume session
-    relogin_res = client.post("/api/student/login", json={
-        "exam_lab_id": parity_slot["exam_lab_id"],
-        "entry_password": "enter-parity",
-        "roll_number": roll0,
-        "password": "pw-parity",
-        "fingerprint": f"fp_{roll0}"
-    })
+    relogin_res = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": parity_slot["exam_lab_id"],
+            "entry_password": "enter-parity",
+            "roll_number": roll0,
+            "password": "pw-parity",
+            "fingerprint": f"fp_{roll0}",
+        },
+    )
     assert relogin_res.status_code == 200
     new_token = relogin_res.json()["token"]
     new_headers = {"Authorization": f"Bearer {new_token}"}
@@ -181,7 +219,9 @@ def test_student_lifecycle_autosave_unsubmit_flow(client, fac, parity_slot):
     state_restored = client.get("/api/student/state", headers=new_headers).json()
     assert state_restored["status"] == "ACTIVE"
     restored_files = client.get("/api/student/files", headers=new_headers).json()
-    restored_sol = next(f for f in restored_files["files"] if f["file_path"] == "solution.py")
+    restored_sol = next(
+        f for f in restored_files["files"] if f["file_path"] == "solution.py"
+    )
     assert "hello world" in restored_sol["file_content"]
 
 
@@ -193,13 +233,16 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
     roll1 = parity_slot["test_roll1"]
 
     # Student login to get token
-    login_res = client.post("/api/student/login", json={
-        "exam_lab_id": parity_slot["exam_lab_id"],
-        "entry_password": "enter-parity",
-        "roll_number": roll1,
-        "password": "pw-parity",
-        "fingerprint": f"fp_ws_{roll1}"
-    })
+    login_res = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": parity_slot["exam_lab_id"],
+            "entry_password": "enter-parity",
+            "roll_number": roll1,
+            "password": "pw-parity",
+            "fingerprint": f"fp_ws_{roll1}",
+        },
+    )
     assert login_res.status_code == 200
     stu_token = login_res.json()["token"]
 
@@ -222,13 +265,19 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
 
     # Open Faculty WS filtering by slot_id
     try:
-        with client.websocket_connect(f"/ws/faculty?token={fac_token}&slot_id={slot_id}") as fac_ws:
+        with client.websocket_connect(
+            f"/ws/faculty?token={fac_token}&slot_id={slot_id}"
+        ) as fac_ws:
             # First message is hello
             hello_msg = _recv(fac_ws)
             assert hello_msg and hello_msg["event"] == "hello"
 
             # Trigger an action: lock candidate
-            client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll1}/lock", headers=fac, json={"reason": "Audit Test Lock"})
+            client.post(
+                f"/api/faculty/slots/{slot_id}/candidates/{roll1}/lock",
+                headers=fac,
+                json={"reason": "Audit Test Lock"},
+            )
 
             # Read faculty WS events (telemetry and candidate_changed)
             ev1 = _recv(fac_ws)
@@ -237,7 +286,9 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
             assert "candidate_changed" in events
 
             # Unlock
-            client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll1}/unlock", headers=fac)
+            client.post(
+                f"/api/faculty/slots/{slot_id}/candidates/{roll1}/unlock", headers=fac
+            )
             unlock_events = set()
             for _ in range(3):
                 ev = _recv(fac_ws)

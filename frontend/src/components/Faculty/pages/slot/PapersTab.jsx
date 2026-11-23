@@ -4,7 +4,6 @@ import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle
 import { SetBadge, Field, Empty } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
-import { registerJellyFishTheme } from '../../../../services/editorExtensions';
 
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 const MATCH = [['exact', 'Exact (trailing spaces ignored)'], ['ignore_whitespace', 'Ignore all whitespace'], ['ignore_case', 'Ignore case'], ['contains', 'Output contains'], ['regex', 'Regular expression']];
@@ -157,7 +156,6 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
                   ) : (
                     <Editor height="100%"
                       theme="vs"
-                      beforeMount={registerJellyFishTheme}
                       path={`paper/${slot.id}/${active}/${cur.file_path}`} language={lang(cur.file_path)} value={cur.file_content}
                       onChange={(v) => !(frozen || testsOnly) && updFile(cur.file_path, { file_content: v || '' })}
                       options={{ readOnly: frozen || testsOnly, minimap: { enabled: false }, fontSize: 13, automaticLayout: true, scrollBeyondLastLine: false }} />

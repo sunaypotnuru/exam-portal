@@ -63,16 +63,30 @@ def test_voice_announcer_speech_and_chime_logic():
             return True
 
         def announceExamStart(self, title):
-            return self.speak(f"The examination for {title} has commenced. You may begin writing.", True, 660)
+            return self.speak(
+                f"The examination for {title} has commenced. You may begin writing.",
+                True,
+                660,
+            )
 
         def announceQuarantineLock(self):
-            return self.speak("Attention: Your workstation has been quarantined and locked by the invigilator. Please stay seated and raise your hand.", True, 440)
+            return self.speak(
+                "Attention: Your workstation has been quarantined and locked by the invigilator. Please stay seated and raise your hand.",
+                True,
+                440,
+            )
 
         def announceUnlock(self):
-            return self.speak("Your workstation has been unlocked. You may continue.", True, 660)
+            return self.speak(
+                "Your workstation has been unlocked. You may continue.", True, 660
+            )
 
         def announceCountdown(self, mins):
-            return self.speak(f"Attention: {mins} minute{'s' if mins > 1 else ''} remaining.", True, 580)
+            return self.speak(
+                f"Attention: {mins} minute{'s' if mins > 1 else ''} remaining.",
+                True,
+                580,
+            )
 
         def announceWarning(self, msg):
             return self.speak(f"Official Warning from Invigilator: {msg}", True, 720)
@@ -81,13 +95,20 @@ def test_voice_announcer_speech_and_chime_logic():
             return self.speak(f"Message from invigilator: {msg}", True, 580)
 
         def announceEvacuate(self):
-            return self.speak("Emergency workstation evacuation ordered. Your code is safely saved on the server.", True, 880)
+            return self.speak(
+                "Emergency workstation evacuation ordered. Your code is safely saved on the server.",
+                True,
+                880,
+            )
 
     announcer = HeadlessVoiceAnnouncer(mock_synth, mock_audio_ctx)
 
     # 1. Test Exam Start
     assert announcer.announceExamStart("Data Structures Lab")
-    assert "The examination for Data Structures Lab has commenced" in announcer.spoken_log[-1]
+    assert (
+        "The examination for Data Structures Lab has commenced"
+        in announcer.spoken_log[-1]
+    )
     assert announcer.chimes[-1][0] == 660
 
     # 2. Test Countdowns
@@ -116,43 +137,55 @@ def test_voice_announcer_speech_and_chime_logic():
 def test_targeted_warning_dispatch(client, fac):
     """Verifies backend API for sending live warnings to candidates."""
     # Create slot
-    r = client.post("/api/faculty/slots", headers=fac, json={
-        "exam_lab_id": "VOICE-WARN-LAB-01",
-        "exam_title": "Voice Proctoring Exam",
-        "faculty_in_charge": "Prof. Sunay Potnuru",
-        "faculty_email": "admin@example.test",
-        "target_year": "3rd Year",
-        "subject_id": "sub-voice-01",
-        "duration_mins": 90,
-        "entry_password": "voice-entry-123",
-        "viva_password": "voice-viva-123",
-        "finish_password": "voice-finish-123",
-    })
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "VOICE-WARN-LAB-01",
+            "exam_title": "Voice Proctoring Exam",
+            "faculty_in_charge": "Prof. Sunay Potnuru",
+            "faculty_email": "admin@example.test",
+            "target_year": "3rd Year",
+            "subject_id": "sub-voice-01",
+            "duration_mins": 90,
+            "entry_password": "voice-entry-123",
+            "viva_password": "voice-viva-123",
+            "finish_password": "voice-finish-123",
+        },
+    )
     assert r.status_code == 200, r.text
     slot_id = r.json()["slot"]["id"]
 
     # Enroll candidate
     cand_roll = "2026CS-VOICE-01"
-    r = client.post(f"/api/faculty/slots/{slot_id}/candidates", headers=fac, json={
-        "roll_number": cand_roll,
-        "full_name": "Test Student Voice",
-        "password": "exam2026Password#",
-        "assigned_set": "SET_A"
-    })
+    r = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates",
+        headers=fac,
+        json={
+            "roll_number": cand_roll,
+            "full_name": "Test Student Voice",
+            "password": "exam2026Password#",
+            "assigned_set": "SET_A",
+        },
+    )
     assert r.status_code == 200
 
     # Dispatch targeted warning
     warn_text = "Please face the camera directly. Your head is turned away."
-    r = client.post(f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn", headers=fac, json={
-        "message": warn_text
-    })
+    r = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn",
+        headers=fac,
+        json={"message": warn_text},
+    )
     assert r.status_code == 200, r.text
     body = r.json()
     assert body.get("success") is True
     assert body["roll_number"] == cand_roll
 
     # Verify candidate risk score calculation
-    r = client.get(f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/risk", headers=fac)
+    r = client.get(
+        f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/risk", headers=fac
+    )
     assert r.status_code == 200
     risk_data = r.json()
     assert "score" in risk_data
@@ -161,25 +194,33 @@ def test_targeted_warning_dispatch(client, fac):
 
 def test_room_broadcast_announcement(client, fac):
     """Verifies room-wide announcement broadcast (Message All / Megaphone)."""
-    r = client.post("/api/faculty/slots", headers=fac, json={
-        "exam_lab_id": "VOICE-BCAST-LAB-01",
-        "exam_title": "Broadcast Test Exam",
-        "faculty_in_charge": "Prof. Sunay Potnuru",
-        "faculty_email": "admin@example.test",
-        "target_year": "3rd Year",
-        "subject_id": "sub-bcast-01",
-        "duration_mins": 60,
-        "entry_password": "voice-entry-123",
-        "viva_password": "voice-viva-123",
-        "finish_password": "voice-finish-123",
-    })
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "VOICE-BCAST-LAB-01",
+            "exam_title": "Broadcast Test Exam",
+            "faculty_in_charge": "Prof. Sunay Potnuru",
+            "faculty_email": "admin@example.test",
+            "target_year": "3rd Year",
+            "subject_id": "sub-bcast-01",
+            "duration_mins": 60,
+            "entry_password": "voice-entry-123",
+            "viva_password": "voice-viva-123",
+            "finish_password": "voice-finish-123",
+        },
+    )
     assert r.status_code == 200, r.text
     slot_id = r.json()["slot"]["id"]
 
-    bcast_msg = "Attention all candidates: 10 minutes extension granted for network delay."
-    r = client.post(f"/api/faculty/slots/{slot_id}/broadcast", headers=fac, json={
-        "message": bcast_msg
-    })
+    bcast_msg = (
+        "Attention all candidates: 10 minutes extension granted for network delay."
+    )
+    r = client.post(
+        f"/api/faculty/slots/{slot_id}/broadcast",
+        headers=fac,
+        json={"message": bcast_msg},
+    )
     assert r.status_code == 200
     assert "message" in r.json()
     assert r.json()["message"]["message"] == bcast_msg
@@ -188,6 +229,7 @@ def test_room_broadcast_announcement(client, fac):
 def test_function_key_attempt_telemetry():
     """Verifies FUNCTION_KEY_ATTEMPT is registered with LOW severity and 0 points for faculty auditing."""
     from exam_service import EVENT_RULES
+
     assert "FUNCTION_KEY_ATTEMPT" in EVENT_RULES
     sev, pts, desc = EVENT_RULES["FUNCTION_KEY_ATTEMPT"]
     assert sev == "LOW"
@@ -198,6 +240,7 @@ def test_function_key_attempt_telemetry():
 def test_warn_candidate_single_event_dispatch(client, fac, monkeypatch):
     """Verifies targeted warning sends strictly ONE 'warning' event without duplicate 'message' event."""
     from events import hub
+
     dispatched_events = []
 
     def fake_send_student(slot_id, roll, event_type, **data):
@@ -206,35 +249,45 @@ def test_warn_candidate_single_event_dispatch(client, fac, monkeypatch):
     monkeypatch.setattr(hub, "send_student", fake_send_student)
 
     # Create slot & candidate
-    r = client.post("/api/faculty/slots", headers=fac, json={
-        "exam_lab_id": "VOICE-SINGLE-WARN-01",
-        "exam_title": "Voice Proctoring Exam",
-        "faculty_in_charge": "Prof. Sunay Potnuru",
-        "faculty_email": "admin@example.test",
-        "target_year": "3rd Year",
-        "subject_id": "sub-warn-01",
-        "duration_mins": 60,
-        "entry_password": "warn-entry-123",
-        "viva_password": "warn-viva-123",
-        "finish_password": "warn-finish-123",
-    })
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "VOICE-SINGLE-WARN-01",
+            "exam_title": "Voice Proctoring Exam",
+            "faculty_in_charge": "Prof. Sunay Potnuru",
+            "faculty_email": "admin@example.test",
+            "target_year": "3rd Year",
+            "subject_id": "sub-warn-01",
+            "duration_mins": 60,
+            "entry_password": "warn-entry-123",
+            "viva_password": "warn-viva-123",
+            "finish_password": "warn-finish-123",
+        },
+    )
     assert r.status_code == 200, r.text
     slot_id = r.json()["slot"]["id"]
     cand_roll = "2026CS-SINGLE-WARN"
-    client.post(f"/api/faculty/slots/{slot_id}/candidates", headers=fac, json={
-        "roll_number": cand_roll,
-        "full_name": "Test Single Warn",
-        "password": "exam2026Password#",
-        "assigned_set": "SET_A"
-    })
+    client.post(
+        f"/api/faculty/slots/{slot_id}/candidates",
+        headers=fac,
+        json={
+            "roll_number": cand_roll,
+            "full_name": "Test Single Warn",
+            "password": "exam2026Password#",
+            "assigned_set": "SET_A",
+        },
+    )
 
     dispatched_events.clear()
 
     # Warn candidate
     warn_text = "Keep your gaze on the IDE screen."
-    r = client.post(f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn", headers=fac, json={
-        "message": warn_text
-    })
+    r = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn",
+        headers=fac,
+        json={"message": warn_text},
+    )
     assert r.status_code == 200
 
     # Assert exactly ONE event sent to student, and its type is strictly 'warning'
@@ -243,5 +296,3 @@ def test_warn_candidate_single_event_dispatch(client, fac, monkeypatch):
     assert dispatched_events[0][3]["message"] == warn_text
     # Ensure NO duplicate 'message' or 'broadcast' event was sent
     assert not any(ev[2] == "message" for ev in dispatched_events)
-
-

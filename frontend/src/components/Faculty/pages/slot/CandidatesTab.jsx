@@ -328,6 +328,7 @@ export default function CandidatesTab({ slot, editor, user }) {
               <tr>
                 <th>Roll number</th>
                 <th>Name</th>
+                <th>Workstation IP</th>
                 <th>Set</th>
                 <th>Status</th>
                 <th>Logins</th>
@@ -341,6 +342,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                 <tr key={c.roll_number}>
                   <td className="mono"><b>{c.roll_number}</b></td>
                   <td>{c.full_name}</td>
+                  <td className="mono" style={{ fontSize: '.82rem', color: c.last_ip ? 'inherit' : 'var(--l-muted)' }}>{c.last_ip || '—'}</td>
                   <td>
                     {isEditor && c.status === 'REGISTERED' && !locked ? (
                       <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>

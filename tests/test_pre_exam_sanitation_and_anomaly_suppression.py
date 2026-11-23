@@ -7,28 +7,39 @@ from main_state import presence
 @pytest.fixture
 def test_setup():
     uid = uuid.uuid4().hex[:6].upper()
-    faculty_user = {"email": "faculty@uai.edu", "role": "FACULTY", "full_name": "Dr. Invigilator"}
-    slot = service.create_slot({
-        "exam_lab_id": f"TEST-SUPP-{uid}",
-        "exam_title": "Sanitation Test Lab",
-        "faculty_in_charge": "Dr. Invigilator",
-        "entry_password": "enter-pw",
-        "viva_password": "viva-pw",
-        "finish_password": "finish-pw",
-        "duration_mins": 90,
-        "num_sets": 1,
-        "require_agent": True,
-        "max_violations": 10,
-        "auto_lock": True,
-    }, faculty_user)
+    faculty_user = {
+        "email": "faculty@uai.edu",
+        "role": "FACULTY",
+        "full_name": "Dr. Invigilator",
+    }
+    slot = service.create_slot(
+        {
+            "exam_lab_id": f"TEST-SUPP-{uid}",
+            "exam_title": "Sanitation Test Lab",
+            "faculty_in_charge": "Dr. Invigilator",
+            "entry_password": "enter-pw",
+            "viva_password": "viva-pw",
+            "finish_password": "finish-pw",
+            "duration_mins": 90,
+            "num_sets": 1,
+            "require_agent": True,
+            "max_violations": 10,
+            "auto_lock": True,
+        },
+        faculty_user,
+    )
 
     roll = f"CAND-{uid}"
-    cand = service.add_candidate(slot["id"], {
-        "roll_number": roll,
-        "full_name": "Sanitation Test Student",
-        "password": "cand-pw",
-        "assigned_set": "SET_A",
-    }, faculty_user)
+    cand = service.add_candidate(
+        slot["id"],
+        {
+            "roll_number": roll,
+            "full_name": "Sanitation Test Student",
+            "password": "cand-pw",
+            "assigned_set": "SET_A",
+        },
+        faculty_user,
+    )
 
     service.launch_slot(slot["id"], faculty_user)
     slot = service.get_slot(slot["id"])
@@ -45,7 +56,10 @@ def test_pre_exam_process_kills_are_suppressed_as_info(test_setup):
         slot,
         cand,
         "BLACKLISTED_PROCESS_KILLED",
-        {"process": "chatgpt.exe", "detail": "Terminated prohibited application 'chatgpt.exe'"},
+        {
+            "process": "chatgpt.exe",
+            "detail": "Terminated prohibited application 'chatgpt.exe'",
+        },
         source="AGENT",
     )
 
@@ -55,7 +69,9 @@ def test_pre_exam_process_kills_are_suppressed_as_info(test_setup):
     assert res["is_locked"] is False
 
 
-def test_active_exam_process_kills_are_info_events_and_detected_are_critical(test_setup):
+def test_active_exam_process_kills_are_info_events_and_detected_are_critical(
+    test_setup,
+):
     slot, cand = test_setup
 
     # Candidate starts exam -> status ACTIVE
@@ -68,7 +84,10 @@ def test_active_exam_process_kills_are_info_events_and_detected_are_critical(tes
         slot,
         cand,
         "BLACKLISTED_PROCESS_KILLED",
-        {"process": "chatgpt.exe", "detail": "Terminated prohibited application 'chatgpt.exe'"},
+        {
+            "process": "chatgpt.exe",
+            "detail": "Terminated prohibited application 'chatgpt.exe'",
+        },
         source="AGENT",
     )
 
@@ -81,7 +100,10 @@ def test_active_exam_process_kills_are_info_events_and_detected_are_critical(tes
         slot,
         cand,
         "BLACKLISTED_PROCESS_DETECTED",
-        {"process": "chatgpt.exe", "detail": "Prohibited application 'chatgpt.exe' running and cannot be terminated"},
+        {
+            "process": "chatgpt.exe",
+            "detail": "Prohibited application 'chatgpt.exe' running and cannot be terminated",
+        },
         source="AGENT",
     )
     assert res_detected["severity"] == "CRITICAL"
@@ -109,7 +131,9 @@ def test_start_exam_blocks_until_workstation_is_sanitized(test_setup):
     assert started["status"] == "ACTIVE"
 
 
-def test_benign_launcher_and_settings_focus_events_do_not_penalize_candidate(test_setup):
+def test_benign_launcher_and_settings_focus_events_do_not_penalize_candidate(
+    test_setup,
+):
     slot, cand = test_setup
 
     # Candidate starts exam -> status ACTIVE
@@ -178,4 +202,3 @@ def test_benign_launcher_and_settings_focus_events_do_not_penalize_candidate(tes
     assert res_intruder["violation_points"] == 2
     assert res_intruder["severity"] == "HIGH"
     assert res_intruder["is_locked"] is False
-

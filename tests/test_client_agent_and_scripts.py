@@ -45,12 +45,16 @@ def test_kbdllhookstruct_64bit_alignment():
         pytest.skip("64-bit alignment test")
 
     KBDLLHOOKSTRUCT = proctor_agent.KBDLLHOOKSTRUCT
-    assert ctypes.sizeof(KBDLLHOOKSTRUCT) == 24, "KBDLLHOOKSTRUCT size must be 24 bytes on 64-bit architecture"
+    assert (
+        ctypes.sizeof(KBDLLHOOKSTRUCT) == 24
+    ), "KBDLLHOOKSTRUCT size must be 24 bytes on 64-bit architecture"
     assert KBDLLHOOKSTRUCT.vkCode.offset == 0
     assert KBDLLHOOKSTRUCT.scanCode.offset == 4
     assert KBDLLHOOKSTRUCT.flags.offset == 8
     assert KBDLLHOOKSTRUCT.time.offset == 12
-    assert KBDLLHOOKSTRUCT.dwExtraInfo.offset == 16, "dwExtraInfo (ULONG_PTR) must align at offset 16"
+    assert (
+        KBDLLHOOKSTRUCT.dwExtraInfo.offset == 16
+    ), "dwExtraInfo (ULONG_PTR) must align at offset 16"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows keyboard hook test")
@@ -67,7 +71,9 @@ def test_keyboard_intercept_combinations():
     LLKHF_ALTDOWN = 0x20
 
     def simulate_key(vk_code, flags=0, w_param=WM_KEYDOWN, down_keys=(), extra_info=0):
-        kb = KBDLLHOOKSTRUCT(vkCode=vk_code, scanCode=0, flags=flags, time=0, dwExtraInfo=extra_info)
+        kb = KBDLLHOOKSTRUCT(
+            vkCode=vk_code, scanCode=0, flags=flags, time=0, dwExtraInfo=extra_info
+        )
         l_param = ctypes.addressof(kb)
         with patch.object(proctor_agent, "_down", side_effect=lambda k: k in down_keys):
             with patch.object(proctor_agent, "speak"):
@@ -210,18 +216,34 @@ def test_keyboard_intercept_combinations():
     assert mock_agent.report.call_args[0][0] == "KEYBOARD_INJECTION_BLOCKED"
 
     # 18. Agent-authorized injection (UAI_KEY_MAGIC): VK_ESCAPE passes through to dismiss switcher
-    with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0) as mock_next:
-        assert simulate_key(VK["ESCAPE"], flags=LLKHF_INJECTED, extra_info=proctor_agent.UAI_KEY_MAGIC) == 0
+    with patch.object(
+        proctor_agent.user32, "CallNextHookEx", return_value=0
+    ) as mock_next:
+        assert (
+            simulate_key(
+                VK["ESCAPE"],
+                flags=LLKHF_INJECTED,
+                extra_info=proctor_agent.UAI_KEY_MAGIC,
+            )
+            == 0
+        )
         assert mock_next.called
 
     # 19. OEM Touchpad synthetic driver chords (ELAN, Synaptics, ALPS) MUST be blocked
     # Injected Ctrl+Tab (tab switching gesture)
-    assert simulate_key(VK["TAB"], flags=LLKHF_INJECTED, down_keys=(VK["CONTROL"],)) == 1
+    assert (
+        simulate_key(VK["TAB"], flags=LLKHF_INJECTED, down_keys=(VK["CONTROL"],)) == 1
+    )
     assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
     assert "Ctrl+Tab" in mock_agent.report.call_args[0][1]
 
     # Injected Alt+Left (browser back swipe gesture)
-    assert simulate_key(VK["LEFT"], flags=LLKHF_INJECTED | LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN) == 1
+    assert (
+        simulate_key(
+            VK["LEFT"], flags=LLKHF_INJECTED | LLKHF_ALTDOWN, w_param=WM_SYSKEYDOWN
+        )
+        == 1
+    )
     assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
     assert "Alt+Arrow" in mock_agent.report.call_args[0][1]
 
@@ -236,12 +258,16 @@ def test_keyboard_intercept_combinations():
     assert "Desktop shortcut blocked" in mock_agent.report.call_args[0][1]
 
     # Injected Ctrl+PageDown (tab switch gesture)
-    assert simulate_key(VK["NEXT"], flags=LLKHF_INJECTED, down_keys=(VK["CONTROL"],)) == 1
+    assert (
+        simulate_key(VK["NEXT"], flags=LLKHF_INJECTED, down_keys=(VK["CONTROL"],)) == 1
+    )
     assert mock_agent.report.call_args[0][0] == "KEYBOARD_TRAP_BLOCKED"
     assert "Ctrl+PageUp/Down" in mock_agent.report.call_args[0][1]
 
     # Legitimate injected typing character (e.g. accessibility IME or text entry) passes through
-    with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0) as mock_next:
+    with patch.object(
+        proctor_agent.user32, "CallNextHookEx", return_value=0
+    ) as mock_next:
         assert simulate_key(ord("A"), flags=LLKHF_INJECTED) == 0
         assert mock_next.called
 
@@ -266,7 +292,9 @@ def test_mouse_gesture_hook():
     assert proctor_agent._mouse_proc(0, WM_XBUTTONUP, 0) == 1
 
     # Standard mouse click must pass through to CallNextHookEx
-    with patch.object(proctor_agent.user32, "CallNextHookEx", return_value=0) as mock_next:
+    with patch.object(
+        proctor_agent.user32, "CallNextHookEx", return_value=0
+    ) as mock_next:
         assert proctor_agent._mouse_proc(0, WM_LBUTTONDOWN, 0) == 0
         assert mock_next.called
 
@@ -339,7 +367,9 @@ def test_blacklist_coverage():
 def test_blacklist_case_insensitivity():
     """Ensure all entries in BLACKLIST_PROCESSES are strictly lowercase."""
     for proc in BLACKLIST_PROCESSES:
-        assert proc == proc.lower(), f"Process '{proc}' in BLACKLIST_PROCESSES must be lowercase"
+        assert (
+            proc == proc.lower()
+        ), f"Process '{proc}' in BLACKLIST_PROCESSES must be lowercase"
 
 
 def test_window_title_blacklist():
@@ -412,7 +442,11 @@ def test_process_scanner_handles_psutil_exceptions(monkeypatch):
         def kill(self):
             raise psutil.NoSuchProcess(self.pid)
 
-    monkeypatch.setattr(psutil, "process_iter", lambda attrs: [FailingProcess(100), FailingProcess(200), FailingProcess(300)])
+    monkeypatch.setattr(
+        psutil,
+        "process_iter",
+        lambda attrs: [FailingProcess(100), FailingProcess(200), FailingProcess(300)],
+    )
     procs = Watchdog._process_snapshot()
     assert (300, 1, "normal.exe") in procs
 
@@ -448,7 +482,9 @@ def test_create_ssl_context_with_cert(tmp_path):
     import datetime
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test Lab CA")])
+    subject = issuer = x509.Name(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "Test Lab CA")]
+    )
     cert = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -456,10 +492,13 @@ def test_create_ssl_context_with_cert(tmp_path):
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(datetime.datetime.now(datetime.timezone.utc))
-        .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1))
+        .not_valid_after(
+            datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+        )
         .sign(key, hashes.SHA256())
     )
     from cryptography.hazmat.primitives import serialization
+
     dummy_ca.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
     ctx = _create_ssl_context(ca_cert=str(dummy_ca))
@@ -473,11 +512,14 @@ def test_heartbeat_graceful_termination(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
 
     # 1. Test response with command="exit"
-    with patch("proctor_agent.post_json", return_value={"command": "exit", "status": "SUBMITTED"}):
+    with patch(
+        "proctor_agent.post_json",
+        return_value={"command": "exit", "status": "SUBMITTED"},
+    ):
         with patch.object(agent, "stop") as mock_stop:
             agent.heartbeat_loop()
             assert mock_stop.called
@@ -486,7 +528,10 @@ def test_heartbeat_graceful_termination(tmp_path):
     # 2. Test response with status="SUBMITTED"
     agent.running = True
     (tmp_path / "finished_CS101.flag").unlink()
-    with patch("proctor_agent.post_json", return_value={"command": "continue", "status": "SUBMITTED"}):
+    with patch(
+        "proctor_agent.post_json",
+        return_value={"command": "continue", "status": "SUBMITTED"},
+    ):
         with patch.object(agent, "stop") as mock_stop:
             agent.heartbeat_loop()
             assert mock_stop.called
@@ -495,7 +540,10 @@ def test_heartbeat_graceful_termination(tmp_path):
     # 3. Test response with exam_finished=True
     agent.running = True
     (tmp_path / "finished_CS101.flag").unlink()
-    with patch("proctor_agent.post_json", return_value={"command": "continue", "exam_finished": True}):
+    with patch(
+        "proctor_agent.post_json",
+        return_value={"command": "continue", "exam_finished": True},
+    ):
         with patch.object(agent, "stop") as mock_stop:
             agent.heartbeat_loop()
             assert mock_stop.called
@@ -534,7 +582,10 @@ def test_kiosk_browser_launch_non_blocking():
     assert "--kiosk" in launch_bat
     assert "--user-data-dir=" in launch_bat
     assert "--disable-extensions" in launch_bat
-    assert "--disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation" in launch_bat
+    assert (
+        "--disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation"
+        in launch_bat
+    )
     assert "finished_%ROLL%.flag" in launch_bat
 
 
@@ -565,7 +616,10 @@ def test_restore_workstation_batch_coverage():
     assert "AllowEdgeSwipe" in restore_bat
     assert "explorer.exe" in restore_bat
     assert "UAI Exam - HTTP (Port 8000)" in restore_bat
-    assert "advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound" in restore_bat
+    assert (
+        "advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound"
+        in restore_bat
+    )
     assert "Enable-NetAdapter" in restore_bat
 
 
@@ -589,7 +643,9 @@ def test_standalone_agent_executable_built():
         exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
     if not exe_path.is_file():
         pytest.skip("Agent executable not built yet — run build_agent_exe.bat")
-    assert exe_path.stat().st_size > 1_000_000, f"Binary size too small: {exe_path.stat().st_size}"
+    assert (
+        exe_path.stat().st_size > 1_000_000
+    ), f"Binary size too small: {exe_path.stat().st_size}"
 
 
 def test_kiosk_browser_startup_security_parameters():
@@ -614,7 +670,7 @@ def test_cleanup_and_self_destruction_safety():
     assert "IS_SPECIAL_DIR" in launch_bat
 
     restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
-    assert "if not exist \"%~dp0tests\"" in restore_bat
+    assert 'if not exist "%~dp0tests"' in restore_bat
     assert "UAI_Exam_Kiosk*.zip" in restore_bat
 
 
@@ -622,7 +678,9 @@ def test_stop_server_stack_teardown():
     """Verify stop_server.bat shuts down both HTTP and HTTPS containers including Caddy."""
     stop_bat_path = PROJECT_ROOT / "stop_server.bat"
     if not stop_bat_path.exists():
-        pytest.skip("stop_server.bat not available in Docker container (expected - host-side Windows script)")
+        pytest.skip(
+            "stop_server.bat not available in Docker container (expected - host-side Windows script)"
+        )
     stop_bat = stop_bat_path.read_text(encoding="utf-8")
     assert "uai-exam-caddy" in stop_bat
     assert "docker-compose.https.yml" in stop_bat
@@ -630,7 +688,9 @@ def test_stop_server_stack_teardown():
 
 def test_reactive_touchpad_gesture_and_explorer_suppression():
     """Verify that proctor_agent contains reactive window-class suppression for MultitaskingViewFrame and #32770."""
-    agent_path = Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py"
+    agent_path = (
+        Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py"
+    )
     content = agent_path.read_text(encoding="utf-8")
     assert "MultitaskingViewFrame" in content
     assert "TaskSwitcherWnd" in content
@@ -656,7 +716,7 @@ def test_reactive_touchpad_gesture_behavior(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
 
     test_classes = [
@@ -671,6 +731,7 @@ def test_reactive_touchpad_gesture_behavior(tmp_path):
         def _cb(_h, b, _sz):
             b.value = val
             return len(val)
+
         return _cb
 
     for cls_name in test_classes:
@@ -678,31 +739,71 @@ def test_reactive_touchpad_gesture_behavior(tmp_path):
         agent.throttle.clear()
         mock_hwnd = 12345
         with patch.object(proctor_agent, "IS_WINDOWS", True):
-            with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd):
-                with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", return_value=1):
-                    with patch.object(agent, "_process_name", return_value="explorer.exe"):
-                        with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Switcher")):
-                            with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf(cls_name)):
-                                with patch.object(proctor_agent.user32, "keybd_event") as mock_keybd:
-                                    with patch.object(proctor_agent.user32, "ShowWindow") as mock_show:
-                                        with patch.object(proctor_agent, "hide_taskbar_global"):
-                                            with patch.object(agent, "_focus_exam_window") as mock_focus:
-                                                with patch.object(proctor_agent, "speak"):
+            with patch.object(
+                proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd
+            ):
+                with patch.object(
+                    proctor_agent.user32, "GetWindowThreadProcessId", return_value=1
+                ):
+                    with patch.object(
+                        agent, "_process_name", return_value="explorer.exe"
+                    ):
+                        with patch.object(
+                            proctor_agent.user32,
+                            "GetWindowTextW",
+                            side_effect=_set_buf("Switcher"),
+                        ):
+                            with patch.object(
+                                proctor_agent.user32,
+                                "GetClassNameW",
+                                side_effect=_set_buf(cls_name),
+                            ):
+                                with patch.object(
+                                    proctor_agent.user32, "keybd_event"
+                                ) as mock_keybd:
+                                    with patch.object(
+                                        proctor_agent.user32, "ShowWindow"
+                                    ) as mock_show:
+                                        with patch.object(
+                                            proctor_agent, "hide_taskbar_global"
+                                        ):
+                                            with patch.object(
+                                                agent, "_focus_exam_window"
+                                            ) as mock_focus:
+                                                with patch.object(
+                                                    proctor_agent, "speak"
+                                                ):
                                                     agent._check_foreground()
 
                                                 # Must inject VK_ESCAPE (0x1B) with UAI_KEY_MAGIC down & up
                                                 assert mock_keybd.call_count == 2
-                                                mock_keybd.assert_any_call(0x1B, 0, 0, proctor_agent.UAI_KEY_MAGIC)
-                                                mock_keybd.assert_any_call(0x1B, 0, 2, proctor_agent.UAI_KEY_MAGIC)
+                                                mock_keybd.assert_any_call(
+                                                    0x1B,
+                                                    0,
+                                                    0,
+                                                    proctor_agent.UAI_KEY_MAGIC,
+                                                )
+                                                mock_keybd.assert_any_call(
+                                                    0x1B,
+                                                    0,
+                                                    2,
+                                                    proctor_agent.UAI_KEY_MAGIC,
+                                                )
 
                                                 # Must call ShowWindow(SW_HIDE=0)
-                                                mock_show.assert_called_with(mock_hwnd, 0)
+                                                mock_show.assert_called_with(
+                                                    mock_hwnd, 0
+                                                )
 
                                                 # Must refocus exam window
                                                 assert mock_focus.called
 
                                                 # Must record proctoring alert
-                                                assert any(e["event_type"] == "TOUCHPAD_GESTURE_ATTEMPT" for e in agent.events)
+                                                assert any(
+                                                    e["event_type"]
+                                                    == "TOUCHPAD_GESTURE_ATTEMPT"
+                                                    for e in agent.events
+                                                )
 
 
 def test_file_explorer_and_dialog_trap_behavior(tmp_path):
@@ -712,7 +813,7 @@ def test_file_explorer_and_dialog_trap_behavior(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
 
     scenarios = [
@@ -725,6 +826,7 @@ def test_file_explorer_and_dialog_trap_behavior(tmp_path):
         def _cb(_h, b, _sz):
             b.value = val
             return len(val)
+
         return _cb
 
     for cls_name, win_title, proc_name in scenarios:
@@ -732,29 +834,53 @@ def test_file_explorer_and_dialog_trap_behavior(tmp_path):
         agent.throttle.clear()
         mock_hwnd = 54321
         with patch.object(proctor_agent, "IS_WINDOWS", True):
-            with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd):
-                with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", return_value=1):
+            with patch.object(
+                proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd
+            ):
+                with patch.object(
+                    proctor_agent.user32, "GetWindowThreadProcessId", return_value=1
+                ):
                     with patch.object(agent, "_process_name", return_value=proc_name):
-                        with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf(win_title)):
-                            with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf(cls_name)):
-                                with patch.object(proctor_agent.user32, "PostMessageW") as mock_post:
-                                    with patch.object(agent, "_focus_exam_window") as mock_focus:
+                        with patch.object(
+                            proctor_agent.user32,
+                            "GetWindowTextW",
+                            side_effect=_set_buf(win_title),
+                        ):
+                            with patch.object(
+                                proctor_agent.user32,
+                                "GetClassNameW",
+                                side_effect=_set_buf(cls_name),
+                            ):
+                                with patch.object(
+                                    proctor_agent.user32, "PostMessageW"
+                                ) as mock_post:
+                                    with patch.object(
+                                        agent, "_focus_exam_window"
+                                    ) as mock_focus:
                                         with patch.object(proctor_agent, "speak"):
                                             agent._check_foreground()
 
                                             # Must post WM_CLOSE (0x0010)
-                                            mock_post.assert_called_once_with(mock_hwnd, 0x0010, 0, 0)
+                                            mock_post.assert_called_once_with(
+                                                mock_hwnd, 0x0010, 0, 0
+                                            )
 
                                             # Must refocus exam window
                                             assert mock_focus.called
 
                                             # Must record EXPLORER_ACCESS_BLOCKED
-                                            assert any(e["event_type"] == "EXPLORER_ACCESS_BLOCKED" for e in agent.events)
+                                            assert any(
+                                                e["event_type"]
+                                                == "EXPLORER_ACCESS_BLOCKED"
+                                                for e in agent.events
+                                            )
 
 
 def test_watchdog_loop_rate():
     """Verify watchdog loop sleep rate is 0.4s (400ms)."""
-    agent_path = Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py"
+    agent_path = (
+        Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py"
+    )
     content = agent_path.read_text(encoding="utf-8")
     assert "time.sleep(0.4)" in content
 
@@ -771,8 +897,14 @@ def test_launch_student_locked_exam_script():
 def test_restore_workstation_clipboard_history_policy():
     """Verify restore_workstation.bat includes AllowClipboardHistory policy deletion across HKLM, HKCU, and HKU."""
     restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
-    assert 'reg delete "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat
-    assert 'reg delete "HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory' in restore_bat
+    assert (
+        'reg delete "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory'
+        in restore_bat
+    )
+    assert (
+        'reg delete "HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory'
+        in restore_bat
+    )
 
 
 def test_taskbar_hiding_and_restoration():
@@ -802,7 +934,7 @@ def test_secondary_chrome_profile_killed(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
     agent.enforcing = True
     agent._exam_hwnd = 10001
@@ -815,24 +947,51 @@ def test_secondary_chrome_profile_killed(tmp_path):
         def _inner(hwnd, buf, maxlen):
             buf.value = val
             return len(val)
+
         return _inner
 
     with patch.object(proctor_agent, "IS_WINDOWS", True):
         with patch.object(proctor_agent.user32, "IsWindow", return_value=True):
-            with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=rogue_hwnd):
+            with patch.object(
+                proctor_agent.user32, "GetForegroundWindow", return_value=rogue_hwnd
+            ):
                 with patch.object(agent, "_process_name", return_value="chrome.exe"):
-                    with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Personal Profile - Chrome")):
-                        with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf("Chrome_WidgetWin_1")):
-                            with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", side_effect=lambda h, p: setattr(p._obj, "value", rogue_pid)):
-                                with patch.object(proctor_agent.user32, "PostMessageW") as mock_post:
+                    with patch.object(
+                        proctor_agent.user32,
+                        "GetWindowTextW",
+                        side_effect=_set_buf("Personal Profile - Chrome"),
+                    ):
+                        with patch.object(
+                            proctor_agent.user32,
+                            "GetClassNameW",
+                            side_effect=_set_buf("Chrome_WidgetWin_1"),
+                        ):
+                            with patch.object(
+                                proctor_agent.user32,
+                                "GetWindowThreadProcessId",
+                                side_effect=lambda h, p: setattr(
+                                    p._obj, "value", rogue_pid
+                                ),
+                            ):
+                                with patch.object(
+                                    proctor_agent.user32, "PostMessageW"
+                                ) as mock_post:
                                     with patch.object(agent, "_kill_tree") as mock_kill:
-                                        with patch.object(agent, "_focus_exam_window") as mock_focus:
+                                        with patch.object(
+                                            agent, "_focus_exam_window"
+                                        ) as mock_focus:
                                             with patch.object(proctor_agent, "speak"):
                                                 agent._check_foreground()
-                                                mock_post.assert_called_once_with(rogue_hwnd, 0x0010, 0, 0)
+                                                mock_post.assert_called_once_with(
+                                                    rogue_hwnd, 0x0010, 0, 0
+                                                )
                                                 mock_kill.assert_called_once()
                                                 assert mock_focus.called
-                                                assert any("unauthorized browser window" in e["details"]["detail"].lower() for e in agent.events)
+                                                assert any(
+                                                    "unauthorized browser window"
+                                                    in e["details"]["detail"].lower()
+                                                    for e in agent.events
+                                                )
 
 
 def test_exam_title_filter_rejects_blacklisted_keywords(tmp_path):
@@ -842,7 +1001,7 @@ def test_exam_title_filter_rejects_blacklisted_keywords(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
 
     # Valid exam titles
@@ -867,7 +1026,7 @@ def test_window_title_scanner_detection(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
     agent.enforcing = True
     agent._exam_hwnd = 10001
@@ -880,6 +1039,7 @@ def test_window_title_scanner_detection(tmp_path):
         def _inner(hwnd, buf, maxlen):
             buf.value = val
             return len(val)
+
         return _inner
 
     def _mock_enum_windows(callback, lparam):
@@ -891,16 +1051,38 @@ def test_window_title_scanner_detection(tmp_path):
         with patch.object(proctor_agent.user32, "IsWindowVisible", return_value=True):
             with patch.object(agent, "_is_app_window", return_value=True):
                 with patch.object(agent, "_process_name", return_value="browser.exe"):
-                    with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("ChatGPT: Free AI Chatbot")):
-                        with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", side_effect=lambda h, p: setattr(p._obj, "value", target_pid)):
-                            with patch.object(proctor_agent.user32, "EnumWindows", side_effect=_mock_enum_windows):
-                                with patch.object(proctor_agent.user32, "PostMessageW") as mock_post:
+                    with patch.object(
+                        proctor_agent.user32,
+                        "GetWindowTextW",
+                        side_effect=_set_buf("ChatGPT: Free AI Chatbot"),
+                    ):
+                        with patch.object(
+                            proctor_agent.user32,
+                            "GetWindowThreadProcessId",
+                            side_effect=lambda h, p: setattr(
+                                p._obj, "value", target_pid
+                            ),
+                        ):
+                            with patch.object(
+                                proctor_agent.user32,
+                                "EnumWindows",
+                                side_effect=_mock_enum_windows,
+                            ):
+                                with patch.object(
+                                    proctor_agent.user32, "PostMessageW"
+                                ) as mock_post:
                                     with patch.object(agent, "_kill_tree") as mock_kill:
                                         with patch.object(proctor_agent, "speak"):
                                             agent._scan_window_titles()
-                                            mock_post.assert_called_once_with(target_hwnd, 0x0010, 0, 0)
+                                            mock_post.assert_called_once_with(
+                                                target_hwnd, 0x0010, 0, 0
+                                            )
                                             mock_kill.assert_called_once()
-                                            assert any(e["event_type"] == "BLACKLISTED_WINDOW_DETECTED" for e in agent.events)
+                                            assert any(
+                                                e["event_type"]
+                                                == "BLACKLISTED_WINDOW_DETECTED"
+                                                for e in agent.events
+                                            )
 
 
 def test_foreground_blacklisted_window_title_suppression(tmp_path):
@@ -910,7 +1092,7 @@ def test_foreground_blacklisted_window_title_suppression(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
     agent.enforcing = True
     agent._exam_hwnd = 10001
@@ -923,24 +1105,53 @@ def test_foreground_blacklisted_window_title_suppression(tmp_path):
         def _inner(hwnd, buf, maxlen):
             buf.value = val
             return len(val)
+
         return _inner
 
     with patch.object(proctor_agent, "IS_WINDOWS", True):
         with patch.object(proctor_agent.user32, "IsWindow", return_value=True):
-            with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd):
-                with patch.object(agent, "_process_name", return_value="custom_app.exe"):
-                    with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Cheat Engine 7.5")):
-                        with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf("StandardWindow")):
-                            with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", side_effect=lambda h, p: setattr(p._obj, "value", mock_pid)):
-                                with patch.object(proctor_agent.user32, "PostMessageW") as mock_post:
+            with patch.object(
+                proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd
+            ):
+                with patch.object(
+                    agent, "_process_name", return_value="custom_app.exe"
+                ):
+                    with patch.object(
+                        proctor_agent.user32,
+                        "GetWindowTextW",
+                        side_effect=_set_buf("Cheat Engine 7.5"),
+                    ):
+                        with patch.object(
+                            proctor_agent.user32,
+                            "GetClassNameW",
+                            side_effect=_set_buf("StandardWindow"),
+                        ):
+                            with patch.object(
+                                proctor_agent.user32,
+                                "GetWindowThreadProcessId",
+                                side_effect=lambda h, p: setattr(
+                                    p._obj, "value", mock_pid
+                                ),
+                            ):
+                                with patch.object(
+                                    proctor_agent.user32, "PostMessageW"
+                                ) as mock_post:
                                     with patch.object(agent, "_kill_tree") as mock_kill:
-                                        with patch.object(agent, "_focus_exam_window") as mock_focus:
+                                        with patch.object(
+                                            agent, "_focus_exam_window"
+                                        ) as mock_focus:
                                             with patch.object(proctor_agent, "speak"):
                                                 agent._check_foreground()
-                                                mock_post.assert_called_once_with(mock_hwnd, 0x0010, 0, 0)
+                                                mock_post.assert_called_once_with(
+                                                    mock_hwnd, 0x0010, 0, 0
+                                                )
                                                 mock_kill.assert_called_once()
                                                 assert mock_focus.called
-                                                assert any(e["event_type"] == "BLACKLISTED_WINDOW_DETECTED" for e in agent.events)
+                                                assert any(
+                                                    e["event_type"]
+                                                    == "BLACKLISTED_WINDOW_DETECTED"
+                                                    for e in agent.events
+                                                )
 
 
 def test_audio_endpoint_headphone_lockdown_in_scripts():
@@ -977,10 +1188,12 @@ def test_kiosk_auto_restores_workstation_and_includes_restore_bat():
 
     backend_main = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
     assert "RESTORE_STUDENT_LAPTOP.bat" in backend_main
-    assert 'zf.write(r_src, r_name)' in backend_main
+    assert "zf.write(r_src, r_name)" in backend_main
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows user32 foreground watchdog test")
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Windows user32 foreground watchdog test"
+)
 def test_cmd_launcher_and_settings_whitelisted_in_foreground_watchdog(tmp_path):
     """Verify cmd launcher and settings windows are suppressed without generating violation events."""
     agent = Watchdog(
@@ -988,7 +1201,7 @@ def test_cmd_launcher_and_settings_whitelisted_in_foreground_watchdog(tmp_path):
         slot_id="slot-1",
         roll="CS101",
         key="key123",
-        state_dir=str(tmp_path)
+        state_dir=str(tmp_path),
     )
     agent.enforcing = True
     agent._exam_hwnd = 10001
@@ -1001,35 +1214,69 @@ def test_cmd_launcher_and_settings_whitelisted_in_foreground_watchdog(tmp_path):
         def _inner(hwnd, buf, maxlen):
             buf.value = val
             return len(val)
+
         return _inner
 
     with patch.object(proctor_agent, "IS_WINDOWS", True):
         with patch.object(proctor_agent.user32, "IsWindow", return_value=True):
-            with patch.object(proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd):
-                with patch.object(proctor_agent.user32, "GetWindowThreadProcessId", side_effect=lambda h, p: setattr(p._obj, "value", mock_pid)):
+            with patch.object(
+                proctor_agent.user32, "GetForegroundWindow", return_value=mock_hwnd
+            ):
+                with patch.object(
+                    proctor_agent.user32,
+                    "GetWindowThreadProcessId",
+                    side_effect=lambda h, p: setattr(p._obj, "value", mock_pid),
+                ):
                     with patch.object(proctor_agent.user32, "ShowWindow") as mock_show:
                         with patch.object(agent, "_focus_exam_window") as mock_focus:
                             # Test 1: cmd.exe with Kiosk Launcher title -> minimized, NO violation event
-                            with patch.object(agent, "_process_name", return_value="cmd.exe"):
-                                with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Administrator:  UAI Lab Examinations - Secure Kiosk Launcher")):
-                                    with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf("ConsoleWindowClass")):
+                            with patch.object(
+                                agent, "_process_name", return_value="cmd.exe"
+                            ):
+                                with patch.object(
+                                    proctor_agent.user32,
+                                    "GetWindowTextW",
+                                    side_effect=_set_buf(
+                                        "Administrator:  UAI Lab Examinations - Secure Kiosk Launcher"
+                                    ),
+                                ):
+                                    with patch.object(
+                                        proctor_agent.user32,
+                                        "GetClassNameW",
+                                        side_effect=_set_buf("ConsoleWindowClass"),
+                                    ):
                                         agent._check_foreground()
                                         mock_show.assert_called_with(mock_hwnd, 6)
                                         assert mock_focus.called
-                                        assert not any(e["event_type"] == "FOREGROUND_APP_CHANGED" for e in agent.events)
+                                        assert not any(
+                                            e["event_type"] == "FOREGROUND_APP_CHANGED"
+                                            for e in agent.events
+                                        )
 
                             agent.events.clear()
                             mock_show.reset_mock()
                             mock_focus.reset_mock()
 
                             # Test 2: ApplicationFrameHost.exe (Settings) -> minimized, NO violation event
-                            with patch.object(agent, "_process_name", return_value="applicationframehost.exe"):
-                                with patch.object(proctor_agent.user32, "GetWindowTextW", side_effect=_set_buf("Settings")):
-                                    with patch.object(proctor_agent.user32, "GetClassNameW", side_effect=_set_buf("ApplicationFrameWindow")):
+                            with patch.object(
+                                agent,
+                                "_process_name",
+                                return_value="applicationframehost.exe",
+                            ):
+                                with patch.object(
+                                    proctor_agent.user32,
+                                    "GetWindowTextW",
+                                    side_effect=_set_buf("Settings"),
+                                ):
+                                    with patch.object(
+                                        proctor_agent.user32,
+                                        "GetClassNameW",
+                                        side_effect=_set_buf("ApplicationFrameWindow"),
+                                    ):
                                         agent._check_foreground()
                                         mock_show.assert_called_with(mock_hwnd, 6)
                                         assert mock_focus.called
-                                        assert not any(e["event_type"] == "FOREGROUND_APP_CHANGED" for e in agent.events)
-
-
-
+                                        assert not any(
+                                            e["event_type"] == "FOREGROUND_APP_CHANGED"
+                                            for e in agent.events
+                                        )

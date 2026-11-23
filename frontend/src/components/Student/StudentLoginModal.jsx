@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Key, User, Hash, Lock, AlertCircle, ArrowRight, AlertTriangle } from 'lucide-react';
+import { Key, User, Hash, Lock, AlertCircle, ArrowRight, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import { voiceAnnouncer } from '../../services/voice';
@@ -13,6 +13,8 @@ export default function StudentLoginModal({ onLoginSuccess }) {
   const [entryPassword, setEntryPassword] = useState('');
   const [rollNumber, setRollNumber] = useState(params.get('roll') || params.get('roll_number') || '');
   const [candidatePassword, setCandidatePassword] = useState('');
+  const [showEntryPw, setShowEntryPw] = useState(false);
+  const [showCandidatePw, setShowCandidatePw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -76,6 +78,47 @@ export default function StudentLoginModal({ onLoginSuccess }) {
     </label>
   );
 
+  const pwField = (label, icon, value, setter, show, toggleShow, placeholder) => (
+    <label className="stu-field">
+      <span>{label}</span>
+      <div className="stu-input-wrap" style={{ position: 'relative' }}>
+        {icon}
+        <input
+          type={show ? 'text' : 'password'}
+          value={value}
+          onChange={(e) => setter(e.target.value)}
+          required
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={placeholder}
+          style={{ paddingRight: 38 }}
+        />
+        <button
+          type="button"
+          onClick={toggleShow}
+          style={{
+            position: 'absolute',
+            right: 8,
+            top: '50%',
+            transform: 'translateY(-50%)',
+            background: 'none',
+            border: 'none',
+            color: '#94a3b8',
+            cursor: 'pointer',
+            padding: 4,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 2,
+          }}
+          title={show ? 'Hide password' : 'Show password'}
+        >
+          {show ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+      </div>
+    </label>
+  );
+
   return (
     <div className="stu-center stu-login-bg">
       <div className="stu-card" style={{ width: '100%', maxWidth: 460 }}>
@@ -86,9 +129,9 @@ export default function StudentLoginModal({ onLoginSuccess }) {
         {error && <div className="stu-alert"><AlertCircle size={18} /><span>{error}</span></div>}
         <form onSubmit={handleSubmit} className="stu-form">
           {field('1. Exam Lab ID', <Hash size={16} />, examLabId, setExamLabId, { placeholder: 'e.g. EXAM-2026-CS101', className: 'mono' })}
-          {field('2. Exam Entry Password', <Key size={16} />, entryPassword, setEntryPassword, { type: 'password', placeholder: 'Announced by the invigilator' })}
+          {pwField('2. Exam Entry Password', <Key size={16} />, entryPassword, setEntryPassword, showEntryPw, () => setShowEntryPw((v) => !v), 'Announced by the invigilator')}
           {field('3. Roll Number / Student ID', <User size={16} />, rollNumber, setRollNumber, { placeholder: 'e.g. 2026CS101 / Roll Number', className: 'mono' })}
-          {field('4. Your Password', <Lock size={16} />, candidatePassword, setCandidatePassword, { type: 'password', placeholder: 'Candidate password' })}
+          {pwField('4. Your Password', <Lock size={16} />, candidatePassword, setCandidatePassword, showCandidatePw, () => setShowCandidatePw((v) => !v), 'Candidate password')}
           <button type="submit" disabled={loading} className="stu-btn stu-btn-primary stu-btn-lg">
             {loading ? 'Verifying…' : (<><span>Enter Secure Exam Kiosk</span><ArrowRight size={18} /></>)}
           </button>

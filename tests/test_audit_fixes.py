@@ -1,4 +1,5 @@
 """Regression tests for the codebase-audit fixes (platform-independent helpers)."""
+
 import os
 import time
 
@@ -22,6 +23,7 @@ def test_posix_rel_path():
 
 def _make_fake_compiler(tmp_path, name, reject_flags):
     import sys
+
     py_code = f"import sys\nsys.exit(1 if any(a in {reject_flags!r} for a in sys.argv) else 0)\n"
     if os.name == "nt":
         script = tmp_path / f"{name}_script.py"
@@ -37,6 +39,7 @@ def _make_fake_compiler(tmp_path, name, reject_flags):
 
 def _make_broken_compiler(tmp_path, name):
     import sys
+
     py_code = "import sys\nsys.exit(1 if any(a.startswith('-std=') for a in sys.argv) else 0)\n"
     if os.name == "nt":
         script = tmp_path / f"{name}_script.py"
@@ -92,6 +95,7 @@ def test_conflict_error_is_database_error():
 def test_duplicate_maps_to_409():
     import asyncio
     import main
+
     resp = asyncio.run(main._conflict_error(None, ConflictError("dup")))
     assert resp.status_code == 409
     resp = asyncio.run(main._db_error(None, DatabaseError("down")))
@@ -100,6 +104,7 @@ def test_duplicate_maps_to_409():
 
 def test_dump_env_has_real_path():
     from sql_engines import _tool_env
+
     env = _tool_env({"X": "1"})
     assert env["PATH"] == os.environ.get("PATH", os.defpath) and env["X"] == "1"
 
@@ -109,6 +114,7 @@ def test_client_ip_headers():
     from main import client_ip
 
     import main
+
     req0 = Mock()
     req0.headers = {"x-forwarded-for": "1.2.3.4"}
     req0.client = Mock(host="192.168.1.50")
@@ -138,18 +144,25 @@ def test_client_ip_headers():
 
 def test_sqlite_update_conflict_raises_conflict_error(tmp_path):
     from database import SQLiteBackend, ConflictError
+
     db_file = tmp_path / "test.db"
     db = SQLiteBackend(str(db_file))
-    db.insert("academic_subjects", [
-        {"id": "sub1", "subject_code": "CS101", "subject_name": "CS 1"},
-        {"id": "sub2", "subject_code": "CS102", "subject_name": "CS 2"},
-    ])
+    db.insert(
+        "academic_subjects",
+        [
+            {"id": "sub1", "subject_code": "CS101", "subject_name": "CS 1"},
+            {"id": "sub2", "subject_code": "CS102", "subject_name": "CS 2"},
+        ],
+    )
     with pytest.raises(ConflictError):
-        db.update("academic_subjects", {"subject_code": "CS101"}, where=[("id", "eq", "sub2")])
+        db.update(
+            "academic_subjects", {"subject_code": "CS101"}, where=[("id", "eq", "sub2")]
+        )
 
 
 def test_supabase_like_wildcard_conversion():
     from database import SupabaseBackend
+
     backend = SupabaseBackend("http://127.0.0.1:8000", "fake_key")
     params = backend._params([("file_path", "like", "src/*")])
     assert ("file_path", "like.src/%") in params
@@ -173,7 +186,11 @@ def test_prepare_workspace_symlink_defense(tmp_path, monkeypatch):
     if hasattr(os, "symlink"):
         try:
             os.symlink(outside, sym)
-            ps.prepare_workspace("slot1", "roll1", [{"file_path": "attack.txt", "file_content": "overwrite"}])
+            ps.prepare_workspace(
+                "slot1",
+                "roll1",
+                [{"file_path": "attack.txt", "file_content": "overwrite"}],
+            )
             assert outside.read_text() == "critical data"
             assert sym.read_text() == "overwrite"
             assert not sym.is_symlink()
@@ -185,11 +202,11 @@ def test_java_public_class_matching(tmp_path):
     wdir = tmp_path / "ws"
     wdir.mkdir()
     java_file = wdir / "MyProgram.java"
-    java_file.write_text("package com.example;\npublic class CustomClassName {\n  public static void main(String[] args) {}\n}\n")
+    java_file.write_text(
+        "package com.example;\npublic class CustomClassName {\n  public static void main(String[] args) {}\n}\n"
+    )
     plan = ps.build_plan("java", "MyProgram.java", wdir)
     assert any("com.example.CustomClassName" in arg for arg in plan.run_cmd)
-
-
 
 
 def test_directory_symlink_cannot_escape_workspace(tmp_path, monkeypatch):
@@ -197,19 +214,28 @@ def test_directory_symlink_cannot_escape_workspace(tmp_path, monkeypatch):
     victim = tmp_path / "victim"
     victim.mkdir()
     (victim / "main.py").write_text("SAFE")
-    wdir = ps.workspace_dir("slotX", "rollX") if hasattr(ps, "workspace_dir") else tmp_path / "slotX_rollX"
+    wdir = (
+        ps.workspace_dir("slotX", "rollX")
+        if hasattr(ps, "workspace_dir")
+        else tmp_path / "slotX_rollX"
+    )
     wdir.mkdir(parents=True, exist_ok=True)
     try:
         os.symlink(victim, wdir / "link")
     except OSError:
-        pytest.skip("creating symlinks needs elevated privileges on this Windows account")
-    ps.prepare_workspace("slotX", "rollX", [{"file_path": "link/main.py", "file_content": "PWNED"}])
+        pytest.skip(
+            "creating symlinks needs elevated privileges on this Windows account"
+        )
+    ps.prepare_workspace(
+        "slotX", "rollX", [{"file_path": "link/main.py", "file_content": "PWNED"}]
+    )
     assert (victim / "main.py").read_text() == "SAFE"
 
 
 def test_public_base_url_follows_trusted_proxy_proto():
     from unittest.mock import Mock
     import main
+
     req = Mock()
     req.base_url = "http://10.0.0.5/"
     req.headers = {"x-forwarded-proto": "https"}
@@ -227,6 +253,7 @@ def test_public_base_url_follows_trusted_proxy_proto():
 
 def test_agent_exe_endpoint(client, tmp_path, monkeypatch):
     import main
+
     monkeypatch.setattr(main, "CLIENT_AGENT_DIR", tmp_path)
     assert client.get("/api/kiosk/exam_proctor_agent.exe").status_code == 404
     (tmp_path / "dist").mkdir()
@@ -239,14 +266,24 @@ def test_agent_exe_endpoint(client, tmp_path, monkeypatch):
 
 def test_kiosk_launcher_supports_exe_and_ca(client):
     bat = client.get("/api/kiosk/download").text
-    assert ("exam_proctor_agent.exe" in bat or "uai_proctor_agent.exe" in bat) and "server_ca.crt" in bat and "%AGENT_CMD%" in bat
-    assert "%PY% \"%STATE_DIR%\\proctor_agent.py\" --server" not in bat
+    assert (
+        ("exam_proctor_agent.exe" in bat or "uai_proctor_agent.exe" in bat)
+        and "server_ca.crt" in bat
+        and "%AGENT_CMD%" in bat
+    )
+    assert '%PY% "%STATE_DIR%\\proctor_agent.py" --server' not in bat
 
 
 def _agent_module():
     import importlib.util
     import pathlib
-    spec = importlib.util.spec_from_file_location("proctor_agent_under_test", pathlib.Path(__file__).resolve().parent.parent / "client_agent" / "proctor_agent.py")
+
+    spec = importlib.util.spec_from_file_location(
+        "proctor_agent_under_test",
+        pathlib.Path(__file__).resolve().parent.parent
+        / "client_agent"
+        / "proctor_agent.py",
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -271,45 +308,99 @@ def test_volume_is_forced_to_full_and_unmuted():
         assert agent.Watchdog.volume_step(a, lambda t, d: events.append(t)) is True
         assert (a.level, a.muted, a.forced) == (1.0, False, 1)
     full = _FakeAudio(1.0, False)
-    assert agent.Watchdog.volume_step(full, lambda t, d: events.append(t)) is False and full.forced == 0
+    assert (
+        agent.Watchdog.volume_step(full, lambda t, d: events.append(t)) is False
+        and full.forced == 0
+    )
     assert events == ["VOLUME_RESTORED"] * 3
 
 
 def test_agent_blocks_window_switching_and_volume_keys():
     with open(_agent_module().__file__, encoding="utf-8") as f:
         src = f.read()
-    for needle in ("Alt+Tab blocked", "Windows key blocked", "Ctrl+Tab blocked", "F11", "VOLUME_KEYS", "WINDOW_MINIMIZED", "ShowWindow(hwnd, 9)"):
+    for needle in (
+        "Alt+Tab blocked",
+        "Windows key blocked",
+        "Ctrl+Tab blocked",
+        "F11",
+        "VOLUME_KEYS",
+        "WINDOW_MINIMIZED",
+        "ShowWindow(hwnd, 9)",
+    ):
         assert needle in src, needle
 
 
 def test_kiosk_disables_task_manager_and_restores():
-    with open(__import__("pathlib").Path(__file__).resolve().parent.parent / "launch_exam_kiosk.bat", encoding="utf-8") as f:
+    with open(
+        __import__("pathlib").Path(__file__).resolve().parent.parent
+        / "launch_exam_kiosk.bat",
+        encoding="utf-8",
+    ) as f:
         bat = f.read()
-    assert "DisableTaskMgr /t REG_DWORD /d 1" in bat and "reg delete" in bat and "DisableTaskMgr /f" in bat
+    assert (
+        "DisableTaskMgr /t REG_DWORD /d 1" in bat
+        and "reg delete" in bat
+        and "DisableTaskMgr /f" in bat
+    )
 
 
 def test_agent_required_blocks_start_until_agent_online(client, fac):
     from main_state import presence
-    client.post("/api/faculty/students", headers=fac, json={"roll_number": "AGTEST01", "full_name": "Agent Tester", "year": "1st Year", "password": "pw-test"})
-    r = client.post("/api/faculty/slots", headers=fac, json={
-        "exam_lab_id": "UAIEXAM-AGENT-REQ", "exam_title": "Agent required", "subject_id": "sub-002", "faculty_in_charge": "Dr. T",
-        "target_year": "1st Year", "entry_password": "enter-1", "viva_password": "viva-1", "finish_password": "finish-1",
-        "duration_mins": 30, "num_sets": 1, "require_agent": True, "auto_enroll": True})
+
+    client.post(
+        "/api/faculty/students",
+        headers=fac,
+        json={
+            "roll_number": "AGTEST01",
+            "full_name": "Agent Tester",
+            "year": "1st Year",
+            "password": "pw-test",
+        },
+    )
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "UAIEXAM-AGENT-REQ",
+            "exam_title": "Agent required",
+            "subject_id": "sub-002",
+            "faculty_in_charge": "Dr. T",
+            "target_year": "1st Year",
+            "entry_password": "enter-1",
+            "viva_password": "viva-1",
+            "finish_password": "finish-1",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "require_agent": True,
+            "auto_enroll": True,
+        },
+    )
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
     assert slot["require_agent"] is True
-    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
+    assert (
+        client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code
+        == 200
+    )
     from conftest import auth, student_login
-    h = auth(student_login(client, "UAIEXAM-AGENT-REQ", "AGTEST01", "pw-test", entry="enter-1"))
+
+    h = auth(
+        student_login(
+            client, "UAIEXAM-AGENT-REQ", "AGTEST01", "pw-test", entry="enter-1"
+        )
+    )
     r = client.post("/api/student/start", headers=h)
     assert r.status_code == 412 and "agent" in r.text.lower()
-    presence.agent_seen(slot["id"], "AGTEST01", {"hostname": "lab-pc"})  # the kiosk launcher's agent reports in
+    presence.agent_seen(
+        slot["id"], "AGTEST01", {"hostname": "lab-pc"}
+    )  # the kiosk launcher's agent reports in
     assert client.post("/api/student/start", headers=h).json()["status"] == "ACTIVE"
 
 
 def test_kiosk_zip_download(client):
     import io
     import zipfile
+
     resp = client.get("/api/kiosk/launcher.zip")
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/zip"
@@ -317,15 +408,23 @@ def test_kiosk_zip_download(client):
     namelist = zf.namelist()
     assert "UAI_Exam_Kiosk.bat" in namelist
     assert "README_INSTRUCTIONS.txt" in namelist
-    assert "restore_workstation.bat" not in namelist, "restore_workstation.bat must not be exposed to students"
+    assert (
+        "restore_workstation.bat" not in namelist
+    ), "restore_workstation.bat must not be exposed to students"
     exe_path = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent.exe"
     if not exe_path.is_file():
         exe_path = CLIENT_AGENT_DIR / "dist" / "uai_proctor_agent.exe"
     if exe_path.is_file():
-        assert ("exam_proctor_agent.exe" in namelist or "uai_proctor_agent.exe" in namelist), "Standalone compiled agent executable should be bundled"
-        assert "proctor_agent.py" not in namelist, "Python source code must remain hidden when exe is present"
+        assert (
+            "exam_proctor_agent.exe" in namelist or "uai_proctor_agent.exe" in namelist
+        ), "Standalone compiled agent executable should be bundled"
+        assert (
+            "proctor_agent.py" not in namelist
+        ), "Python source code must remain hidden when exe is present"
     else:
-        assert "proctor_agent.py" in namelist, "Fallback script must be bundled when exe is not built"
+        assert (
+            "proctor_agent.py" in namelist
+        ), "Fallback script must be bundled when exe is not built"
     readme = zf.read("README_INSTRUCTIONS.txt").decode("utf-8")
     assert "MCAFEE" in readme.upper()
 
@@ -333,13 +432,23 @@ def test_kiosk_zip_download(client):
 def test_explorer_program_manager_telemetry_points_suppressed():
     """Verify that explorer.exe / Program Manager focus switches do not accumulate violation points."""
     from exam_service import ExamService
+
     svc = ExamService()
     # Mocking candidate and slot
-    cand = {"id": "c-1", "roll_number": "TEST01", "status": "ACTIVE", "points": 0, "is_paused": False}
+    cand = {
+        "id": "c-1",
+        "roll_number": "TEST01",
+        "status": "ACTIVE",
+        "points": 0,
+        "is_paused": False,
+    }
     slot = {"id": "s-1", "status": "LAUNCHED", "threshold_warn": 3, "threshold_lock": 8}
-    
+
     # Simulate telemetry for explorer.exe (Program Manager)
-    details = {"process": "explorer.exe", "detail": "'explorer.exe' came to the foreground (Program Manager)"}
+    details = {
+        "process": "explorer.exe",
+        "detail": "'explorer.exe' came to the foreground (Program Manager)",
+    }
     # Test is_desktop_transition logic
     is_desktop_transition = (
         details.get("process") == "explorer.exe"
@@ -365,6 +474,7 @@ def test_intel_graphics_and_touchpad_preservation_in_agent():
 
     # Check launch_exam_kiosk.bat and restore scripts do not taskkill ETDCtrl.exe
     from config import PROJECT_ROOT
+
     kiosk_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
     assert "taskkill /F /IM ETDCtrl.exe" not in kiosk_bat
     assert "OmenGamingHub.exe" in kiosk_bat
@@ -372,5 +482,3 @@ def test_intel_graphics_and_touchpad_preservation_in_agent():
     restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
     assert "taskkill /F /IM ETDCtrl.exe" not in restore_bat
     assert "OmenGamingHub.exe" in restore_bat
-
-

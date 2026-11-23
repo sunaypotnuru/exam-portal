@@ -32,7 +32,7 @@ test_results = {
     "passed": 0,
     "failed": 0,
     "skipped": 0,
-    "tests": []
+    "tests": [],
 }
 
 
@@ -63,14 +63,16 @@ class TestResult:
 
     def _record(self):
         duration = time.time() - self.start_time
-        test_results["tests"].append({
-            "category": self.category,
-            "name": self.name,
-            "status": self.status,
-            "error": self.error,
-            "details": self.details,
-            "duration": f"{duration:.2f}s"
-        })
+        test_results["tests"].append(
+            {
+                "category": self.category,
+                "name": self.name,
+                "status": self.status,
+                "error": self.error,
+                "details": self.details,
+                "duration": f"{duration:.2f}s",
+            }
+        )
         test_results["total_tests"] += 1
         if self.status == "PASS":
             test_results["passed"] += 1
@@ -91,11 +93,13 @@ def test_health_endpoint():
         if resp.status_code == 200:
             data = resp.json()
             if data.get("status") in ["ok", "degraded"]:
-                test.pass_test({
-                    "status": data.get("status"),
-                    "version": data.get("version"),
-                    "database": data.get("database")
-                })
+                test.pass_test(
+                    {
+                        "status": data.get("status"),
+                        "version": data.get("version"),
+                        "database": data.get("database"),
+                    }
+                )
             else:
                 test.fail_test(f"Unexpected status: {data.get('status')}")
         else:
@@ -113,10 +117,12 @@ def test_available_languages():
             data = resp.json()
             languages = data.get("languages", [])
             if len(languages) > 0:
-                test.pass_test({
-                    "count": len(languages),
-                    "languages": [lang["id"] for lang in languages]
-                })
+                test.pass_test(
+                    {
+                        "count": len(languages),
+                        "languages": [lang["id"] for lang in languages],
+                    }
+                )
             else:
                 test.fail_test("No languages available")
         else:
@@ -134,18 +140,17 @@ def test_faculty_login():
             f"{API_BASE}/faculty/login",
             json={
                 "email": "potnuru.sunay@universalai.in",
-                "password": "4kTSzWVd6M8AbJEr"
+                "password": "4kTSzWVd6M8AbJEr",
             },
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
             if data.get("token"):
                 faculty = data.get("faculty", {})
-                test.pass_test({
-                    "user": faculty.get("full_name"),
-                    "role": faculty.get("role")
-                })
+                test.pass_test(
+                    {"user": faculty.get("full_name"), "role": faculty.get("role")}
+                )
                 return data.get("token")
             else:
                 test.fail_test("No token in response")
@@ -168,15 +173,17 @@ def test_faculty_dashboard(token: str):
         resp = requests.get(
             f"{API_BASE}/faculty/dashboard",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
-            test.pass_test({
-                "total_slots": data.get("total_slots", 0),
-                "active_slots": data.get("active_slots", 0),
-                "total_students": data.get("total_students", 0)
-            })
+            test.pass_test(
+                {
+                    "total_slots": data.get("total_slots", 0),
+                    "active_slots": data.get("active_slots", 0),
+                    "total_students": data.get("total_students", 0),
+                }
+            )
         else:
             test.fail_test(f"HTTP {resp.status_code}")
     except Exception as e:
@@ -193,7 +200,7 @@ def test_list_exam_slots(token: str):
         resp = requests.get(
             f"{API_BASE}/faculty/slots",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -235,9 +242,9 @@ def test_create_exam_slot(token: str):
                 "allowed_languages": ["python", "java", "c", "cpp"],
                 "require_agent": False,
                 "auto_lock": False,
-                "max_violations": 5
+                "max_violations": 5,
             },
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -270,7 +277,7 @@ def test_add_question(token: str, slot_id: str):
                         "file_content": "# Write your code here\n",
                         "is_directory": False,
                         "is_template": True,
-                        "assigned_set": "SET_A"
+                        "assigned_set": "SET_A",
                     }
                 ],
                 "test_cases": [
@@ -279,11 +286,11 @@ def test_add_question(token: str, slot_id: str):
                         "stdin": "",
                         "expected_output": "Hello, World!\n",
                         "points": 10,
-                        "hidden": False
+                        "hidden": False,
                     }
-                ]
+                ],
             },
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -314,19 +321,17 @@ def test_enroll_students(token: str, slot_id: str):
                 "year": "2026",
                 "department": "Computer Science & AI",
                 "email": f"{test_roll}@university.edu",
-                "password": "test123"
+                "password": "test123",
             },
-            timeout=10
+            timeout=10,
         )
-        
+
         # Now enroll in slot using the correct endpoint
         resp = requests.post(
             f"{API_BASE}/faculty/slots/{slot_id}/candidates/enroll",
             headers={"Authorization": f"Bearer {token}"},
-            json={
-                "roll_numbers": [test_roll]
-            },
-            timeout=10
+            json={"roll_numbers": [test_roll]},
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -349,7 +354,7 @@ def test_launch_exam(token: str, slot_id: str):
         resp = requests.post(
             f"{API_BASE}/faculty/slots/{slot_id}/launch",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             test.pass_test()
@@ -372,9 +377,9 @@ def test_student_login(exam_lab_id: str, roll_number: str):
                 "entry_password": "test123",
                 "roll_number": roll_number,
                 "password": "test123",
-                "fingerprint": "integration-test"
+                "fingerprint": "integration-test",
             },
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -400,7 +405,7 @@ def test_student_start_exam(token: str):
         resp = requests.post(
             f"{API_BASE}/student/start",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             test.pass_test()
@@ -422,7 +427,7 @@ def test_student_get_paper(token: str):
         resp = requests.get(
             f"{API_BASE}/student/paper",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -453,20 +458,25 @@ def test_student_code_execution_python(token: str):
                     {
                         "file_path": "test.py",
                         "file_content": "print('Hello, World!')",
-                        "is_directory": False
+                        "is_directory": False,
                     }
-                ]
+                ],
             },
-            timeout=45
+            timeout=45,
         )
         if resp.status_code == 200:
             data = resp.json()
             # Check for either 'success' flag or 'status' field
-            if (data.get("success") or data.get("exit_code") == 0) and "Hello, World!" in data.get("stdout", ""):
-                test.pass_test({
-                    "stdout": data.get("stdout"),
-                    "duration": data.get("duration") or data.get("execution_time_ms")
-                })
+            if (
+                data.get("success") or data.get("exit_code") == 0
+            ) and "Hello, World!" in data.get("stdout", ""):
+                test.pass_test(
+                    {
+                        "stdout": data.get("stdout"),
+                        "duration": data.get("duration")
+                        or data.get("execution_time_ms"),
+                    }
+                )
             else:
                 test.fail_test(f"Unexpected output: {data}")
         else:
@@ -497,19 +507,24 @@ def test_student_code_execution_java(token: str):
                     {
                         "file_path": "Main.java",
                         "file_content": java_code,
-                        "is_directory": False
+                        "is_directory": False,
                     }
-                ]
+                ],
             },
-            timeout=45
+            timeout=45,
         )
         if resp.status_code == 200:
             data = resp.json()
-            if (data.get("success") or data.get("exit_code") == 0) and "Hello from Java!" in data.get("stdout", ""):
-                test.pass_test({
-                    "stdout": data.get("stdout"),
-                    "duration": data.get("duration") or data.get("execution_time_ms")
-                })
+            if (
+                data.get("success") or data.get("exit_code") == 0
+            ) and "Hello from Java!" in data.get("stdout", ""):
+                test.pass_test(
+                    {
+                        "stdout": data.get("stdout"),
+                        "duration": data.get("duration")
+                        or data.get("execution_time_ms"),
+                    }
+                )
             else:
                 test.fail_test(f"Unexpected output: {data}")
         else:
@@ -540,19 +555,24 @@ int main() {
                     {
                         "file_path": "main.c",
                         "file_content": c_code,
-                        "is_directory": False
+                        "is_directory": False,
                     }
-                ]
+                ],
             },
-            timeout=45
+            timeout=45,
         )
         if resp.status_code == 200:
             data = resp.json()
-            if (data.get("success") or data.get("exit_code") == 0) and "Hello from C!" in data.get("stdout", ""):
-                test.pass_test({
-                    "stdout": data.get("stdout"),
-                    "duration": data.get("duration") or data.get("execution_time_ms")
-                })
+            if (
+                data.get("success") or data.get("exit_code") == 0
+            ) and "Hello from C!" in data.get("stdout", ""):
+                test.pass_test(
+                    {
+                        "stdout": data.get("stdout"),
+                        "duration": data.get("duration")
+                        or data.get("execution_time_ms"),
+                    }
+                )
             else:
                 test.fail_test(f"Unexpected output: {data}")
         else:
@@ -580,15 +600,18 @@ def test_code_timeout_handling(token: str):
                     {
                         "file_path": "timeout_test.py",
                         "file_content": infinite_loop,
-                        "is_directory": False
+                        "is_directory": False,
                     }
-                ]
+                ],
             },
-            timeout=45
+            timeout=45,
         )
         if resp.status_code == 200:
             data = resp.json()
-            if data.get("status") == "timeout" or "timeout" in data.get("stderr", "").lower():
+            if (
+                data.get("status") == "timeout"
+                or "timeout" in data.get("stderr", "").lower()
+            ):
                 test.pass_test({"status": data.get("status")})
             else:
                 test.fail_test(f"Expected timeout, got: {data.get('status')}")
@@ -618,17 +641,23 @@ for i in range(100000000):
                     {
                         "file_path": "memory_test.py",
                         "file_content": memory_hog,
-                        "is_directory": False
+                        "is_directory": False,
                     }
-                ]
+                ],
             },
-            timeout=45
+            timeout=45,
         )
         if resp.status_code == 200:
             data = resp.json()
             # Should either timeout or fail due to memory (or succeed with error)
-            status = data.get("status") or ("error" if not data.get("success") else "success")
-            if status in ["timeout", "error", "runtime_error"] or data.get("timed_out") or data.get("exit_code", 0) != 0:
+            status = data.get("status") or (
+                "error" if not data.get("success") else "success"
+            )
+            if (
+                status in ["timeout", "error", "runtime_error"]
+                or data.get("timed_out")
+                or data.get("exit_code", 0) != 0
+            ):
                 test.pass_test({"status": status, "exit_code": data.get("exit_code")})
             else:
                 test.fail_test(f"Expected failure, got: {status}")
@@ -653,12 +682,12 @@ def test_student_save_files(token: str):
                     {
                         "file_path": "solution.py",
                         "file_content": "print('My solution')",
-                        "is_directory": False
+                        "is_directory": False,
                     }
                 ],
-                "keystrokes": 25
+                "keystrokes": 25,
             },
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             test.pass_test()
@@ -678,13 +707,11 @@ def test_faculty_monitoring(token: str, slot_id: str):
         resp = requests.get(
             f"{API_BASE}/faculty/slots/{slot_id}/candidates",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=10
+            timeout=10,
         )
         if resp.status_code == 200:
             data = resp.json()
-            test.pass_test({
-                "candidate_count": len(data.get("candidates", []))
-            })
+            test.pass_test({"candidate_count": len(data.get("candidates", []))})
         else:
             test.fail_test(f"HTTP {resp.status_code}: {resp.text}")
     except Exception as e:
@@ -704,24 +731,30 @@ def test_websocket_connection():
 
 def generate_report():
     """Generate markdown test report"""
-    report_path = Path("c:/PROJECTS/Online_Exam_Deployment/.agents/tasks/integration-test-results.md")
+    report_path = Path(
+        "c:/PROJECTS/Online_Exam_Deployment/.agents/tasks/integration-test-results.md"
+    )
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    
+
     with open(report_path, "w", encoding="utf-8") as f:
         f.write("# Integration Test Results\n\n")
         f.write(f"**Test Run:** {test_results['timestamp']}  \n")
         f.write(f"**Base URL:** {test_results['base_url']}  \n")
         f.write("**Server Version:** 7.0.0  \n\n")
-        
+
         f.write("## Summary\n\n")
         f.write(f"- **Total Tests:** {test_results['total_tests']}\n")
         f.write(f"- **Passed:** ✓ {test_results['passed']}\n")
         f.write(f"- **Failed:** ✗ {test_results['failed']}\n")
         f.write(f"- **Skipped:** ○ {test_results['skipped']}\n\n")
-        
-        pass_rate = (test_results['passed'] / test_results['total_tests'] * 100) if test_results['total_tests'] > 0 else 0
+
+        pass_rate = (
+            (test_results["passed"] / test_results["total_tests"] * 100)
+            if test_results["total_tests"] > 0
+            else 0
+        )
         f.write(f"**Pass Rate:** {pass_rate:.1f}%\n\n")
-        
+
         # Group by category
         categories = {}
         for test in test_results["tests"]:
@@ -729,7 +762,7 @@ def generate_report():
             if cat not in categories:
                 categories[cat] = []
             categories[cat].append(test)
-        
+
         # Write detailed results by category
         f.write("## Test Results by Category\n\n")
         for category, tests in sorted(categories.items()):
@@ -737,26 +770,37 @@ def generate_report():
             f.write("| Test | Status | Duration | Details |\n")
             f.write("|------|--------|----------|----------|\n")
             for test in tests:
-                status_icon = {"PASS": "✓", "FAIL": "✗", "SKIP": "○"}.get(test["status"], "?")
+                status_icon = {"PASS": "✓", "FAIL": "✗", "SKIP": "○"}.get(
+                    test["status"], "?"
+                )
                 details = test.get("error") or json.dumps(test.get("details", {}))
                 if len(details) > 100:
                     details = details[:97] + "..."
-                f.write(f"| {test['name']} | {status_icon} {test['status']} | {test['duration']} | {details} |\n")
+                f.write(
+                    f"| {test['name']} | {status_icon} {test['status']} | {test['duration']} | {details} |\n"
+                )
             f.write("\n")
-        
+
         # Critical blockers
         f.write("## Critical Blockers\n\n")
-        critical_failures = [t for t in test_results["tests"] if t["status"] == "FAIL" and t["category"] in ["Server Health", "Student Journey", "Code Execution"]]
+        critical_failures = [
+            t
+            for t in test_results["tests"]
+            if t["status"] == "FAIL"
+            and t["category"] in ["Server Health", "Student Journey", "Code Execution"]
+        ]
         if critical_failures:
             for failure in critical_failures:
-                f.write(f"- **{failure['category']} → {failure['name']}**: {failure['error']}\n")
+                f.write(
+                    f"- **{failure['category']} → {failure['name']}**: {failure['error']}\n"
+                )
         else:
             f.write("No critical blockers identified.\n")
         f.write("\n")
-        
+
         # Test scenario details
         f.write("## Test Scenario Details\n\n")
-        
+
         f.write("### 1. End-to-End Student Journey\n\n")
         f.write("**Tested:**\n")
         f.write("- Student registration/login with exam credentials\n")
@@ -766,7 +810,7 @@ def generate_report():
         f.write("- Code execution in multiple languages\n")
         f.write("- Test case execution\n")
         f.write("- File save operations\n\n")
-        
+
         f.write("### 2. Faculty Portal Operations\n\n")
         f.write("**Tested:**\n")
         f.write("- Faculty authentication\n")
@@ -776,7 +820,7 @@ def generate_report():
         f.write("- Student enrollment\n")
         f.write("- Exam launch\n")
         f.write("- Live monitoring\n\n")
-        
+
         f.write("### 3. Code Execution & Grading\n\n")
         f.write("**Tested:**\n")
         f.write("- Python code execution\n")
@@ -787,18 +831,18 @@ def generate_report():
         f.write("- Sandbox isolation (implicit in container)\n")
         f.write("- Output capture\n")
         f.write("- Error handling\n\n")
-        
+
         f.write("### 4. Real-time Monitoring\n\n")
         f.write("**Tested:**\n")
         f.write("- Faculty monitoring endpoint\n")
         f.write("- WebSocket connectivity (requires auth)\n\n")
-        
+
         f.write("**Not Fully Tested (Requires Manual Verification):**\n")
         f.write("- Live screenshot streaming\n")
         f.write("- Activity logging display\n")
         f.write("- Disconnection/reconnection handling\n")
         f.write("- Agent heartbeat monitoring\n\n")
-        
+
         f.write("### 5. Evidence Packaging\n\n")
         f.write("**Not Tested in Automation:**\n")
         f.write("- Screenshot capture (requires active session)\n")
@@ -807,20 +851,34 @@ def generate_report():
         f.write("- Video recording (if enabled)\n")
         f.write("- Evidence encryption\n")
         f.write("- Evidence retrieval and verification\n\n")
-        
+
         f.write("## Known Limitations\n\n")
-        f.write("1. **WebSocket Testing:** Full WebSocket testing requires authenticated sessions and is difficult to automate without browser automation tools.\n")
-        f.write("2. **Evidence Package Testing:** Evidence generation requires completed exam sessions with submissions.\n")
-        f.write("3. **Agent Communication:** Testing the Windows agent requires running the actual agent executable.\n")
-        f.write("4. **Screenshot Capture:** Requires active browser session with the client agent.\n")
-        f.write("5. **SQL Lab Testing:** Requires database setup which may not be complete in all test environments.\n\n")
-        
+        f.write(
+            "1. **WebSocket Testing:** Full WebSocket testing requires authenticated sessions and is difficult to automate without browser automation tools.\n"
+        )
+        f.write(
+            "2. **Evidence Package Testing:** Evidence generation requires completed exam sessions with submissions.\n"
+        )
+        f.write(
+            "3. **Agent Communication:** Testing the Windows agent requires running the actual agent executable.\n"
+        )
+        f.write(
+            "4. **Screenshot Capture:** Requires active browser session with the client agent.\n"
+        )
+        f.write(
+            "5. **SQL Lab Testing:** Requires database setup which may not be complete in all test environments.\n\n"
+        )
+
         f.write("## Recommendations\n\n")
-        if test_results['failed'] == 0:
-            f.write("✓ All automated tests passed. System appears ready for manual integration testing.\n\n")
+        if test_results["failed"] == 0:
+            f.write(
+                "✓ All automated tests passed. System appears ready for manual integration testing.\n\n"
+            )
         else:
-            f.write("⚠ Some automated tests failed. Review failures before proceeding with manual testing.\n\n")
-        
+            f.write(
+                "⚠ Some automated tests failed. Review failures before proceeding with manual testing.\n\n"
+            )
+
         f.write("### Next Steps:\n\n")
         f.write("1. **Manual Testing Required:**\n")
         f.write("   - Complete end-to-end student journey in browser\n")
@@ -828,66 +886,66 @@ def generate_report():
         f.write("   - Verify screenshot capture and streaming\n")
         f.write("   - Test evidence package generation and download\n")
         f.write("   - Verify grading workflow\n\n")
-        
+
         f.write("2. **Performance Testing:**\n")
         f.write("   - Load testing with multiple concurrent students\n")
         f.write("   - Stress testing code execution sandbox\n")
         f.write("   - WebSocket connection limits\n\n")
-        
+
         f.write("3. **Security Testing:**\n")
         f.write("   - Penetration testing\n")
         f.write("   - Authentication bypass attempts\n")
         f.write("   - Sandbox escape attempts\n")
         f.write("   - SQL injection testing\n\n")
-        
+
         f.write("---\n\n")
         f.write("*Generated by integration_test_suite.py*\n")
-    
+
     return report_path
 
 
 def main():
     """Run all integration tests"""
-    print("\n" + "="*80)
+    print("\n" + "=" * 80)
     print("UAI LAB EXAMINATIONS — INTEGRATION TEST SUITE")
-    print("="*80 + "\n")
-    
+    print("=" * 80 + "\n")
+
     # Phase 1: Server Health
     print("\n[Phase 1: Server Health Tests]")
     test_health_endpoint()
     test_available_languages()
-    
+
     # Phase 2: Faculty Portal
     print("\n[Phase 2: Faculty Portal Tests]")
     faculty_token = test_faculty_login()
     test_faculty_dashboard(faculty_token)
     test_list_exam_slots(faculty_token)
-    
+
     # Create test exam
     test_slot = test_create_exam_slot(faculty_token)
     if test_slot:
         slot_id = test_slot.get("id")
         exam_lab_id = test_slot.get("exam_lab_id")
-        
+
         # Add questions and enroll students
         test_add_question(faculty_token, slot_id)
         enrolled_students = test_enroll_students(faculty_token, slot_id)
-        
+
         # Launch exam
         launched = test_launch_exam(faculty_token, slot_id)
-        
+
         # Phase 3: Student Journey
         if launched and enrolled_students:
             print("\n[Phase 3: Student Journey Tests]")
             student_roll = enrolled_students[0]
             student_token = test_student_login(exam_lab_id, student_roll)
-            
+
             if student_token:
                 started = test_student_start_exam(student_token)
                 if started:
                     test_student_get_paper(student_token)
                     test_student_save_files(student_token)
-                    
+
                     # Phase 4: Code Execution
                     print("\n[Phase 4: Code Execution Tests]")
                     test_student_code_execution_python(student_token)
@@ -895,30 +953,30 @@ def main():
                     test_student_code_execution_c(student_token)
                     test_code_timeout_handling(student_token)
                     test_code_memory_limit(student_token)
-        
+
         # Phase 5: Monitoring
         print("\n[Phase 5: Real-time Monitoring Tests]")
         test_faculty_monitoring(faculty_token, slot_id)
         test_websocket_connection()
-    
+
     # Generate report
     print("\n[Generating Test Report]")
     report_path = generate_report()
-    
-    print("\n" + "="*80)
+
+    print("\n" + "=" * 80)
     print("INTEGRATION TEST SUMMARY")
-    print("="*80)
+    print("=" * 80)
     print(f"Total Tests: {test_results['total_tests']}")
     print(f"Passed:      {test_results['passed']} ✓")
     print(f"Failed:      {test_results['failed']} ✗")
     print(f"Skipped:     {test_results['skipped']} ○")
-    if test_results['total_tests'] > 0:
-        pass_rate = test_results['passed'] / test_results['total_tests'] * 100
+    if test_results["total_tests"] > 0:
+        pass_rate = test_results["passed"] / test_results["total_tests"] * 100
         print(f"Pass Rate:   {pass_rate:.1f}%")
     print(f"\nFull report: {report_path}")
-    print("="*80 + "\n")
-    
-    return 0 if test_results['failed'] == 0 else 1
+    print("=" * 80 + "\n")
+
+    return 0 if test_results["failed"] == 0 else 1
 
 
 if __name__ == "__main__":

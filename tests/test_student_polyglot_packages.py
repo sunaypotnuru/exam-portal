@@ -1,12 +1,18 @@
 import pytest
 from conftest import auth, student_login
 
+
 @pytest.fixture(scope="module")
 def pkg_student(client, fac):
     client.post(
         "/api/faculty/students",
         headers=fac,
-        json={"roll_number": "PKGSTUDENT01", "full_name": "Package Tester", "year": "2nd Year", "password": "pw-pkg"},
+        json={
+            "roll_number": "PKGSTUDENT01",
+            "full_name": "Package Tester",
+            "year": "2nd Year",
+            "password": "pw-pkg",
+        },
     )
     r = client.post(
         "/api/faculty/slots",
@@ -29,8 +35,15 @@ def pkg_student(client, fac):
     )
     assert r.status_code == 200, r.text
     slot = r.json()["slot"]
-    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
-    h = auth(student_login(client, slot["exam_lab_id"], "PKGSTUDENT01", "pw-pkg", entry="enter-pkg"))
+    assert (
+        client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code
+        == 200
+    )
+    h = auth(
+        student_login(
+            client, slot["exam_lab_id"], "PKGSTUDENT01", "pw-pkg", entry="enter-pkg"
+        )
+    )
     assert client.post("/api/student/start", headers=h).json()["status"] == "ACTIVE"
     return h
 
@@ -71,8 +84,14 @@ print(f"GRAPH_PATH_LEN={path_len}")
 print(f"CV2_GRAY_SHAPE={gray.shape}")
 print("ALL_COLLEGE_CURRICULUM_PACKAGES_SUCCESS")
 """
-    client.put("/api/student/files", headers=pkg_student, json={"files": [{"file_path": "solution.py", "file_content": code}]})
-    res = client.post("/api/student/run", headers=pkg_student, json={"entry_file": "solution.py"}).json()
+    client.put(
+        "/api/student/files",
+        headers=pkg_student,
+        json={"files": [{"file_path": "solution.py", "file_content": code}]},
+    )
+    res = client.post(
+        "/api/student/run", headers=pkg_student, json={"entry_file": "solution.py"}
+    ).json()
     assert res.get("exit_code") == 0, f"Execution failed: {res}"
     stdout = res.get("stdout", "")
     assert "DERIVATIVE=3*x**2 + 2" in stdout

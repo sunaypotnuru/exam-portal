@@ -30,27 +30,34 @@ def audit_env():
         "role": "FACULTY",
         "full_name": "Auditor Faculty",
     }
-    slot = service.create_slot({
-        "exam_lab_id": f"AUDIT-{uid}",
-        "exam_title": "Security & Telemetry Audit Slot",
-        "faculty_in_charge": "Auditor Faculty",
-        "entry_password": "enter-audit-pw",
-        "viva_password": "viva-audit-pw",
-        "finish_password": "finish-audit-pw",
-        "duration_mins": 90,
-        "num_sets": 2,
-        "auto_lock": True,
-        "max_violations": 5,
-        "require_agent": True,
-    }, faculty_user)
+    slot = service.create_slot(
+        {
+            "exam_lab_id": f"AUDIT-{uid}",
+            "exam_title": "Security & Telemetry Audit Slot",
+            "faculty_in_charge": "Auditor Faculty",
+            "entry_password": "enter-audit-pw",
+            "viva_password": "viva-audit-pw",
+            "finish_password": "finish-audit-pw",
+            "duration_mins": 90,
+            "num_sets": 2,
+            "auto_lock": True,
+            "max_violations": 5,
+            "require_agent": True,
+        },
+        faculty_user,
+    )
 
     roll = f"ROLL-{uid}"
-    cand = service.add_candidate(slot["id"], {
-        "roll_number": roll,
-        "full_name": "Audit Candidate",
-        "password": "cand-audit-pw",
-        "assigned_set": "SET_A",
-    }, faculty_user)
+    cand = service.add_candidate(
+        slot["id"],
+        {
+            "roll_number": roll,
+            "full_name": "Audit Candidate",
+            "password": "cand-audit-pw",
+            "assigned_set": "SET_A",
+        },
+        faculty_user,
+    )
 
     slot = service.launch_slot(slot["id"], faculty_user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
@@ -68,7 +75,9 @@ def test_locked_workstation_suppresses_anomalies(audit_env):
     assert cand["status"] == "ACTIVE"
 
     # Faculty locks candidate
-    cand = service.set_lock(slot["id"], cand["roll_number"], True, faculty_user, "Suspected anomaly")
+    cand = service.set_lock(
+        slot["id"], cand["roll_number"], True, faculty_user, "Suspected anomaly"
+    )
     assert cand["is_locked"] is True
 
     suppressed_events = [
@@ -81,16 +90,24 @@ def test_locked_workstation_suppresses_anomalies(audit_env):
         "TAB_SWITCH_RETURN",
     ]
 
-    initial_telem_count = repo.count("security_telemetry", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
+    initial_telem_count = repo.count(
+        "security_telemetry",
+        {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
+    )
 
     for ev in suppressed_events:
-        res = service.log_event(slot, cand, ev, {"detail": f"Simulated {ev}"}, source="BROWSER")
+        res = service.log_event(
+            slot, cand, ev, {"detail": f"Simulated {ev}"}, source="BROWSER"
+        )
         assert res.get("throttled") is True
         assert res.get("is_locked") is True
         assert res.get("violation_points") == 0
 
     # Ensure no rows were added to security_telemetry for any of these events
-    final_telem_count = repo.count("security_telemetry", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
+    final_telem_count = repo.count(
+        "security_telemetry",
+        {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
+    )
     assert final_telem_count == initial_telem_count
 
     # Candidate points in DB must still be 0
@@ -108,10 +125,18 @@ def test_locked_workstation_suppression_with_stale_cand_ref(audit_env):
     assert stale_cand["is_locked"] is False
 
     # Lock candidate in DB
-    service.set_lock(slot["id"], cand["roll_number"], True, faculty_user, "Lock for test")
+    service.set_lock(
+        slot["id"], cand["roll_number"], True, faculty_user, "Lock for test"
+    )
 
     # Call log_event with stale_cand dict: service must recognize current lock state and suppress
-    res = service.log_event(slot, stale_cand, "WINDOW_BLUR", {"detail": "Window blur with stale ref"}, source="BROWSER")
+    res = service.log_event(
+        slot,
+        stale_cand,
+        "WINDOW_BLUR",
+        {"detail": "Window blur with stale ref"},
+        source="BROWSER",
+    )
     assert res.get("throttled") is True
     assert res.get("is_locked") is True
     assert res.get("violation_points") == 0
@@ -126,7 +151,9 @@ def test_post_exam_submitted_suppresses_offline_and_strikes(audit_env):
     cand = service.start_exam(slot, cand)
 
     # Save a draft and seal submission
-    service.save_drafts(slot, cand, [{"file_path": "main.py", "file_content": "print('done')"}])
+    service.save_drafts(
+        slot, cand, [{"file_path": "main.py", "file_content": "print('done')"}]
+    )
     service.seal_submission(slot, cand, mode="MANUAL", submitted_by="cand")
 
     submitted_cand = service.get_candidate(slot["id"], cand["roll_number"], fresh=True)
@@ -145,21 +172,29 @@ def test_post_exam_submitted_suppresses_offline_and_strikes(audit_env):
         "TAB_SWITCH",
     ]
     for ev in post_exam_events:
-        res = service.log_event(slot, submitted_cand, ev, {"detail": f"Simulated {ev}"}, source="SERVER")
+        res = service.log_event(
+            slot, submitted_cand, ev, {"detail": f"Simulated {ev}"}, source="SERVER"
+        )
         assert res.get("throttled") is True
 
     # Monitor tick must not generate any offline alarms
-    initial_alerts = repo.count("security_telemetry", {
-        "slot_id": slot["id"],
-        "roll_number": cand["roll_number"],
-        "event_type": ["AGENT_OFFLINE", "HEARTBEAT_LOST"],
-    })
+    initial_alerts = repo.count(
+        "security_telemetry",
+        {
+            "slot_id": slot["id"],
+            "roll_number": cand["roll_number"],
+            "event_type": ["AGENT_OFFLINE", "HEARTBEAT_LOST"],
+        },
+    )
     _monitor_tick(scan_deadlines=False)
-    final_alerts = repo.count("security_telemetry", {
-        "slot_id": slot["id"],
-        "roll_number": cand["roll_number"],
-        "event_type": ["AGENT_OFFLINE", "HEARTBEAT_LOST"],
-    })
+    final_alerts = repo.count(
+        "security_telemetry",
+        {
+            "slot_id": slot["id"],
+            "roll_number": cand["roll_number"],
+            "event_type": ["AGENT_OFFLINE", "HEARTBEAT_LOST"],
+        },
+    )
     assert final_alerts == initial_alerts
 
 
@@ -169,25 +204,38 @@ def test_evacuation_suppresses_watchdog_alarms(audit_env):
     cand = service.start_exam(slot, cand)
 
     # Evacuate candidate
-    service.evacuate_candidate(slot["id"], cand["roll_number"], faculty_user, "Hardware malfunction")
+    service.evacuate_candidate(
+        slot["id"], cand["roll_number"], faculty_user, "Hardware malfunction"
+    )
     assert presence.is_evacuated(slot["id"], cand["roll_number"]) is True
 
     evac_cand = service.get_candidate(slot["id"], cand["roll_number"], fresh=True)
 
     # Calling log_event with AGENT_OFFLINE or HEARTBEAT_LOST must be throttled
-    res = service.log_event(slot, evac_cand, "AGENT_OFFLINE", {"detail": "Agent stopped on evacuation"}, source="SERVER")
+    res = service.log_event(
+        slot,
+        evac_cand,
+        "AGENT_OFFLINE",
+        {"detail": "Agent stopped on evacuation"},
+        source="SERVER",
+    )
     assert res.get("throttled") is True
 
-    res2 = service.log_event(slot, evac_cand, "HEARTBEAT_LOST", {"detail": "Browser closed"}, source="SERVER")
+    res2 = service.log_event(
+        slot, evac_cand, "HEARTBEAT_LOST", {"detail": "Browser closed"}, source="SERVER"
+    )
     assert res2.get("throttled") is True
 
     # Background monitor must skip evacuated candidate
     _monitor_tick(scan_deadlines=False)
-    evac_alerts = repo.count("security_telemetry", {
-        "slot_id": slot["id"],
-        "roll_number": cand["roll_number"],
-        "event_type": ["AGENT_OFFLINE", "HEARTBEAT_LOST"],
-    })
+    evac_alerts = repo.count(
+        "security_telemetry",
+        {
+            "slot_id": slot["id"],
+            "roll_number": cand["roll_number"],
+            "event_type": ["AGENT_OFFLINE", "HEARTBEAT_LOST"],
+        },
+    )
     assert evac_alerts == 0
 
 
@@ -201,7 +249,9 @@ def test_lock_unlock_state_sync_and_cache_invalidation(audit_env):
     cand = service.start_exam(slot, cand)
 
     # 1. Lock candidate
-    locked = service.set_lock(slot["id"], roll, True, faculty_user, "Invigilator inspection")
+    locked = service.set_lock(
+        slot["id"], roll, True, faculty_user, "Invigilator inspection"
+    )
     assert locked["is_locked"] is True
     assert "inspection" in locked["lock_reason"]
 
@@ -236,13 +286,21 @@ def test_auto_lock_on_violation_threshold(audit_env):
 
     # max_violations is 5
     # Log critical violation (DEVTOOLS_OPEN has 4 points)
-    res1 = service.log_event(slot, cand, "DEVTOOLS_OPEN", {"detail": "Devtools detected open"}, source="BROWSER")
+    res1 = service.log_event(
+        slot,
+        cand,
+        "DEVTOOLS_OPEN",
+        {"detail": "Devtools detected open"},
+        source="BROWSER",
+    )
     assert res1["violation_points"] == 4
     assert res1["is_locked"] is False
 
     # Log second violation (TAB_SWITCH has 2 points -> total 6 >= 5 threshold)
     cand_fresh = service.get_candidate(slot["id"], roll, fresh=True)
-    res2 = service.log_event(slot, cand_fresh, "TAB_SWITCH", {"detail": "Switched tabs"}, source="BROWSER")
+    res2 = service.log_event(
+        slot, cand_fresh, "TAB_SWITCH", {"detail": "Switched tabs"}, source="BROWSER"
+    )
     assert res2["is_locked"] is True
     assert res2["violation_points"] == 6
 
@@ -266,7 +324,9 @@ def test_concurrent_lock_and_events(audit_env):
     def _lock_worker():
         try:
             for _ in range(10):
-                service.set_lock(slot["id"], roll, True, faculty_user, "Concurrent lock")
+                service.set_lock(
+                    slot["id"], roll, True, faculty_user, "Concurrent lock"
+                )
                 time.sleep(0.01)
                 service.set_lock(slot["id"], roll, False, faculty_user)
                 time.sleep(0.01)
@@ -277,7 +337,9 @@ def test_concurrent_lock_and_events(audit_env):
         try:
             for _ in range(20):
                 c = service.get_candidate(slot["id"], roll, fresh=False) or cand
-                service.log_event(slot, c, "SUSPICIOUS_TYPING", {"detail": "typing"}, source="BROWSER")
+                service.log_event(
+                    slot, c, "SUSPICIOUS_TYPING", {"detail": "typing"}, source="BROWSER"
+                )
                 time.sleep(0.01)
         except Exception as exc:
             errors.append(f"Telemetry worker error: {exc}")
@@ -288,7 +350,11 @@ def test_concurrent_lock_and_events(audit_env):
                 c = service.get_candidate(slot["id"], roll, fresh=False) or cand
                 if not c.get("is_locked"):
                     try:
-                        service.save_drafts(slot, c, [{"file_path": "test.py", "file_content": f"# edit {i}"}])
+                        service.save_drafts(
+                            slot,
+                            c,
+                            [{"file_path": "test.py", "file_content": f"# edit {i}"}],
+                        )
                     except Exception:
                         pass
                 time.sleep(0.01)
@@ -322,7 +388,9 @@ def test_presence_thread_safety():
         try:
             for roll in rolls:
                 presence.browser_seen(slot_id, roll)
-                presence.browser_heartbeat(slot_id, roll, focus=True, visible=True, fs=True)
+                presence.browser_heartbeat(
+                    slot_id, roll, focus=True, visible=True, fs=True
+                )
                 presence.browser_connected(slot_id, roll, +1)
                 presence.agent_seen(slot_id, roll, {"worker": worker_id})
                 presence.set_evacuated(slot_id, roll, True)
