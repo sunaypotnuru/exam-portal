@@ -24,7 +24,7 @@ const stepsFor = (os, roll) => ({
   ],
   macos: [
     <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it (Python 3 is required: run <code>xcode-select --install</code> once if it is missing).</>,
-    <><b>Open the launcher:</b> Right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b> → <b>Open</b> (macOS Gatekeeper asks once). Enter your Mac password when prompted.</>,
+    <><b>Run as Administrator:</b> Open Terminal in the extracted folder and run: <code>sudo bash ./launch_exam_kiosk.sh</code> (or right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b>). Enter your Mac password when prompted.</>,
     <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> under <b>Accessibility</b> and <b>Input Monitoring</b>. The launcher opens this page for you.</>,
     <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
   ],

@@ -1896,19 +1896,25 @@ def _launcher_filename(roll: str, target: str) -> str:
 def _posix_instructions(script_name: str, target: str) -> str:
     if target == "macos":
         steps = (
-            "1. Extract this zip into a folder (e.g. Downloads).\n"
-            f"2. Right-click '{script_name}' > Open (first time only: macOS Gatekeeper asks for confirmation),\n"
-            f"   or in Terminal:  xattr -dr com.apple.quarantine <folder>  &&  bash ./{script_name}\n"
-            "3. Enter your Mac password when asked (needed to apply browser lock-down policies).\n"
+            "1. Extract this zip into a folder (e.g. Downloads or Desktop).\n"
+            f"2. Run the launcher as administrator:\n"
+            f"   - Option A (Terminal): Open Terminal in the extracted folder and run:\n"
+            f"     sudo bash ./launch_exam_kiosk.sh   (or: sudo bash ./{script_name})\n"
+            f"   - Option B (Finder): Right-click '{script_name}' > Open (first time: confirm Gatekeeper).\n"
+            "3. Enter your Mac administrator (sudo) password when asked.\n"
             "4. System Settings > Privacy & Security > Accessibility AND Input Monitoring: enable 'Terminal'.\n"
             "   (The launcher opens this page for you.) The exam cannot start until the agent reports in.\n"
+            "5. After the exam, the kiosk unlocks automatically. To unlock manually, run:\n"
+            "   sudo bash ./restore_workstation.sh\n\n"
             "Requires: Google Chrome or Microsoft Edge, and Python 3.8+ (xcode-select --install).\n"
         )
     else:
         steps = (
             "1. Extract this zip into a folder.\n"
-            f"2. Open a terminal there and run:  bash ./{script_name}\n"
+            f"2. Open a terminal there and run:  sudo bash ./launch_exam_kiosk.sh  (or: bash ./{script_name})\n"
             "3. Enter your password when asked (sudo is needed for the keyboard lock and browser policies).\n"
+            "4. After the exam, the kiosk unlocks automatically. To unlock manually, run:\n"
+            "   sudo bash ./restore_workstation.sh\n\n"
             "Requires: Google Chrome / Chromium / Edge, Python 3.8+. Recommended: xdotool, xsel (sudo apt install xdotool xsel).\n"
             "For full enforcement use an Xorg session; on Wayland the focus check is unavailable (keyboard lock still works).\n"
         )
@@ -2026,6 +2032,40 @@ def _kiosk_zip(
             info.external_attr = 0o755 << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, script)
+
+            # Also provide explicit .sh launchers so students/admins can execute directly with bash/sudo
+            if target == "macos":
+                sh_name = script_name.replace(".command", ".sh")
+                if sh_name != script_name:
+                    info_sh = zipfile.ZipInfo(sh_name, date_time=time.localtime()[:6])
+                    info_sh.create_system = 3
+                    info_sh.external_attr = 0o755 << 16
+                    info_sh.compress_type = zipfile.ZIP_DEFLATED
+                    zf.writestr(info_sh, script)
+                info_generic = zipfile.ZipInfo("launch_exam_kiosk.sh", date_time=time.localtime()[:6])
+                info_generic.create_system = 3
+                info_generic.external_attr = 0o755 << 16
+                info_generic.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(info_generic, script)
+            elif target == "linux":
+                if script_name != "launch_exam_kiosk.sh":
+                    info_generic = zipfile.ZipInfo("launch_exam_kiosk.sh", date_time=time.localtime()[:6])
+                    info_generic.create_system = 3
+                    info_generic.external_attr = 0o755 << 16
+                    info_generic.compress_type = zipfile.ZIP_DEFLATED
+                    zf.writestr(info_generic, script)
+
+            # Include restore_workstation.sh in student zip so the workstation can always be restored cleanly
+            restore_src = PROJECT_ROOT / "restore_workstation.sh"
+            if not restore_src.exists():
+                restore_src = PROJECT_ROOT.parent / "restore_workstation.sh"
+            if restore_src.exists():
+                r_info = zipfile.ZipInfo("restore_workstation.sh", date_time=time.localtime()[:6])
+                r_info.create_system = 3
+                r_info.external_attr = 0o755 << 16
+                r_info.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(r_info, restore_src.read_bytes())
+
             for fname in POSIX_AGENT_FILES:
                 src = CLIENT_AGENT_DIR / fname
                 if src.is_file():

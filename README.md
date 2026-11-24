@@ -141,10 +141,14 @@ The server automatically compiles and serves customized kiosk bundles for each c
   - `exam_proctor_agent.exe`: Standalone 64-bit proctoring binary.
   - `README_INSTRUCTIONS.txt`: Clear student step-by-step guidance.
 - **macOS Bundle (`UAI_Exam_Kiosk_<ROLL>_macos.zip`)**:
-  - `launch_exam_kiosk.command`: One-click Terminal launcher.
+  - `launch_exam_kiosk.sh`: Administrator shell launcher (`sudo bash ./launch_exam_kiosk.sh`).
+  - `launch_exam_kiosk.command`: One-click Finder launcher.
+  - `restore_workstation.sh`: Clean emergency restoration utility (`sudo ./restore_workstation.sh`).
   - `proctor_agent_posix.py`: Native CoreGraphics/AX security agent.
+  - `README_INSTRUCTIONS.txt`: Clear student step-by-step guidance.
 - **Linux Bundle (`UAI_Exam_Kiosk_<ROLL>_linux.zip`)**:
-  - `launch_exam_kiosk.sh`: Shell script with evdev input grabbing.
+  - `launch_exam_kiosk.sh`: Shell script with evdev input grabbing (`sudo bash ./launch_exam_kiosk.sh`).
+  - `restore_workstation.sh`: Workstation restore utility (`sudo ./restore_workstation.sh`).
   - `proctor_agent_posix.py`: Native Linux security watchdog.
 
 ---

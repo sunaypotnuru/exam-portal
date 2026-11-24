@@ -90,10 +90,11 @@ MACOS_README = """==========================================================
 
 QUICK START INSTRUCTIONS:
 1. Extract this entire zip archive in Downloads or Desktop.
-2. In Terminal or Finder, ensure execute permission:
-   chmod +x launch_exam_kiosk.command restore_workstation.sh
-3. Double-click 'launch_exam_kiosk.command'
-   (Or open Terminal and run: ./launch_exam_kiosk.command)
+2. Run the launcher with administrator privileges:
+   Option A (Terminal): Open Terminal in the extracted folder and run:
+     sudo bash ./launch_exam_kiosk.sh
+   Option B (Finder): Right-click 'launch_exam_kiosk.command' -> Open.
+3. Enter your Mac administrator (sudo) password when prompted.
 
 FIRST-TIME ACCESSIBILITY PERMISSION:
 - macOS requires Accessibility permission for keyboard enforcement.
@@ -104,7 +105,7 @@ FIRST-TIME ACCESSIBILITY PERMISSION:
 AFTER EXAM SUBMISSION:
 - The kiosk window will close and settings will restore automatically.
 - In case of emergency or unexpected termination, run:
-  bash ./restore_workstation.sh
+  sudo bash ./restore_workstation.sh
 ==========================================================
 """
 
@@ -213,9 +214,12 @@ def package_macos(dist_dir: Path):
     restore_sh_lf = _normalize_line_endings(restore_sh, crlf=False)
 
     (dist_dir / "launch_exam_kiosk.command").write_bytes(command_launcher_lf)
+    (dist_dir / "launch_exam_kiosk.sh").write_bytes(command_launcher_lf)
+    (dist_dir / "restore_workstation.sh").write_bytes(restore_sh_lf)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.command", command_launcher_lf, is_exec=True)
+        _add_file_to_zip(zf, "launch_exam_kiosk.sh", command_launcher_lf, is_exec=True)
         _add_file_to_zip(zf, "restore_workstation.sh", restore_sh_lf, is_exec=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(MACOS_README.encode("utf-8"), crlf=False))
 
