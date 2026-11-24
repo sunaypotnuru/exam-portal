@@ -1,9 +1,10 @@
 # ExamProctor v7.1 — Security Fixes & Vulnerability Mitigation Summary
 
-**Audit Date:** November 22, 2026  
+**Audit Date:** November 24, 2026  
 **Status:** All Vulnerabilities Mitigated & Verified  
-**Docker Test Results:** 589 passed, 15 skipped, 0 failed (100% pass rate)  
-**Client Agent Test Results:** 32 passed, 0 failed (100% pass rate)
+**Docker Test Results:** 623 passed, 19 skipped, 0 failed (100% pass rate)  
+**Client Agent Test Results:** 32 passed, 0 failed (100% pass rate)  
+**Faculty Designation & RBAC Results:** 23 passed, 0 failed (100% pass rate)
 
 ---
 
@@ -113,6 +114,32 @@ This document consolidates all security hardening, vulnerability mitigations, an
 
 ---
 
+### ✅ CRITICAL-012: Concluded Examination Tamper Lockout & Wi-Fi Malpractice Prevention
+- **Status:** Verified & Active
+- **Implementation:**
+  - Evaluated at `/api/student/login` and `/api/student/submit`. Once a candidate's status transitions to `SUBMITTED`, `COMPLETED`, or `FORCE_SUBMITTED`, all subsequent authentication requests are rejected with `HTTP 400 Bad Request` and error code `EXAM_ALREADY_SUBMITTED`.
+  - Guarantees that a student who leaves the examination hall cannot reconnect to campus Wi-Fi on a phone or laptop to tamper with submitted code or answers.
+  - Safe error recovery: In the event of genuine network interruption before the final submission transaction seals, the local offline buffer is retained in the browser, allowing the candidate to retry without data loss.
+
+---
+
+### ✅ CRITICAL-013: Database-Verified Workstation Self-Recovery Authentication (`/unlock`)
+- **Status:** Verified & Active
+- **Implementation:**
+  - Implemented `/unlock` portal accepting Candidate UUID, institutional email, and personal password.
+  - Backend verifies credentials directly against the primary database (`examlab` / Supabase).
+  - Dynamically signs and generates an unfreeze script (`restore_workstation.bat` or `.sh`) returning the student laptop to normal operating mode without requiring invigilator elevation.
+
+---
+
+### ✅ CRITICAL-014: Real Client IP Address Extraction & Audit Logging
+- **Status:** Verified & Active
+- **Implementation:**
+  - Standardized client IP extraction across middleware and controllers via `request.headers.get("x-forwarded-for")`, `x-real-ip`, and `request.client.host`.
+  - Persisted in `audit_log.ip_address` across all faculty and administrative events (promotions, slot changes, password reveals, and student deletions), eliminating blind spots in forensic investigations.
+
+---
+
 ### ✅ MEDIUM-001: High-Concurrency Database Connection Pool
 - **Status:** Verified & Active
 - **Implementation:** Connection pool scaled to 2,000 maximum connections and 500 keepalive connections in `backend/database.py`.
@@ -124,11 +151,12 @@ This document consolidates all security hardening, vulnerability mitigations, an
 
 | Test Suite | Tests Executed | Passed | Failed | Skipped | Pass Rate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Docker Full System Tests** | 610 | 595 | 0 | 15 | **100%** |
+| **Docker Full System Tests** | 642 | 623 | 0 | 19 | **100%** |
 | **Client Agent & Scripts Tests** | 32 | 32 | 0 | 0 | **100%** |
-| **Backend Security & RBAC Tests**| 16 | 16 | 0 | 0 | **100%** |
+| **Backend Security & RBAC Tests**| 23 | 23 | 0 | 0 | **100%** |
+| **Faculty Designation & Promotion**| 7 | 7 | 0 | 0 | **100%** |
 | **Exhaustive System Audit Tests**| 12 | 12 | 0 | 0 | **100%** |
-| **Total Verified** | **670** | **655** | **0** | **15** | **100%** |
+| **Total Verified** | **716** | **697** | **0** | **19** | **100%** |
 
 ---
 

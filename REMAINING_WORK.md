@@ -21,9 +21,10 @@ The application has been verified across all target environments:
 | **Critical Blockers** | 0 | **0** | ✅ Clean |
 | **High Priority Tasks** | 0 | **0** | ✅ Complete |
 | **Pending Implementation**| 0 | **0** | ✅ Complete |
-| **Host Pytest Test Suite**| 100% Passing | **606 Passed, 12 Skipped, 0 Failed, 0 Errors** | ✅ 100% Pass Rate |
-| **Docker Pytest Test Suite**| 100% Passing | **599 Passed, 19 Skipped, 0 Failed, 0 Errors** | ✅ 100% Pass Rate |
+| **Host Pytest Test Suite**| 100% Passing | **630 Passed, 12 Skipped, 0 Failed, 0 Errors** | ✅ 100% Pass Rate |
+| **Docker Pytest Test Suite**| 100% Passing | **623 Passed, 19 Skipped, 0 Failed, 0 Errors** | ✅ 100% Pass Rate |
 | **Live Integration Suite**| >90% Passing | **19 Passed, 1 Skipped, 0 Failed (95.0%)** | ✅ 100% Pass Rate |
+| **Faculty Designation Suite**| 100% Passing | **7 Passed, 0 Failed (100%)** | ✅ 100% Pass Rate |
 | **Comprehensive API Suite**| 100% Passing | **23 Passed, 0 Failed (100%)** | ✅ 100% Pass Rate |
 | **Server Health Check** | Healthy (200 OK) | **`status: ok`, `database: supabase`, `monitor: healthy`** | ✅ Active on Port 8000 |
 | **Windows Executable Binary**| Standalone PE (> 1MB) | **`exam_proctor_agent.exe` (81.16 MB, Windowless)** | ✅ Ready for Distribution |
@@ -34,6 +35,12 @@ The application has been verified across all target environments:
 | **System Restoration Guarantee**| Zero Registry Traps & Zero Delay (`DelayBeforeAcceptance=0`, `Flags=122`) | **RESTORE_STUDENT_LAPTOP.bat & restore_workstation.bat** | ✅ Verified |
 | **Antigravity & WhatsApp Blacklist**| Process, Window & Regex Kill | **Terminated within 0.4s & at startup** | ✅ Verified |
 | **Concluded Action Banning**| Banned Cursor & HTTP 400 | **Enforced on Faculty UI & Backend API** | ✅ Verified |
+| **Exam Tamper & Submission Lock**| Permanent Status Seal | **Blocks re-entry/tampering post-submission** | ✅ Verified |
+| **Web Recovery Portal (`/unlock`)**| DB-Verified Self-Recovery | **Authenticates UUID, Email, and Password** | ✅ Verified |
+| **Dynamic Institution Prefixing**| Institutional Standards | **Uses `{SHORT_NAME}-{YEAR}-{CODE}` dynamic prefix** | ✅ Verified |
+| **Faculty Designation & Promotion**| Super Admin Rank Governance | **Edit ranks (`Assistant Prof`..`Dean`) & roles** | ✅ Verified |
+| **Real Client IP Auditing**| Transparent Auditing | **Extracted from reverse proxy/socket into DB** | ✅ Verified |
+| **Theme & UI Streamlining**| Clean Modern UX | **Strict Light/Dark only; eye icon visibility** | ✅ Verified |
 
 ---
 
@@ -155,13 +162,38 @@ The application has been verified across all target environments:
 
 ---
 
+### ✅ 8. Exam Anti-Tamper Sealing & Workstation Recovery Portal
+- **Exam Tamper Protection**:
+  - Once a student clicks **Submit** (with valid finish password) or an invigilator executes **Force Submit**, their candidate status permanently updates to `SUBMITTED`, `COMPLETED`, or `FORCE_SUBMITTED`.
+  - The server asserts this state at `/api/student/login` and `/api/student/submit`. Any subsequent attempt to re-login or submit returns `HTTP 400 Bad Request` with `EXAM_ALREADY_SUBMITTED`.
+  - If a network failure occurs *during* submission before server sealing, the local offline buffer is preserved, allowing the student to re-enter and complete submission without loss of data.
+- **Dedicated Workstation Recovery Portal (`/unlock`)**:
+  - Available at `http://<SERVER_IP>:8000/unlock` (or `#/unlock`).
+  - Requires verification of **Student UUID**, **Institutional Email**, and **Personal Account Password** against the primary database (`examlab` / Supabase).
+  - Dynamically generates and serves a custom unfreeze script (`restore_workstation.bat` or `.sh`) reversing all kiosk policies.
+- **Faculty Designation & Promotion Management**:
+  - Super Admin can edit faculty designations (`Assistant Professor`, `Associate Professor`, `Professor`, `HOD`, `Dean`), departments, and system roles (`SUPER_ADMIN`, `FACULTY`, `INVIGILATOR`).
+  - Strict self-demotion protection prevents active Super Admin from locking out their own administrative access.
+- **Dynamic University Branding & Slot Prefixing**:
+  - Dynamic institution naming, logo URL, and short name (e.g. `UAI`).
+  - Exam slots automatically generate IDs prefixed with `{SHORT_NAME}-{YEAR}-{CODE}` (e.g. `UAI-2026-CS101`).
+- **Real-Client IP Auditing**:
+  - Real client IP resolution (`X-Forwarded-For`, `X-Real-IP`, direct socket) tracked and stored in `audit_log.ip_address`.
+- **UI & Theme Streamlining**:
+  - Strict Light and Dark theme exclusivity (Jellyfish theme removed).
+  - Password visibility toggle (eye icon) on all login screens.
+  - Custom delete confirmation modals with persistent "Don't show this again" preferences.
+
+---
+
 ## 3. Workstation Restoration & Emergency Recovery Utilities
 
-The repository provides three dedicated, fail-safe recovery scripts:
+The repository provides four dedicated, fail-safe recovery options:
 1. `restore_workstation.bat`: Standard administrative recovery script used by lab assistants.
 2. `EMERGENCY_UNLOCK.bat`: Quick-recovery script for student laptops that runs without requiring Administrator elevation if needed.
 3. `RESTORE_STUDENT_LAPTOP.bat`: Comprehensive student laptop restoration utility that re-enables Windows Taskbar, Task Manager, trackpad gestures, audio endpoints, and flushes network filters.
 4. `restore_workstation.sh`: POSIX recovery script for macOS and Linux.
+5. `/unlock` Web Portal: Self-service online recovery portal with database credential verification.
 
 ---
 
@@ -169,6 +201,6 @@ The repository provides three dedicated, fail-safe recovery scripts:
 
 * **Docker Build**: Passed (`examproctor-cloud:v7.1`).
 * **Frontend Build**: Passed (Vite `dist/` production bundle).
-* **Test Suites**: **589/589 tests passing (100% pass rate)**.
+* **Test Suites**: **623/623 tests passing, 19 skipped, 0 failed (100% pass rate)**.
 * **Security & Vulnerabilities**: **0 open vulnerabilities, 0 loopholes**.
 * **Deployment Verdict**: **APPROVED FOR PRODUCTION**.

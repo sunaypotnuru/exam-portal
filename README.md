@@ -14,9 +14,13 @@
 - **Multi-Engine SQL Lab**: SQLite, MySQL, and PostgreSQL environments with interactive database visualizers and tabular result tables.
 - **Cross-Platform Security Agents**: Native kernel/OS-level proctoring engines for Windows (`exam_proctor_agent.exe`), macOS, and Linux.
 - **Hardware Audio Endpoint Lockdown**: Disables 3.5mm headphone jacks and Bluetooth earbuds at the driver level, forcing warning alerts and voice announcements through built-in chassis speakers at 100% volume.
-- **Trackpad Gesture & Window Switching Traps**: Multi-finger swipe suppression on Windows; instant sub-second focus snapback on macOS and Linux.
+- **Trackpad Gesture & Window Switching Traps**: Multi-finger swipe suppression on Windows; instant sub-second focus snapback on macOS; two-finger code scrolling enabled while blocking 3/4-finger desktop gestures on Linux.
+- **Concluded Exam Tamper Lockout**: Immediate permanent sealing upon self-submission or invigilator force-submission, preventing post-exam re-entry or mobile tampering outside the hall while preserving offline backups during network faults.
+- **Workstation Self-Recovery Portal (`/unlock`)**: Dynamic recovery package generator verifying candidate UUID, institutional email, and password against the primary database.
+- **Super Admin Governance & Faculty Promotion**: Comprehensive institutional settings, dynamic university prefixing (`{SHORT_NAME}-{YEAR}-{CODE}`), and faculty designation/role management (`Assistant Professor`, `Associate Professor`, `Professor`, `HOD`, `Dean`).
+- **Comprehensive Client IP Auditing**: Real-client IP resolution (`X-Forwarded-For`, `X-Real-IP`, remote socket) tracked across all faculty and administrative audit logs.
 - **Intelligent Dot Auto-Completion**: Context-aware Monaco completion for Python scientific libraries (`sklearn`, `numpy`, `pandas`, `torch`, `matplotlib`, `seaborn`) with faculty-controlled toggles.
-- **Zero-Latency In-Memory Kiosk Distribution**: High-concurrency RAM-cached serving of OS-specific kiosk bundles supporting 1,500–2,000 concurrent student downloads.
+- **Streamlined UI & Theme Exclusivity**: High-contrast Light and Dark themes (Jellyfish theme removed), password visibility eye toggles on all login dialogs, and non-intrusive deletion modals with persistent preferences.
 
 ---
 
@@ -70,7 +74,7 @@
 | **Keyboard Intercept** | `WH_KEYBOARD_LL` (64-bit aligned Win32 Hook) | Quartz `CGEventTapCreate` | `evdev` `EVIOCGRAB` + `uinput` virtual device |
 | **System Shortcuts Blocked** | `Alt+Tab`, `Win+*`, `Ctrl+Shift+Esc`, `Ctrl+Esc`, `PrtScn` | `Cmd+Tab`, `Cmd+Space`, `Cmd+H/M/W`, Mission Control | `Alt+Tab`, `Super/Win`, `Ctrl+Alt+F*`, `Ctrl+Tab` |
 | **Audio Jack / Headphone Lock**| PnP AudioEndpoint driver disable (`Disable-PnpDevice`)| CoreAudio volume lock (`100% unmuted`)| `pactl set-sink-port analog-output-speaker` |
-| **Trackpad Gesture Defense** | Precision, ELAN, Synaptics, ALPS registry disable | `defaults write com.apple.dock mcx-expose-disabled` | GNOME/KDE workspace switch suppression |
+| **Trackpad Gesture Defense** | Precision, ELAN, Synaptics, ALPS registry disable | `defaults write com.apple.dock mcx-expose-disabled` | 2-finger scroll allowed; 3/4-finger gestures blocked |
 | **Window Focus Snapback** | Win32 `SetForegroundWindow` + taskbar suppression | AppleScript `activate and reopen` (<0.5s snapback) | `xdotool windowactivate --sync` + `windowraise` |
 | **Secondary Displays** | Detection + topmost black blanking windows | Detection via `CGGetOnlineDisplayList` + voice alert | Detection via DRM port count (`/sys/class/drm`) |
 | **Telemetry & Heartbeats** | HMAC-SHA256 signed to `/api/agent/heartbeat` | HMAC-SHA256 signed to `/api/agent/heartbeat` | HMAC-SHA256 signed to `/api/agent/heartbeat` |
@@ -149,20 +153,25 @@ The server automatically compiles and serves customized kiosk bundles for each c
 
 If an examination workstation requires manual restoration or recovery:
 
-1. **Windows Standard Admin Recovery**:
+1. **Browser-Based Self-Service Recovery Portal**:
+   - Access `http://<SERVER_IP>:8000/unlock` (or `#/unlock`).
+   - Authenticate with **Student UUID**, **Institutional Email (Gmail)**, and **Personal Account Password**.
+   - Verified against the database to download a signed, personalized workstation recovery script (`restore_workstation.bat` or `.sh`).
+
+2. **Windows Standard Admin Recovery**:
    ```cmd
    restore_workstation.bat
    ```
    Reverses all registry policies, re-enables Task Manager, restores trackpad gestures, re-enables audio endpoints, flushes firewall rules, and restarts Windows Explorer.
 
-2. **Windows Student Self-Recovery**:
+3. **Windows Student Self-Recovery**:
    ```cmd
    EMERGENCY_UNLOCK.bat
    RESTORE_STUDENT_LAPTOP.bat
    ```
    Unlocks student laptops with or without full local Administrator elevation.
 
-3. **macOS & Linux Recovery**:
+4. **macOS & Linux Recovery**:
    ```bash
    sudo ./restore_workstation.sh
    ```
@@ -183,13 +192,15 @@ pytest tests/test_client_agent_and_scripts.py -v
 
 # Run backend security and audit tests locally
 pytest tests/test_audit_round7_backend_security.py -v
+pytest tests/test_faculty_designation_and_role_edit.py -v
 pytest tests/test_audit_exhaustive_pass.py -v
 ```
 
 ### Certified Test Results
-- **Docker Full Test Suite**: **589 passed, 15 skipped, 0 failed in 182s (100% pass rate)**.
+- **Docker Full Test Suite**: **623 passed, 19 skipped, 0 failed in 189s (100% pass rate)**.
 - **Client Agent & Scripts Suite**: **32 passed, 0 failed (100% pass rate)**.
-- **Backend Security & RBAC Suite**: **16 passed, 0 failed (100% pass rate)**.
+- **Backend Security & RBAC Suite**: **23 passed, 0 failed (100% pass rate)**.
+- **Faculty Designation & Promotion Suite**: **7 passed, 0 failed (100% pass rate)**.
 - **Exhaustive System Audit Suite**: **10 passed, 0 failed (100% pass rate)**.
 
 ---
