@@ -9,10 +9,17 @@ import {
   CheckCircle2,
   Download,
   ArrowLeft,
+  ArrowRight,
   ShieldCheck,
   Terminal,
   FileCode,
-  HardDrive
+  HardDrive,
+  Copy,
+  Check,
+  RotateCcw,
+  Sparkles,
+  KeyRound,
+  ShieldAlert
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
@@ -27,6 +34,7 @@ export default function UnlockPortal() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [verifiedData, setVerifiedData] = useState(null);
+  const [copiedCmd, setCopiedCmd] = useState(false);
 
   const navigateTo = (path) => {
     if (window.history && window.history.pushState) {
@@ -64,324 +72,799 @@ export default function UnlockPortal() {
     }
   };
 
-  const brandName = branding?.institution_name || 'University Examination Portal';
+  const handleCopyCommand = () => {
+    const cmd = 'chmod +x restore_workstation.sh && ./restore_workstation.sh';
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(cmd);
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 2000);
+    }
+  };
+
+  const brandName = branding?.institution_name || 'Universal AI University';
   const shortBrand = (branding?.short_name || 'UAI').trim().toUpperCase();
 
   return (
-    <div className="stu-center stu-login-bg" style={{ minHeight: '100vh', padding: '30px 16px' }}>
-      <div className="stu-card" style={{ width: '100%', maxWidth: 540 }}>
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: 20 }}>
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
-            <ExamLogo size={44} showText isLight={true} />
+    <div className="rec-root">
+      <style>{`
+        .rec-root {
+          min-height: 100vh;
+          display: grid;
+          grid-template-columns: 1.1fr 1fr;
+          background: #f8fafc;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+          color: #0f172a;
+        }
+        @media (max-width: 960px) {
+          .rec-root {
+            grid-template-columns: 1fr;
+          }
+          .rec-hero {
+            display: none !important;
+          }
+        }
+        .rec-hero {
+          background: linear-gradient(150deg, #0b132b 0%, #172554 40%, #1e3a8a 70%, #0284c7 100%);
+          color: #ffffff;
+          padding: 60px;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          position: relative;
+          overflow: hidden;
+        }
+        .rec-hero::before {
+          content: '';
+          position: absolute;
+          top: -100px;
+          right: -100px;
+          width: 400px;
+          height: 400px;
+          background: radial-gradient(circle, rgba(56, 189, 248, 0.15) 0%, transparent 70%);
+          border-radius: 50%;
+          pointer-events: none;
+        }
+        .rec-panel {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 40px 24px;
+          background: radial-gradient(800px 500px at 70% 30%, #eff6ff 0%, #f8fafc 100%);
+          overflow-y: auto;
+        }
+        .rec-card {
+          width: 100%;
+          max-width: 520px;
+          background: #ffffff;
+          border-radius: 18px;
+          border: 1px solid #e2e8f0;
+          box-shadow: 0 25px 40px -15px rgba(15, 23, 42, 0.08), 0 8px 16px -6px rgba(15, 23, 42, 0.04);
+          padding: 36px;
+          transition: all 0.2s ease;
+        }
+        .rec-field-label {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 0.8rem;
+          font-weight: 700;
+          color: #334155;
+          margin-bottom: 7px;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+        }
+        .rec-input-box {
+          display: flex;
+          align-items: center;
+          border: 1.5px solid #cbd5e1;
+          border-radius: 10px;
+          background: #ffffff;
+          transition: all 0.18s ease;
+          overflow: hidden;
+        }
+        .rec-input-box:focus-within {
+          border-color: #2563eb;
+          box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+        }
+        .rec-input-icon {
+          padding: 0 12px 0 14px;
+          color: #64748b;
+          display: flex;
+          align-items: center;
+        }
+        .rec-input {
+          flex: 1;
+          border: none;
+          outline: none;
+          background: transparent;
+          padding: 12px 14px 12px 0;
+          font-size: 0.92rem;
+          color: #0f172a;
+          font-family: inherit;
+        }
+        .rec-input::placeholder {
+          color: #94a3b8;
+        }
+        .rec-btn-primary {
+          width: 100%;
+          height: 48px;
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          border: none;
+          border-radius: 10px;
+          color: #ffffff;
+          font-size: 0.95rem;
+          font-weight: 700;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          transition: all 0.2s ease;
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+        }
+        .rec-btn-primary:hover:not(:disabled) {
+          background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+          box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+          transform: translateY(-1px);
+        }
+        .rec-btn-primary:active:not(:disabled) {
+          transform: translateY(0);
+        }
+        .rec-btn-primary:disabled {
+          opacity: 0.65;
+          cursor: not-allowed;
+          box-shadow: none;
+        }
+        .rec-os-card {
+          border: 1.5px solid #e2e8f0;
+          border-radius: 12px;
+          padding: 16px;
+          background: #ffffff;
+          transition: all 0.2s ease;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .rec-os-card:hover {
+          border-color: #93c5fd;
+          box-shadow: 0 10px 18px -4px rgba(37, 99, 235, 0.08);
+          transform: translateY(-2px);
+        }
+        .rec-badge-pill {
+          font-size: 0.68rem;
+          font-weight: 800;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          padding: 3px 8px;
+          border-radius: 20px;
+        }
+      `}</style>
+
+      {/* Left Column: Hero Art Panel */}
+      <div className="rec-hero">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
+            <ExamLogo size={52} showText isLight={false} />
           </div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>
-            Workstation Recovery & Unlock
-          </h2>
-          <p className="stu-muted" style={{ fontSize: '.84rem', margin: '6px 0 0' }}>
-            If your examination has concluded and you need to restore your laptop shortcuts, taskbar, trackpad, or security policies, verify your credentials to download the restoration tools.
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              background: 'rgba(255, 255, 255, 0.12)',
+              backdropFilter: 'blur(8px)',
+              padding: '6px 14px',
+              borderRadius: 30,
+              fontSize: '.78rem',
+              fontWeight: 700,
+              letterSpacing: '0.06em',
+              textTransform: 'uppercase',
+              color: '#7dd3fc',
+              marginBottom: 16,
+              border: '1px solid rgba(125, 211, 252, 0.25)',
+            }}
+          >
+            <ShieldCheck size={15} /> System Restoration & Recovery
+          </div>
+
+          <h1
+            style={{
+              fontSize: '2.4rem',
+              fontWeight: 900,
+              lineHeight: 1.2,
+              letterSpacing: '-0.02em',
+              margin: '0 0 16px',
+            }}
+          >
+            Workstation Recovery Portal
+          </h1>
+
+          <p style={{ fontSize: '1rem', color: '#bae6fd', lineHeight: 1.6, maxWidth: 520, margin: '0 0 32px' }}>
+            Restores Task Manager, Windows system shortcuts, taskbar, Explorer shell, and trackpad gestures on your examination workstation once your exam is completed.
           </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 520 }}>
+            <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+              <div
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: '50%',
+                  background: 'rgba(56, 189, 248, 0.18)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#38bdf8',
+                  flexShrink: 0,
+                  marginTop: 2,
+                }}
+              >
+                <KeyRound size={17} />
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '.92rem', color: '#ffffff' }}>
+                  Persistent Academic Authentication
+                </div>
+                <div style={{ fontSize: '.82rem', color: '#93c5fd', lineHeight: 1.45 }}>
+                  Authenticates with your university UUID / Roll Number and password, valid even after exam slots conclude.
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+              <div
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: '50%',
+                  background: 'rgba(52, 211, 153, 0.18)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#34d399',
+                  flexShrink: 0,
+                  marginTop: 2,
+                }}
+              >
+                <HardDrive size={17} />
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '.92rem', color: '#ffffff' }}>
+                  Complete System Normalization
+                </div>
+                <div style={{ fontSize: '.82rem', color: '#93c5fd', lineHeight: 1.45 }}>
+                  Restores Explorer, Task Manager, Alt+Tab, Windows keys, xinput trackpad gestures, and clears background agents.
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+              <div
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: '50%',
+                  background: 'rgba(168, 85, 247, 0.18)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#c084fc',
+                  flexShrink: 0,
+                  marginTop: 2,
+                }}
+              >
+                <Terminal size={17} />
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '.92rem', color: '#ffffff' }}>
+                  Multi-Platform Support
+                </div>
+                <div style={{ fontSize: '.82rem', color: '#93c5fd', lineHeight: 1.45 }}>
+                  Includes automated Windows Batch (.bat), PowerShell (.ps1), and Linux/macOS (.sh) recovery scripts.
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {error && (
-          <div className="stu-alert" style={{ marginBottom: 16 }}>
-            <AlertCircle size={18} />
-            <span>{error}</span>
-          </div>
-        )}
+        <div
+          style={{
+            paddingTop: 24,
+            borderTop: '1px solid rgba(255, 255, 255, 0.12)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '.78rem',
+            color: '#93c5fd',
+          }}
+        >
+          <span>{brandName} • Secure Online Examination System</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <ShieldCheck size={14} color="#34d399" /> Official Recovery Portal
+          </span>
+        </div>
+      </div>
 
-        {!verifiedData ? (
-          /* Verification Form */
-          <form onSubmit={handleVerify} className="stu-form">
-            <label className="stu-field">
-              <span>1. Student UUID / Roll Number *</span>
-              <div className="stu-input-wrap">
-                <User size={16} />
-                <input
-                  type="text"
-                  value={uuid}
-                  onChange={(e) => setUuid(e.target.value.toUpperCase())}
-                  required
-                  autoFocus
-                  placeholder={`e.g. ${shortBrand}05BT12500 / Roll Number`}
-                  className="mono"
-                  spellCheck={false}
-                />
-              </div>
-            </label>
-
-            <label className="stu-field">
-              <span>2. Gmail / University Email *</span>
-              <div className="stu-input-wrap">
-                <Mail size={16} />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  placeholder="e.g. student@gmail.com"
-                  spellCheck={false}
-                />
-              </div>
-            </label>
-
-            <label className="stu-field">
-              <span>3. Student Password *</span>
-              <div className="stu-input-wrap" style={{ position: 'relative' }}>
-                <Lock size={16} />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  placeholder="Enter your student password"
-                  style={{ paddingRight: 38 }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
+      {/* Right Column: Interactive Card */}
+      <div className="rec-panel">
+        <div className="rec-card">
+          {!verifiedData ? (
+            /* --- STATE 1: Identity Verification Form --- */
+            <div>
+              <div style={{ marginBottom: 24, textAlign: 'left' }}>
+                <div
                   style={{
-                    position: 'absolute',
-                    right: 8,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    background: 'none',
-                    border: 'none',
-                    color: '#94a3b8',
-                    cursor: 'pointer',
-                    padding: 4,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 10px',
+                    borderRadius: 20,
+                    background: '#eff6ff',
+                    color: '#2563eb',
+                    fontSize: '.75rem',
+                    fontWeight: 700,
+                    marginBottom: 10,
+                  }}
+                >
+                  <KeyRound size={13} /> CANDIDATE IDENTITY VERIFICATION
+                </div>
+                <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
+                  Verify Your Identity
+                </h2>
+                <p style={{ fontSize: '.85rem', color: '#64748b', margin: 0, lineHeight: 1.5 }}>
+                  Provide your persistent student credentials to unlock access to the workstation restoration scripts.
+                </p>
+              </div>
+
+              {error && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 10,
+                    padding: '12px 14px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: 10,
+                    color: '#991b1b',
+                    fontSize: '.85rem',
+                    marginBottom: 20,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleVerify} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                {/* Field 1: Roll Number / UUID */}
+                <div>
+                  <div className="rec-field-label">
+                    <span>1. Roll Number / Student UUID</span>
+                    <span style={{ color: '#2563eb', fontSize: '.7rem' }}>REQUIRED</span>
+                  </div>
+                  <div className="rec-input-box">
+                    <span className="rec-input-icon"><User size={16} /></span>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      value={uuid}
+                      onChange={(e) => setUuid(e.target.value.toUpperCase())}
+                      placeholder={`e.g. ${shortBrand}05BT12501`}
+                      className="rec-input mono"
+                    />
+                  </div>
+                </div>
+
+                {/* Field 2: Gmail / University Email */}
+                <div>
+                  <div className="rec-field-label">
+                    <span>2. Registered Email</span>
+                    <span style={{ color: '#64748b', fontSize: '.7rem' }}>GMAIL / INSTITUTION</span>
+                  </div>
+                  <div className="rec-input-box">
+                    <span className="rec-input-icon"><Mail size={16} /></span>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="e.g. student@universalai.in"
+                      className="rec-input"
+                    />
+                  </div>
+                </div>
+
+                {/* Field 3: Password */}
+                <div>
+                  <div className="rec-field-label">
+                    <span>3. Password</span>
+                    <span style={{ color: '#64748b', fontSize: '.7rem' }}>CANDIDATE PASSWORD</span>
+                  </div>
+                  <div className="rec-input-box">
+                    <span className="rec-input-icon"><Lock size={16} /></span>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your student password"
+                      className="rec-input"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#64748b',
+                        cursor: 'pointer',
+                        padding: '0 14px',
+                        display: 'flex',
+                        alignItems: 'center',
+                      }}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <button type="submit" disabled={loading} className="rec-btn-primary" style={{ marginTop: 6 }}>
+                  {loading ? (
+                    'Verifying Credentials…'
+                  ) : (
+                    <>
+                      <span>Verify Credentials & Unlock Scripts</span>
+                      <ArrowRight size={17} />
+                    </>
+                  )}
+                </button>
+
+                <div style={{ textAlign: 'center', marginTop: 4 }}>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/')}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#475569',
+                      cursor: 'pointer',
+                      fontSize: '.85rem',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <ArrowLeft size={15} /> Return to Student Examination Login
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : (
+            /* --- STATE 2: Verified State & Download Hub --- */
+            <div>
+              {/* Verified Header Badge */}
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
+                  border: '1.5px solid #86efac',
+                  borderRadius: 14,
+                  padding: '16px',
+                  marginBottom: 20,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 14,
+                }}
+              >
+                <div
+                  style={{
+                    width: 42,
+                    height: 42,
+                    borderRadius: '50%',
+                    background: '#22c55e',
+                    color: '#ffffff',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    zIndex: 2,
+                    flexShrink: 0,
+                    boxShadow: '0 4px 10px rgba(34, 197, 94, 0.3)',
                   }}
-                  title={showPassword ? 'Hide password' : 'Show password'}
                 >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  <CheckCircle2 size={24} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                    <span
+                      style={{
+                        background: '#dcfce7',
+                        color: '#15803d',
+                        fontSize: '.68rem',
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: 12,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      Student Identity Verified
+                    </span>
+                    <span
+                      style={{
+                        background: '#e0f2fe',
+                        color: '#0369a1',
+                        fontSize: '.68rem',
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: 12,
+                      }}
+                    >
+                      {verifiedData.student?.roll_number}
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 800, color: '#14532d', fontSize: '1.05rem', marginBottom: 2 }}>
+                    {verifiedData.student?.full_name || 'Verified Student'}
+                  </div>
+                  <div style={{ fontSize: '.8rem', color: '#166534', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {verifiedData.student?.department || brandName} • {verifiedData.student?.year || 'Academic'}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
+                  Download Workstation Recovery Scripts
+                </h3>
+                <p style={{ fontSize: '.82rem', color: '#64748b', margin: 0 }}>
+                  Select the script matching your operating system to restore normal laptop behavior:
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 20 }}>
+                {/* 1. Windows Batch */}
+                <div className="rec-os-card">
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', gap: 12 }}>
+                      <div
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 10,
+                          background: '#eff6ff',
+                          color: '#2563eb',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <HardDrive size={20} />
+                      </div>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontWeight: 700, fontSize: '.9rem', color: '#0f172a' }}>
+                            Windows Automated Restore
+                          </span>
+                          <span className="rec-badge-pill" style={{ background: '#dbeafe', color: '#1e40af' }}>
+                            RECOMMENDED
+                          </span>
+                        </div>
+                        <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.4 }}>
+                          Restores Task Manager, Registry policies, Windows shortcuts, Explorer, and trackpad controls.
+                        </p>
+                      </div>
+                    </div>
+                    <a
+                      href="/api/kiosk/restore_workstation.bat"
+                      download="restore_workstation.bat"
+                      style={{
+                        padding: '8px 14px',
+                        background: '#2563eb',
+                        color: '#ffffff',
+                        borderRadius: 8,
+                        fontSize: '.8rem',
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Download size={15} /> .bat
+                    </a>
+                  </div>
+                  <div style={{ fontSize: '.74rem', color: '#475569', background: '#f8fafc', padding: '6px 10px', borderRadius: 6, border: '1px solid #f1f5f9' }}>
+                    💡 <strong>Run instructions:</strong> Right-click <code style={{ color: '#2563eb' }}>restore_workstation.bat</code> and select <em>"Run as Administrator"</em>.
+                  </div>
+                </div>
+
+                {/* 2. Windows PowerShell */}
+                <div className="rec-os-card">
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', gap: 12 }}>
+                      <div
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 10,
+                          background: '#f0f9ff',
+                          color: '#0284c7',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <FileCode size={20} />
+                      </div>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontWeight: 700, fontSize: '.9rem', color: '#0f172a' }}>
+                            PowerShell Recovery Script
+                          </span>
+                          <span className="rec-badge-pill" style={{ background: '#e0f2fe', color: '#0369a1' }}>
+                            POWERSHELL
+                          </span>
+                        </div>
+                        <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.4 }}>
+                          Command-line policy reset script for advanced or managed Windows environments.
+                        </p>
+                      </div>
+                    </div>
+                    <a
+                      href="/unlock.ps1"
+                      download="unlock.ps1"
+                      style={{
+                        padding: '8px 14px',
+                        background: '#0284c7',
+                        color: '#ffffff',
+                        borderRadius: 8,
+                        fontSize: '.8rem',
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Download size={15} /> .ps1
+                    </a>
+                  </div>
+                </div>
+
+                {/* 3. Linux & macOS */}
+                <div className="rec-os-card">
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', gap: 12 }}>
+                      <div
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 10,
+                          background: '#ecfdf5',
+                          color: '#059669',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Terminal size={20} />
+                      </div>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontWeight: 700, fontSize: '.9rem', color: '#0f172a' }}>
+                            Linux & macOS Shell Restore
+                          </span>
+                          <span className="rec-badge-pill" style={{ background: '#d1fae5', color: '#065f46' }}>
+                            BASH / ZSH
+                          </span>
+                        </div>
+                        <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.4 }}>
+                          Restores xinput gesture states, kills lingering agent processes, and restores window focus.
+                        </p>
+                      </div>
+                    </div>
+                    <a
+                      href="/api/kiosk/restore_workstation.sh"
+                      download="restore_workstation.sh"
+                      style={{
+                        padding: '8px 14px',
+                        background: '#059669',
+                        color: '#ffffff',
+                        borderRadius: 8,
+                        fontSize: '.8rem',
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Download size={15} /> .sh
+                    </a>
+                  </div>
+
+                  <div
+                    style={{
+                      background: '#0f172a',
+                      color: '#38bdf8',
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      fontFamily: 'monospace',
+                      fontSize: '.75rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span>chmod +x restore_workstation.sh && ./restore_workstation.sh</span>
+                    <button
+                      type="button"
+                      onClick={handleCopyCommand}
+                      style={{
+                        background: 'rgba(255, 255, 255, 0.1)',
+                        border: 'none',
+                        borderRadius: 4,
+                        color: '#ffffff',
+                        cursor: 'pointer',
+                        padding: '4px 8px',
+                        fontSize: '.7rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                      title="Copy command"
+                    >
+                      {copiedCmd ? <><Check size={12} color="#34d399" /> Copied</> : <><Copy size={12} /> Copy</>}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom Buttons */}
+              <div style={{ display: 'flex', gap: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => setVerifiedData(null)}
+                  style={{
+                    flex: 1,
+                    height: 42,
+                    background: '#f1f5f9',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 10,
+                    color: '#334155',
+                    fontSize: '.84rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <RotateCcw size={14} /> Verify Another Student
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/')}
+                  className="rec-btn-primary"
+                  style={{ flex: 1, height: 42, fontSize: '.84rem' }}
+                >
+                  Done / Return Home
                 </button>
               </div>
-            </label>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="stu-btn stu-btn-primary stu-btn-lg"
-              style={{ marginTop: 12 }}
-            >
-              {loading ? 'Verifying with Database…' : 'Verify Credentials & Access Scripts'}
-            </button>
-
-            <div style={{ marginTop: 16, textAlign: 'center' }}>
-              <button
-                type="button"
-                onClick={() => navigateTo('/')}
-                className="stu-btn"
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#475569',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: '.85rem',
-                }}
-              >
-                <ArrowLeft size={16} /> Back to Student Exam Login
-              </button>
             </div>
-          </form>
-        ) : (
-          /* Verified State: Recovery scripts download */
-          <div>
-            <div
-              style={{
-                background: '#f0fdf4',
-                border: '1px solid #bbf7d0',
-                borderRadius: 8,
-                padding: '14px 16px',
-                marginBottom: 20,
-                display: 'flex',
-                gap: 12,
-                alignItems: 'center',
-              }}
-            >
-              <CheckCircle2 size={24} color="#16a34a" style={{ flexShrink: 0 }} />
-              <div>
-                <div style={{ fontWeight: 700, color: '#166534', fontSize: '.92rem' }}>
-                  Student Identity Verified
-                </div>
-                <div style={{ fontSize: '.8rem', color: '#15803d' }}>
-                  {verifiedData.student?.full_name} ({verifiedData.student?.roll_number}) • {verifiedData.student?.department || brandName}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 18 }}>
-              <div style={{ fontWeight: 700, fontSize: '.9rem', color: '#0f172a', marginBottom: 10 }}>
-                Select Your Operating System Recovery Script:
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {/* Windows Batch */}
-                <a
-                  href="/api/kiosk/restore_workstation.bat"
-                  download="restore_workstation.bat"
-                  className="stu-btn"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '12px 14px',
-                    borderRadius: 8,
-                    background: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    textDecoration: 'none',
-                    color: '#0f172a',
-                    fontWeight: 600,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <HardDrive size={20} color="#2563eb" />
-                    <div>
-                      <div style={{ fontSize: '.88rem' }}>Windows Automated Restore (.bat)</div>
-                      <div style={{ fontSize: '.75rem', color: '#64748b', fontWeight: 400 }}>
-                        Restores Task Manager, Registry, Explorer, Windows keys & Trackpad
-                      </div>
-                    </div>
-                  </div>
-                  <Download size={18} color="#2563eb" />
-                </a>
-
-                {/* Windows PowerShell */}
-                <a
-                  href="/unlock.ps1"
-                  download="unlock.ps1"
-                  className="stu-btn"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '12px 14px',
-                    borderRadius: 8,
-                    background: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    textDecoration: 'none',
-                    color: '#0f172a',
-                    fontWeight: 600,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <FileCode size={20} color="#0284c7" />
-                    <div>
-                      <div style={{ fontSize: '.88rem' }}>Windows PowerShell Restore (.ps1)</div>
-                      <div style={{ fontSize: '.75rem', color: '#64748b', fontWeight: 400 }}>
-                        PowerShell one-line recovery script
-                      </div>
-                    </div>
-                  </div>
-                  <Download size={18} color="#0284c7" />
-                </a>
-
-                {/* Linux / Mac */}
-                <a
-                  href="/api/kiosk/restore_workstation.sh"
-                  download="restore_workstation.sh"
-                  className="stu-btn"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '12px 14px',
-                    borderRadius: 8,
-                    background: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    textDecoration: 'none',
-                    color: '#0f172a',
-                    fontWeight: 600,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Terminal size={20} color="#059669" />
-                    <div>
-                      <div style={{ fontSize: '.88rem' }}>Linux & macOS Restore (.sh)</div>
-                      <div style={{ fontSize: '.75rem', color: '#64748b', fontWeight: 400 }}>
-                        Restores xinput / gestures, keyboard hooks, and background agents
-                      </div>
-                    </div>
-                  </div>
-                  <Download size={18} color="#059669" />
-                </a>
-              </div>
-            </div>
-
-            {/* Step-by-Step Instructions */}
-            <div
-              style={{
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: 8,
-                padding: '14px',
-                fontSize: '.8rem',
-                color: '#334155',
-                lineHeight: 1.5,
-                marginBottom: 18,
-              }}
-            >
-              <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
-                How to execute the recovery script:
-              </div>
-              <ol style={{ margin: 0, paddingLeft: 18 }}>
-                <li style={{ marginBottom: 4 }}>
-                  <strong>Windows:</strong> Download <code className="mono">restore_workstation.bat</code>, right-click it, and select <em>"Run as Administrator"</em>.
-                </li>
-                <li>
-                  <strong>Linux / macOS:</strong> Open Terminal in your Downloads folder and run:
-                  <div style={{ background: '#0f172a', color: '#38bdf8', padding: '6px 10px', borderRadius: 4, margin: '6px 0', fontFamily: 'monospace' }}>
-                    chmod +x restore_workstation.sh && ./restore_workstation.sh
-                  </div>
-                </li>
-              </ol>
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between' }}>
-              <button
-                type="button"
-                onClick={() => setVerifiedData(null)}
-                className="stu-btn"
-                style={{
-                  background: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  color: '#334155',
-                  borderRadius: 6,
-                  padding: '8px 14px',
-                  cursor: 'pointer',
-                  fontSize: '.82rem',
-                }}
-              >
-                Verify Another Student
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigateTo('/')}
-                className="stu-btn stu-btn-primary"
-                style={{
-                  borderRadius: 6,
-                  padding: '8px 16px',
-                  fontSize: '.82rem',
-                }}
-              >
-                Done / Back to Home
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div style={{ marginTop: 22, textAlign: 'center', borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
-          <p className="stu-muted" style={{ fontSize: '.72rem', margin: 0 }}>
-            {brandName} • Secure Online Examination System
-          </p>
+          )}
         </div>
       </div>
     </div>
