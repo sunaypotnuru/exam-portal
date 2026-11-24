@@ -3,7 +3,7 @@ import {
   UserPlus, Users, Shuffle, Trash2, Search, FileSpreadsheet,
   Upload, Key, Send, TimerReset, Printer, KeyRound,
 } from 'lucide-react';
-import { CandidateStatus, SetBadge, Empty, Modal, Field } from '../../common';
+import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal, executeWithConfirm } from '../../common';
 import { useAsync, useToast, useDebounced, YEARS } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
@@ -22,6 +22,7 @@ export default function CandidatesTab({ slot, editor, user }) {
   const [activeCandidate, setActiveCandidate] = useState(null);
   const [newPw, setNewPw] = useState('');
   const [extendMins, setExtendMins] = useState('15');
+  const [confirmModal, setConfirmModal] = useState(null);
 
   const cands = (data?.candidates || []).filter((c) => {
     if (q && !`${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase())) return false;
@@ -81,7 +82,25 @@ export default function CandidatesTab({ slot, editor, user }) {
   };
 
   const reassign = (c, s) => act(() => facultyApi.cand(slot.id, c.roll_number, 'set', { assigned_set: s }), `${c.roll_number} → ${s.replace('_', ' ')}`);
-  const remove = (c) => window.confirm(`Remove ${c.roll_number} from this exam?`) && act(() => facultyApi.removeCandidate(slot.id, c.roll_number), 'Candidate removed');
+  const remove = (c) => {
+    executeWithConfirm({
+      title: 'Remove Candidate from Exam',
+      message: (
+        <div>
+          <p style={{ margin: '0 0 8px' }}>
+            Are you sure you want to remove candidate <strong>{c.roll_number}</strong> ({c.full_name || 'Student'}) from this exam?
+          </p>
+          <p style={{ margin: 0, fontSize: '.82rem', color: '#64748b' }}>
+            Their assigned questions and current workspace files for this slot will be unassigned.
+          </p>
+        </div>
+      ),
+      confirmText: 'Remove Candidate',
+      storageKey: 'uai_skip_delete_candidate',
+      setConfirmModal,
+      onConfirm: () => act(() => facultyApi.removeCandidate(slot.id, c.roll_number), 'Candidate removed'),
+    });
+  };
 
   const handleBulkUpload = async () => {
     const lines = bulkCsv.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -609,6 +628,10 @@ export default function CandidatesTab({ slot, editor, user }) {
             </>
           }
         />
+      )}
+
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
       )}
     </div>
   );

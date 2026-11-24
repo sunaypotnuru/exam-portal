@@ -619,42 +619,35 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
   const deleteFile = async (p) => {
     if (readOnly.includes(p)) { toast('Question-paper files cannot be deleted.', 'error'); return; }
-    setConfirmModal({
-      title: 'Delete File',
-      message: `Delete "${p}"? This action cannot be undone.`,
-      confirmText: 'Delete',
-      confirmStyle: 'danger',
-      icon: 'trash',
-      onConfirm: async () => {
-        try {
-          await studentApi.remove(p);
-          const monaco = monacoRef.current;
-          if (monaco) {
-            const oldModel = monaco.editor.getModels().find((m) => {
-              const path = m?.uri?.path;
-              return path && (path.replace(/^\//, '') === p || path.endsWith(`/${p}`));
-            });
-            if (oldModel) oldModel.dispose();
-          }
-          setFiles((f) => f.filter((x) => x.file_path !== p));
-          setContents((c) => { const n = { ...c }; delete n[p]; return n; });
-          setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
-          setTabs((t) => {
-            const n = t.filter((x) => x !== p);
-            if (activeFile === p) setActiveFile(n[n.length - 1] || null);
-            return n;
-          });
-          try {
-            const backup = JSON.parse(draftStore.get(backupKey) || '{}');
-            if (backup[p]) {
-              delete backup[p];
-              draftStore.set(backupKey, JSON.stringify(backup));
-            }
-          } catch { /* ignore */ }
-          toast(`Deleted ${p}`, 'info');
-        } catch (e) { toast(e.message, 'error'); }
-      },
-    });
+    try {
+      await studentApi.remove(p);
+      const monaco = monacoRef.current;
+      if (monaco) {
+        const oldModel = monaco.editor.getModels().find((m) => {
+          const path = m?.uri?.path;
+          return path && (path.replace(/^\//, '') === p || path.endsWith(`/${p}`));
+        });
+        if (oldModel) oldModel.dispose();
+      }
+      setFiles((f) => f.filter((x) => x.file_path !== p));
+      setContents((c) => { const n = { ...c }; delete n[p]; return n; });
+      setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
+      setTabs((t) => {
+        const n = t.filter((x) => x !== p);
+        if (activeFile === p) setActiveFile(n[n.length - 1] || null);
+        return n;
+      });
+      try {
+        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
+        if (backup[p]) {
+          delete backup[p];
+          draftStore.set(backupKey, JSON.stringify(backup));
+        }
+      } catch { /* ignore */ }
+      toast(`Deleted ${p}`, 'info');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
   };
   const renameFile = async () => {
     const { from, to } = renaming;
@@ -703,46 +696,37 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
 
   const deleteFolder = async (folderPath) => {
-    setConfirmModal({
-      title: 'Delete Folder',
-      message: `Delete folder "${folderPath}" and all files inside it? This action cannot be undone.`,
-      confirmText: 'Delete Folder',
-      confirmStyle: 'danger',
-      icon: 'trash',
-      onConfirm: async () => {
-        try {
-          await studentApi.remove(folderPath);
-          const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
-          setFiles((prev) => prev.filter((f) => !f.file_path.startsWith(prefix) && f.file_path !== folderPath));
-          setContents((prev) => {
-            const next = { ...prev };
-            Object.keys(next).forEach((k) => {
-              if (k.startsWith(prefix) || k === folderPath) delete next[k];
-            });
-            return next;
-          });
-          setDirty((prev) => {
-            const next = { ...prev };
-            Object.keys(next).forEach((k) => {
-              if (k.startsWith(prefix) || k === folderPath) delete next[k];
-            });
-            return next;
-          });
-          setTabs((prev) => prev.filter((p) => !p.startsWith(prefix) && p !== folderPath));
-          setCustomFolders((prev) => {
-            const next = new Set(prev);
-            next.delete(folderPath);
-            for (const f of next) {
-              if (f.startsWith(prefix)) next.delete(f);
-            }
-            return next;
-          });
-          toast(`Folder "${folderPath}" deleted`, 'info');
-        } catch (e) {
-          toast(e.message, 'error');
+    try {
+      await studentApi.remove(folderPath);
+      const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
+      setFiles((prev) => prev.filter((f) => !f.file_path.startsWith(prefix) && f.file_path !== folderPath));
+      setContents((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (k.startsWith(prefix) || k === folderPath) delete next[k];
+        });
+        return next;
+      });
+      setDirty((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (k.startsWith(prefix) || k === folderPath) delete next[k];
+        });
+        return next;
+      });
+      setTabs((prev) => prev.filter((p) => !p.startsWith(prefix) && p !== folderPath));
+      setCustomFolders((prev) => {
+        const next = new Set(prev);
+        next.delete(folderPath);
+        for (const f of next) {
+          if (f.startsWith(prefix)) next.delete(f);
         }
-      },
-    });
+        return next;
+      });
+      toast(`Folder "${folderPath}" deleted`, 'info');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
   };
 
   const toggleFolder = (folderPath) => {

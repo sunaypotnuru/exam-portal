@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Edit2, FileSpreadsheet } from 'lucide-react';
-import { Empty, Modal, Field } from '../common';
+import { Empty, Modal, Field, FacultyConfirmModal, executeWithConfirm } from '../common';
 import { useAsync, useToast, YEARS } from '../facultyUtils';
 import { facultyApi, downloadUrl } from '../../../services/api';
 
@@ -15,6 +15,7 @@ export default function StudentsPage({ user }) {
   const [bulk, setBulk] = useState('');
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [confirmModal, setConfirmModal] = useState(null);
   const editor = user?.role !== 'INVIGILATOR';
   const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -32,7 +33,7 @@ export default function StudentsPage({ user }) {
       try {
         toast(e.message, 'error', 7000);
       } catch {
-        alert(e.message);
+        console.error(e);
       }
     } finally {
       setBusy(false);
@@ -49,7 +50,25 @@ export default function StudentsPage({ user }) {
   };
   const upload = () => act(() => facultyApi.uploadStudents(file, year === 'ALL' ? '2nd Year' : year), (r) => `Imported ${r.enrolled_count} student(s)${r.errors?.length ? ` · ${r.errors.length} row error(s)` : ''}`);
   const resetPw = (s) => { const pw = window.prompt(`New password for ${s.roll_number}:`, 'exam2026'); if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)'); };
-  const del = (s) => window.confirm(`Remove ${s.roll_number} from the directory? (existing exam records are kept)`) && act(() => facultyApi.deleteStudent(s.roll_number), 'Removed');
+  const del = (s) => {
+    executeWithConfirm({
+      title: 'Delete Student',
+      message: (
+        <div>
+          <p style={{ margin: '0 0 8px' }}>
+            Are you sure you want to permanently remove student <strong>{s.roll_number}</strong> ({s.full_name || 'Student'}) from the directory?
+          </p>
+          <p style={{ margin: 0, fontSize: '.82rem', color: '#64748b' }}>
+            Note: Existing historical exam records and submitted papers will remain intact.
+          </p>
+        </div>
+      ),
+      confirmText: 'Delete Student',
+      storageKey: 'uai_skip_delete_student',
+      setConfirmModal,
+      onConfirm: () => act(() => facultyApi.deleteStudent(s.roll_number), 'Student removed from directory'),
+    });
+  };
 
   const exportDirectoryCsv = () => {
     if (!rows.length) {
@@ -168,6 +187,10 @@ export default function StudentsPage({ user }) {
           <input type="file" accept=".xlsx,.csv" onChange={(e) => setFile(e.target.files?.[0] || null)} />
           <p className="f-muted" style={{ marginTop: 10, fontSize: '.8rem' }}>Rows without a Year column go into <b>{year === 'ALL' ? '2nd Year' : year}</b>. Existing roll numbers are updated.</p>
         </Modal>
+      )}
+
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
       )}
     </div>
   );

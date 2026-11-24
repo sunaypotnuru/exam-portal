@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText } from 'lucide-react';
-import { SetBadge, Field, Empty } from '../../common';
+import { SetBadge, Field, Empty, FacultyConfirmModal, executeWithConfirm } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 
@@ -20,6 +20,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dry, setDry] = useState(null);
+  const [confirmModal, setConfirmModal] = useState(null);
 
   const upd = (patch) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -35,7 +36,19 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
     upd({ files: [...draft.files, { file_path: name.trim(), file_content: '', read_only: false }] });
     setFile(name.trim());
   };
-  const removeFile = (p) => { if (window.confirm(`Remove ${p}?`)) { upd({ files: draft.files.filter((f) => f.file_path !== p) }); setFile(null); } };
+  const removeFile = (p) => {
+    executeWithConfirm({
+      title: 'Remove Starter File',
+      message: `Are you sure you want to remove starter file "${p}" from this question set?`,
+      confirmText: 'Remove File',
+      storageKey: 'uai_skip_delete_paper_file',
+      setConfirmModal,
+      onConfirm: () => {
+        upd({ files: draft.files.filter((f) => f.file_path !== p) });
+        setFile(null);
+      },
+    });
+  };
   const handleUploadResource = (e) => {
     const uploadedFiles = Array.from(e.target.files || []);
     if (!uploadedFiles.length) return;
@@ -194,6 +207,9 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
           {testsOnly && <button className="f-btn f-btn-primary" onClick={save} disabled={busy || !dirty} style={{ marginTop: 10 }}><Save size={14} /> Save test cases</button>}
         </section>
       </div>
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
+      )}
     </div>
   );
 }
@@ -222,6 +238,7 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
   }));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmModal, setConfirmModal] = useState(null);
 
   const upd = (patch) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -259,8 +276,16 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
   };
 
   const removeQuestion = (idx) => {
-    if (!window.confirm('Remove this question?')) return;
-    upd({ questions: draft.questions.filter((_, i) => i !== idx) });
+    executeWithConfirm({
+      title: 'Remove MCQ Question',
+      message: `Are you sure you want to remove question #${idx + 1} from this MCQ paper?`,
+      confirmText: 'Remove Question',
+      storageKey: 'uai_skip_delete_mcq_question',
+      setConfirmModal,
+      onConfirm: () => {
+        upd({ questions: draft.questions.filter((_, i) => i !== idx) });
+      },
+    });
   };
 
   const save = async () => {
@@ -406,6 +431,9 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
           <Empty text="No questions added yet. Click 'Add Question' above to create one." />
         )}
       </div>
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
+      )}
     </div>
   );
 }
@@ -414,6 +442,7 @@ export default function PapersTab({ slot, editor, onSaved }) {
   const { data, reload } = useAsync(() => facultyApi.papers(slot.id), [slot.id]);
   const [active, setActive] = useState(slot.set_codes?.[0] || 'SET_A');
   const [isDirty, setIsDirty] = useState(false);
+  const [confirmModal, setConfirmModal] = useState(null);
   const frozen = slot.status === 'LAUNCHED' || !editor;
   const testsOnly = slot.status === 'COMPLETED' && editor;
 
@@ -423,8 +452,19 @@ export default function PapersTab({ slot, editor, onSaved }) {
 
   const handleSelectSet = (s) => {
     if (s === active) return;
-    if (isDirty && !window.confirm('You have unsaved changes in this set. Discard changes and switch?')) return;
-    setIsDirty(false);
+    if (isDirty) {
+      setConfirmModal({
+        title: 'Discard Unsaved Changes?',
+        message: 'You have unsaved changes in this question set. Discard changes and switch sets?',
+        confirmText: 'Discard Changes',
+        confirmStyle: 'warning',
+        onConfirm: () => {
+          setIsDirty(false);
+          setActive(s);
+        },
+      });
+      return;
+    }
     setActive(s);
   };
 
@@ -462,6 +502,9 @@ export default function PapersTab({ slot, editor, onSaved }) {
             onDirtyChange={setIsDirty}
           />
         )
+      )}
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
       )}
     </div>
   );

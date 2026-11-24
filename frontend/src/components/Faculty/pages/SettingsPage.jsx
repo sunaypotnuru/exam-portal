@@ -3,7 +3,7 @@ import {
   User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2,
   XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive, BookMarked, Zap, Briefcase, Building2
 } from 'lucide-react';
-import { Empty, Field, Toggle } from '../common';
+import { Empty, Field, Toggle, FacultyConfirmModal, executeWithConfirm } from '../common';
 import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import ExamLogo from '../../Common/ExamLogo';
@@ -177,13 +177,46 @@ function Security({ onLogout }) {
     try { await facultyApi.changePassword(f.current, f.next); toast('Password changed. Please sign in again.', 'success'); setTimeout(onLogout, 1200); } catch (ex) { toast(ex.message, 'error'); }
   };
   return (
-    <form className="f-card" onSubmit={submit} style={{ maxWidth: 520 }}>
-      <div className="f-card-head"><h3>Change password</h3></div>
-      <Field label="Current password"><input type="password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
-      <Field label="New password" hint="At least 8 characters. All your other sessions are signed out."><input type="password" required minLength={8} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></Field>
-      <Field label="Confirm new password"><input type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
-      <button className="f-btn f-btn-primary">Update password</button>
-    </form>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <form className="f-card" onSubmit={submit} style={{ maxWidth: 520 }}>
+        <div className="f-card-head"><h3>Change password</h3></div>
+        <Field label="Current password"><input type="password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
+        <Field label="New password" hint="At least 8 characters. All your other sessions are signed out."><input type="password" required minLength={8} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></Field>
+        <Field label="Confirm new password"><input type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
+        <button className="f-btn f-btn-primary">Update password</button>
+      </form>
+
+      <div className="f-card" style={{ maxWidth: 520 }}>
+        <div className="f-card-head"><h3>Confirmation & Prompt Preferences</h3></div>
+        <p className="f-muted" style={{ fontSize: '.84rem', margin: '0 0 14px' }}>
+          If you previously selected "Don't show this confirmation again" on deletion dialogs (students, candidates, subjects), you can reset all prompts to appear again.
+        </p>
+        <button
+          type="button"
+          className="f-btn sm"
+          onClick={() => {
+            const keys = [
+              'uai_skip_delete_confirm',
+              'uai_skip_delete_student',
+              'uai_skip_delete_candidate',
+              'uai_skip_delete_subject',
+              'uai_skip_delete_user',
+              'uai_skip_delete_cohort',
+              'uai_skip_delete_designation',
+              'uai_skip_delete_department',
+              'uai_skip_delete_paper_file',
+              'uai_skip_delete_mcq_question',
+            ];
+            keys.forEach((k) => {
+              try { localStorage.removeItem(k); } catch { /* ignore */ }
+            });
+            toast('All confirmation dialog preferences reset. Confirmation prompts will appear again.', 'success');
+          }}
+        >
+          <RotateCcw size={14} /> Reset Deletion Confirmation Dialogs
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -376,6 +409,7 @@ function Access({ user }) {
   const designations = getStoredDesignations();
   const departments = getStoredDepartments();
   const [prefix, setPrefix] = useState('Dr.');
+  const [confirmModal, setConfirmModal] = useState(null);
   const [f, setF] = useState({
     email: '',
     full_name: '',
@@ -403,7 +437,23 @@ function Access({ user }) {
     }
   };
   const toggle = async (u) => { try { setData(await facultyApi.setUserActive(u.email, !u.is_active)); } catch (e) { toast(e.message, 'error'); } };
-  const del = async (u) => { if (!window.confirm(`Revoke access for ${u.email}?`)) return; try { setData(await facultyApi.deleteUser(u.email)); } catch (e) { toast(e.message, 'error'); } };
+  const del = (u) => {
+    executeWithConfirm({
+      title: 'Revoke User Access',
+      message: `Are you sure you want to permanently revoke access and remove the account for ${u.full_name || u.email} (${u.email})?`,
+      confirmText: 'Revoke Access',
+      storageKey: 'uai_skip_delete_user',
+      setConfirmModal,
+      onConfirm: async () => {
+        try {
+          setData(await facultyApi.deleteUser(u.email));
+          toast(`Access revoked for ${u.email}`, 'info');
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      },
+    });
+  };
   const resetUserPw = async (u) => {
     const pw = window.prompt(`Enter new temporary password for ${u.email} (min 8 chars):`, 'Faculty2026!');
     if (!pw) return;
@@ -483,6 +533,10 @@ function Access({ user }) {
           <button className="f-btn f-btn-primary f-btn-block">Grant access</button>
         </form>
       ) : <section className="f-card"><p className="f-muted">Only the Super Administrator can manage accounts.</p></section>}
+
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
+      )}
     </div>
   );
 }
@@ -508,6 +562,7 @@ function Verify() {
 function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   const toast = useToast();
   const [subTab, setSubTab] = useState(initialTab); // 'cohorts' | 'subjects' | 'designations' | 'departments'
+  const [confirmModal, setConfirmModal] = useState(null);
 
   // Cohorts state
   const [years, setYears] = useState([]);
@@ -573,9 +628,17 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       return;
     }
     const target = years[idx];
-    if (!window.confirm(`Remove academic cohort "${target}"?`)) return;
-    const updated = years.filter((_, i) => i !== idx);
-    saveYears(updated);
+    executeWithConfirm({
+      title: 'Remove Academic Cohort',
+      message: `Are you sure you want to remove cohort "${target}"?`,
+      confirmText: 'Remove Cohort',
+      storageKey: 'uai_skip_delete_cohort',
+      setConfirmModal,
+      onConfirm: () => {
+        const updated = years.filter((_, i) => i !== idx);
+        saveYears(updated);
+      },
+    });
   };
 
   const startEdit = (idx) => {
@@ -592,8 +655,13 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   };
 
   const handleResetDefaults = () => {
-    if (!window.confirm('Reset cohorts to university default (1st Year, 2nd Year, 3rd Year, 4th Year)?')) return;
-    saveYears(['1st Year', '2nd Year', '3rd Year', '4th Year']);
+    setConfirmModal({
+      title: 'Reset Cohorts to Defaults?',
+      message: 'Reset cohorts to university default (1st Year, 2nd Year, 3rd Year, 4th Year)?',
+      confirmText: 'Reset Cohorts',
+      confirmStyle: 'warning',
+      onConfirm: () => saveYears(['1st Year', '2nd Year', '3rd Year', '4th Year']),
+    });
   };
 
   // Designation handlers
@@ -617,17 +685,34 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       toast('You must keep at least one designation.', 'error');
       return;
     }
-    const updated = designations.filter((_, i) => i !== idx);
-    setDesignations(updated);
-    localStorage.setItem('uai_faculty_designations', JSON.stringify(updated));
-    toast('Designation removed', 'info');
+    const target = designations[idx];
+    executeWithConfirm({
+      title: 'Remove Faculty Designation',
+      message: `Are you sure you want to remove designation "${target}"?`,
+      confirmText: 'Remove Designation',
+      storageKey: 'uai_skip_delete_designation',
+      setConfirmModal,
+      onConfirm: () => {
+        const updated = designations.filter((_, i) => i !== idx);
+        setDesignations(updated);
+        localStorage.setItem('uai_faculty_designations', JSON.stringify(updated));
+        toast('Designation removed', 'info');
+      },
+    });
   };
 
   const handleResetDesignations = () => {
-    if (!window.confirm('Reset faculty designations to default list?')) return;
-    setDesignations(DEFAULT_DESIGNATIONS);
-    localStorage.setItem('uai_faculty_designations', JSON.stringify(DEFAULT_DESIGNATIONS));
-    toast('Designations reset to defaults', 'success');
+    setConfirmModal({
+      title: 'Reset Faculty Designations?',
+      message: 'Reset faculty designations to the standard university default list?',
+      confirmText: 'Reset Designations',
+      confirmStyle: 'warning',
+      onConfirm: () => {
+        setDesignations(DEFAULT_DESIGNATIONS);
+        localStorage.setItem('uai_faculty_designations', JSON.stringify(DEFAULT_DESIGNATIONS));
+        toast('Designations reset to defaults', 'success');
+      },
+    });
   };
 
   // Department handlers
@@ -651,17 +736,34 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       toast('You must keep at least one department.', 'error');
       return;
     }
-    const updated = departments.filter((_, i) => i !== idx);
-    setDepartments(updated);
-    localStorage.setItem('uai_faculty_departments', JSON.stringify(updated));
-    toast('Department removed', 'info');
+    const target = departments[idx];
+    executeWithConfirm({
+      title: 'Remove Department',
+      message: `Are you sure you want to remove department "${target}"?`,
+      confirmText: 'Remove Department',
+      storageKey: 'uai_skip_delete_department',
+      setConfirmModal,
+      onConfirm: () => {
+        const updated = departments.filter((_, i) => i !== idx);
+        setDepartments(updated);
+        localStorage.setItem('uai_faculty_departments', JSON.stringify(updated));
+        toast('Department removed', 'info');
+      },
+    });
   };
 
   const handleResetDepartments = () => {
-    if (!window.confirm('Reset departments to default list?')) return;
-    setDepartments(DEFAULT_DEPARTMENTS);
-    localStorage.setItem('uai_faculty_departments', JSON.stringify(DEFAULT_DEPARTMENTS));
-    toast('Departments reset to defaults', 'success');
+    setConfirmModal({
+      title: 'Reset Departments?',
+      message: 'Reset departments to the standard university default list?',
+      confirmText: 'Reset Departments',
+      confirmStyle: 'warning',
+      onConfirm: () => {
+        setDepartments(DEFAULT_DEPARTMENTS);
+        localStorage.setItem('uai_faculty_departments', JSON.stringify(DEFAULT_DEPARTMENTS));
+        toast('Departments reset to defaults', 'success');
+      },
+    });
   };
 
   if (loading) return <div className="f-center-pad"><div className="spinner" /></div>;
@@ -920,6 +1022,10 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
             </button>
           </form>
         </div>
+      )}
+
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
       )}
     </div>
   );

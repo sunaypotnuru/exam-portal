@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Plus, Trash2, BookMarked, Edit2, Search, RotateCcw } from 'lucide-react';
-import { Empty, Field } from '../common';
+import { Empty, Field, FacultyConfirmModal, executeWithConfirm } from '../common';
 import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 
@@ -10,6 +10,7 @@ export default function SubjectsPage({ user, embedded = false }) {
   const [f, setF] = useState({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
   const [editingId, setEditingId] = useState(null);
   const [q, setQ] = useState('');
+  const [confirmModal, setConfirmModal] = useState(null);
   const editor = user?.role !== 'INVIGILATOR';
 
   const rows = (data?.subjects || []).filter((s) => !q || `${s.subject_code} ${s.subject_name} ${s.department}`.toLowerCase().includes(q.toLowerCase()));
@@ -41,14 +42,22 @@ export default function SubjectsPage({ user, embedded = false }) {
     setF({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
   };
 
-  const del = async (s) => {
-    if (!window.confirm(`Delete ${s.subject_code}? Existing slots keep their subject name.`)) return;
-    try {
-      setData(await facultyApi.deleteSubject(s.id));
-      toast('Subject deleted', 'info');
-    } catch (e) {
-      toast(e.message, 'error');
-    }
+  const del = (s) => {
+    executeWithConfirm({
+      title: 'Delete Subject',
+      message: `Are you sure you want to delete ${s.subject_code} (${s.subject_name})? Existing exam slots will preserve their subject names.`,
+      confirmText: 'Delete Subject',
+      storageKey: 'uai_skip_delete_subject',
+      setConfirmModal,
+      onConfirm: async () => {
+        try {
+          setData(await facultyApi.deleteSubject(s.id));
+          toast('Subject deleted', 'info');
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      },
+    });
   };
 
   const body = (
@@ -122,6 +131,9 @@ export default function SubjectsPage({ user, embedded = false }) {
           </form>
         )}
       </div>
+      {confirmModal && (
+        <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
+      )}
     </>
   );
 
