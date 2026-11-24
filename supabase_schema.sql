@@ -300,37 +300,81 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
 );
 
 -- -----------------------------------------------------------------------------
--- Idempotent column migrations for existing databases
+-- Idempotent column migrations & upgrades for existing databases
 -- (Must execute before views so all columns exist when views are compiled)
 -- -----------------------------------------------------------------------------
+-- 1. Faculty Accounts
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS designation TEXT NOT NULL DEFAULT 'Assistant Professor';
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Computer Science & AI';
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE public.faculty_users DROP CONSTRAINT IF EXISTS faculty_users_role_check;
+ALTER TABLE public.faculty_users ADD CONSTRAINT faculty_users_role_check CHECK (role IN ('SUPER_ADMIN', 'FACULTY', 'INVIGILATOR'));
+
+-- 2. Academic Registry
+ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Computer Science & AI';
+ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS section TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students_year_check;
+
+-- 3. Exam Slots
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_viva_pause BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_file_create BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_code_completion BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS assigned_invigilators JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS late_entry_mins INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC NOT NULL DEFAULT 0.25;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
+-- 4. Question Sets
 ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS total_marks NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
+-- 5. Candidates
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS mcq_responses JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS is_paused BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS pause_started_at TIMESTAMPTZ;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS paused_total_secs INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS extra_mins INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS active_session_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS last_ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS last_user_agent TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS client_fingerprint TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS agent_last_seen_at TIMESTAMPTZ;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS agent_info JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS keystrokes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS strike_reset_at TIMESTAMPTZ;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
-ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students_year_check;
-
+-- 6. Final Submissions
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_marks NUMERIC;
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_remarks TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_at TIMESTAMPTZ;
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE public.final_submissions DROP CONSTRAINT IF EXISTS final_submissions_submit_mode_check;
+ALTER TABLE public.final_submissions ADD CONSTRAINT final_submissions_submit_mode_check CHECK (submit_mode IN ('MANUAL', 'TIMEOUT', 'FORCED', 'SLOT_COMPLETED'));
 
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS designation TEXT NOT NULL DEFAULT 'Assistant Professor';
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
-ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+-- 7. Audit Log
+ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS actor_role TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS slot_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS target TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS ip TEXT NOT NULL DEFAULT '';
 
 -- -----------------------------------------------------------------------------
 -- Aggregation views (security_invoker so RLS of the caller applies)
