@@ -351,7 +351,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                 <th>Set</th>
                 <th>Status</th>
                 <th>Logins</th>
-                <th>Violation pts</th>
+                <th>Anomalies / Pts</th>
                 <th>Files</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -371,7 +371,24 @@ export default function CandidatesTab({ slot, editor, user }) {
                   </td>
                   <td><CandidateStatus c={c} /></td>
                   <td>{c.login_count}</td>
-                  <td>{c.violation_points}</td>
+                  <td>
+                    {(() => {
+                      const totalAnom = Number(c.total_violations ?? c.total_anomalies ?? 0);
+                      const activePts = Number(c.violation_points ?? 0);
+                      return (
+                        <div style={{ display: 'inline-flex', flexDirection: 'column' }}>
+                          <span style={{ fontWeight: totalAnom > 0 ? 700 : 400, color: totalAnom > 0 ? '#ea580c' : 'inherit' }}>
+                            {totalAnom} {totalAnom === 1 ? 'anomaly' : 'anomalies'}
+                          </span>
+                          {activePts > 0 ? (
+                            <span style={{ fontSize: '.7rem', color: '#dc2626' }}>({activePts} active pts)</span>
+                          ) : totalAnom > 0 ? (
+                            <span style={{ fontSize: '.7rem', color: '#059669' }}>(0 active - unlocked)</span>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
+                  </td>
                   <td>{c.total_draft_files}</td>
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'inline-flex', gap: '4px', justifyContent: 'flex-end' }}>

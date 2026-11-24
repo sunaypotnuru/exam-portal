@@ -1865,16 +1865,10 @@ class ExamService:
         now = _now()
         from main_state import presence  # late import (runtime state)
 
-        # High-performance batch telemetry: only query if candidates in slot have anomalies
-        has_any_violations = any(
-            (r.get("total_violations", 0) > 0 or r.get("violation_points", 0) > 0)
-            for r in rows
-        )
-        telem_by_roll = {}
-        if has_any_violations:
-            from collections import defaultdict
-
-            telem_by_roll = defaultdict(list)
+        # Batch telemetry to compute real-time risk scores and lifetime anomalies across whole slot
+        from collections import defaultdict
+        telem_by_roll = defaultdict(list)
+        try:
             telemetry_batch = repo.select(
                 "security_telemetry",
                 {"slot_id": clean_sid},
@@ -1885,6 +1879,8 @@ class ExamService:
                 r_roll = (t.get("roll_number") or "").strip().upper()
                 if r_roll:
                     telem_by_roll[r_roll].append(t)
+        except Exception as telem_err:
+            logger.debug(f"Failed to fetch batch telemetry for slot {clean_sid}: {telem_err}")
 
         for r in rows:
             r["timing"] = self.timing(slot, r) if slot else {}
@@ -1898,8 +1894,18 @@ class ExamService:
             ts = parse_ts(r.get("last_seen_at"))
             r["last_activity_secs"] = int((now - ts).total_seconds()) if ts else None
 
-            # Real-time risk score calculated in memory in 0.0001ms (ZERO N+1 queries)
+            # Real-time risk score and complete historical anomaly count
             cand_telem = telem_by_roll.get(r["roll_number"], [])
+            anomaly_events = [
+                t for t in cand_telem
+                if t.get("severity") != "INFO" or int(t.get("points") or 0) > 0
+            ]
+            lifetime_anomalies = max(int(r.get("total_violations") or 0), len(anomaly_events))
+            r["total_violations"] = lifetime_anomalies
+            r["total_anomalies"] = lifetime_anomalies
+            r["lifetime_anomalies"] = lifetime_anomalies
+            r["active_violation_points"] = int(r.get("violation_points") or 0)
+
             risk = self._compute_risk_from_telemetry(cand_telem, now)
             r["risk_score"] = risk["score"]
             r["risk_level"] = risk["level"]

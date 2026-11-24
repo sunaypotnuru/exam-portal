@@ -400,7 +400,7 @@ LEFT JOIN (
 ) c ON c.slot_id = s.id
 LEFT JOIN (
     SELECT slot_id, COUNT(*) AS violations
-    FROM public.security_telemetry WHERE points > 0 GROUP BY slot_id
+    FROM public.security_telemetry WHERE severity != 'INFO' OR points > 0 GROUP BY slot_id
 ) t ON t.slot_id = s.id;
 
 CREATE OR REPLACE VIEW public.v_candidate_summary WITH (security_invoker = true) AS
@@ -431,7 +431,7 @@ LEFT JOIN (
 ) d ON d.slot_id = c.slot_id AND d.roll_number = c.roll_number
 LEFT JOIN (
     SELECT slot_id, roll_number,
-           COUNT(*) FILTER (WHERE points > 0) AS violations,
+           COUNT(*) FILTER (WHERE severity != 'INFO' OR points > 0) AS violations,
            COUNT(*) FILTER (WHERE severity = 'CRITICAL') AS critical,
            MAX(timestamp) AS last_event_at
     FROM public.security_telemetry GROUP BY slot_id, roll_number

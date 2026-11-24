@@ -140,6 +140,15 @@ This document consolidates all security hardening, vulnerability mitigations, an
 
 ---
 
+### ✅ CRITICAL-015: Lifetime Anomaly Preservation Across Workstation Unlock & Submissions Audit
+- **Status:** Verified & Active
+- **Implementation:**
+  - In `backend/exam_service.py` (`set_lock`), when an invigilator or faculty unlocks a workstation, active strike points (`violation_points`) reset to 0 so the candidate can resume writing the exam without an immediate re-lock loop.
+  - Crucially, the student's true lifetime anomaly count is permanently preserved from `security_telemetry` and attached to `candidate_summaries` as `total_violations` and `total_anomalies`.
+  - In the Faculty Results / Submissions tab, the Anomalies column prominently displays the candidate's complete historical anomaly count (e.g. `5 anomalies (0 active strike pts)`) and provides a 1-click drilldown opening the complete telemetry breakdown and incident history in `CandidateDrawer`.
+
+---
+
 ### ✅ MEDIUM-001: High-Concurrency Database Connection Pool
 - **Status:** Verified & Active
 - **Implementation:** Connection pool scaled to 2,000 maximum connections and 500 keepalive connections in `backend/database.py`.

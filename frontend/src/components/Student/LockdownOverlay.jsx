@@ -6,10 +6,7 @@ import { studentApi } from '../../services/api';
 const InstitutionHeader = ({ state }) => (
   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, marginBottom: 12 }}>
     <ExamLogo size={44} showText={true} isLight={false} />
-    <div style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', marginTop: 6, letterSpacing: '0.01em' }}>
-      {state.slot?.institution_name || 'Universal AI University'}
-    </div>
-    <div style={{ fontSize: 13, fontWeight: 600, color: '#93c5fd' }}>
+    <div style={{ fontSize: 13, fontWeight: 600, color: '#93c5fd', marginTop: 4 }}>
       {state.slot?.exam_title || state.slot?.exam_lab_id || 'Online Examination System'}
     </div>
   </div>

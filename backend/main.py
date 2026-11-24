@@ -3878,6 +3878,22 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
             files = []
     if not files:
         files = service.get_drafts(slot["id"], cand["roll_number"])
+
+    try:
+        cand_telem = repo.select(
+            "security_telemetry",
+            {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
+            limit=2000,
+        )
+        anomaly_events = [
+            t for t in cand_telem
+            if t.get("severity") != "INFO" or int(t.get("points") or 0) > 0
+        ]
+        cand["total_violations"] = max(int(cand.get("total_violations") or 0), len(anomaly_events))
+        cand["total_anomalies"] = cand["total_violations"]
+    except Exception as exc:
+        logger.debug(f"Could not compute cand anomalies in cand_files: {exc}")
+
     is_concluded = bool(
         slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED")
         or (

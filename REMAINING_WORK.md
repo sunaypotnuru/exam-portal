@@ -183,6 +183,15 @@ The application has been verified across all target environments:
   - Strict Light and Dark theme exclusivity (Jellyfish theme removed).
   - Password visibility toggle (eye icon) on all login screens.
   - Custom delete confirmation modals with persistent "Don't show this again" preferences.
+- **Faculty Portal Stability & ReferenceError Resolution**:
+  - Fixed runtime `ReferenceError: useRef is not defined` in `CandidateDrawer.jsx` to ensure seamless loading of candidate telemetry, code timelines, and live proctoring drawers.
+- **Exam Conclusion Waiting Screen Contrast & Branding**:
+  - High-contrast, dynamic branding for university and institution names on the post-exam sealed completion screen (`#38bdf8` vivid blue in dark mode, `#0284c7` in light mode) across light and dark themes.
+- **Student Examination Window UI Scaling**:
+  - Scaled examination IDE down to `zoom: 0.90` on `.ide` and `.mcq-view-container` with compact header padding (`46px`), truncated exam titles, and responsive button layouts to prevent element collisions on laptop displays.
+- **Lifetime Anomaly Count Preservation Across Workstation Unlock**:
+  - When an invigilator or faculty member unlocks a locked workstation, current strike points reset to 0 to prevent immediate re-locking, but the **total historical anomaly count** is permanently preserved and prominently displayed in the Results / Submissions tab.
+  - Clicking on the anomaly badge in the Submissions tab opens the candidate's complete anomaly breakdown directly in `CandidateDrawer`.
 
 ---
 

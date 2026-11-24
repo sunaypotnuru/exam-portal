@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
   Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
@@ -14,10 +14,10 @@ import { useLiveEvent } from '../../hooks/useFacultySocket';
 
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 
-export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor, user }) {
+export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor, user, initialTab = 'code' }) {
   const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
   const toast = useToast();
-  const [tab, setTab] = useState('code');
+  const [tab, setTab] = useState(initialTab);
   const [info, setInfo] = useState(null);
   const [file, setFile] = useState(null);
   const [telemetry, setTelemetry] = useState([]);
@@ -227,9 +227,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   };
   const snap = snaps[snapIdx];
   const agent = presence.agent_info || {};
+  const isAnomalyEvent = (t) => t.severity !== 'INFO' || (t.points && t.points > 0);
   const summary = useMemo(() => {
     const by = {};
-    telemetry.filter((t) => t.points > 0).forEach((t) => { by[t.event_type] = (by[t.event_type] || 0) + 1; });
+    telemetry.filter(isAnomalyEvent).forEach((t) => { by[t.event_type] = (by[t.event_type] || 0) + 1; });
     return Object.entries(by).sort((a, b) => b[1] - a[1]);
   }, [telemetry]);
 
@@ -303,9 +304,16 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             })() : (
               <span className="f-muted">not started</span>
             )}
-            <span style={{ color: (c.violation_points || 0) > 0 ? '#ea580c' : '#64748b' }}>
-              <AlertTriangle size={12} /> {c.total_violations || 0} anomalies ({c.violation_points || 0} pts)
-            </span>
+            {(() => {
+              const totalAnom = Number(c.total_violations ?? telemetry.filter(isAnomalyEvent).length ?? 0);
+              const activePts = Number(c.violation_points ?? 0);
+              return (
+                <span style={{ color: totalAnom > 0 ? '#ea580c' : '#64748b', fontWeight: 600 }}>
+                  <AlertTriangle size={12} /> {totalAnom} {totalAnom === 1 ? 'anomaly' : 'anomalies'}
+                  {activePts > 0 ? ` (${activePts} active strike pts)` : totalAnom > 0 ? ' (0 active pts - unlocked)' : ' (0 pts)'}
+                </span>
+              );
+            })()}
             <span style={{ color: presence.agent_online ? '#059669' : '#dc2626', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
               {presence.agent_online ? <ShieldCheck size={13} /> : <ShieldOff size={13} />}
               {presence.agent_online ? 'Agent Heartbeat OK' : 'Agent Offline'}
@@ -493,7 +501,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
           ['timeline', History, 'Code timeline'],
           ['identity', Camera, 'Webcam / Identity'],
           ...(isEditor ? [['grading', Award, 'Grading & Viva']] : []),
-          ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter((t) => t.points > 0).length})`],
+          ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter(isAnomalyEvent).length})`],
           ['session', Info, 'Session & device'],
           ...(isEditor && evalRes ? [['eval', FlaskConical, 'Evaluation']] : []),
         ].map(([k, Icon, l]) => (
@@ -969,7 +977,8 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
           <div><span>Client IP</span><b className="mono">{c.last_ip || '—'}</b></div>
           <div><span>Logins</span><b>{c.login_count}</b></div>
           <div><span>Keystrokes</span><b>{c.keystrokes}</b></div>
-          <div><span>Violation points</span><b>{c.violation_points} / {slot.max_violations}</b></div>
+          <div><span>Lifetime Anomalies</span><b>{c.total_violations ?? telemetry.filter(isAnomalyEvent).length} recorded</b></div>
+          <div><span>Active Strike Points</span><b>{c.violation_points} / {slot.max_violations}{c.violation_points === 0 && ((c.total_violations || 0) > 0 || telemetry.filter(isAnomalyEvent).length > 0) ? ' (unlocked by invigilator)' : ''}</b></div>
           <div>
             <span>Malpractice Risk</span>
             <b style={{ color: (c.risk_score >= 80 ? '#ef4444' : c.risk_score >= 55 ? '#f97316' : c.risk_score >= 25 ? '#eab308' : '#22c55e') }}>

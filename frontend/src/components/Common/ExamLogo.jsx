@@ -3,13 +3,22 @@ import examLogoImg from '../../assets/exam_logo.png';
 import examBannerImg from '../../assets/exam_banner.webp';
 import { useBranding } from '../../hooks/useBranding';
 
-export default function ExamLogo({ size = 32, showText = true, isLight = true, banner = false, customBranding = null }) {
+export default function ExamLogo({ size = 32, showText = true, isLight = null, banner = false, customBranding = null }) {
   const { branding: contextBranding } = useBranding();
   const branding = customBranding || contextBranding || {};
   const logoSrc = branding.logo_url || (banner ? examBannerImg : examLogoImg);
   const portalTitle = branding.portal_title || 'Online Lab Examinations';
-  const shortName = branding.short_name || 'EXAM';
-  const institutionName = branding.institution_name || 'Examination Portal';
+  const shortName = (branding.short_name || 'EXAM').trim().toUpperCase();
+  const institutionName = branding.institution_name || 'Universal AI University';
+
+  // Automatically adapt to dark mode if isLight is not explicitly set
+  const isDarkMode = isLight !== null ? !isLight : (
+    typeof document !== 'undefined' && (
+      document.body?.classList.contains('theme-dark') || 
+      document.documentElement?.classList.contains('dark')
+    )
+  );
+  const effectiveLight = !isDarkMode;
 
   if (banner) {
     return (
@@ -63,7 +72,7 @@ export default function ExamLogo({ size = 32, showText = true, isLight = true, b
               fontWeight: 900,
               fontSize: size > 32 ? '1.25rem' : '1.05rem',
               letterSpacing: '-0.02em',
-              color: isLight ? '#0f172a' : '#f8fafc'
+              color: effectiveLight ? '#0f172a' : '#f8fafc'
             }}>
               {portalTitle}
             </span>
@@ -80,10 +89,11 @@ export default function ExamLogo({ size = 32, showText = true, isLight = true, b
             </span>
           </div>
           <span style={{
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            color: isLight ? '#0f172a' : '#f1f5f9',
-            letterSpacing: '0.01em'
+            fontSize: size > 32 ? '0.84rem' : '0.78rem',
+            fontWeight: 800,
+            color: effectiveLight ? '#0284c7' : '#38bdf8',
+            letterSpacing: '0.015em',
+            textTransform: 'uppercase'
           }}>
             {institutionName}
           </span>

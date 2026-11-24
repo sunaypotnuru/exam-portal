@@ -287,13 +287,14 @@ export default function StudentApp() {
 
   // 1. If candidate has submitted or exam concluded, show the sealed completion screen
   if (state?.status === 'SUBMITTED' || submission) {
+    const isDark = typeof document !== 'undefined' && document.body?.classList.contains('theme-dark');
     return (
       <div className="stu-center">
         <div className="stu-card" style={{ maxWidth: 560, textAlign: 'center' }}>
-          <ExamLogo size={48} showText isLight={true} />
+          <ExamLogo size={48} showText />
           <div className="stu-seal"><ShieldCheck size={46} /></div>
-          <h2 style={{ fontSize: '1.55rem', marginBottom: 8, color: '#0f172a' }}>Examination Submitted &amp; Sealed</h2>
-          <p className="stu-muted" style={{ color: '#475569', fontSize: '0.92rem' }}>Your workspace has been cryptographically sealed (HMAC-SHA256) and stored on the exam server.
+          <h2 style={{ fontSize: '1.55rem', marginBottom: 8, color: isDark ? '#f8fafc' : '#0f172a' }}>Examination Submitted &amp; Sealed</h2>
+          <p className="stu-muted" style={{ color: isDark ? '#94a3b8' : '#475569', fontSize: '0.92rem' }}>Your workspace has been cryptographically sealed (HMAC-SHA256) and stored on the exam server.
             {submission?.mode === 'TIMEOUT' && ' It was submitted automatically when your time ended.'}
             {submission?.mode === 'FORCED' && ' It was submitted by the invigilator.'}
             {submission?.mode === 'SLOT_COMPLETED' && ' The examination was concluded by the faculty.'}
@@ -311,10 +312,10 @@ export default function StudentApp() {
           <div style={{
             margin: '18px 0 12px',
             padding: '14px 18px',
-            background: '#f0fdf4',
-            border: '1.5px solid #86efac',
+            background: isDark ? 'rgba(5, 150, 105, 0.15)' : '#f0fdf4',
+            border: isDark ? '1.5px solid rgba(52, 211, 153, 0.4)' : '1.5px solid #86efac',
             borderRadius: 12,
-            color: '#15803d',
+            color: isDark ? '#6ee7b7' : '#15803d',
             display: 'flex',
             alignItems: 'center',
             gap: 12,
@@ -322,8 +323,8 @@ export default function StudentApp() {
           }}>
             <div className="spinner-sm" style={{ width: 20, height: 20, borderWidth: 2, borderColor: '#22c55e', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
             <div>
-              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#166534' }}>Exam completed, please wait...</div>
-              <div style={{ fontSize: '0.82rem', color: '#15803d', marginTop: 2 }}>
+              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: isDark ? '#a7f3d0' : '#166534' }}>Exam completed, please wait...</div>
+              <div style={{ fontSize: '0.82rem', color: isDark ? '#6ee7b7' : '#15803d', marginTop: 2 }}>
                 Workstation restrictions are now being restored. This window will close automatically.
               </div>
             </div>
@@ -345,16 +346,17 @@ export default function StudentApp() {
 
   // 2. Session revoked or evacuated
   if (revoked) {
+    const isDark = typeof document !== 'undefined' && document.body?.classList.contains('theme-dark');
     const isEvac = revoked.toLowerCase().includes('evacuat');
     const isFinished = revoked.toLowerCase().includes('complet') || revoked.toLowerCase().includes('submit') || revoked.toLowerCase().includes('conclud') || revoked.toLowerCase().includes('finish');
     return (
       <div className="stu-center">
         <div className="stu-card" style={{ maxWidth: 520, textAlign: 'center', borderTop: isEvac ? '4px solid #f59e0b' : isFinished ? '4px solid #10b981' : undefined }}>
-          <ExamLogo size={44} showText isLight={true} />
-          <h2 style={{ margin: '18px 0 8px', color: '#0f172a' }}>
+          <ExamLogo size={44} showText />
+          <h2 style={{ margin: '18px 0 8px', color: isDark ? '#f8fafc' : '#0f172a' }}>
             {isFinished ? 'Exam Completed' : isEvac ? 'Workstation Released' : 'Session Closed'}
           </h2>
-          <p className="stu-muted" style={{ lineHeight: 1.6, color: '#475569' }}>
+          <p className="stu-muted" style={{ lineHeight: 1.6, color: isDark ? '#94a3b8' : '#475569' }}>
             {isFinished
               ? 'Exam completed, please wait. Your workstation restrictions are being released and this window will close automatically.'
               : revoked}
@@ -362,10 +364,10 @@ export default function StudentApp() {
           <div style={{
             margin: '16px 0 10px',
             padding: '12px 16px',
-            background: isFinished ? '#f0fdf4' : '#f8fafc',
-            border: isFinished ? '1.5px solid #86efac' : '1px solid #e2e8f0',
+            background: isFinished ? (isDark ? 'rgba(5, 150, 105, 0.15)' : '#f0fdf4') : (isDark ? '#131421' : '#f8fafc'),
+            border: isFinished ? (isDark ? '1.5px solid rgba(52, 211, 153, 0.4)' : '1.5px solid #86efac') : (isDark ? '1px solid #232541' : '1px solid #e2e8f0'),
             borderRadius: 10,
-            color: isFinished ? '#15803d' : '#334155',
+            color: isFinished ? (isDark ? '#6ee7b7' : '#15803d') : (isDark ? '#cbd5e1' : '#334155'),
             fontSize: '0.86rem'
           }}>
             {isFinished

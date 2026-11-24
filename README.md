@@ -20,6 +20,9 @@
 - **Super Admin Governance & Faculty Promotion**: Comprehensive institutional settings, dynamic university prefixing (`{SHORT_NAME}-{YEAR}-{CODE}`), and faculty designation/role management (`Assistant Professor`, `Associate Professor`, `Professor`, `HOD`, `Dean`).
 - **Comprehensive Client IP Auditing**: Real-client IP resolution (`X-Forwarded-For`, `X-Real-IP`, remote socket) tracked across all faculty and administrative audit logs.
 - **Intelligent Dot Auto-Completion**: Context-aware Monaco completion for Python scientific libraries (`sklearn`, `numpy`, `pandas`, `torch`, `matplotlib`, `seaborn`) with faculty-controlled toggles.
+- **Lifetime Anomaly Count Preservation**: Unlocking a workstation resets active strike points to 0 to prevent immediate re-locking, while maintaining the complete historical anomaly count and telemetry breakdown in faculty evaluation tabs.
+- **Responsive Examination UI & Dynamic Scaling**: Scaled student IDE (`zoom: 0.90`) and compact header controls preventing element overlap across 1366x768 and 1080p laptop displays.
+- **Exam Conclusion Waiting Screen Contrast & Branding**: High-contrast, theme-adaptive university and institution branding on the sealed submission waiting card.
 - **Streamlined UI & Theme Exclusivity**: High-contrast Light and Dark themes (Jellyfish theme removed), password visibility eye toggles on all login dialogs, and non-intrusive deletion modals with persistent preferences.
 
 ---

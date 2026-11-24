@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Download, FlaskConical, FileSpreadsheet, ShieldCheck, ShieldX, Upload, Eye, Search, RotateCcw, Loader2 } from 'lucide-react';
+import { Download, FlaskConical, FileSpreadsheet, ShieldCheck, ShieldX, Upload, Eye, Search, RotateCcw, Loader2, AlertTriangle } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast, fmtDateTime } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
@@ -13,6 +13,7 @@ export default function ResultsTab({ slot, editor, user }) {
   const subs = useAsync(() => (isRestricted ? Promise.resolve({ submissions: [] }) : facultyApi.submissions(slot.id)), [slot.id, isRestricted]);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(null);
+  const [openTab, setOpenTab] = useState('code');
   const [marks, setMarks] = useState({});
   const [verify, setVerify] = useState(null);
   const [q, setQ] = useState('');
@@ -111,11 +112,13 @@ export default function ResultsTab({ slot, editor, user }) {
       {rows.length === 0 ? <Empty text="No candidates." /> : (
         <div className="f-table-wrap">
           <table className="f-table">
-            <thead><tr><th>Candidate</th><th>Set</th><th>Status</th><th>Submitted</th><th>Mode</th><th>Violations</th><th>Auto score</th><th>Faculty marks</th><th>Remarks</th><th>Seal</th><th /></tr></thead>
+            <thead><tr><th>Candidate</th><th>Set</th><th>Status</th><th>Submitted</th><th>Mode</th><th>Anomalies / Violations</th><th>Auto score</th><th>Faculty marks</th><th>Remarks</th><th>Seal</th><th /></tr></thead>
             <tbody>
               {rows.map((c) => {
                 const s = subMap[c.roll_number];
                 const m = marks[c.roll_number] || {};
+                const totalAnom = Number(c.total_violations ?? c.total_anomalies ?? 0);
+                const activePts = Number(c.violation_points ?? 0);
                 return (
                   <tr key={c.roll_number}>
                     <td><b className="mono">{c.roll_number}</b><div className="f-sub">{c.full_name}</div></td>
@@ -123,7 +126,39 @@ export default function ResultsTab({ slot, editor, user }) {
                     <td>{c.status === 'REGISTERED' ? <span className="badge badge-registered">ABSENT</span> : <CandidateStatus c={c} />}</td>
                     <td className="nowrap">{fmtDateTime(c.submission_time)}</td>
                     <td>{c.submit_mode ? <span className="f-tag">{c.submit_mode}</span> : '—'}</td>
-                    <td className={c.violation_points > 0 ? 'warn' : ''}>{c.violation_points} pts</td>
+                    <td>
+                      <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
+                        <button
+                          className="f-link"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontWeight: 700,
+                            color: totalAnom > 0 ? '#ea580c' : '#64748b',
+                            cursor: 'pointer',
+                            background: 'transparent',
+                            border: 'none',
+                            padding: 0,
+                            textAlign: 'left'
+                          }}
+                          onClick={() => { setOpen(c.roll_number); setOpenTab('anomalies'); }}
+                          title={`Click to inspect all ${totalAnom} recorded anomalies for ${c.roll_number}`}
+                        >
+                          {totalAnom > 0 && <AlertTriangle size={13} color="#ea580c" />}
+                          <span><b>{totalAnom}</b> {totalAnom === 1 ? 'anomaly' : 'anomalies'}</span>
+                        </button>
+                        {activePts > 0 ? (
+                          <span style={{ fontSize: '.7rem', color: '#dc2626', fontWeight: 600 }}>
+                            {activePts} active strike pts
+                          </span>
+                        ) : totalAnom > 0 ? (
+                          <span style={{ fontSize: '.7rem', color: '#059669', fontWeight: 500 }} title="Workstation was unlocked by invigilator; strike points reset to 0">
+                            0 active (unlocked)
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
                     <td>{c.score != null ? <b>{Number(c.score)}/{Number(c.max_score)}</b> : '—'}</td>
                     <td>
                       {s ? (
@@ -170,7 +205,7 @@ export default function ResultsTab({ slot, editor, user }) {
           </table>
         </div>
       )}
-      {open && <CandidateDrawer slot={slot} roll={open} onClose={() => setOpen(null)} onChanged={() => { reload(); subs.reload(); }} editor={editor} user={user} />}
+      {open && <CandidateDrawer slot={slot} roll={open} initialTab={openTab} onClose={() => { setOpen(null); setOpenTab('code'); }} onChanged={() => { reload(); subs.reload(); }} editor={editor} user={user} />}
       {verify && (
         <Modal title={verify.valid ? 'Evidence container is authentic' : 'Evidence verification FAILED'} onClose={() => setVerify(null)} width={560}>
           {verify.valid ? (
