@@ -793,12 +793,14 @@ export default function StudentMCQView({
                     title={showFinishPw ? 'Hide password' : 'Show password'}
                     style={{
                       position: 'absolute',
-                      right: '8px',
+                      right: '12px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
                       color: mcqColors.muted,
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       padding: '4px'

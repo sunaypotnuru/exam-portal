@@ -83,7 +83,7 @@ function FacultyLogin({ onLogin }) {
           <div className="f-input-icon"><Mail size={15} /><input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@institution.edu" /></div>
         </label>
         <label className="f-field"><span>Password</span>
-          <div className="f-input-icon" style={{ position: 'relative' }}>
+          <div className="f-input-icon">
             <Lock size={15} />
             <input
               type={showPassword ? 'text' : 'password'}
@@ -91,26 +91,13 @@ function FacultyLogin({ onLogin }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              style={{ paddingRight: 36 }}
             />
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              style={{
-                position: 'absolute',
-                right: 8,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                background: 'none',
-                border: 'none',
-                color: '#94a3b8',
-                cursor: 'pointer',
-                padding: 4,
-                display: 'flex',
-                alignItems: 'center',
-                zIndex: 2,
-              }}
+              className="f-pw-toggle"
               title={showPassword ? 'Hide password' : 'Show password'}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>

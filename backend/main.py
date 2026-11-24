@@ -879,7 +879,18 @@ class FacultyUserIn(BaseModel):
     password: str
     full_name: str
     role: str = "FACULTY"
+    designation: Optional[str] = "Assistant Professor"
     department: str = "Computer Science & AI"
+    title_prefix: Optional[str] = None
+
+
+class FacultyUserUpdate(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    designation: Optional[str] = None
+    department: Optional[str] = None
+    title_prefix: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
 class UserActive(BaseModel):
@@ -5273,6 +5284,7 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
         "password_hash": hash_password(req.password, validate_strength=False),
         "full_name": req.full_name.strip() or email,
         "role": req.role,
+        "designation": (req.designation or "Assistant Professor").strip(),
         "department": req.department,
         "is_active": True,
         "token_version": (
@@ -5290,6 +5302,66 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
         "FACULTY_USER_SAVED",
         target=email,
         details={"role": req.role},
+    )
+    return faculty_users(user)
+
+
+@app.put("/api/faculty/users/{email}")
+def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(super_admin)):
+    email = email.strip().lower()
+    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    if not rows:
+        raise HTTPException(404, "Faculty user not found.")
+    target_user = rows[0]
+
+    # Self-protection checks: Super admin cannot demote or disable themselves
+    if email == user["email"]:
+        if req.role and req.role != "SUPER_ADMIN":
+            raise HTTPException(400, "You cannot demote your own super admin account.")
+        if req.is_active is False:
+            raise HTTPException(400, "You cannot disable your own account.")
+
+    upd = {}
+    if req.full_name is not None:
+        clean_name = req.full_name.strip()
+        if not clean_name:
+            raise HTTPException(400, "Full name cannot be empty.")
+        upd["full_name"] = clean_name
+
+    if req.role is not None:
+        if req.role not in ("SUPER_ADMIN", "FACULTY", "INVIGILATOR"):
+            raise HTTPException(400, f"Invalid role: {req.role}")
+        upd["role"] = req.role
+
+    if req.designation is not None:
+        clean_desig = req.designation.strip()
+        upd["designation"] = clean_desig or "Assistant Professor"
+
+    if req.department is not None:
+        clean_dept = req.department.strip()
+        upd["department"] = clean_dept or "Computer Science & AI"
+
+    if req.is_active is not None:
+        upd["is_active"] = bool(req.is_active)
+
+    now_ts = utcnow()
+    upd["updated_at"] = now_ts
+
+    # If role or active status changed, increment token_version so stale tokens are revoked
+    if ("role" in upd and upd["role"] != target_user.get("role")) or (
+        "is_active" in upd and upd["is_active"] != target_user.get("is_active")
+    ):
+        upd["token_version"] = int(target_user.get("token_version") or 0) + 1
+
+    repo.update("faculty_users", upd, {"email": email})
+    _faculty_cache.pop(email, None)
+
+    service.audit(
+        user["email"],
+        user["role"],
+        "FACULTY_USER_UPDATED",
+        target=email,
+        details={k: v for k, v in upd.items() if k != "password_hash"},
     )
     return faculty_users(user)
 
@@ -5365,6 +5437,8 @@ def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
     upd = {}
     if "full_name" in req and str(req["full_name"]).strip():
         upd["full_name"] = str(req["full_name"]).strip()
+    if "designation" in req and str(req["designation"]).strip():
+        upd["designation"] = str(req["designation"]).strip()
     if "department" in req:
         upd["department"] = str(req["department"]).strip()
     if upd:

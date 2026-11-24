@@ -180,12 +180,14 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
                     title={showUnlockPw ? 'Hide password' : 'Show password'}
                     style={{
                       position: 'absolute',
-                      right: '10px',
+                      right: '12px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
                       color: '#94a3b8',
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       padding: '4px',

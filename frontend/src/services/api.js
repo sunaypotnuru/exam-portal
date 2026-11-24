@@ -295,6 +295,7 @@ export const facultyApi = {
   studentPassword: (roll, password) => f('POST', `/faculty/students/${enc(roll)}/password`, { password }),
   users: () => f('GET', '/faculty/users'),
   addUser: (body) => f('POST', '/faculty/users', body),
+  updateUser: (email, body) => f('PUT', `/faculty/users/${enc(email)}`, body),
   setUserActive: (email, is_active) => f('PATCH', `/faculty/users/${enc(email)}`, { is_active }),
   deleteUser: (email) => f('DELETE', `/faculty/users/${enc(email)}`),
   resetUserPassword: (email, password) => f('POST', `/faculty/users/${enc(email)}/reset-password`, { password }),

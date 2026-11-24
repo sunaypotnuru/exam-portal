@@ -90,7 +90,7 @@ export default function AssistantModal({ action, onConfirm, onClose, examSummary
 
         <label className="stu-field" style={{ marginTop: 14 }}>
           <span>{action === 'SUBMIT' ? 'Invigilator finish password *' : 'Lab assistant viva password *'}</span>
-          <div className="stu-input-wrap" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <div className="stu-input-wrap">
             <Key size={16} />
             <input
               type={showPw ? 'text' : 'password'}
@@ -99,25 +99,13 @@ export default function AssistantModal({ action, onConfirm, onClose, examSummary
               value={pw}
               onChange={(e) => setPw(e.target.value)}
               placeholder="Enter password…"
-              style={{ flex: 1, paddingRight: '36px' }}
             />
             <button
               type="button"
               onClick={() => setShowPw((v) => !v)}
+              className="stu-pw-toggle"
               aria-label={showPw ? 'Hide password' : 'Show password'}
               title={showPw ? 'Hide password' : 'Show password'}
-              style={{
-                position: 'absolute',
-                right: '8px',
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                color: '#94a3b8',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '4px',
-              }}
             >
               {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>

@@ -55,7 +55,7 @@ body.theme-contrast .stu-login-bg .stu-input-wrap input {
   background: #131e3a !important;
   border: 1px solid #23355e !important;
   border-radius: 8px;
-  padding: 11px 12px 11px 38px;
+  padding: 11px 42px 11px 38px !important;
   color: #f1f5f9 !important;
   font-size: 0.92rem;
   outline: none;
@@ -78,11 +78,12 @@ body.theme-contrast .stu-login-bg .stu-input-wrap input:focus {
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25) !important;
 }
 
-.stu-login-bg .stu-input-wrap svg,
-body.theme-light .stu-login-bg .stu-input-wrap svg,
-body.theme-dark .stu-login-bg .stu-input-wrap svg,
-body.theme-contrast .stu-login-bg .stu-input-wrap svg {
+.stu-login-bg .stu-input-wrap > svg,
+body.theme-light .stu-login-bg .stu-input-wrap > svg,
+body.theme-dark .stu-login-bg .stu-input-wrap > svg,
+body.theme-contrast .stu-login-bg .stu-input-wrap > svg {
   color: #38bdf8 !important;
+  pointer-events: none;
 }
 
 .stu-login-bg .stu-btn-primary,
@@ -111,10 +112,42 @@ body.theme-contrast .stu-login-bg .stu-btn-primary:hover:not(:disabled) {
 .stu-field { display: block; }
 .stu-field > span { display: block; font-size: .7rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
 .stu-input-wrap { position: relative; display: flex; align-items: center; }
-.stu-input-wrap svg { position: absolute; left: 12px; color: #64748b; }
-.stu-input-wrap input { width: 100%; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 11px 12px 11px 38px; color: #0f172a; font-size: .92rem; outline: none; }
+.stu-input-wrap > svg { position: absolute; left: 12px; color: #64748b; pointer-events: none; }
+.stu-input-wrap input { width: 100%; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 11px 42px 11px 38px; color: #0f172a; font-size: .92rem; outline: none; }
 .stu-input-wrap input::placeholder { color: #94a3b8; }
 .stu-input-wrap input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.15); background: #ffffff; }
+
+.stu-pw-toggle {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 5;
+  border-radius: 6px;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.stu-pw-toggle:hover {
+  color: #38bdf8 !important;
+  background-color: rgba(56, 189, 248, 0.12);
+}
+.stu-pw-toggle svg {
+  position: static !important;
+  left: auto !important;
+  top: auto !important;
+  transform: none !important;
+  color: inherit !important;
+  width: 16px;
+  height: 16px;
+  display: block;
+}
 .stu-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 8px; padding: 9px 16px; font-size: .86rem; font-weight: 700; color: #fff; text-decoration: none; white-space: nowrap; }
 .stu-btn.sm { padding: 5px 11px; font-size: .78rem; border-radius: 6px; }
 .stu-btn-lg { padding: 13px 18px; font-size: .95rem; margin-top: 6px; }
@@ -1092,8 +1125,8 @@ body.theme-dark .stu-input-wrap input:focus {
   box-shadow: 0 0 0 3px rgba(0, 232, 198, 0.25) !important;
 }
 
-body.theme-dark .stu-login-bg .stu-input-wrap svg,
-body.theme-dark .stu-input-wrap svg {
+body.theme-dark .stu-login-bg .stu-input-wrap > svg,
+body.theme-dark .stu-input-wrap > svg {
   color: #00e8c6 !important;
 }
 

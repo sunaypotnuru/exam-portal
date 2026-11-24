@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2,
-  XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive, BookMarked, Zap, Briefcase, Building2
+  XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive, BookMarked, Zap, Briefcase, Building2,
+  Pencil, Eye, EyeOff
 } from 'lucide-react';
 import { Empty, Field, Toggle, FacultyConfirmModal, executeWithConfirm } from '../common';
 import { useAsync, useToast } from '../facultyUtils';
@@ -403,6 +404,299 @@ function Notifications() {
   );
 }
 
+function EditFacultyModal({ targetUser, currentUser, designations, departments, onClose, onSaved }) {
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const isSelf = targetUser.email === currentUser?.email;
+
+  // Extract prefix if present
+  const initialFullName = targetUser.full_name || '';
+  const matchingPrefix = PREFIX_OPTIONS.find((p) => initialFullName.startsWith(p + ' ')) || 'Dr.';
+  const nameWithoutPrefix = initialFullName.startsWith(matchingPrefix + ' ')
+    ? initialFullName.slice(matchingPrefix.length + 1).trim()
+    : initialFullName;
+
+  const [prefix, setPrefix] = useState(matchingPrefix);
+  const [name, setName] = useState(nameWithoutPrefix);
+  const [designation, setDesignation] = useState(targetUser.designation || 'Assistant Professor');
+  const [department, setDepartment] = useState(targetUser.department || 'Computer Science & AI');
+  const [role, setRole] = useState(targetUser.role || 'FACULTY');
+  const [isActive, setIsActive] = useState(targetUser.is_active !== false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const cleanName = name.trim();
+    if (!cleanName) {
+      toast('Full name is required', 'error');
+      return;
+    }
+    const formattedName = cleanName.startsWith(prefix) ? cleanName : `${prefix} ${cleanName}`;
+    setSaving(true);
+    try {
+      const payload = {
+        full_name: formattedName,
+        designation: designation.trim() || 'Assistant Professor',
+        department: department.trim() || 'Computer Science & AI',
+        role,
+        is_active: isActive,
+      };
+      await facultyApi.updateUser(targetUser.email, payload);
+      toast(`Updated account details for ${formattedName}`, 'success');
+      onSaved();
+      onClose();
+    } catch (err) {
+      toast(err.message || 'Failed to update user', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(15, 23, 42, 0.65)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 9999,
+        padding: 16,
+      }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        className="f-card"
+        style={{
+          width: '100%',
+          maxWidth: 540,
+          background: '#ffffff',
+          borderRadius: 14,
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+          padding: 24,
+          maxHeight: '90vh',
+          overflowY: 'auto',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18, borderBottom: '1px solid #e2e8f0', paddingBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800, color: '#0f172a' }}>
+              Edit Faculty / Staff Account
+            </h3>
+            <p style={{ margin: '4px 0 0', fontSize: '.82rem', color: '#64748b' }}>
+              Update academic designation, institutional role, and profile details.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="f-icon-btn"
+            onClick={onClose}
+            style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#64748b' }}
+          >
+            ✕
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Email (Read-Only Primary Identifier) */}
+          <Field label="Email Address (Account Identifier)">
+            <input
+              type="email"
+              disabled
+              value={targetUser.email}
+              style={{ background: '#f8fafc', color: '#64748b', cursor: 'not-allowed' }}
+            />
+          </Field>
+
+          {/* Prefix + Name */}
+          <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
+            <Field label="Prefix">
+              <select value={prefix} onChange={(e) => setPrefix(e.target.value)}>
+                {PREFIX_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </Field>
+            <Field label="Full Name">
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Ramesh Sharma"
+              />
+            </Field>
+          </div>
+
+          {/* Academic Designation */}
+          <Field label="Academic Designation" hint="Faculty promotions, title changes, or administrative ranks.">
+            <select value={designation} onChange={(e) => setDesignation(e.target.value)}>
+              {designations.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </Field>
+
+          {/* Department */}
+          <Field label="Department">
+            <input
+              list="edit-dept-list"
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
+              placeholder="e.g. Computer Science & AI"
+            />
+            <datalist id="edit-dept-list">
+              {departments.map((d) => <option key={d} value={d} />)}
+            </datalist>
+          </Field>
+
+          {/* Role / Access Level */}
+          <Field
+            label="System Role & Access Level"
+            hint={isSelf ? 'You cannot alter the role of your own logged-in super admin account.' : 'Controls privileges across examination management and proctoring.'}
+          >
+            <select
+              value={role}
+              disabled={isSelf}
+              onChange={(e) => setRole(e.target.value)}
+              style={isSelf ? { background: '#f8fafc', cursor: 'not-allowed' } : {}}
+            >
+              <option value="FACULTY">Faculty — full exam management & grading</option>
+              <option value="INVIGILATOR">Invigilator — monitor, lock, viva pause, message</option>
+              <option value="SUPER_ADMIN">Super admin — full access & account management</option>
+            </select>
+          </Field>
+
+          {/* Status */}
+          <Field label="Account Status">
+            <select
+              value={isActive ? 'active' : 'disabled'}
+              disabled={isSelf}
+              onChange={(e) => setIsActive(e.target.value === 'active')}
+              style={isSelf ? { background: '#f8fafc', cursor: 'not-allowed' } : {}}
+            >
+              <option value="active">Active (Access Allowed)</option>
+              <option value="disabled">Disabled (Suspended Access)</option>
+            </select>
+          </Field>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12, paddingTop: 12, borderTop: '1px solid #f1f5f9' }}>
+            <button type="button" className="f-btn" onClick={onClose} disabled={saving}>
+              Cancel
+            </button>
+            <button type="submit" className="f-btn f-btn-primary" disabled={saving}>
+              {saving ? 'Saving Changes…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function ResetPasswordModal({ targetUser, onClose, onSaved }) {
+  const toast = useToast();
+  const [newPassword, setNewPassword] = useState('Faculty2026!');
+  const [showPw, setShowPw] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const handleReset = async (e) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      toast('Password must be at least 8 characters', 'warn');
+      return;
+    }
+    setBusy(true);
+    try {
+      await facultyApi.resetUserPassword(targetUser.email, newPassword);
+      toast(`Password successfully reset for ${targetUser.email}`, 'success');
+      onSaved();
+      onClose();
+    } catch (err) {
+      toast(err.message || 'Failed to reset password', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(15, 23, 42, 0.65)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 9999,
+        padding: 16,
+      }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        className="f-card"
+        style={{
+          width: '100%',
+          maxWidth: 460,
+          background: '#ffffff',
+          borderRadius: 14,
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+          padding: 24,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, borderBottom: '1px solid #e2e8f0', paddingBottom: 10 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#0f172a' }}>
+              Reset Faculty Password
+            </h3>
+            <p style={{ margin: '4px 0 0', fontSize: '.82rem', color: '#64748b' }}>
+              Issue a temporary password for <b>{targetUser.full_name || targetUser.email}</b>.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="f-icon-btn"
+            onClick={onClose}
+            style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#64748b' }}
+          >
+            ✕
+          </button>
+        </div>
+
+        <form onSubmit={handleReset} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Field label="New Temporary Password" hint="Minimum 8 characters. The user will use this password to sign in.">
+            <div className="f-input-icon">
+              <KeyRound size={15} />
+              <input
+                type={showPw ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Enter new temporary password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPw((v) => !v)}
+                className="f-pw-toggle"
+                title={showPw ? 'Hide password' : 'Show password'}
+              >
+                {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </Field>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+            <button type="button" className="f-btn" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="f-btn f-btn-primary" disabled={busy}>
+              {busy ? 'Updating…' : 'Update Password'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function Access({ user }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.users(), []);
@@ -410,6 +704,8 @@ function Access({ user }) {
   const departments = getStoredDepartments();
   const [prefix, setPrefix] = useState('Dr.');
   const [confirmModal, setConfirmModal] = useState(null);
+  const [editUser, setEditUser] = useState(null);
+  const [resetPwUser, setResetPwUser] = useState(null);
   const [f, setF] = useState({
     email: '',
     full_name: '',
@@ -419,6 +715,18 @@ function Access({ user }) {
     department: 'Computer Science & AI',
   });
   const admin = user?.role === 'SUPER_ADMIN';
+
+  const roleBadge = (role) => {
+    switch (role) {
+      case 'SUPER_ADMIN':
+        return <span className="f-tag" style={{ background: '#ede9fe', color: '#6d28d9', borderColor: '#ddd6fe', fontWeight: 700 }}>SUPER ADMIN</span>;
+      case 'INVIGILATOR':
+        return <span className="f-tag" style={{ background: '#fef3c7', color: '#92400e', borderColor: '#fde68a', fontWeight: 700 }}>INVIGILATOR</span>;
+      case 'FACULTY':
+      default:
+        return <span className="f-tag" style={{ background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe', fontWeight: 700 }}>FACULTY</span>;
+    }
+  };
 
   const add = async (e) => {
     e.preventDefault();
@@ -454,44 +762,78 @@ function Access({ user }) {
       },
     });
   };
-  const resetUserPw = async (u) => {
-    const pw = window.prompt(`Enter new temporary password for ${u.email} (min 8 chars):`, 'Faculty2026!');
-    if (!pw) return;
-    if (pw.length < 8) {
-      toast('Password must be at least 8 characters', 'warn');
-      return;
-    }
-    try {
-      await facultyApi.resetUserPassword(u.email, pw);
-      toast(`Password reset for ${u.email}`, 'success');
-      setData(await facultyApi.users());
-    } catch (e) {
-      toast(e.message, 'error');
-    }
-  };
+
   return (
     <div className="f-two-col wide-left">
       <section className="f-card">
-        <div className="f-card-head"><h3>Faculty & invigilator accounts</h3></div>
+        <div className="f-card-head">
+          <div>
+            <h3>Faculty & invigilator accounts</h3>
+            <p style={{ margin: '4px 0 0', fontSize: '.82rem', color: '#64748b' }}>
+              Manage university instructors, department assignments, academic designations, and administrative permissions.
+            </p>
+          </div>
+        </div>
         {(data?.users || []).length === 0 ? <Empty /> : (
           <table className="f-table">
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Designation / Dept</th><th>Status</th><th /></tr></thead>
-            <tbody>{(data?.users || []).map((u) => (
-              <tr key={u.email}>
-                <td><b>{u.full_name}</b></td>
-                <td>{u.email}</td>
-                <td><span className="f-tag">{u.role}</span></td>
-                <td><span style={{ fontSize: '.82rem' }}>{u.designation || 'Faculty'} · {u.department || 'General'}</span></td>
-                <td>{u.is_active ? <span className="badge badge-launched">active</span> : <span className="badge badge-locked">disabled</span>}</td>
-                <td className="nowrap">{admin && u.email !== user?.email && (
-                  <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-                    <button className="f-btn sm" onClick={() => resetUserPw(u)}>Reset PW</button>
-                    <button className="f-btn sm" onClick={() => toggle(u)}>{u.is_active ? 'Disable' : 'Enable'}</button>
-                    <button className="f-icon-btn danger" onClick={() => del(u)}><Trash2 size={14} /></button>
-                  </div>
-                )}</td>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Designation / Dept</th>
+                <th>Status</th>
+                <th>Actions</th>
               </tr>
-            ))}</tbody>
+            </thead>
+            <tbody>{(data?.users || []).map((u) => {
+              const isCurrentUser = u.email === user?.email;
+              return (
+                <tr key={u.email}>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <b>{u.full_name}</b>
+                      {isCurrentUser && (
+                        <span style={{ fontSize: '.7rem', background: '#dbeafe', color: '#1e40af', padding: '1px 6px', borderRadius: 10, fontWeight: 700 }}>
+                          You
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                  <td>{u.email}</td>
+                  <td>{roleBadge(u.role)}</td>
+                  <td><span style={{ fontSize: '.82rem' }}>{u.designation || 'Faculty'} · {u.department || 'General'}</span></td>
+                  <td>{u.is_active ? <span className="badge badge-launched">active</span> : <span className="badge badge-locked">disabled</span>}</td>
+                  <td className="nowrap">
+                    {admin && (
+                      <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                        <button
+                          className="f-btn sm"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          onClick={() => setEditUser(u)}
+                          title="Edit faculty designation, role, department or name"
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                        {!isCurrentUser && (
+                          <>
+                            <button className="f-btn sm" onClick={() => setResetPwUser(u)} title="Reset temporary password">
+                              Reset PW
+                            </button>
+                            <button className="f-btn sm" onClick={() => toggle(u)}>
+                              {u.is_active ? 'Disable' : 'Enable'}
+                            </button>
+                            <button className="f-icon-btn danger" onClick={() => del(u)} title="Revoke access">
+                              <Trash2 size={14} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}</tbody>
           </table>
         )}
       </section>
@@ -533,6 +875,25 @@ function Access({ user }) {
           <button className="f-btn f-btn-primary f-btn-block">Grant access</button>
         </form>
       ) : <section className="f-card"><p className="f-muted">Only the Super Administrator can manage accounts.</p></section>}
+
+      {editUser && (
+        <EditFacultyModal
+          targetUser={editUser}
+          currentUser={user}
+          designations={designations}
+          departments={departments}
+          onClose={() => setEditUser(null)}
+          onSaved={async () => setData(await facultyApi.users())}
+        />
+      )}
+
+      {resetPwUser && (
+        <ResetPasswordModal
+          targetUser={resetPwUser}
+          onClose={() => setResetPwUser(null)}
+          onSaved={async () => setData(await facultyApi.users())}
+        />
+      )}
 
       {confirmModal && (
         <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />

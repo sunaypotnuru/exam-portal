@@ -81,7 +81,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
   const pwField = (label, icon, value, setter, show, toggleShow, placeholder) => (
     <label className="stu-field">
       <span>{label}</span>
-      <div className="stu-input-wrap" style={{ position: 'relative' }}>
+      <div className="stu-input-wrap">
         {icon}
         <input
           type={show ? 'text' : 'password'}
@@ -91,27 +91,13 @@ export default function StudentLoginModal({ onLoginSuccess }) {
           autoComplete="off"
           spellCheck={false}
           placeholder={placeholder}
-          style={{ paddingRight: 38 }}
         />
         <button
           type="button"
           onClick={toggleShow}
-          style={{
-            position: 'absolute',
-            right: 8,
-            top: '50%',
-            transform: 'translateY(-50%)',
-            background: 'none',
-            border: 'none',
-            color: '#94a3b8',
-            cursor: 'pointer',
-            padding: 4,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 2,
-          }}
+          className="stu-pw-toggle"
           title={show ? 'Hide password' : 'Show password'}
+          aria-label={show ? 'Hide password' : 'Show password'}
         >
           {show ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>

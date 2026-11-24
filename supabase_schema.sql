@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS public.faculty_users (
     email            TEXT PRIMARY KEY,
     password_hash    TEXT NOT NULL,
     full_name        TEXT NOT NULL,
+    designation      TEXT NOT NULL DEFAULT 'Assistant Professor',
     department       TEXT NOT NULL DEFAULT 'Computer Science & AI',
     role             TEXT NOT NULL DEFAULT 'FACULTY' CHECK (role IN ('SUPER_ADMIN', 'FACULTY', 'INVIGILATOR')),
     is_active        BOOLEAN NOT NULL DEFAULT TRUE,
@@ -321,6 +322,7 @@ ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_at TIMESTAM
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS designation TEXT NOT NULL DEFAULT 'Assistant Professor';
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 

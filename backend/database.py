@@ -303,11 +303,13 @@ class SupabaseBackend:
         lookup_table = "exam_slots" if table == "v_slot_overview" else table
         cached_table = self._fallback_cache.get(lookup_table, {})
         for r in rows:
-            rec_id = str(r.get("id") or r.get("key") or "")
+            rec_id = str(r.get("id") or r.get("key") or r.get("email") or "")
             if rec_id and rec_id in cached_table:
                 for k, v in cached_table[rec_id].items():
                     if v is not None:
                         r[k] = v
+            if table == "faculty_users":
+                r.setdefault("designation", "Assistant Professor")
             if table in ("exam_slots", "v_slot_overview"):
                 r.setdefault("assigned_invigilators", [])
                 r.setdefault("allow_code_completion", True)
@@ -990,6 +992,10 @@ class SQLiteBackend:
 
             cur.execute("PRAGMA table_info(faculty_users)")
             fac_cols = {r["name"] for r in cur.fetchall()}
+            if fac_cols and "designation" not in fac_cols:
+                cur.execute(
+                    "ALTER TABLE faculty_users ADD COLUMN designation TEXT DEFAULT 'Assistant Professor'"
+                )
             if fac_cols and "password_changed_at" not in fac_cols:
                 cur.execute(
                     "ALTER TABLE faculty_users ADD COLUMN password_changed_at TEXT"
