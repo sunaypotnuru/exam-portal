@@ -31,3 +31,97 @@ async def test_student_unlock_endpoint_logic():
 
     assert student_in_person_unlock is not None
     assert StudentUnlockReq(password="test").password == "test"
+
+
+def test_verify_student_credentials_success(client):
+    from exam_service import service
+
+    res = service.verify_student_credentials(
+        "UAI05BT12500", "test@gmail.com", "exam2026"
+    )
+    assert res["status"] == "success"
+    assert res["verified"] is True
+    assert res["student"]["roll_number"] == "UAI05BT12500"
+    assert "windows_bat" in res["download_urls"]
+    assert "linux_mac_sh" in res["download_urls"]
+
+
+def test_verify_student_credentials_invalid_password(client):
+    from exam_service import service, ServiceError
+
+    with pytest.raises(ServiceError) as exc:
+        service.verify_student_credentials(
+            "UAI05BT12500", "test@gmail.com", "wrongpass"
+        )
+    assert exc.value.status == 401
+    assert "Invalid password" in exc.value.detail
+
+
+def test_verify_student_credentials_not_found(client):
+    from exam_service import service, ServiceError
+
+    with pytest.raises(ServiceError) as exc:
+        service.verify_student_credentials(
+            "NONEXISTENT999", "nonexistent@gmail.com", "exam2026"
+        )
+    assert exc.value.status == 401
+    assert "not found in the database" in exc.value.detail
+
+
+def test_api_unlock_verify_endpoint(client):
+    resp = client.post(
+        "/api/unlock/verify",
+        json={
+            "uuid": "UAI05BT12500",
+            "email": "student@gmail.com",
+            "password": "exam2026",
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["verified"] is True
+    assert data["student"]["roll_number"] == "UAI05BT12500"
+
+
+def test_api_unlock_verify_invalid(client):
+    resp = client.post(
+        "/api/unlock/verify",
+        json={
+            "uuid": "UAI05BT12500",
+            "email": "student@gmail.com",
+            "password": "incorrectpassword",
+        },
+    )
+    assert resp.status_code == 401
+
+
+def test_restore_scripts_download(client):
+    # Test batch download
+    r_bat = client.get("/api/kiosk/restore_workstation.bat")
+    assert r_bat.status_code == 200
+    assert len(r_bat.content) > 0
+
+    # Test powershell download
+    r_ps1 = client.get("/unlock.ps1")
+    assert r_ps1.status_code == 200
+    assert len(r_ps1.content) > 0
+
+    # Test shell script download
+    r_sh = client.get("/api/kiosk/restore_workstation.sh")
+    assert r_sh.status_code == 200
+    assert len(r_sh.content) > 0
+
+
+def test_branding_short_name_dynamic():
+    from exam_service import service
+
+    actor = {"email": "admin@uai.edu", "role": "SUPER_ADMIN"}
+    service.update_branding({"short_name": "UAI"}, actor)
+    b = service.get_branding()
+    assert b.get("short_name") == "UAI"
+
+    service.update_branding({"short_name": "TESTLAB"}, actor)
+    b2 = service.get_branding()
+    assert b2.get("short_name") == "TESTLAB"
+
+    service.update_branding({"short_name": "UAI"}, actor)

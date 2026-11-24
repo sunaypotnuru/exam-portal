@@ -197,7 +197,7 @@ function BrandingSection({ user }) {
   const current = f || {
     institution_name: branding?.institution_name || '',
     portal_title: branding?.portal_title || 'Online Examination System',
-    short_name: branding?.short_name || 'EXAM',
+    short_name: branding?.short_name || 'UAI',
     logo_url: branding?.logo_url || '',
   };
 
@@ -222,7 +222,7 @@ function BrandingSection({ user }) {
     setF({
       institution_name: '',
       portal_title: 'Online Examination System',
-      short_name: 'EXAM',
+      short_name: 'UAI',
       logo_url: '',
     });
   };
@@ -274,14 +274,14 @@ function BrandingSection({ user }) {
           />
         </Field>
 
-        <Field label="Short Name / Badge" hint="Short 2-6 letter acronym displayed in pill badge">
+        <Field label="Short Name / Badge" hint="Short 2-6 letter acronym displayed in pill badge and used for Exam Lab IDs (e.g. UAI)">
           <input
             required
             disabled={!admin || saving}
             maxLength={10}
             value={current.short_name}
             onChange={(e) => setF({ ...current, short_name: e.target.value.toUpperCase() })}
-            placeholder="e.g. UAi, MIT, IIT"
+            placeholder="e.g. UAI, MIT, IIT"
             style={{ maxWidth: 160 }}
           />
         </Field>

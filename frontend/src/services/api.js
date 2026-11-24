@@ -217,6 +217,10 @@ export const publicApi = {
   languages: () => request(null, 'GET', '/public/languages'),
 };
 
+export const unlockApi = {
+  verify: (uuid, email, password) => request(null, 'POST', '/unlock/verify', { uuid, email, password }),
+};
+
 export const facultyApi = {
   login: (email, password) => request(null, 'POST', '/faculty/login', { email, password }),
   me: () => f('GET', '/faculty/me'),

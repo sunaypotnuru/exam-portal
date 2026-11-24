@@ -131,7 +131,7 @@ untrust_ca() {
 
 # ---- 5. registration (when the launcher was not personalised by the server) ----------------
 if [ -z "$ROLL" ]; then
-    printf 'Exam Lab ID (e.g. UAIEXAM-2026-CS101): '; read -r LAB_ID
+    printf 'Exam Lab ID (e.g. UAI-2026-CS101): '; read -r LAB_ID
     printf 'Your Roll Number: '; read -r ROLL
 fi
 ROLL="$(printf '%s' "$ROLL" | tr '[:lower:]' '[:upper:]')"

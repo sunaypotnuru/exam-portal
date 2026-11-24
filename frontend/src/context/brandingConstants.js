@@ -3,7 +3,7 @@ import { createContext } from 'react';
 export const DEFAULT_BRANDING = {
   institution_name: '',
   portal_title: 'Online Examination System',
-  short_name: 'EXAM',
+  short_name: 'UAI',
   logo_url: '',
 };
 

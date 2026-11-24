@@ -114,7 +114,7 @@ if not defined AGENT_CMD (
 :agent_ready
 
 if not defined ROLL (
-    set /p "LAB_ID=Exam Lab ID (e.g. UAIEXAM-2026-CS101): "
+    set /p "LAB_ID=Exam Lab ID (e.g. UAI-2026-CS101): "
     set /p "ROLL=Your Roll Number: "
 )
 

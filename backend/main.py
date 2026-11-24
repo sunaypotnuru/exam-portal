@@ -682,6 +682,12 @@ class StudentLogin(BaseModel):
     fingerprint: Optional[str] = ""
 
 
+class UnlockVerifyReq(BaseModel):
+    uuid: str
+    email: str
+    password: str
+
+
 class FileItem(BaseModel):
     file_path: str
     file_content: str = ""
@@ -2128,8 +2134,8 @@ def generic_kiosk_zip(
 @app.get("/unlock.bat")
 @app.get("/api/kiosk/emergency-unlock.bat")
 def kiosk_restore_download():
-    for name in ("EMERGENCY_UNLOCK.bat", "restore_workstation.bat"):
-        for root in (PROJECT_ROOT, BASE_DIR):
+    for name in ("EMERGENCY_UNLOCK.bat", "restore_workstation.bat", "RESTORE_STUDENT_LAPTOP.bat"):
+        for root in (PROJECT_ROOT, BASE_DIR, PROJECT_ROOT / "release-assets"):
             target = root / name
             if target.exists():
                 content = target.read_text(encoding="utf-8", errors="replace")
@@ -2142,12 +2148,39 @@ def kiosk_restore_download():
 @app.get("/unlock.ps1")
 @app.get("/api/kiosk/unlock.ps1")
 def kiosk_unlock_ps1():
-    for root in (PROJECT_ROOT, BASE_DIR):
+    for root in (PROJECT_ROOT, BASE_DIR, PROJECT_ROOT / "release-assets"):
         target = root / "unlock.ps1"
         if target.exists():
             content = target.read_text(encoding="utf-8", errors="replace")
             return Response(content, media_type="text/plain; charset=utf-8")
     raise HTTPException(404, "unlock.ps1 not found on server.")
+
+
+@app.head("/api/kiosk/restore_workstation.sh")
+@app.head("/unlock.sh")
+@app.head("/api/kiosk/emergency-unlock.sh")
+@app.get("/api/kiosk/restore_workstation.sh")
+@app.get("/unlock.sh")
+@app.get("/api/kiosk/emergency-unlock.sh")
+def kiosk_restore_sh():
+    for name in ("restore_workstation.sh", "EMERGENCY_UNLOCK.sh"):
+        for root in (PROJECT_ROOT, BASE_DIR, PROJECT_ROOT / "release-assets"):
+            target = root / name
+            if target.exists():
+                content = target.read_text(encoding="utf-8", errors="replace")
+                return _attachment(content, name, "application/x-sh")
+    raise HTTPException(404, "Emergency unlock shell script not found on server.")
+
+
+@app.post("/api/unlock/verify")
+@app.post("/api/student/unlock-verify")
+def api_unlock_verify(req: UnlockVerifyReq, request: Request):
+    ip = client_ip(request)
+    if not ip_limiter.hit(f"unlock_verify|{ip}"):
+        raise HTTPException(
+            429, "Too many verification attempts from your IP. Please wait 2 minutes."
+        )
+    return service.verify_student_credentials(req.uuid, req.email, req.password, ip=ip)
 
 
 @app.get("/api/public/platforms")

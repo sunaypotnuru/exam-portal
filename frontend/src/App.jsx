@@ -2,18 +2,22 @@ import React, { useEffect, useState, lazy, Suspense } from 'react';
 
 const StudentApp = lazy(() => import('./components/Student/StudentApp'));
 const FacultyView = lazy(() => import('./components/Faculty/FacultyView'));
+const UnlockPortal = lazy(() => import('./components/Student/UnlockPortal'));
 
-const checkIsFaculty = () => {
+const getRoute = () => {
   const path = window.location.pathname.toLowerCase();
-  return path.startsWith('/faculty') || window.location.hash.toLowerCase().includes('faculty');
+  const hash = window.location.hash.toLowerCase();
+  if (path.startsWith('/unlock') || hash.includes('unlock')) return 'unlock';
+  if (path.startsWith('/faculty') || hash.includes('faculty')) return 'faculty';
+  return 'student';
 };
 
-/** Routing: anything under /faculty is the Faculty Command Center; everything else is the student kiosk. */
+/** Routing: /faculty -> Faculty Command Center; /unlock -> Workstation Recovery; other -> Student kiosk. */
 export default function App() {
-  const [isFaculty, setIsFaculty] = useState(checkIsFaculty);
+  const [route, setRoute] = useState(getRoute);
 
   useEffect(() => {
-    const handleNavigation = () => setIsFaculty(checkIsFaculty());
+    const handleNavigation = () => setRoute(getRoute());
     window.addEventListener('popstate', handleNavigation);
     window.addEventListener('hashchange', handleNavigation);
     return () => {
@@ -24,7 +28,13 @@ export default function App() {
 
   return (
     <Suspense fallback={<div className="stu-center"><div className="spinner" /></div>}>
-      {isFaculty ? <FacultyView /> : <StudentApp />}
+      {route === 'unlock' ? (
+        <UnlockPortal />
+      ) : route === 'faculty' ? (
+        <FacultyView />
+      ) : (
+        <StudentApp />
+      )}
     </Suspense>
   );
 }

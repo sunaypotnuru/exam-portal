@@ -6,7 +6,7 @@ import { voiceAnnouncer } from '../../services/voice';
 import { studentApi, deviceFingerprint, detectPlatform } from '../../services/api';
 
 export default function StudentLoginModal({ onLoginSuccess }) {
-  useBranding();
+  const { branding } = useBranding();
   const isMobile = detectPlatform() === 'unsupported';
   const params = new URLSearchParams(window.location.search);
   const [examLabId, setExamLabId] = useState(params.get('lab') || params.get('exam_lab_id') || '');
@@ -128,7 +128,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
         </div>
         {error && <div className="stu-alert"><AlertCircle size={18} /><span>{error}</span></div>}
         <form onSubmit={handleSubmit} className="stu-form">
-          {field('1. Exam Lab ID', <Hash size={16} />, examLabId, setExamLabId, { placeholder: 'e.g. EXAM-2026-CS101', className: 'mono' })}
+          {field('1. Exam Lab ID', <Hash size={16} />, examLabId, setExamLabId, { placeholder: `e.g. ${(branding?.short_name || 'UAI').trim().toUpperCase()}-${new Date().getFullYear()}-CS101`, className: 'mono' })}
           {pwField('2. Exam Entry Password', <Key size={16} />, entryPassword, setEntryPassword, showEntryPw, () => setShowEntryPw((v) => !v), 'Announced by the invigilator')}
           {field('3. Roll Number / Student ID', <User size={16} />, rollNumber, setRollNumber, { placeholder: 'e.g. 2026CS101 / Roll Number', className: 'mono' })}
           {pwField('4. Your Password', <Lock size={16} />, candidatePassword, setCandidatePassword, showCandidatePw, () => setShowCandidatePw((v) => !v), 'Candidate password')}
@@ -136,7 +136,23 @@ export default function StudentLoginModal({ onLoginSuccess }) {
             {loading ? 'Verifying…' : (<><span>Enter Secure Exam Kiosk</span><ArrowRight size={18} /></>)}
           </button>
         </form>
-        <p className="stu-muted" style={{ marginTop: 18, fontSize: '.72rem', textAlign: 'center' }}>
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '.8rem' }}>
+          <span className="stu-muted">Exam concluded and need to restore your laptop? </span>
+          <a
+            href="/unlock"
+            style={{ color: '#2563eb', fontWeight: 600, textDecoration: 'none' }}
+            onClick={(e) => {
+              if (window.history && window.history.pushState) {
+                e.preventDefault();
+                window.history.pushState({}, '', '/unlock');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
+          >
+            Unlock / Restore Workstation →
+          </a>
+        </div>
+        <p className="stu-muted" style={{ marginTop: 14, fontSize: '.72rem', textAlign: 'center' }}>
           Fullscreen, focus, clipboard and device activity are monitored and reported to the invigilator in real time.
         </p>
       </div>

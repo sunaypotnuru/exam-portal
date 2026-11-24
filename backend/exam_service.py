@@ -2494,6 +2494,153 @@ class ExamService:
             )
             return slot, cand, session_id
 
+    def verify_student_credentials(
+        self, uuid_val: str, email: str, password: str, ip: str = ""
+    ) -> Dict[str, Any]:
+        """Verify student identity against academic_students directory (and candidates fallback).
+
+        Used by /unlock to verify student identity and provide workstation recovery scripts
+        even after exam slots have concluded or credentials have expired.
+        """
+        clean_uuid = (uuid_val or "").strip()
+        clean_email = (email or "").strip().lower()
+        pwd = password or ""
+
+        if not clean_uuid:
+            raise ServiceError(400, "Student UUID / Roll Number is required.")
+        if not clean_email:
+            raise ServiceError(400, "Gmail / Email address is required.")
+        if not pwd:
+            raise ServiceError(400, "Password is required.")
+
+        # 1. Search academic_students directory
+        matched_student = None
+        candidates_dir = repo.select(
+            "academic_students", {"roll_number": clean_uuid.upper()}, limit=1
+        )
+        if candidates_dir:
+            matched_student = candidates_dir[0]
+        else:
+            byId = repo.select("academic_students", {"id": clean_uuid}, limit=1)
+            if byId:
+                matched_student = byId[0]
+            elif clean_email:
+                byEmail = repo.select(
+                    "academic_students", {"email": clean_email}, limit=1
+                )
+                if byEmail:
+                    matched_student = byEmail[0]
+
+        # 2. Check candidate tables as fallback if not in directory
+        fallback_cand = None
+        if not matched_student:
+            cands = repo.select(
+                "candidates", {"roll_number": clean_uuid.upper()}, limit=5
+            )
+            if cands:
+                fallback_cand = cands[0]
+
+        if not matched_student and not fallback_cand:
+            self.audit(
+                clean_uuid,
+                "STUDENT",
+                "WORKSTATION_UNLOCK_FAILED",
+                "system",
+                clean_uuid,
+                {"reason": "student_not_found", "email": clean_email},
+                ip,
+            )
+            raise ServiceError(
+                401,
+                "Student record not found in the database. Please verify your UUID / Roll Number and Email.",
+            )
+
+        # 3. Verify Email if recorded in database
+        target = matched_student or fallback_cand
+        db_email = (target.get("email") or "").strip().lower()
+        if db_email and clean_email and db_email != clean_email:
+            self.audit(
+                clean_uuid,
+                "STUDENT",
+                "WORKSTATION_UNLOCK_FAILED",
+                "system",
+                clean_uuid,
+                {
+                    "reason": "email_mismatch",
+                    "provided_email": clean_email,
+                    "db_email": db_email,
+                },
+                ip,
+            )
+            raise ServiceError(
+                401,
+                "The provided Gmail / Email does not match our records for this student.",
+            )
+
+        # 4. Verify password
+        password_verified = False
+        target_hash = target.get("password_hash")
+        if target_hash and verify_password(pwd, target_hash):
+            password_verified = True
+        elif not password_verified and matched_student:
+            cands = repo.select(
+                "candidates",
+                {"roll_number": matched_student.get("roll_number", "").upper()},
+                limit=10,
+            )
+            for c in cands:
+                if c.get("password_hash") and verify_password(pwd, c["password_hash"]):
+                    password_verified = True
+                    break
+
+        if not password_verified:
+            self.audit(
+                clean_uuid,
+                "STUDENT",
+                "WORKSTATION_UNLOCK_FAILED",
+                "system",
+                clean_uuid,
+                {"reason": "invalid_password", "email": clean_email},
+                ip,
+            )
+            raise ServiceError(
+                401,
+                "Invalid password. The provided password could not be verified.",
+            )
+
+        # Verified!
+        roll = target.get("roll_number") or clean_uuid.upper()
+        self.audit(
+            roll,
+            "STUDENT",
+            "WORKSTATION_UNLOCK_VERIFIED",
+            "system",
+            roll,
+            {
+                "detail": "Student authenticated successfully to download workstation unlock scripts",
+                "email": clean_email,
+            },
+            ip,
+        )
+
+        return {
+            "status": "success",
+            "verified": True,
+            "student": {
+                "roll_number": roll,
+                "full_name": target.get("full_name") or "Verified Student",
+                "department": target.get("department") or "",
+                "year": target.get("year") or "",
+                "email": clean_email,
+            },
+            "download_urls": {
+                "windows_bat": "/api/kiosk/restore_workstation.bat",
+                "windows_ps1": "/api/kiosk/unlock.ps1",
+                "linux_mac_sh": "/api/kiosk/restore_workstation.sh",
+            },
+            "message": "Student credentials verified successfully.",
+        }
+
     def start_exam(self, slot, cand) -> Dict[str, Any]:
         with self.lock_for(slot["id"], cand["roll_number"]):
             fresh_cand = (
@@ -4239,7 +4386,7 @@ class ExamService:
         defaults = {
             "institution_name": "",
             "portal_title": "Online Examination System",
-            "short_name": "EXAM",
+            "short_name": "UAI",
             "logo_url": "",
         }
         try:
@@ -4286,7 +4433,7 @@ class ExamService:
         updates = {
             "institution_name": inst_name,
             "portal_title": portal_title or "Online Examination System",
-            "short_name": short_name or "EXAM",
+            "short_name": short_name or "UAI",
             "logo_url": logo_url,
         }
 

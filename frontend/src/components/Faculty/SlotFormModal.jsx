@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { Modal, Field, Toggle } from './common';
 import { YEARS, LANGUAGE_OPTIONS, useToast } from './facultyUtils';
 import { facultyApi } from '../../services/api';
+import { useBranding } from '../../hooks/useBranding';
 
 // Secure password generation with fallback for insecure/non-crypto environments
 const randomPw = (prefix) => {
@@ -17,6 +18,10 @@ const randomPw = (prefix) => {
 };
 
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {
+  const { branding } = useBranding();
+  const brandPrefix = ((branding?.short_name || 'UAI').trim().toUpperCase() || 'UAI');
+  const defaultExamId = `${brandPrefix}-${new Date().getFullYear()}-`;
+
   const editing = !!slot;
   const live = slot?.status === 'LAUNCHED';
   const toast = useToast();
@@ -32,7 +37,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     shuffle_options: slot?.shuffle_options ?? true,
     negative_marking: slot?.negative_marking ?? false,
     negative_factor: slot?.negative_factor ?? 0.25,
-    exam_lab_id: slot?.exam_lab_id || `EXAM-${new Date().getFullYear()}-`,
+    exam_lab_id: slot?.exam_lab_id || defaultExamId,
     exam_title: slot?.exam_title || '',
     subject_id: slot?.subject_id || '',
     subject_code: slot?.subject_code || '',
@@ -98,6 +103,15 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     facultyApi.users().then((r) => setAvailableUsers(r.users || [])).catch(() => {});
     facultyApi.academicYears().then((r) => { if (r?.years?.length) setAcademicYears(r.years); }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!slot && f.exam_lab_id.startsWith('EXAM-')) {
+      setF((x) => ({
+        ...x,
+        exam_lab_id: x.exam_lab_id.replace(/^EXAM-/, `${brandPrefix}-`),
+      }));
+    }
+  }, [brandPrefix, slot]);
 
   const setExamType = (type) => {
     if (editing || live) return;
@@ -235,7 +249,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
         <div className="f-section-title">Exam identity</div>
         <div className="f-grid3">
-          <Field label="Exam Lab ID *" hint="Students type this to log in."><input required disabled={editing} value={f.exam_lab_id} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
+          <Field label="Exam Lab ID *" hint={`Students type this to log in (e.g. ${brandPrefix}-${new Date().getFullYear()}-CS101).`}><input required disabled={editing} value={f.exam_lab_id} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
           <Field label="Subject *">
             <select required value={f.subject_id} onChange={(e) => pickSubject(e.target.value)} disabled={live}>
               <option value="">Select subject…</option>
