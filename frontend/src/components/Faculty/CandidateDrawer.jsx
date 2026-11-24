@@ -37,7 +37,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [runningCode, setRunningCode] = useState(false);
   const [execResult, setExecResult] = useState(null);
   const [now, setNow] = useState(() => Date.now());
-  const fetchedAtRef = useRef(Date.now());
+  const [fetchedAt] = useState(() => Date.now());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -298,7 +298,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </span>
             )}
             {timing?.started ? (() => {
-              const drawerElapsed = (now - fetchedAtRef.current) / 1000;
+              const drawerElapsed = (now - fetchedAt) / 1000;
               const drawerRemaining = Math.max(0, (timing.remaining_seconds || 0) - (c?.is_paused ? 0 : drawerElapsed));
               return <span style={{ fontWeight: 700, color: '#1d4ed8' }}>{fmtClock(drawerRemaining)} left</span>;
             })() : (

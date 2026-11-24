@@ -17,9 +17,7 @@ import {
   Copy,
   Check,
   RotateCcw,
-  Sparkles,
-  KeyRound,
-  ShieldAlert
+  KeyRound
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';

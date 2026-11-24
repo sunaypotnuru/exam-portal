@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AlertTriangle, Trash2, X, Check } from 'lucide-react';
+import { AlertTriangle, Trash2, X } from 'lucide-react';
 
 export function executeWithConfirm({
   title,

@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS public.academic_students (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_academic_students_year ON public.academic_students(year);
+CREATE INDEX IF NOT EXISTS idx_academic_students_email ON public.academic_students(email);
+CREATE INDEX IF NOT EXISTS idx_academic_students_roll ON public.academic_students(roll_number);
 
 -- -----------------------------------------------------------------------------
 -- Exam slots
@@ -109,6 +111,8 @@ CREATE TABLE IF NOT EXISTS public.exam_slots (
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_exam_slots_status ON public.exam_slots(status);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_lab_id ON public.exam_slots(exam_lab_id);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_faculty ON public.exam_slots(faculty_email);
 
 -- -----------------------------------------------------------------------------
 -- Question paper sets (one row per slot x set)
