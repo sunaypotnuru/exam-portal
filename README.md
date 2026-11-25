@@ -99,7 +99,7 @@ To prevent students from concealing audio announcements using earphones or headp
 
 ### Prerequisites
 - **Docker Engine** (v24.0+) & **Docker Compose** (v2.20+)
-- **Host Ports Available**: `8000` (Application), `5432` (PostgreSQL), `3306` (MariaDB)
+- **Host Ports Available**: `80` (Standard HTTP / Direct DNS), `8000` (Application), `5432` (PostgreSQL), `3306` (MariaDB)
 
 ### 1. Launch the Server Stack
 ```bash
@@ -116,7 +116,8 @@ docker compose up -d --build
 # Check running containers
 docker ps
 
-# Check API health endpoint
+# Check API health endpoint (accessible on port 80 or port 8000)
+curl -s http://localhost/api/health
 curl -s http://localhost:8000/api/health
 ```
 Expected output:
@@ -125,9 +126,9 @@ Expected output:
 ```
 
 ### 3. Access Dashboards
-- **Student Exam Portal**: `http://<SERVER_IP>:8000/`
-- **Faculty Dashboard**: `http://<SERVER_IP>:8000/#/faculty/login`
-- **Super Admin Portal**: `http://<SERVER_IP>:8000/#/super-admin`
+- **Student Exam Portal**: `http://<DOMAIN>/` or `http://<SERVER_IP>/` (or port `:8000`)
+- **Faculty Dashboard**: `http://<DOMAIN>/#/faculty/login` or `http://<SERVER_IP>/#/faculty/login`
+- **Super Admin Portal**: `http://<DOMAIN>/#/super-admin` or `http://<SERVER_IP>/#/super-admin`
 
 ---
 

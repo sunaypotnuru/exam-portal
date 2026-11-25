@@ -26,7 +26,7 @@ The application has been verified across all target environments:
 | **Live Integration Suite**| >90% Passing | **19 Passed, 1 Skipped, 0 Failed (95.0%)** | ✅ 100% Pass Rate |
 | **Faculty Designation Suite**| 100% Passing | **7 Passed, 0 Failed (100%)** | ✅ 100% Pass Rate |
 | **Comprehensive API Suite**| 100% Passing | **23 Passed, 0 Failed (100%)** | ✅ 100% Pass Rate |
-| **Server Health Check** | Healthy (200 OK) | **`status: ok`, `database: supabase`, `monitor: healthy`** | ✅ Active on Port 8000 |
+| **Server Health Check** | Healthy (200 OK) | **`status: ok`, `database: supabase`, `monitor: healthy`** | ✅ Active on Port 80 & 8000 |
 | **Windows Executable Binary**| Standalone PE (> 1MB) | **`exam_proctor_agent.exe` (81.16 MB, Windowless)** | ✅ Ready for Distribution |
 | **Dynamic Kiosk ZIP Generation**| Pre-cached RAM serving | **Windows, macOS, Linux ZIPs (0-6ms latency)** | ✅ Verified |
 | **Faculty Warning Experience**| Non-blocking toast card | **Single event, no red full-screen overlay** | ✅ Verified |

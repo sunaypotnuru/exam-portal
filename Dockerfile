@@ -88,7 +88,7 @@ ENV HOST=0.0.0.0 \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility \
     TF_FORCE_GPU_ALLOW_GROWTH=true
-EXPOSE 8000
+EXPOSE 80 8000
 WORKDIR /app/backend
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \
