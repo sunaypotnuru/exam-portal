@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Modal, Field, Toggle } from './common';
-import { YEARS, LANGUAGE_OPTIONS, useToast } from './facultyUtils';
+import { YEARS, LANGUAGE_OPTIONS, useToast, getStoredDepartments } from './facultyUtils';
 import { facultyApi } from '../../services/api';
 import { useBranding } from '../../hooks/useBranding';
 
@@ -17,19 +17,17 @@ const randomPw = (prefix) => {
   return prefix + Math.random().toString(36).slice(2, 10);
 };
 
-// Current calendar year for defaults
-const CURRENT_YEAR = new Date().getFullYear();
-
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const { branding } = useBranding();
   const brandPrefix = ((branding?.short_name || 'UAI').trim().toUpperCase() || 'UAI');
-  const defaultExamId = `${brandPrefix}-${CURRENT_YEAR}-`;
+  const defaultExamId = `${brandPrefix}-`;
 
   const editing = !!slot;
   const live = slot?.status === 'LAUNCHED';
   const toast = useToast();
   const [subjects, setSubjects] = useState([]);
   const [academicYears, setAcademicYears] = useState(YEARS);
+  const [departmentsList] = useState(getStoredDepartments);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [availableUsers, setAvailableUsers] = useState([]);
@@ -48,7 +46,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     faculty_in_charge: slot?.faculty_in_charge || user?.full_name || '',
     faculty_email: slot?.faculty_email || user?.email || '',
     target_year: slot?.target_year || '1st Year',
-    department: slot?.department || 'Computer Science & AI',
+    department: slot?.department || user?.department || 'Computer Science & Engineering',
     room: slot?.room || '',
     instructions: slot?.instructions || '',
     entry_password: slot?.entry_password || randomPw('entry-'),
@@ -110,10 +108,13 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   useEffect(() => {
     if (!slot) {
       setF((x) => {
-        if (x.exam_lab_id && x.exam_lab_id.startsWith('EXAM-')) {
+        if (!x.exam_lab_id || x.exam_lab_id.startsWith('EXAM-') || x.exam_lab_id.match(/^[A-Z0-9]+-\d{4}-/)) {
+          const suffix = x.exam_lab_id
+            ? x.exam_lab_id.replace(/^([A-Z0-9]+-\d{4}-|EXAM-|[A-Z0-9]+-)/, '')
+            : '';
           return {
             ...x,
-            exam_lab_id: x.exam_lab_id.replace(/^EXAM-/, `${brandPrefix}-`),
+            exam_lab_id: `${brandPrefix}-${suffix}`,
           };
         }
         return x;
@@ -257,7 +258,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
         <div className="f-section-title">Exam identity</div>
         <div className="f-grid3">
-          <Field label="Exam Lab ID *" hint={`Students type this to log in (e.g. ${brandPrefix}-${CURRENT_YEAR}-CS101).`}><input required disabled={editing} value={f.exam_lab_id} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
+          <Field label="Exam Lab ID *" hint={`Students type this to log in (e.g. ${brandPrefix}-CS101).`}><input required disabled={editing} value={f.exam_lab_id} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
           <Field label="Subject *">
             <select required value={f.subject_id} onChange={(e) => pickSubject(e.target.value)} disabled={live}>
               <option value="">Select subject…</option>
@@ -271,7 +272,21 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Field label="Room / Lab"><input value={f.room} onChange={set('room')} placeholder="e.g. Lab 3, Block B" /></Field>
           <Field label="Faculty in charge *" hint="Shown on the slot list and student screens."><input required value={f.faculty_in_charge} onChange={set('faculty_in_charge')} /></Field>
           <Field label="Faculty email"><input type="email" value={f.faculty_email} onChange={set('faculty_email')} /></Field>
-          <Field label="Department"><input value={f.department} onChange={set('department')} disabled={live} /></Field>
+          <Field label="School / Department *" hint="Academic school or department">
+            <select
+              value={f.department}
+              onChange={set('department')}
+              disabled={live}
+              style={{ width: '100%' }}
+            >
+              {departmentsList.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+              {f.department && !departmentsList.includes(f.department) && (
+                <option value={f.department}>{f.department}</option>
+              )}
+            </select>
+          </Field>
         </div>
 
         <div className="f-section-title">Timing & papers</div>

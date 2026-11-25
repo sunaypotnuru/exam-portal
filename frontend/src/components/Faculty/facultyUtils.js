@@ -89,3 +89,27 @@ export const LANGUAGE_OPTIONS = [
   ['react', 'React / Web JSX'], ['html', 'HTML / CSS / Web'],
   ['go', 'Go'], ['rust', 'Rust'], ['php', 'PHP'], ['ruby', 'Ruby'], ['r', 'R'], ['bash', 'Bash'], ['sql', 'SQL'],
 ];
+
+export const DEFAULT_DEPARTMENTS = [
+  'Computer Science & Engineering',
+  'Information Technology',
+  'School of Design',
+  'Computer Science & AI',
+  'Data Science & Analytics',
+  'Cybersecurity & Networks',
+  'Software Engineering',
+  'Electronics & Communication Engineering',
+  'School of Business & Management',
+  'School of Liberal Arts & Sciences',
+];
+
+export function getStoredDepartments() {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('uai_faculty_departments') : null;
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) return arr;
+    }
+  } catch { /* ignore fallback */ }
+  return DEFAULT_DEPARTMENTS;
+}

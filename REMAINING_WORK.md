@@ -37,7 +37,7 @@ The application has been verified across all target environments:
 | **Concluded Action Banning**| Banned Cursor & HTTP 400 | **Enforced on Faculty UI & Backend API** | ✅ Verified |
 | **Exam Tamper & Submission Lock**| Permanent Status Seal | **Blocks re-entry/tampering post-submission** | ✅ Verified |
 | **Web Recovery Portal (`/unlock`)**| DB-Verified Self-Recovery | **Authenticates UUID, Email, and Password** | ✅ Verified |
-| **Dynamic Institution Prefixing**| Institutional Standards | **Uses `{SHORT_NAME}-{YEAR}-{CODE}` dynamic prefix** | ✅ Verified |
+| **Dynamic Institution Prefixing**| Institutional Standards | **Uses `{SHORT_NAME}-{CODE}` dynamic prefix (e.g. `UAI-CS101`, year omitted)** | ✅ Verified |
 | **Faculty Designation & Promotion**| Super Admin Rank Governance | **Edit ranks (`Assistant Prof`..`Dean`) & roles** | ✅ Verified |
 | **Real Client IP Auditing**| Transparent Auditing | **Extracted from reverse proxy/socket into DB** | ✅ Verified |
 | **Theme & UI Streamlining**| Clean Modern UX | **Strict Light/Dark only; eye icon visibility** | ✅ Verified |

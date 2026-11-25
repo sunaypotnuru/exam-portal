@@ -26,12 +26,16 @@ const DEFAULT_DESIGNATIONS = [
 ];
 
 const DEFAULT_DEPARTMENTS = [
+  'Computer Science & Engineering',
+  'Information Technology',
+  'School of Design',
   'Computer Science & AI',
   'Data Science & Analytics',
-  'Information Technology',
   'Cybersecurity & Networks',
   'Software Engineering',
-  'Electronics & Computing',
+  'Electronics & Communication Engineering',
+  'School of Business & Management',
+  'School of Liberal Arts & Sciences',
 ];
 
 function getStoredDesignations() {
