@@ -105,11 +105,16 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   }, []);
 
   useEffect(() => {
-    if (!slot && f.exam_lab_id.startsWith('EXAM-')) {
-      setF((x) => ({
-        ...x,
-        exam_lab_id: x.exam_lab_id.replace(/^EXAM-/, `${brandPrefix}-`),
-      }));
+    if (!slot) {
+      setF((x) => {
+        if (x.exam_lab_id && x.exam_lab_id.startsWith('EXAM-')) {
+          return {
+            ...x,
+            exam_lab_id: x.exam_lab_id.replace(/^EXAM-/, `${brandPrefix}-`),
+          };
+        }
+        return x;
+      });
     }
   }, [brandPrefix, slot]);
 

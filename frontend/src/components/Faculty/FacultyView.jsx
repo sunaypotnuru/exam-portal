@@ -143,11 +143,9 @@ if (typeof window !== 'undefined') {
     if (_facultyAudioCtx && _facultyAudioCtx.state === 'suspended') {
       _facultyAudioCtx.resume().catch(() => {});
     }
-    window.removeEventListener('pointerdown', unlockFacultyAudio);
     window.removeEventListener('keydown', unlockFacultyAudio);
     window.removeEventListener('click', unlockFacultyAudio);
   };
-  window.addEventListener('pointerdown', unlockFacultyAudio, { passive: true });
   window.addEventListener('keydown', unlockFacultyAudio, { passive: true });
   window.addEventListener('click', unlockFacultyAudio, { passive: true });
 }

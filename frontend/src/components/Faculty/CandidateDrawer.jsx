@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
   Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
@@ -37,7 +37,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [runningCode, setRunningCode] = useState(false);
   const [execResult, setExecResult] = useState(null);
   const [now, setNow] = useState(() => Date.now());
-  const [fetchedAt] = useState(() => Date.now());
+  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -139,7 +139,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       try {
         const r = await facultyApi.candFiles(slot.id, roll);
         if (!active) return;
-        fetchedAtRef.current = Date.now();
+        setFetchedAt(Date.now());
         setInfo(r);
         syncMarks(r.submission);
         setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
