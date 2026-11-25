@@ -17,10 +17,13 @@ const randomPw = (prefix) => {
   return prefix + Math.random().toString(36).slice(2, 10);
 };
 
+// Current calendar year for defaults
+const CURRENT_YEAR = new Date().getFullYear();
+
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const { branding } = useBranding();
   const brandPrefix = ((branding?.short_name || 'UAI').trim().toUpperCase() || 'UAI');
-  const defaultExamId = `${brandPrefix}-${new Date().getFullYear()}-`;
+  const defaultExamId = `${brandPrefix}-${CURRENT_YEAR}-`;
 
   const editing = !!slot;
   const live = slot?.status === 'LAUNCHED';
@@ -254,7 +257,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
         <div className="f-section-title">Exam identity</div>
         <div className="f-grid3">
-          <Field label="Exam Lab ID *" hint={`Students type this to log in (e.g. ${brandPrefix}-${new Date().getFullYear()}-CS101).`}><input required disabled={editing} value={f.exam_lab_id} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
+          <Field label="Exam Lab ID *" hint={`Students type this to log in (e.g. ${brandPrefix}-${CURRENT_YEAR}-CS101).`}><input required disabled={editing} value={f.exam_lab_id} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
           <Field label="Subject *">
             <select required value={f.subject_id} onChange={(e) => pickSubject(e.target.value)} disabled={live}>
               <option value="">Select subject…</option>

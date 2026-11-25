@@ -22,8 +22,12 @@ export default function ActivityTab({ slot }) {
   });
 
   const handleRefresh = async () => {
-    await Promise.all([msgs.reload(), audit.reload()]);
-    toast('Activity & audit trail updated', 'info');
+    try {
+      await Promise.all([msgs.reload(), audit.reload()]);
+      toast('Activity & audit trail updated', 'info');
+    } catch (e) {
+      toast(e.message || 'Failed to refresh activity', 'error');
+    }
   };
 
   return (

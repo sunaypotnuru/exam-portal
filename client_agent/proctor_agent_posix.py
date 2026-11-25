@@ -45,6 +45,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 IS_MAC = sys.platform == "darwin"

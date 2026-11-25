@@ -237,12 +237,17 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   }, []);
 
   const restRun = async (term, file) => {
-    const res = await studentApi.run(file, '');
-    if (!isMountedRef.current) return;
-    if (res.stdout) term.write(res.stdout);
-    if (res.stderr) term.write(`\x1b[31m${res.stderr}\x1b[0m`);
-    term.writeln(`\r\n\x1b[${res.exit_code === 0 ? '32' : '31'}m[Process exited with code ${res.exit_code}${res.duration != null ? ` in ${res.duration}s` : ''}]\x1b[0m`);
-    if (onDiagnostics) onDiagnostics(res.diagnostics || [], file);
+    try {
+      const res = await studentApi.run(file, '');
+      if (!isMountedRef.current) return;
+      if (res.stdout) term.write(res.stdout);
+      if (res.stderr) term.write(`\x1b[31m${res.stderr}\x1b[0m`);
+      term.writeln(`\r\n\x1b[${res.exit_code === 0 ? '32' : '31'}m[Process exited with code ${res.exit_code}${res.duration != null ? ` in ${res.duration}s` : ''}]\x1b[0m`);
+      if (onDiagnostics) onDiagnostics(res.diagnostics || [], file);
+    } catch (e) {
+      if (!isMountedRef.current) return;
+      term.writeln(`\r\n\x1b[31m[Execution Failed] ${e.message || 'Run error'}\x1b[0m`);
+    }
   };
 
   const run = async () => {

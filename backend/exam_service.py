@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import random
 import re
 import threading
@@ -45,6 +46,8 @@ from grading import output_matches, public_view, sanitize_test_cases, similarity
 from polyglot_sandbox import LANGUAGES, detect_language, safe_rel_path
 from security import hash_password, verify_password
 from seed_content import DEMO_SETS, GENERIC_SET_TEMPLATE
+
+logger = logging.getLogger("exam_service")
 
 SET_LETTERS = "ABCDEFGH"
 DEFAULT_YEARS = ["1st Year", "2nd Year", "3rd Year", "4th Year"]

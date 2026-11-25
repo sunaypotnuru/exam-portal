@@ -883,7 +883,13 @@ function Access({ user }) {
           designations={designations}
           departments={departments}
           onClose={() => setEditUser(null)}
-          onSaved={async () => setData(await facultyApi.users())}
+          onSaved={async () => {
+            try {
+              setData(await facultyApi.users());
+            } catch (e) {
+              toast(e.message || 'Failed to refresh users', 'error');
+            }
+          }}
         />
       )}
 
@@ -891,7 +897,13 @@ function Access({ user }) {
         <ResetPasswordModal
           targetUser={resetPwUser}
           onClose={() => setResetPwUser(null)}
-          onSaved={async () => setData(await facultyApi.users())}
+          onSaved={async () => {
+            try {
+              setData(await facultyApi.users());
+            } catch (e) {
+              toast(e.message || 'Failed to refresh users', 'error');
+            }
+          }}
         />
       )}
 

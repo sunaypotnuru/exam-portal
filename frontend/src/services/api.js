@@ -106,7 +106,12 @@ async function request(kind, method, path, body, opts = {}) {
     if (e && e.name === 'AbortError') throw e;
     throw new ApiError(0, 'Network error — cannot reach the exam server.');
   }
-  const text = await res.text();
+  let text = '';
+  try {
+    text = await res.text();
+  } catch {
+    text = '';
+  }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
   if (!res.ok) {
@@ -166,7 +171,12 @@ export const studentApi = {
     const headers = {};
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    const res = await fetch(url, { headers });
+    let res;
+    try {
+      res = await fetch(url, { headers });
+    } catch {
+      throw new ApiError(0, 'Network error — cannot download installer.');
+    }
     if (!res.ok) {
       let detail = `Download failed (${res.status})`;
       try {
@@ -197,13 +207,18 @@ export const studentApi = {
     const fd = new FormData();
     fd.append('file', blob, 'snapshot.jpg');
     const token = tokens.student();
-    const res = await fetch(`${API}/student/snapshot`, {
-      method: 'POST',
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: fd,
-    });
+    let res;
+    try {
+      res = await fetch(`${API}/student/snapshot`, {
+        method: 'POST',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: fd,
+      });
+    } catch {
+      throw new ApiError(0, 'Network error — cannot upload snapshot.');
+    }
     if (!res.ok) {
       throw new ApiError(res.status, 'Snapshot upload failed');
     }
