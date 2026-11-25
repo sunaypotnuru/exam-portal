@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Editor from '@monaco-editor/react';
-import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText } from 'lucide-react';
+import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText, Shuffle, RefreshCw, Layers, Crown } from 'lucide-react';
 import { SetBadge, Field, Empty, FacultyConfirmModal, executeWithConfirm } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
@@ -216,9 +216,16 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
 
 function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload, onDirtyChange }) {
   const toast = useToast();
+  const isMaster = active === 'SET_A';
+  const [syncAll, setSyncAll] = useState(true);
+  const [propagating, setPropagating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [confirmModal, setConfirmModal] = useState(null);
+
   const [draft, setDraft] = useState(() => ({
     title: initialSet?.title || `MCQ Paper — ${active.replace('_', ' ')}`,
-    description: initialSet?.description || 'Objective multiple-choice question paper.',
+    description: initialSet?.description || 'Objective multiple-choice question paper with anti-cheat jumbling.',
     questions: (initialSet?.questions || []).map((q, idx) => ({
       id: q.id || `q${idx + 1}`,
       question: q.question || q.title || '',
@@ -234,11 +241,42 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
       correct_option: q.correct_option || 'A',
       points: Number(q.points || q.marks || 1),
       negative_points: Number(q.negative_points || 0),
+      section: q.section || q.section_name || 'Section A',
+      max_attempt: q.max_attempt != null && q.max_attempt !== '' ? Number(q.max_attempt) : '',
+      choice_group: q.choice_group || '',
     })),
   }));
-  const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [confirmModal, setConfirmModal] = useState(null);
+
+  // Synchronize state when initialSet changes (e.g. reload or switching sets)
+  useEffect(() => {
+    if (initialSet) {
+      setDraft({
+        title: initialSet.title || `MCQ Paper — ${active.replace('_', ' ')}`,
+        description: initialSet.description || 'Objective multiple-choice question paper with anti-cheat jumbling.',
+        questions: (initialSet.questions || []).map((q, idx) => ({
+          id: q.id || `q${idx + 1}`,
+          question: q.question || q.title || '',
+          code_snippet: q.code_snippet || '',
+          options: (q.options && q.options.length)
+            ? q.options.map((o) => ({ id: o.id || 'A', text: o.text || '' }))
+            : [
+                { id: 'A', text: '' },
+                { id: 'B', text: '' },
+                { id: 'C', text: '' },
+                { id: 'D', text: '' },
+              ],
+          correct_option: q.correct_option || 'A',
+          points: Number(q.points || q.marks || 1),
+          negative_points: Number(q.negative_points || 0),
+          section: q.section || q.section_name || 'Section A',
+          max_attempt: q.max_attempt != null && q.max_attempt !== '' ? Number(q.max_attempt) : '',
+          choice_group: q.choice_group || '',
+        })),
+      });
+      setDirty(false);
+      if (onDirtyChange) onDirtyChange(false);
+    }
+  }, [initialSet?.id, initialSet?.updated_at, active]);
 
   const upd = (patch) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -257,7 +295,7 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
     updQ(qIdx, { options: nextOpts });
   };
 
-  const addQuestion = () => {
+  const addQuestion = (defaultSec = 'Section A') => {
     const newQ = {
       id: `q${Date.now().toString(36)}`,
       question: '',
@@ -271,6 +309,9 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
       correct_option: 'A',
       points: 2,
       negative_points: 0.5,
+      section: defaultSec,
+      max_attempt: '',
+      choice_group: '',
     };
     upd({ questions: [...draft.questions, newQ] });
   };
@@ -288,6 +329,20 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
     });
   };
 
+  const handlePropagate = async () => {
+    setPropagating(true);
+    try {
+      await facultyApi.propagateMCQSets(slot.id, 'SET_A');
+      toast('All derivative sets (B, C, D...) successfully derived from Set A with anti-cheat question and option swapping!', 'success', 6000);
+      onReload();
+      if (onSaved) onSaved();
+    } catch (e) {
+      toast(e.message || 'Failed to propagate question sets', 'error', 7000);
+    } finally {
+      setPropagating(false);
+    }
+  };
+
   const save = async () => {
     setBusy(true);
     try {
@@ -296,9 +351,16 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
         description: draft.description,
         files: [],
         test_cases: [],
-        questions: draft.questions,
+        questions: draft.questions.map((q) => ({
+          ...q,
+          max_attempt: q.max_attempt !== '' ? Number(q.max_attempt) : null,
+        })),
+        sync_all_sets: isMaster ? syncAll : false,
       });
-      toast(`${active.replace('_', ' ')} MCQ paper saved`, 'success');
+      toast(`${active.replace('_', ' ')} MCQ paper saved successfully.`, 'success');
+      if (isMaster && syncAll && (slot.num_sets || 1) > 1) {
+        toast(`Derivative sets (Sets B, C, D) automatically synchronized with anti-cheat shuffling.`, 'info', 5000);
+      }
       setDirty(false);
       if (onDirtyChange) onDirtyChange(false);
       onReload();
@@ -310,28 +372,193 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
     }
   };
 
-  const totalMarks = draft.questions.reduce((s, q) => s + Number(q.points || 0), 0);
+  // Extract distinct sections and calculate section-aware total marks
+  const sectionsMap = {};
+  draft.questions.forEach((q) => {
+    const s = q.section || 'Section A';
+    if (!sectionsMap[s]) {
+      sectionsMap[s] = { name: s, count: 0, points: 0, max_attempt: q.max_attempt || null, questions: [] };
+    }
+    sectionsMap[s].count += 1;
+    sectionsMap[s].points += Number(q.points || 0);
+    if (q.max_attempt && !sectionsMap[s].max_attempt) {
+      sectionsMap[s].max_attempt = q.max_attempt;
+    }
+    sectionsMap[s].questions.push(q);
+  });
+
+  const sectionKeys = Object.keys(sectionsMap);
+  let totalAchievableMarks = 0;
+  sectionKeys.forEach((k) => {
+    const sec = sectionsMap[k];
+    if (sec.max_attempt && Number(sec.max_attempt) > 0 && sec.questions.length > Number(sec.max_attempt)) {
+      const sortedPts = [...sec.questions].map((q) => Number(q.points || 0)).sort((a, b) => b - a);
+      totalAchievableMarks += sortedPts.slice(0, Number(sec.max_attempt)).reduce((a, b) => a + b, 0);
+    } else {
+      totalAchievableMarks += sec.points;
+    }
+  });
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <div style={{ fontSize: '.9rem', color: 'var(--muted, #9ca3af)' }}>
-          <b>{draft.questions.length}</b> Questions · <b>{totalMarks}</b> Total Marks
-          {slot.negative_marking && <span style={{ marginLeft: 8, color: '#f59e0b' }}>(Negative marking enabled)</span>}
+      {/* Top Controls & Status Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ fontSize: '.9rem', color: 'var(--muted, #9ca3af)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 700, color: 'var(--text, #0f172a)' }}>
+            {draft.questions.length} Questions
+          </span>
+          <span>·</span>
+          <span><b>{totalAchievableMarks}</b> Max Marks</span>
+          <span>·</span>
+          <span><b>{sectionKeys.length}</b> {sectionKeys.length === 1 ? 'Section' : 'Sections'}</span>
+          {slot.negative_marking && (
+            <span style={{ color: '#f59e0b', fontSize: '.8rem', background: 'rgba(245, 158, 11, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
+              Negative Marking Active (-{(Number(slot.negative_factor || 0.25) * 100).toFixed(0)}%)
+            </span>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {isMaster && (slot.num_sets || 1) > 1 && !frozen && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '.82rem', color: '#475569', cursor: 'pointer', marginRight: 4 }}>
+              <input
+                type="checkbox"
+                checked={syncAll}
+                onChange={(e) => setSyncAll(e.target.checked)}
+              />
+              Auto-sync Sets B, C... on save
+            </label>
+          )}
+
+          {isMaster && (slot.num_sets || 1) > 1 && !frozen && (
+            <button
+              className="f-btn sm"
+              onClick={handlePropagate}
+              disabled={propagating || busy || draft.questions.length === 0}
+              title="Generate Sets B, C, D with question swapping and choice shuffling"
+              style={{ background: '#f8fafc', borderColor: '#cbd5e1', color: '#1e293b' }}
+            >
+              <Shuffle size={14} color="#2563eb" /> {propagating ? 'Shuffling Sets…' : 'Shuffle & Sync Sets'}
+            </button>
+          )}
+
+          {!isMaster && !frozen && (
+            <button
+              className="f-btn sm"
+              onClick={handlePropagate}
+              disabled={propagating || busy}
+              title="Re-populate this set by jumbling questions from Master Set A"
+            >
+              <RefreshCw size={14} /> {propagating ? 'Syncing…' : 'Re-sync from Set A'}
+            </button>
+          )}
+
           {!frozen && (
-            <button className="f-btn sm" onClick={addQuestion} disabled={busy}>
+            <button className="f-btn sm" onClick={() => addQuestion(sectionKeys[0] || 'Section A')} disabled={busy}>
               <Plus size={14} /> Add Question
             </button>
           )}
+
           {!frozen && (
-            <button className="f-btn sm f-btn-primary" onClick={save} disabled={busy || !dirty}>
+            <button className="f-btn sm f-btn-primary" onClick={save} disabled={busy || (!dirty && !isMaster)}>
               <Save size={14} /> {dirty ? 'Save Questions' : 'Saved'}
             </button>
           )}
         </div>
       </div>
+
+      {/* Role Banner: Master Set vs Derived Set */}
+      {isMaster ? (
+        <div style={{
+          background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.08) 0%, rgba(79, 70, 229, 0.08) 100%)',
+          border: '1px solid rgba(59, 130, 246, 0.3)',
+          borderRadius: 8,
+          padding: '12px 16px',
+          marginBottom: 16,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Crown size={22} color="#2563eb" />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '.9rem', color: '#1e3a8a' }}>
+                Master Question Paper (Set A)
+              </div>
+              <div style={{ fontSize: '.8rem', color: '#3b82f6' }}>
+                Single-Input Architecture: Faculty inputs questions only once in Set A. The platform automatically generates derivative Sets (B, C, D) with distinct question sequence swapping, option shuffling, and internal choices.
+              </div>
+            </div>
+          </div>
+          {(slot.num_sets || 1) > 1 && (
+            <span className="badge badge-launched" style={{ background: '#2563eb', color: '#fff', fontSize: '.75rem', whiteSpace: 'nowrap' }}>
+              Master of {slot.num_sets} Sets
+            </span>
+          )}
+        </div>
+      ) : (
+        <div style={{
+          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(5, 150, 105, 0.08) 100%)',
+          border: '1px solid rgba(16, 185, 129, 0.3)',
+          borderRadius: 8,
+          padding: '12px 16px',
+          marginBottom: 16,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Shuffle size={20} color="#059669" />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '.9rem', color: '#065f46' }}>
+                Shuffled Variant Paper ({active.replace('_', ' ')})
+              </div>
+              <div style={{ fontSize: '.8rem', color: '#047857' }}>
+                This set was automatically permuted from Master Set A with randomized question order and jumbled option choices. You can customize it individually or re-sync from Set A anytime.
+              </div>
+            </div>
+          </div>
+          <span className="badge" style={{ background: '#059669', color: '#fff', fontSize: '.75rem', whiteSpace: 'nowrap' }}>
+            Auto-Jumbled Set
+          </span>
+        </div>
+      )}
+
+      {/* Sections Summary & Internal Choice Rules */}
+      {sectionKeys.length > 0 && (
+        <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+          {sectionKeys.map((k) => {
+            const sec = sectionsMap[k];
+            return (
+              <div
+                key={k}
+                style={{
+                  background: 'var(--surface, #ffffff)',
+                  border: '1px solid var(--border, #e2e8f0)',
+                  borderRadius: 6,
+                  padding: '8px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: '.82rem'
+                }}
+              >
+                <Layers size={14} color="#6366f1" />
+                <b>{k}</b>: <span>{sec.count} Questions</span>
+                <span style={{ color: '#94a3b8' }}>·</span>
+                {sec.max_attempt && Number(sec.max_attempt) > 0 ? (
+                  <span style={{ color: '#059669', fontWeight: 600 }}>
+                    Attempt any {sec.max_attempt} of {sec.count} (Internal Choice)
+                  </span>
+                ) : (
+                  <span style={{ color: '#64748b' }}>All {sec.count} Compulsory</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <div className="f-paper" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <section className="f-card">
@@ -345,29 +572,93 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
 
         {draft.questions.map((q, qIdx) => (
           <section key={q.id || qIdx} className="f-card" style={{ borderLeft: '4px solid var(--primary, #3b82f6)' }}>
-            <div className="f-card-head" style={{ marginBottom: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="f-card-head" style={{ marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span className="badge badge-launched" style={{ fontSize: '.8rem' }}>Question {qIdx + 1}</span>
                 <span className="mono" style={{ color: 'var(--muted, #9ca3af)', fontSize: '.75rem' }}>ID: {q.id}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 4, background: '#f1f5f9', padding: '2px 8px', borderRadius: 4, fontSize: '.78rem', color: '#334155' }}>
+                  <Layers size={12} /> {q.section || 'Section A'}
+                </span>
+                {q.choice_group && (
+                  <span style={{ background: '#fdf2f8', border: '1px solid #fbcfe8', padding: '2px 8px', borderRadius: 4, fontSize: '.75rem', color: '#db2777', fontWeight: 600 }}>
+                    OR Group: {q.choice_group}
+                  </span>
+                )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <label style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)' }}>Points:</label>
+                  <label style={{ fontSize: '.8rem', color: 'var(--muted, #9ca3af)' }}>Marks:</label>
                   <input
                     type="number"
                     min={0.5}
                     step={0.5}
                     value={q.points}
                     disabled={frozen}
-                    style={{ width: 64, padding: '4px 6px', fontSize: '.85rem' }}
+                    style={{ width: 56, padding: '4px 6px', fontSize: '.85rem' }}
                     onChange={(e) => updQ(qIdx, { points: Number(e.target.value) })}
                   />
                 </div>
+                {slot.negative_marking && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <label style={{ fontSize: '.8rem', color: '#f59e0b' }}>-Deduct:</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.25}
+                      value={q.negative_points}
+                      disabled={frozen}
+                      style={{ width: 56, padding: '4px 6px', fontSize: '.85rem' }}
+                      onChange={(e) => updQ(qIdx, { negative_points: Number(e.target.value) })}
+                    />
+                  </div>
+                )}
                 {!frozen && (
                   <button className="f-icon-btn danger" onClick={() => removeQuestion(qIdx)} title="Delete question">
                     <Trash2 size={15} />
                   </button>
                 )}
+              </div>
+            </div>
+
+            {/* Section & Choice Configuration Row */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10, marginBottom: 12, background: '#f8fafc', padding: 10, borderRadius: 6, border: '1px solid #e2e8f0' }}>
+              <div>
+                <label style={{ fontSize: '.75rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>
+                  Section / Part
+                </label>
+                <input
+                  value={q.section || 'Section A'}
+                  disabled={frozen}
+                  placeholder="e.g. Section A, Section B"
+                  style={{ width: '100%', padding: '5px 8px', fontSize: '.82rem' }}
+                  onChange={(e) => updQ(qIdx, { section: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '.75rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>
+                  Section Max Attempts (Optional)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={q.max_attempt ?? ''}
+                  disabled={frozen}
+                  placeholder="Leave empty for all compulsory"
+                  style={{ width: '100%', padding: '5px 8px', fontSize: '.82rem' }}
+                  onChange={(e) => updQ(qIdx, { max_attempt: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '.75rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>
+                  Choice Group (e.g. Q1_OR)
+                </label>
+                <input
+                  value={q.choice_group || ''}
+                  disabled={frozen}
+                  placeholder="Optional internal OR pairing"
+                  style={{ width: '100%', padding: '5px 8px', fontSize: '.82rem' }}
+                  onChange={(e) => updQ(qIdx, { choice_group: e.target.value })}
+                />
               </div>
             </div>
 
@@ -394,13 +685,15 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
             </Field>
 
             <div style={{ marginTop: 12 }}>
-              <label style={{ fontSize: '.82rem', fontWeight: 600, display: 'block', marginBottom: 6 }}>
-                Answer Options & Correct Key:
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <label style={{ fontSize: '.82rem', fontWeight: 600 }}>
+                  Answer Options & Correct Key (Anti-cheat will jumble choices per student):
+                </label>
+              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {q.options.map((opt, optIdx) => (
                   <div key={opt.id || optIdx} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: frozen ? 'default' : 'pointer' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: frozen ? 'default' : 'pointer' }} title="Mark as correct answer key">
                       <input
                         type="radio"
                         name={`correct_${q.id || qIdx}`}
@@ -418,7 +711,9 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
                       onChange={(e) => updOpt(qIdx, optIdx, e.target.value)}
                     />
                     {q.correct_option === opt.id && (
-                      <span style={{ fontSize: '.75rem', color: '#10b981', fontWeight: 600 }}>✓ Correct</span>
+                      <span style={{ fontSize: '.75rem', color: '#10b981', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <CheckCircle2 size={13} /> Correct Key
+                      </span>
                     )}
                   </div>
                 ))}
@@ -473,14 +768,56 @@ export default function PapersTab({ slot, editor, onSaved }) {
       {!editor && <div className="f-info"><Lock size={15} /> Question papers and test cases are read-only for invigilators.</div>}
       {frozen && editor && slot.status === 'LAUNCHED' && <div className="f-info"><Lock size={15} /> The exam is LIVE — question papers are frozen to protect integrity.</div>}
       {testsOnly && <div className="f-info">Exam completed — only test cases can be edited (then use “Evaluate all” in Results).</div>}
+
+      {/* Mode Info Bar */}
+      {slot.exam_type === 'MCQ' && (
+        <div style={{
+          background: '#f8fafc',
+          border: '1px solid #e2e8f0',
+          borderRadius: 8,
+          padding: '10px 14px',
+          marginBottom: 12,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 10
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '.85rem', color: '#1e293b' }}>
+            <span style={{ fontSize: '1.1rem' }}>📝</span>
+            <b>Objective MCQ Examination</b>
+            <span style={{ color: '#94a3b8' }}>·</span>
+            <span style={{ color: '#475569' }}>Anti-cheat question swapping & option jumbling active</span>
+            {slot.shuffle_questions && <span className="badge" style={{ fontSize: '.7rem', background: '#e0f2fe', color: '#0369a1' }}>Jumble Qs per Student</span>}
+            {slot.shuffle_options && <span className="badge" style={{ fontSize: '.7rem', background: '#f0fdf4', color: '#15803d' }}>Jumble Options per Student</span>}
+          </div>
+          <div style={{ fontSize: '.8rem', color: '#64748b' }}>
+            Single Master Set Input: Edit <b>SET A</b>, system handles sets B, C, D automatically
+          </div>
+        </div>
+      )}
+
+      {/* Set Tabs with Master & Shuffled indicator badges */}
       <div className="f-set-tabs">
-        {(slot.set_codes || []).map((s) => <button key={s} className={active === s ? 'on' : ''} onClick={() => handleSelectSet(s)}><SetBadge set={s} /> {s.replace('_', ' ')}</button>)}
+        {(slot.set_codes || []).map((s) => {
+          const isMaster = s === 'SET_A';
+          return (
+            <button key={s} className={active === s ? 'on' : ''} onClick={() => handleSelectSet(s)}>
+              <SetBadge set={s} /> {s.replace('_', ' ')}
+              {slot.exam_type === 'MCQ' && (
+                <span style={{ marginLeft: 6, fontSize: '.7rem', opacity: 0.85 }}>
+                  {isMaster ? '👑 Master' : '🔀 Shuffled'}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {!currentSet ? <Empty text="Set not found." /> : (
         slot.exam_type === 'MCQ' ? (
           <MCQPaperSetEditor
-            key={`${slot.id}-${active}`}
+            key={`${slot.id}-${active}-${currentSet?.updated_at || 'v1'}`}
             slot={slot}
             active={active}
             initialSet={currentSet}
@@ -491,7 +828,7 @@ export default function PapersTab({ slot, editor, onSaved }) {
           />
         ) : (
           <PaperSetEditor
-            key={`${slot.id}-${active}`}
+            key={`${slot.id}-${active}-${currentSet?.updated_at || 'v1'}`}
             slot={slot}
             active={active}
             initialSet={currentSet}

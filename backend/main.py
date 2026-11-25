@@ -843,6 +843,8 @@ class PaperIn(BaseModel):
     files: Optional[List[Dict[str, Any]]] = None
     test_cases: Optional[List[Dict[str, Any]]] = None
     questions: Optional[List[Dict[str, Any]]] = None
+    sync_all_sets: Optional[bool] = True
+    sections: Optional[List[Dict[str, Any]]] = None
 
 
 class MarksReq(BaseModel):
@@ -4105,6 +4107,20 @@ def slot_paper_update(
             user,
         )
     }
+
+
+class MCQPropagateReq(BaseModel):
+    master_code: str = "SET_A"
+
+
+@app.post("/api/faculty/slots/{slot_id}/mcq/propagate")
+def slot_mcq_propagate(
+    slot_id: str, req: MCQPropagateReq = MCQPropagateReq(), user=Depends(faculty_editor)
+):
+    slot = service.require_slot(slot_id)
+    _assert_slot_access(slot, user)
+    sets = service.propagate_mcq_sets(slot_id, req.master_code, user)
+    return {"success": True, "question_sets": sets}
 
 
 @app.post("/api/faculty/slots/{slot_id}/papers/{set_code}/test-run")

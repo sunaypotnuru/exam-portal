@@ -287,6 +287,7 @@ export const facultyApi = {
   messages: (id) => f('GET', `/faculty/slots/${enc(id)}/messages`),
   papers: (id) => f('GET', `/faculty/slots/${enc(id)}/papers`),
   savePaper: (id, set, body) => f('PUT', `/faculty/slots/${enc(id)}/papers/${enc(set)}`, body),
+  propagateMCQSets: (id, masterCode = 'SET_A') => f('POST', `/faculty/slots/${enc(id)}/mcq/propagate`, { master_code: masterCode }),
   testPaper: (id, set, files) => f('POST', `/faculty/slots/${enc(id)}/papers/${enc(set)}/test-run`, { files }),
   slotTelemetry: (id, params = {}) => f('GET', `/faculty/slots/${enc(id)}/telemetry?${new URLSearchParams(params)}`),
   telemetry: (params = {}) => f('GET', `/faculty/telemetry?${new URLSearchParams(params)}`),

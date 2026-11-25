@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock, Bookmark, ArrowLeft, ArrowRight,
   RotateCcw, Send, CheckCircle2,
-  Sun, Moon, Eye, EyeOff
+  Sun, Moon, Eye, EyeOff, Layers, Check
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
@@ -45,6 +45,8 @@ export default function StudentMCQView({
   const [showFinishPw, setShowFinishPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [paletteFilter, setPaletteFilter] = useState('all');
+  const [savedToast, setSavedToast] = useState(false);
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('uai_theme');
@@ -168,6 +170,9 @@ export default function StudentMCQView({
       };
     });
 
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 1800);
+
     try {
       await studentApi.mcqResponse(currentQ.id, optionId, isMarked);
     } catch (err) {
@@ -245,26 +250,46 @@ export default function StudentMCQView({
 
   // Summary counts for palette & submission
   const totalCount = questions.length;
-  let answeredCount = 0;
-  let markedCount = 0;
+  let answeredOnlyCount = 0;
+  let answeredAndReviewCount = 0;
+  let reviewOnlyCount = 0;
   let notAnsweredCount = 0;
   let notVisitedCount = 0;
 
   questions.forEach((q, idx) => {
     const r = responses[q.id];
-    if (r?.selected) {
-      answeredCount++;
-    }
-    if (r?.marked_review) {
-      markedCount++;
-    }
-    if (!r?.selected && visited.has(idx)) {
+    const isSel = !!r?.selected;
+    const isRev = !!r?.marked_review;
+    if (isSel && isRev) {
+      answeredAndReviewCount++;
+    } else if (isSel) {
+      answeredOnlyCount++;
+    } else if (isRev) {
+      reviewOnlyCount++;
+    } else if (visited.has(idx)) {
       notAnsweredCount++;
-    }
-    if (!visited.has(idx)) {
+    } else {
       notVisitedCount++;
     }
   });
+
+  const answeredCount = answeredOnlyCount + answeredAndReviewCount;
+  const markedCount = reviewOnlyCount + answeredAndReviewCount;
+
+  // Extract sections list
+  const sectionsList = useMemo(() => {
+    if (paper?.sections && paper.sections.length > 0) return paper.sections;
+    const m = {};
+    questions.forEach((q, idx) => {
+      const s = q.section || q.section_name || 'Section A';
+      if (!m[s]) {
+        m[s] = { name: s, startIndex: idx, count: 0, max_attempt: q.max_attempt ?? null };
+      }
+      m[s].count += 1;
+      if (q.max_attempt && !m[s].max_attempt) m[s].max_attempt = q.max_attempt;
+    });
+    return Object.values(m);
+  }, [paper?.sections, questions]);
 
   const isDark = theme === 'dark';
 
@@ -395,15 +420,70 @@ export default function StudentMCQView({
         <main style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '24px 32px', overflowY: 'auto' }}>
           {currentQ ? (
             <div style={{ maxWidth: 840, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', flex: 1 }}>
+              {/* Section Navigation Tabs */}
+              {sectionsList.length > 0 && (
+                <div style={{ display: 'flex', gap: 8, marginBottom: 14, overflowX: 'auto', paddingBottom: 4 }}>
+                  {sectionsList.map((sec) => {
+                    const isSecActive = (currentQ?.section || currentQ?.section_name || 'Section A') === sec.name;
+                    const secQs = questions.filter(q => (q.section || q.section_name || 'Section A') === sec.name);
+                    const ansCount = secQs.filter(q => responses[q.id]?.selected).length;
+                    return (
+                      <button
+                        key={sec.name}
+                        onClick={() => goToQuestion(sec.startIndex)}
+                        style={{
+                          padding: '7px 12px',
+                          borderRadius: 6,
+                          border: isSecActive ? `2px solid ${mcqColors.accent}` : `1px solid ${mcqColors.border}`,
+                          background: isSecActive ? (isDark ? 'rgba(59, 130, 246, 0.18)' : '#eff6ff') : (isDark ? '#16151b' : '#ffffff'),
+                          color: isSecActive ? (isDark ? '#60a5fa' : '#2563eb') : mcqColors.text,
+                          fontWeight: isSecActive ? 700 : 500,
+                          fontSize: '.82rem',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        <Layers size={13} />
+                        <span>{sec.name}</span>
+                        <span style={{ fontSize: '.74rem', opacity: 0.85, background: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.06)', padding: '1px 6px', borderRadius: 4 }}>
+                          {ansCount}/{sec.count} {sec.max_attempt ? `(Any ${sec.max_attempt})` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Question Header Meta */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: `1px solid ${mcqColors.border}`, paddingBottom: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, borderBottom: `1px solid ${mcqColors.border}`, paddingBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: '1.1rem', fontWeight: 700, color: mcqColors.accent }}>
                     Question {currentIdx + 1}
                   </span>
                   <span style={{ fontSize: '.8rem', color: mcqColors.muted }}>of {totalCount}</span>
+                  <span style={{ fontSize: '.75rem', fontWeight: 600, background: isDark ? '#232541' : '#e2e8f0', color: mcqColors.text, padding: '2px 8px', borderRadius: 4 }}>
+                    {currentQ.section || 'Section A'}
+                  </span>
+                  {currentQ.max_attempt && (
+                    <span style={{ fontSize: '.75rem', color: '#059669', background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
+                      Attempt any {currentQ.max_attempt} in this section
+                    </span>
+                  )}
+                  {currentQ.choice_group && (
+                    <span style={{ fontSize: '.75rem', color: '#db2777', background: 'rgba(219, 39, 119, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
+                      OR Group: {currentQ.choice_group}
+                    </span>
+                  )}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  {savedToast && (
+                    <span style={{ fontSize: '.75rem', color: '#10b981', display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600, background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: 4 }}>
+                      <Check size={12} /> Auto-Saved
+                    </span>
+                  )}
                   <span style={{ fontSize: '.8rem', color: '#10b981', fontWeight: 600 }}>
                     +{currentQ.points || 1} Mark{(currentQ.points || 1) > 1 ? 's' : ''}
                   </span>
@@ -594,37 +674,71 @@ export default function StudentMCQView({
           padding: 18,
           flexShrink: 0
         }}>
-          <div style={{ fontWeight: 700, fontSize: '.9rem', marginBottom: 12, color: mcqColors.text }}>
+          <div style={{ fontWeight: 700, fontSize: '.9rem', marginBottom: 10, color: mcqColors.text }}>
             Question Palette
+          </div>
+
+          {/* Quick Filter Pills */}
+          <div style={{ display: 'flex', gap: 4, marginBottom: 12, overflowX: 'auto', paddingBottom: 2 }}>
+            {[
+              ['all', `All (${totalCount})`],
+              ['answered', `Answered (${answeredCount})`],
+              ['not_answered', `Unanswered (${notAnsweredCount})`],
+              ['review', `Review (${markedCount})`],
+            ].map(([k, label]) => (
+              <button
+                key={k}
+                onClick={() => setPaletteFilter(k)}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: 4,
+                  fontSize: '.72rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: paletteFilter === k ? `1px solid ${mcqColors.accent}` : `1px solid ${mcqColors.border}`,
+                  background: paletteFilter === k ? (isDark ? 'rgba(59, 130, 246, 0.25)' : '#eff6ff') : 'transparent',
+                  color: paletteFilter === k ? (isDark ? '#60a5fa' : '#2563eb') : mcqColors.muted,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           {/* Palette Color Legend */}
           <div style={{
             display: 'grid',
             gridTemplateColumns: '1fr 1fr',
-            gap: 8,
-            marginBottom: 16,
+            gap: 6,
+            marginBottom: 14,
             background: mcqColors.paletteLegendBg,
             border: `1px solid ${mcqColors.border}`,
-            padding: 10,
+            padding: 8,
             borderRadius: 6,
-            fontSize: '.74rem',
+            fontSize: '.72rem',
             color: mcqColors.muted
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 12, height: 12, borderRadius: 2, background: '#10b981' }} />
-              <span>Answered ({answeredCount})</span>
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: '#10b981' }} />
+              <span>Answered ({answeredOnlyCount})</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 12, height: 12, borderRadius: 2, background: '#ef4444' }} />
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: '#ef4444' }} />
               <span>Not Answered ({notAnsweredCount})</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 12, height: 12, borderRadius: 2, background: '#8b5cf6' }} />
-              <span>Review ({markedCount})</span>
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: '#8b5cf6' }} />
+              <span>Review Only ({reviewOnlyCount})</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 12, height: 12, borderRadius: 2, background: isDark ? '#232541' : '#cbd5e1' }} />
+              <span style={{ position: 'relative', width: 10, height: 10, borderRadius: 2, background: '#8b5cf6' }}>
+                <span style={{ position: 'absolute', top: -1, right: -1, width: 4, height: 4, borderRadius: '50%', background: '#10b981' }} />
+              </span>
+              <span>Answered & Rev ({answeredAndReviewCount})</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, gridColumn: 'span 2' }}>
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: isDark ? '#334155' : '#cbd5e1' }} />
               <span>Not Visited ({notVisitedCount})</span>
             </div>
           </div>
@@ -641,10 +755,15 @@ export default function StudentMCQView({
           }}>
             {questions.map((q, idx) => {
               const r = responses[q.id];
-              const isSelected = r?.selected;
-              const isMarked = r?.marked_review;
+              const isSelected = !!r?.selected;
+              const isMarked = !!r?.marked_review;
               const isCurr = idx === currentIdx;
               const hasVisited = visited.has(idx);
+
+              // Filter logic
+              if (paletteFilter === 'answered' && !isSelected) return null;
+              if (paletteFilter === 'not_answered' && (isSelected || !hasVisited)) return null;
+              if (paletteFilter === 'review' && !isMarked) return null;
 
               let bg = isDark ? '#232541' : '#e2e8f0'; // default not visited
               let color = isDark ? '#cbd5e1' : '#475569';
@@ -664,6 +783,7 @@ export default function StudentMCQView({
                   key={q.id || idx}
                   onClick={() => goToQuestion(idx)}
                   style={{
+                    position: 'relative',
                     height: 38,
                     borderRadius: 6,
                     border: isCurr ? `2px solid ${mcqColors.accent}` : 'none',
@@ -678,6 +798,21 @@ export default function StudentMCQView({
                   title={`Question ${idx + 1}`}
                 >
                   {idx + 1}
+                  {isSelected && isMarked && (
+                    <span
+                      title="Answered & Marked for Review"
+                      style={{
+                        position: 'absolute',
+                        top: 2,
+                        right: 2,
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: '#10b981',
+                        border: '1px solid #ffffff'
+                      }}
+                    />
+                  )}
                 </button>
               );
             })}
@@ -757,6 +892,29 @@ export default function StudentMCQView({
               <div>Unattempted: <b style={{ color: '#dc2626' }}>{totalCount - answeredCount}</b></div>
               <div>Marked Review: <b style={{ color: '#8b5cf6' }}>{markedCount}</b></div>
             </div>
+
+            {/* Section Breakdown in Submit Modal */}
+            {sectionsList.length > 0 && (
+              <div style={{ marginBottom: 16, background: mcqColors.modalCardBg, border: `1px solid ${mcqColors.border}`, borderRadius: 8, padding: 12 }}>
+                <div style={{ fontSize: '.75rem', fontWeight: 700, color: mcqColors.muted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                  Section-wise Breakdown
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {sectionsList.map((sec) => {
+                    const secQs = questions.filter(q => (q.section || q.section_name || 'Section A') === sec.name);
+                    const ansCount = secQs.filter(q => responses[q.id]?.selected).length;
+                    return (
+                      <div key={sec.name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '.82rem' }}>
+                        <span><b>{sec.name}</b> {sec.max_attempt ? `(Attempt max ${sec.max_attempt})` : '(All compulsory)'}</span>
+                        <span style={{ fontWeight: 600, color: ansCount >= (sec.max_attempt || sec.count) ? '#10b981' : '#f59e0b' }}>
+                          {ansCount} of {sec.count} answered
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {submitError && (
               <div style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid #ef4444', color: '#dc2626', padding: '8px 12px', borderRadius: 6, fontSize: '.85rem', marginBottom: 14 }}>

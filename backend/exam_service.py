@@ -949,6 +949,8 @@ class ExamService:
                 raise ServiceError(400, "Entry and finish passwords must be different.")
         clean["updated_at"] = utcnow()
         old_sets = slot["num_sets"]
+        old_exam_type = slot.get("exam_type", "LAB")
+        new_exam_type = clean.get("exam_type", old_exam_type)
         repo.update("exam_slots", clean, {"id": slot["id"]})
         self._invalidate_slot(slot)
         new_sets = clean.get("num_sets", old_sets)
@@ -959,7 +961,7 @@ class ExamService:
                     "question_sets", {"slot_id": slot["id"]}, columns="set_code"
                 )
             }
-            exam_type = clean.get("exam_type", slot.get("exam_type", "LAB"))
+            exam_type = new_exam_type
             for code in set_codes(new_sets):
                 if code not in existing:
                     if exam_type == "MCQ":
@@ -969,6 +971,17 @@ class ExamService:
             for code in existing - set(set_codes(new_sets)):
                 repo.delete("question_sets", {"slot_id": slot["id"], "set_code": code})
             self.shuffle_sets(slot["id"], actor, mode="round_robin", quiet=True)
+        elif new_exam_type != old_exam_type:
+            # Exam type transitioned between LAB and MCQ in DRAFT
+            for code in set_codes(new_sets):
+                existing_qs = repo.select(
+                    "question_sets", {"id": f"{slot['id']}:{code}"}, limit=1
+                )
+                qs = existing_qs[0] if existing_qs else {}
+                if new_exam_type == "MCQ" and not qs.get("questions"):
+                    self._write_template_mcq_set(slot["id"], code)
+                elif new_exam_type == "LAB" and not qs.get("files"):
+                    self._write_template_set(slot["id"], code)
         self.audit(
             actor["email"],
             actor["role"],
@@ -1293,6 +1306,13 @@ class ExamService:
                             {"id": chr(65 + len(clean_opts)), "text": opt.strip()}
                         )
                 pts = float(q.get("points") or q.get("marks") or 1.0)
+                sec = str(q.get("section") or q.get("section_name") or "Section A").strip()
+                max_att = None
+                if q.get("max_attempt") is not None and str(q.get("max_attempt")).strip() != "":
+                    try:
+                        max_att = max(1, int(q.get("max_attempt")))
+                    except (ValueError, TypeError):
+                        max_att = None
                 clean_questions.append(
                     {
                         "id": str(q.get("id") or f"q{len(clean_questions)+1}").strip(),
@@ -1309,9 +1329,41 @@ class ExamService:
                         "points": pts,
                         "marks": pts,
                         "negative_points": float(q.get("negative_points") or 0.0),
+                        "section": sec,
+                        "section_name": sec,
+                        "max_attempt": max_att,
+                        "choice_group": str(q.get("choice_group") or "").strip(),
                         "entry_file": str(q.get("entry_file", "")),
                     }
                 )
+
+        # Section-aware total marks calculation for MCQ
+        if clean_questions:
+            sec_groups = {}
+            for q in clean_questions:
+                s_name = q.get("section") or "Section A"
+                sec_groups.setdefault(s_name, []).append(q)
+            calc_mcq_total = 0.0
+            for s_name, s_qs in sec_groups.items():
+                s_max = next(
+                    (q["max_attempt"] for q in s_qs if q.get("max_attempt") is not None),
+                    None,
+                )
+                if s_max is not None and len(s_qs) > s_max:
+                    sorted_pts = sorted(
+                        [float(q.get("points") or 1.0) for q in s_qs], reverse=True
+                    )
+                    calc_mcq_total += sum(sorted_pts[:s_max])
+                else:
+                    calc_mcq_total += sum(float(q.get("points") or 1.0) for q in s_qs)
+        else:
+            calc_mcq_total = 0.0
+
+        total_marks = (
+            sum(t["marks"] for t in tests)
+            if tests
+            else calc_mcq_total
+        )
         row_data = {
             "id": f"{slot_id}:{code}",
             "slot_id": slot_id,
@@ -1321,8 +1373,7 @@ class ExamService:
             "files": clean_files,
             "test_cases": tests,
             "questions": clean_questions,
-            "total_marks": sum(t["marks"] for t in tests)
-            or sum(q["points"] for q in clean_questions),
+            "total_marks": total_marks,
             "updated_at": utcnow(),
         }
         repo.upsert("question_sets", row_data, "id")
@@ -1382,8 +1433,117 @@ class ExamService:
                 data.get("test_cases", cur.get("test_cases", [])),
                 data.get("questions", cur.get("questions", [])),
             )
+            # Single master set input: Auto-propagate to SET_B, SET_C... with randomized question & option jumbling
+            if (
+                slot.get("exam_type") == "MCQ"
+                and code == "SET_A"
+                and data.get("sync_all_sets", True)
+            ):
+                try:
+                    self.propagate_mcq_sets(slot["id"], "SET_A", actor)
+                except Exception as p_err:
+                    logger.warning(
+                        f"Failed to auto-propagate MCQ sets from SET_A: {p_err}"
+                    )
         self.audit(actor["email"], actor["role"], "PAPER_UPDATED", slot["id"], code)
         return repo.select("question_sets", {"id": f"{slot['id']}:{code}"}, limit=1)[0]
+
+    def propagate_mcq_sets(
+        self,
+        slot_id: str,
+        master_code: str = "SET_A",
+        actor: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        slot = self.require_slot(slot_id)
+        if slot["status"] == "LAUNCHED":
+            raise ServiceError(409, "Question papers are frozen while the exam is LIVE.")
+
+        master_rows = repo.select(
+            "question_sets", {"id": f"{slot['id']}:{master_code}"}, limit=1
+        )
+        if not master_rows or not master_rows[0].get("questions"):
+            return repo.select("question_sets", {"slot_id": slot["id"]})
+
+        master_qs = master_rows[0]
+        master_questions = master_qs.get("questions") or []
+        all_codes = set_codes(slot["num_sets"])
+        derivative_codes = [c for c in all_codes if c != master_code]
+
+        for code in derivative_codes:
+            letter = code.split("_")[1] if "_" in code else code[-1]
+            seed_str = f"set_jumble:{slot['id']}:{code}"
+            set_seed = int(hashlib.sha256(seed_str.encode()).hexdigest()[:14], 16)
+            rng = random.Random(set_seed)
+
+            # Group questions by section so sections maintain their relative structure
+            sections_map: Dict[str, List[Dict[str, Any]]] = {}
+            for q in master_questions:
+                sec = q.get("section") or "Section A"
+                sections_map.setdefault(sec, []).append(q)
+
+            derived_questions: List[Dict[str, Any]] = []
+            for sec, sec_questions in sections_map.items():
+                # Jumble questions within section
+                shuffled_sec_q = rng.sample(sec_questions, len(sec_questions))
+                for q in shuffled_sec_q:
+                    opts = [dict(o) for o in (q.get("options") or [])]
+                    orig_correct_id = str(q.get("correct_option") or "").strip().upper()
+                    correct_text = next(
+                        (
+                            str(o.get("text", "")).strip()
+                            for o in opts
+                            if str(o.get("id", "")).strip().upper() == orig_correct_id
+                        ),
+                        None,
+                    )
+
+                    # Jumble options
+                    shuffled_opts = rng.sample(opts, len(opts))
+                    reindexed_opts = []
+                    new_correct_id = "A"
+                    for o_idx, opt in enumerate(shuffled_opts):
+                        new_letter = chr(65 + o_idx)
+                        reindexed_opts.append(
+                            {
+                                "id": new_letter,
+                                "text": str(opt.get("text", "")).strip(),
+                            }
+                        )
+                        if (
+                            correct_text is not None
+                            and str(opt.get("text", "")).strip() == correct_text
+                        ):
+                            new_correct_id = new_letter
+
+                    new_q = dict(q)
+                    new_q["options"] = reindexed_opts
+                    new_q["correct_option"] = new_correct_id
+                    derived_questions.append(new_q)
+
+            # Write derivative set
+            self._write_question_set(
+                slot_id=slot["id"],
+                code=code,
+                title=f"MCQ Question Paper — Set {letter}",
+                description=master_qs.get(
+                    "description", f"Objective examination paper for Set {letter}."
+                ),
+                files=[],
+                test_cases=[],
+                questions=derived_questions,
+            )
+
+        if actor:
+            self.audit(
+                actor["email"],
+                actor["role"],
+                "MCQ_SETS_AUTO_PROPAGATED",
+                slot["id"],
+                master_code,
+                {"target_sets": derivative_codes},
+            )
+
+        return repo.select("question_sets", {"slot_id": slot["id"]})
 
     def student_question_paper(
         self, slot: Dict[str, Any], cand: Dict[str, Any]
@@ -1446,24 +1606,40 @@ class ExamService:
         rows = repo.select(
             "question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1
         )
+        if not rows or not rows[0].get("questions"):
+            master_rows = repo.select(
+                "question_sets", {"id": f"{slot['id']}:SET_A"}, limit=1
+            )
+            if master_rows and master_rows[0].get("questions"):
+                rows = master_rows
         if not rows:
             return {
                 "set_code": cand["assigned_set"],
                 "title": cand["assigned_set"],
                 "questions": [],
                 "responses": {},
+                "sections": [],
             }
         q_set = rows[0]
         raw_questions = [dict(q) for q in (q_set.get("questions") or [])]
 
-        # 1. Deterministic Question Jumbling per candidate
+        # 1. Deterministic Question Jumbling per candidate (preserving section integrity)
         if slot.get("shuffle_questions", True):
             seed_str = (
                 f"mcq:q:{slot['id']}:{cand['roll_number']}:{cand['assigned_set']}"
             )
             q_seed = int(hashlib.sha256(seed_str.encode()).hexdigest()[:14], 16)
             q_rng = random.Random(q_seed)
-            q_rng.shuffle(raw_questions)
+            sec_dict: Dict[str, List[Dict[str, Any]]] = {}
+            for q in raw_questions:
+                s = str(q.get("section") or q.get("section_name") or "Section A").strip()
+                sec_dict.setdefault(s, []).append(q)
+            jumbled_q = []
+            for s_name, s_qs in sec_dict.items():
+                shuffled_sec = list(s_qs)
+                q_rng.shuffle(shuffled_sec)
+                jumbled_q.extend(shuffled_sec)
+            raw_questions = jumbled_q
 
         # 2. Deterministic Option Jumbling per question per candidate + strip correct_option
         sanitized = []
@@ -1479,6 +1655,13 @@ class ExamService:
                 opt_rng = random.Random(opt_seed)
                 opt_rng.shuffle(opts)
 
+            max_att = None
+            if q.get("max_attempt") is not None and str(q.get("max_attempt")).strip() != "":
+                try:
+                    max_att = max(1, int(q["max_attempt"]))
+                except (ValueError, TypeError):
+                    max_att = None
+
             sanitized.append(
                 {
                     "id": str(q.get("id") or f"q{idx+1}"),
@@ -1488,6 +1671,10 @@ class ExamService:
                     "options": opts,
                     "points": float(q.get("points") or 1.0),
                     "negative_points": float(q.get("negative_points") or 0.0),
+                    "section": str(q.get("section") or q.get("section_name") or "Section A").strip(),
+                    "section_name": str(q.get("section_name") or q.get("section") or "Section A").strip(),
+                    "max_attempt": max_att,
+                    "choice_group": str(q.get("choice_group") or "").strip(),
                 }
             )
 
@@ -1496,6 +1683,22 @@ class ExamService:
         )
         responses = dict(cand_fresh.get("mcq_responses") or {})
 
+        # Collect distinct sections with their rules
+        sections_summary = []
+        seen_sections = set()
+        for q in sanitized:
+            s_name = q.get("section") or "Section A"
+            if s_name not in seen_sections:
+                seen_sections.add(s_name)
+                s_qs = [item for item in sanitized if (item.get("section") or "Section A") == s_name]
+                s_max = next((item["max_attempt"] for item in s_qs if item.get("max_attempt") is not None), None)
+                sections_summary.append({
+                    "name": s_name,
+                    "total_questions": len(s_qs),
+                    "max_attempt": s_max,
+                    "instructions": f"Attempt any {s_max} of {len(s_qs)} questions" if s_max else f"Answer all {len(s_qs)} questions",
+                })
+
         return {
             "slot_id": slot["id"],
             "set_code": cand["assigned_set"],
@@ -1503,6 +1706,7 @@ class ExamService:
             "description": q_set.get("description", ""),
             "total_questions": len(sanitized),
             "questions": sanitized,
+            "sections": sections_summary,
             "responses": responses,
             "negative_marking": bool(slot.get("negative_marking")),
             "negative_factor": float(slot.get("negative_factor") or 0.25),
@@ -1564,7 +1768,19 @@ class ExamService:
                 "question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1
             )
             raw_questions = (qs_rows[0].get("questions") or []) if qs_rows else []
+            if not raw_questions:
+                master_qs = repo.select(
+                    "question_sets", {"id": f"{slot['id']}:SET_A"}, limit=1
+                )
+                raw_questions = (master_qs[0].get("questions") or []) if master_qs else []
+
             responses = dict(cand.get("mcq_responses") or {})
+
+            # Group by section for internal choice and attempt limits
+            sec_groups: Dict[str, List[Dict[str, Any]]] = {}
+            for q in raw_questions:
+                s_name = str(q.get("section") or q.get("section_name") or "Section A").strip()
+                sec_groups.setdefault(s_name, []).append(q)
 
             total_questions = len(raw_questions)
             attempted = 0
@@ -1574,36 +1790,109 @@ class ExamService:
             earned_score = 0.0
             max_score = 0.0
             total_deductions = 0.0
+            sections_result = []
 
             neg_enabled = bool(slot.get("negative_marking"))
             default_factor = float(slot.get("negative_factor") or 0.25)
 
-            for q in raw_questions:
-                qid = str(q.get("id"))
-                q_points = float(q.get("points") or 1.0)
-                max_score += q_points
-                correct_opt = str(q.get("correct_option") or "").strip().upper()
-                resp = responses.get(qid) or {}
-                sel = resp.get("selected")
-                sel_clean = str(sel).strip().upper() if sel else ""
+            for s_name, s_qs in sec_groups.items():
+                s_max_attempt = next(
+                    (q.get("max_attempt") for q in s_qs if q.get("max_attempt") is not None),
+                    None
+                )
+                sec_attempted = 0
+                sec_correct = 0
+                sec_incorrect = 0
+                sec_unanswered = 0
 
-                if sel_clean:
-                    attempted += 1
-                    if sel_clean == correct_opt:
-                        correct += 1
-                        earned_score += q_points
-                    else:
-                        incorrect += 1
-                        if neg_enabled:
-                            q_neg = q.get("negative_points")
-                            if q_neg is not None and str(q_neg).strip() != "":
-                                penalty = abs(float(q_neg))
+                evaluated_items = []
+                for q in s_qs:
+                    qid = str(q.get("id"))
+                    q_points = float(q.get("points") or 1.0)
+                    correct_opt = str(q.get("correct_option") or "").strip().upper()
+                    resp = responses.get(qid) or {}
+                    sel = resp.get("selected")
+                    sel_clean = str(sel).strip().upper() if sel else ""
+
+                    if sel_clean:
+                        sec_attempted += 1
+                        is_corr = (sel_clean == correct_opt)
+                        if is_corr:
+                            sec_correct += 1
+                            item_net = q_points
+                            penalty = 0.0
+                        else:
+                            sec_incorrect += 1
+                            if neg_enabled:
+                                q_neg = q.get("negative_points")
+                                if q_neg is not None and str(q_neg).strip() != "":
+                                    penalty = abs(float(q_neg))
+                                else:
+                                    penalty = abs(q_points * default_factor)
                             else:
-                                penalty = abs(q_points * default_factor)
-                            earned_score -= penalty
-                            total_deductions += penalty
+                                penalty = 0.0
+                            item_net = -penalty
+                        evaluated_items.append({
+                            "question_id": qid,
+                            "points": q_points,
+                            "is_correct": is_corr,
+                            "penalty": penalty,
+                            "net_points": item_net,
+                            "choice_group": str(q.get("choice_group") or "").strip(),
+                        })
+                    else:
+                        sec_unanswered += 1
+
+                # If internal choice groups exist ("OR" pairs), select the best net score per group
+                cg_filtered = []
+                grouped_by_cg: Dict[str, List[Dict[str, Any]]] = {}
+                for it in evaluated_items:
+                    cg = it["choice_group"]
+                    if cg:
+                        grouped_by_cg.setdefault(cg, []).append(it)
+                    else:
+                        cg_filtered.append(it)
+                for cg, group in grouped_by_cg.items():
+                    group.sort(key=lambda x: x["net_points"], reverse=True)
+                    cg_filtered.append(group[0])
+
+                # Internal Choice rule: If section has max_attempt, take the top N answers (Best-N rule)
+                if s_max_attempt is not None and len(cg_filtered) > s_max_attempt:
+                    cg_filtered.sort(key=lambda x: x["net_points"], reverse=True)
+                    counted_items = cg_filtered[:s_max_attempt]
                 else:
-                    unanswered += 1
+                    counted_items = cg_filtered
+
+                sec_score = sum(it["net_points"] for it in counted_items)
+                sec_score = max(0.0, sec_score)
+                sec_deductions = sum(it["penalty"] for it in counted_items)
+
+                # Section max score: sum of top max_attempt question point values in this section
+                if s_max_attempt is not None and len(s_qs) > s_max_attempt:
+                    sorted_pts = sorted([float(q.get("points") or 1.0) for q in s_qs], reverse=True)
+                    sec_max_score = sum(sorted_pts[:s_max_attempt])
+                else:
+                    sec_max_score = sum(float(q.get("points") or 1.0) for q in s_qs)
+
+                attempted += sec_attempted
+                correct += sec_correct
+                incorrect += sec_incorrect
+                unanswered += sec_unanswered
+                earned_score += sec_score
+                max_score += sec_max_score
+                total_deductions += sec_deductions
+
+                sections_result.append({
+                    "section_name": s_name,
+                    "total_questions": len(s_qs),
+                    "max_attempt": s_max_attempt,
+                    "attempted": sec_attempted,
+                    "counted_attempts": len(counted_items),
+                    "correct": sec_correct,
+                    "incorrect": sec_incorrect,
+                    "score": round(sec_score, 2),
+                    "max_score": round(sec_max_score, 2),
+                })
 
             final_score = max(0.0, round(earned_score, 2))
             max_score = round(max_score, 2)
@@ -1619,6 +1908,7 @@ class ExamService:
                 "max_score": max_score,
                 "percentage": percentage,
                 "negative_deductions": round(total_deductions, 2),
+                "sections": sections_result,
             }
 
             now = utcnow()

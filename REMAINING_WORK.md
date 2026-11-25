@@ -184,7 +184,7 @@ The application has been verified across all target environments:
   - Password visibility toggle (eye icon) on all login screens.
   - Custom delete confirmation modals with persistent "Don't show this again" preferences.
 - **Faculty Portal Stability & ReferenceError Resolution**:
-  - Fixed runtime `ReferenceError: useRef is not defined` in `CandidateDrawer.jsx` to ensure seamless loading of candidate telemetry, code timelines, and live proctoring drawers.
+  - Fixed runtime `ReferenceError: useRef is not defined` and `fetchedAtRef is not defined` in `CandidateDrawer.jsx` and `MonitorTab.jsx` to ensure seamless loading of candidate telemetry, code timelines, and live proctoring drawers.
 - **Exam Conclusion Waiting Screen Contrast & Branding**:
   - High-contrast, dynamic branding for university and institution names on the post-exam sealed completion screen (`#38bdf8` vivid blue in dark mode, `#0284c7` in light mode) across light and dark themes.
 - **Student Examination Window UI Scaling**:
@@ -192,6 +192,35 @@ The application has been verified across all target environments:
 - **Lifetime Anomaly Count Preservation Across Workstation Unlock**:
   - When an invigilator or faculty member unlocks a locked workstation, current strike points reset to 0 to prevent immediate re-locking, but the **total historical anomaly count** is permanently preserved and prominently displayed in the Results / Submissions tab.
   - Clicking on the anomaly badge in the Submissions tab opens the candidate's complete anomaly breakdown directly in `CandidateDrawer`.
+
+---
+
+### ✅ 9. Enterprise-Grade MCQ System, Single Master Set & Internal Choice Best-N Scoring
+- **Single Master Set Authoring & Automated Derivative Set Generation**:
+  - Faculty author questions only once in `SET_A` (Master Set).
+  - The application automatically generates derivative sets (`SET_B`, `SET_C`, `SET_D`, etc.) with randomized question sequence and choice option shuffling (choices A/B/C/D permuted per question) while dynamically re-keying the `correct_option` to the new letter.
+  - On-demand propagation endpoint `POST /api/faculty/slots/{slot_id}/mcq/propagate` and automatic synchronization on saving `SET_A`.
+  - Fallback guarantee: If a candidate's assigned set is unpopulated, `get_student_mcq_paper` automatically falls back to `SET_A` before applying candidate-specific deterministic shuffling.
+- **Internal Choice & Sectional Architecture**:
+  - Multi-section examination support (e.g., Section A: Compulsory, Section B: "Answer any 5 out of 8").
+  - Section-level `max_attempt` configuration and choice groups ("OR" question pairing, e.g. "Q1A OR Q1B").
+  - **University Standard Best-N Evaluation**: If a student attempts more questions than `max_attempt` in a section, the grading engine evaluates and scores their top N highest-scoring answers, disregarding lower-scoring extras without penalty.
+  - Accurate negative marking per question or default fractional penalty with detailed section-by-section breakdown in submission results.
+- **Competitive Examination MCQ Candidate Experience**:
+  - Dual-tone TCS iON style Question Palette:
+    * 🟢 Answered (`#10b981`)
+    * 🔴 Not Answered / Visited (`#ef4444`)
+    * 🟣 Review Only (`#8b5cf6`)
+    * 🟣🟢 Answered & Marked for Review (`#8b5cf6` with green dot indicator — evaluated)
+    * ⚪ Not Visited (Grey `#334155` / `#cbd5e1`)
+  - Section Navigation Tabs above question canvas with real-time answered counters (e.g. `3/5 answered`).
+  - Quick Filter Pills (`All`, `Answered`, `Unanswered`, `Review`).
+  - Real-time `✓ Auto-Saved` confirmation pill on option selection.
+  - `Clear Response` action button allowing candidates to unselect chosen options.
+  - Section-by-section submission summary modal before final confirmation.
+- **Dynamic State Synchronization & Draft Mode Switching**:
+  - Resolved `PapersTab.jsx` state desynchronization on browser refresh by introducing dynamic React keys (`${slot.id}-${active}-${currentSet?.updated_at || 'v1'}`) and state synchronization hooks.
+  - Enabled seamless toggling between `LAB` and `MCQ` exam modes while slots remain in `DRAFT`.
 
 ---
 

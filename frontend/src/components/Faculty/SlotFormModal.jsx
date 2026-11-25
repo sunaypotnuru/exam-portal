@@ -122,7 +122,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   }, [brandPrefix, slot]);
 
   const setExamType = (type) => {
-    if (editing || live) return;
+    if (live) return;
     setF((x) => ({
       ...x,
       exam_type: type,
@@ -196,7 +196,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, width: '100%', boxSizing: 'border-box' }}>
             <button
               type="button"
-              disabled={editing || live}
+              disabled={live}
               className="f-btn"
               style={{
                 padding: '10px 14px',
@@ -212,7 +212,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
                 background: f.exam_type === 'LAB' ? '#eff6ff' : 'var(--surface, #ffffff)',
                 color: '#0f172a',
                 borderRadius: 8,
-                cursor: (editing || live) ? 'not-allowed' : 'pointer',
+                cursor: live ? 'not-allowed' : 'pointer',
               }}
               onClick={() => setExamType('LAB')}
             >
@@ -225,7 +225,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
             </button>
             <button
               type="button"
-              disabled={editing || live}
+              disabled={live}
               className="f-btn"
               style={{
                 padding: '10px 14px',
@@ -241,7 +241,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
                 background: f.exam_type === 'MCQ' ? '#eff6ff' : 'var(--surface, #ffffff)',
                 color: '#0f172a',
                 borderRadius: 8,
-                cursor: (editing || live) ? 'not-allowed' : 'pointer',
+                cursor: live ? 'not-allowed' : 'pointer',
               }}
               onClick={() => setExamType('MCQ')}
             >
