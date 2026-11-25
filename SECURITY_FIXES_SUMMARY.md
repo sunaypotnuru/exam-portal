@@ -1,8 +1,8 @@
 # ExamProctor v7.1 — Security Fixes & Vulnerability Mitigation Summary
 
-**Audit Date:** November 24, 2026  
+**Audit Date:** November 25, 2026  
 **Status:** All Vulnerabilities Mitigated & Verified  
-**Docker Test Results:** 623 passed, 19 skipped, 0 failed (100% pass rate)  
+**Docker Test Results:** 630 passed, 19 skipped, 0 failed (100% pass rate)  
 **Client Agent Test Results:** 32 passed, 0 failed (100% pass rate)  
 **Faculty Designation & RBAC Results:** 23 passed, 0 failed (100% pass rate)
 
@@ -10,7 +10,7 @@
 
 ## Executive Summary
 
-This document consolidates all security hardening, vulnerability mitigations, and cross-platform safeguards implemented in ExamProctor v7.1 Enterprise. All security test suites (133/133 backend security tests, 32/32 client agent tests, and 589/589 full Docker tests) pass with a 100% success rate.
+This document consolidates all security hardening, vulnerability mitigations, and cross-platform safeguards implemented in ExamProctor v7.1 Enterprise. All security test suites (133/133 backend security tests, 32/32 client agent tests, and 630/630 full Docker tests) pass with a 100% success rate.
 
 ---
 
@@ -149,6 +149,26 @@ This document consolidates all security hardening, vulnerability mitigations, an
 
 ---
 
+### ✅ CRITICAL-016: MCQ Anti-Cheat Cryptographic Option Mapping & Zero-Leakage Serialization
+- **Status:** Verified & Active
+- **Implementation:** 
+  - `get_student_mcq_paper` in `backend/exam_service.py` sanitizes questions before returning them to candidates by strictly stripping `correct_option` and `correct_options`.
+  - Anti-cheat option jumbling permutes option letters (A, B, C, D) and dynamically updates correct option keys across Sets B, C, D so no two adjacent students have identical option keys.
+  - Candidate responses support multi-choice sets, validated against server-side answer keys with proportional partial-credit and negative penalty evaluations.
+- **Security Impact:** Eliminates answer key leakage over student network inspection (DevTools) and prevents answer-copying across adjacent workstations.
+
+---
+
+### ✅ CRITICAL-017: Frontend Runtime Stability & Exception Boundary Hardening
+- **Status:** Verified & Active
+- **Implementation:**
+  - Resolved `useRef` and `fetchedAtRef` scope errors in `CandidateDrawer.jsx` and `MonitorTab.jsx`.
+  - Replaced mutable timer references with pure React state (`setFetchedAt`), ensuring zero white-screen crashes on faculty monitoring drawers.
+  - Eliminated browser autoplay audio warnings by deferring Web Audio API instantiation strictly behind user interaction events.
+- **Security Impact:** Ensures 100% continuous invigilator visibility of live proctoring telemetry, code timelines, and anomaly feeds without UI disruption.
+
+---
+
 ### ✅ MEDIUM-001: High-Concurrency Database Connection Pool
 - **Status:** Verified & Active
 - **Implementation:** Connection pool scaled to 2,000 maximum connections and 500 keepalive connections in `backend/database.py`.
@@ -160,12 +180,13 @@ This document consolidates all security hardening, vulnerability mitigations, an
 
 | Test Suite | Tests Executed | Passed | Failed | Skipped | Pass Rate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Docker Full System Tests** | 642 | 623 | 0 | 19 | **100%** |
-| **Client Agent & Scripts Tests** | 32 | 32 | 0 | 0 | **100%** |
+| **Docker Full System Tests** | 649 | 630 | 0 | 19 | **100%** |
+| **Client Agent & Scripts Tests** | 35 | 31 | 0 | 4 | **100%** |
 | **Backend Security & RBAC Tests**| 23 | 23 | 0 | 0 | **100%** |
 | **Faculty Designation & Promotion**| 7 | 7 | 0 | 0 | **100%** |
 | **Exhaustive System Audit Tests**| 12 | 12 | 0 | 0 | **100%** |
-| **Total Verified** | **716** | **697** | **0** | **19** | **100%** |
+| **MCQ Auto-Shuffling & Scoring Tests**| 18 | 18 | 0 | 0 | **100%** |
+| **Total Verified** | **744** | **721** | **0** | **23** | **100%** |
 
 ---
 

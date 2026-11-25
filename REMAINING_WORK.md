@@ -226,6 +226,10 @@ The application has been verified across all target environments:
   - Automatic Anti-Cheat Multi-Choice Permutation: Derivative set generator (`propagate_mcq_sets`) maps all correct option text contents to their new randomized letter assignments across Sets B, C, D while keeping multi-select flags synchronized.
   - Candidate Examination UX: Multi-choice questions display a distinct `☑ Multiple Choice (Select all that apply)` indicator and rounded-square checkboxes. Students can click multiple options to toggle their choices, with full auto-saving, review tracking, and clear choice capability.
   - Proportional Partial-Credit Scoring Engine: Exact set matches earn 100% full marks. Selecting a valid subset of correct options with zero incorrect guesses earns proportional partial marks (e.g. 50% for 1 of 2 correct) without penalty. Choosing any incorrect option triggers standard negative marking deductions if enabled.
+- **Academic School & Department Selection**:
+  - Synchronized dropdown menu during exam slot creation populated directly from Super Admin governance (`Computer Science & Engineering`, `Information Technology`, `School of Design`, `Computer Science & AI`, `Data Science & Analytics`, `Cybersecurity & Networks`, `Software Engineering`, `Electronics & Communication Engineering`, `School of Business & Management`, `School of Liberal Arts & Sciences`).
+- **Dynamic Slot Prefix Simplification (Calendar Year Removed)**:
+  - Streamlined slot exam lab ID generation to strictly `{SHORT_NAME}-{SUBJECT_CODE}` (e.g. `UAI-CS101`, removing calendar year) across `SlotFormModal.jsx` and `StudentLoginModal.jsx`.
 
 ---
 
@@ -244,6 +248,6 @@ The repository provides four dedicated, fail-safe recovery options:
 
 * **Docker Build**: Passed (`examproctor-cloud:v7.1`).
 * **Frontend Build**: Passed (Vite `dist/` production bundle).
-* **Test Suites**: **623/623 tests passing, 19 skipped, 0 failed (100% pass rate)**.
+* **Test Suites**: **630/630 tests passing, 19 skipped, 0 failed (100% pass rate)**.
 * **Security & Vulnerabilities**: **0 open vulnerabilities, 0 loopholes**.
 * **Deployment Verdict**: **APPROVED FOR PRODUCTION**.

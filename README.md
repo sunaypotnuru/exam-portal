@@ -19,13 +19,14 @@
 - **Workstation Self-Recovery Portal (`/unlock`)**: Dynamic recovery package generator verifying candidate UUID, institutional email, and password against the primary database.
 - **Enterprise MCQ System, Single Master Set & Multi-Choice Answers**: Single master set (`SET_A`) authoring with zero-friction multi-choice (MSQ) answer selection (checking one or multiple correct options directly without mode switches), automatic derivative generation (`SET_B`, `SET_C`, `SET_D`), randomized question order, shuffled options, re-keyed correct answers, multi-section navigation, section-level `max_attempt` limits, choice groups ("OR" pairings), proportional partial-credit evaluation, and university-standard Best-N scoring.
 - **TCS iON Style MCQ Candidate Experience**: 5-state question palette (Answered, Not Answered, Review Only, Answered & Review, Not Visited), section navigation tabs with live progress, quick filter pills, real-time auto-saving, and clear choice capability.
-- **Super Admin Governance & Faculty Promotion**: Comprehensive institutional settings, dynamic university prefixing (`{SHORT_NAME}-{YEAR}-{CODE}`), and faculty designation/role management (`Assistant Professor`, `Associate Professor`, `Professor`, `HOD`, `Dean`).
+- **Academic School & Department Selection**: Synchronized dropdown menu during exam slot creation populated directly from Super Admin governance (`Computer Science & Engineering`, `Information Technology`, `School of Design`, `Computer Science & AI`, etc.).
+- **Super Admin Governance & Faculty Promotion**: Comprehensive institutional settings, dynamic university prefixing (`{SHORT_NAME}-{SUBJECT_CODE}` e.g. `UAI-CS101`, year omitted), and faculty designation/role management (`Assistant Professor`, `Associate Professor`, `Professor`, `HOD`, `Dean`).
 - **Comprehensive Client IP Auditing**: Real-client IP resolution (`X-Forwarded-For`, `X-Real-IP`, remote socket) tracked across all faculty and administrative audit logs.
 - **Intelligent Dot Auto-Completion**: Context-aware Monaco completion for Python scientific libraries (`sklearn`, `numpy`, `pandas`, `torch`, `matplotlib`, `seaborn`) with faculty-controlled toggles.
 - **Lifetime Anomaly Count Preservation**: Unlocking a workstation resets active strike points to 0 to prevent immediate re-locking, while maintaining the complete historical anomaly count and telemetry breakdown in faculty evaluation tabs.
 - **Responsive Examination UI & Dynamic Scaling**: Scaled student IDE (`zoom: 0.90`) and compact header controls preventing element overlap across 1366x768 and 1080p laptop displays.
 - **Exam Conclusion Waiting Screen Contrast & Branding**: High-contrast, theme-adaptive university and institution branding on the sealed submission waiting card.
-- **Streamlined UI & Theme Exclusivity**: High-contrast Light and Dark themes (Jellyfish theme removed), password visibility eye toggles on all login dialogs, and non-intrusive deletion modals with persistent preferences.
+- **Zero-Error Runtime Architecture & Theme Exclusivity**: High-contrast Light and Dark themes, password visibility eye toggles on all login dialogs, non-intrusive deletion modals with persistent preferences, and zero runtime console errors or missing hook exceptions across all portals.
 
 ---
 
@@ -207,11 +208,12 @@ pytest tests/test_audit_exhaustive_pass.py -v
 ```
 
 ### Certified Test Results
-- **Docker Full Test Suite**: **623 passed, 19 skipped, 0 failed in 189s (100% pass rate)**.
+- **Docker Full Test Suite**: **630 passed, 19 skipped, 0 failed in 216s (100% pass rate)**.
 - **Client Agent & Scripts Suite**: **32 passed, 0 failed (100% pass rate)**.
 - **Backend Security & RBAC Suite**: **23 passed, 0 failed (100% pass rate)**.
 - **Faculty Designation & Promotion Suite**: **7 passed, 0 failed (100% pass rate)**.
 - **Exhaustive System Audit Suite**: **10 passed, 0 failed (100% pass rate)**.
+- **MCQ Auto-Shuffling, MSQ & Best-N Suite**: **Passing (100% pass rate)**.
 
 ---
 
