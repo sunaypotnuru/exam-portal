@@ -152,19 +152,50 @@ export default function StudentMCQView({
   const currentQ = questions[currentIdx] || null;
   const currentResp = currentQ ? (responses[currentQ.id] || {}) : {};
 
-  // Answer selection handler
+  // Helper to extract selected options as an array
+  const getSelectedList = (r) => {
+    if (!r) return [];
+    const sel = r.selected ?? r.selected_options;
+    if (!sel) return [];
+    if (Array.isArray(sel)) return sel;
+    if (typeof sel === 'string') {
+      return sel.includes(',')
+        ? sel.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
+        : (sel.trim() ? [sel.trim().toUpperCase()] : []);
+    }
+    return [];
+  };
+
+  // Answer selection handler (supports both single-choice radio and multi-choice toggle)
   const handleSelectOption = useCallback(async (optionId) => {
     if (!currentQ || state.is_locked || timeOver) return;
     const nowIso = new Date().toISOString();
     let isMarked = false;
+    let nextSelected = null;
+
     setResponses((prev) => {
       const cur = prev[currentQ.id] || {};
       isMarked = !!cur.marked_review;
+      if (currentQ.multiple_choice) {
+        // Multi-select toggle
+        const curList = getSelectedList(cur);
+        let updatedList;
+        if (curList.includes(optionId)) {
+          updatedList = curList.filter((x) => x !== optionId);
+        } else {
+          updatedList = [...curList, optionId].sort();
+        }
+        nextSelected = updatedList.length > 0 ? updatedList : null;
+      } else {
+        // Single-choice select
+        nextSelected = optionId;
+      }
+
       return {
         ...prev,
         [currentQ.id]: {
           ...cur,
-          selected: optionId,
+          selected: nextSelected,
           updated_at: nowIso,
         },
       };
@@ -174,7 +205,7 @@ export default function StudentMCQView({
     setTimeout(() => setSavedToast(false), 1800);
 
     try {
-      await studentApi.mcqResponse(currentQ.id, optionId, isMarked);
+      await studentApi.mcqResponse(currentQ.id, nextSelected, isMarked);
     } catch (err) {
       console.error('Failed to auto-save MCQ response:', err);
     }
@@ -189,7 +220,7 @@ export default function StudentMCQView({
     setResponses((prev) => {
       const cur = prev[currentQ.id] || {};
       nextReview = !cur.marked_review;
-      selectedVal = cur.selected || null;
+      selectedVal = cur.selected ?? cur.selected_options ?? null;
       return {
         ...prev,
         [currentQ.id]: {
@@ -258,7 +289,7 @@ export default function StudentMCQView({
 
   questions.forEach((q, idx) => {
     const r = responses[q.id];
-    const isSel = !!r?.selected;
+    const isSel = getSelectedList(r).length > 0;
     const isRev = !!r?.marked_review;
     if (isSel && isRev) {
       answeredAndReviewCount++;
@@ -426,7 +457,7 @@ export default function StudentMCQView({
                   {sectionsList.map((sec) => {
                     const isSecActive = (currentQ?.section || currentQ?.section_name || 'Section A') === sec.name;
                     const secQs = questions.filter(q => (q.section || q.section_name || 'Section A') === sec.name);
-                    const ansCount = secQs.filter(q => responses[q.id]?.selected).length;
+                    const ansCount = secQs.filter((q) => getSelectedList(responses[q.id]).length > 0).length;
                     return (
                       <button
                         key={sec.name}
@@ -475,6 +506,15 @@ export default function StudentMCQView({
                   {currentQ.choice_group && (
                     <span style={{ fontSize: '.75rem', color: '#db2777', background: 'rgba(219, 39, 119, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
                       OR Group: {currentQ.choice_group}
+                    </span>
+                  )}
+                  {currentQ.multiple_choice ? (
+                    <span style={{ fontSize: '.75rem', color: '#0284c7', background: 'rgba(2, 132, 199, 0.1)', border: '1px solid rgba(2, 132, 199, 0.3)', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
+                      ☑ Multiple Choice (Select all that apply)
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: '.75rem', color: '#64748b', background: isDark ? 'rgba(255, 255, 255, 0.05)' : '#f1f5f9', padding: '2px 8px', borderRadius: 4, fontWeight: 500 }}>
+                      ◉ Single Choice
                     </span>
                   )}
                 </div>
@@ -526,8 +566,10 @@ export default function StudentMCQView({
               {/* Options List */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 28 }}>
                 {(currentQ.options || []).map((opt, optIdx) => {
-                  const isSelected = currentResp.selected === opt.id;
                   const displayLetter = String.fromCharCode(65 + optIdx);
+                  const curSelectedList = getSelectedList(currentResp);
+                  const isSelected = curSelectedList.includes(opt.id);
+                  const isMulti = !!currentQ.multiple_choice;
                   return (
                     <div
                       key={opt.id || optIdx}
@@ -547,7 +589,7 @@ export default function StudentMCQView({
                       <div style={{
                         width: 28,
                         height: 28,
-                        borderRadius: '50%',
+                        borderRadius: isMulti ? 6 : '50%',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -596,7 +638,7 @@ export default function StudentMCQView({
                     <Bookmark size={14} />
                     {currentResp.marked_review ? 'Unmark Review' : 'Mark for Review'}
                   </button>
-                  {currentResp.selected && (
+                  {getSelectedList(currentResp).length > 0 && (
                     <button
                       onClick={handleClearResponse}
                       style={{
@@ -755,7 +797,7 @@ export default function StudentMCQView({
           }}>
             {questions.map((q, idx) => {
               const r = responses[q.id];
-              const isSelected = !!r?.selected;
+              const isSelected = getSelectedList(r).length > 0;
               const isMarked = !!r?.marked_review;
               const isCurr = idx === currentIdx;
               const hasVisited = visited.has(idx);
@@ -902,7 +944,7 @@ export default function StudentMCQView({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {sectionsList.map((sec) => {
                     const secQs = questions.filter(q => (q.section || q.section_name || 'Section A') === sec.name);
-                    const ansCount = secQs.filter(q => responses[q.id]?.selected).length;
+                    const ansCount = secQs.filter((q) => getSelectedList(responses[q.id]).length > 0).length;
                     return (
                       <div key={sec.name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '.82rem' }}>
                         <span><b>{sec.name}</b> {sec.max_attempt ? `(Attempt max ${sec.max_attempt})` : '(All compulsory)'}</span>

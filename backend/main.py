@@ -35,7 +35,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from fastapi import (
     BackgroundTasks,
@@ -740,7 +740,8 @@ class StudentUnlockReq(BaseModel):
 
 class MCQResponseReq(BaseModel):
     question_id: str
-    selected_option: Optional[str] = None
+    selected_option: Optional[Union[str, List[str]]] = None
+    selected_options: Optional[List[str]] = None
     marked_review: Optional[bool] = None
 
 
@@ -1524,8 +1525,9 @@ def student_mcq_response(req: MCQResponseReq, ctx: StudentCtx = Depends(student_
     if fresh["status"] != "ACTIVE":
         raise HTTPException(403, "Start the exam first.")
     try:
+        chosen = req.selected_options if req.selected_options is not None else req.selected_option
         return service.save_student_mcq_response(
-            ctx.slot, fresh, req.question_id, req.selected_option, req.marked_review
+            ctx.slot, fresh, req.question_id, chosen, req.marked_review
         )
     except ServiceError as exc:
         raise HTTPException(exc.status, exc.detail)

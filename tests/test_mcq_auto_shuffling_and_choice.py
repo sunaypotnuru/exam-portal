@@ -388,3 +388,141 @@ def test_slot_mode_toggle_in_draft(service):
         except Exception:
             pass
 
+
+def test_mcq_multi_choice_propagation_and_scoring(service):
+    actor = {"email": "prof.test@uai.edu", "full_name": "Prof Test", "role": "FACULTY"}
+    slot = service.create_slot(
+        {
+            "exam_lab_id": "TEST-MCQ-MULTI-CHOICE",
+            "exam_title": "Multi Choice MCQ Validation",
+            "subject_id": "sub-test-msq",
+            "subject_code": "CS-MSQ",
+            "subject_name": "MSQ Test",
+            "faculty_in_charge": "Prof Test",
+            "duration_mins": 60,
+            "num_sets": 2,
+            "exam_type": "MCQ",
+            "negative_marking": True,
+            "negative_factor": 0.25,
+            "entry_password": "pw-entry-msq",
+            "viva_password": "pw-viva-msq",
+            "finish_password": "pw-finish-msq",
+        },
+        actor,
+    )
+
+    try:
+        # 1. Author Master Set with a multi-choice question
+        msq_questions = [
+            {
+                "id": "msq1",
+                "question": "Which of the following are valid immutable data structures in Python?",
+                "code_snippet": "",
+                "options": [
+                    {"id": "A", "text": "Tuple"},
+                    {"id": "B", "text": "List"},
+                    {"id": "C", "text": "Frozenset"},
+                    {"id": "D", "text": "Dictionary"},
+                ],
+                "correct_options": ["A", "C"],
+                "points": 4.0,
+                "negative_points": 1.0,
+                "section": "Section A",
+                "max_attempt": None,
+            }
+        ]
+
+        set_a = service.update_question_set(
+            slot["id"],
+            "SET_A",
+            {
+                "title": "Master Set A",
+                "description": "Multi-choice exam",
+                "questions": msq_questions,
+                "sync_all_sets": True,
+            },
+            actor,
+        )
+
+        assert len(set_a["questions"]) == 1
+        q_a = set_a["questions"][0]
+        assert q_a["multiple_choice"] is True
+        assert set(q_a["correct_options"]) == {"A", "C"}
+        assert "A" in q_a["correct_option"] and "C" in q_a["correct_option"]
+
+        # 2. Verify Set B received the multi-choice question with proper permutation
+        sets = service.get_question_sets(slot["id"])
+        set_b = next((s for s in sets if s["set_code"] == "SET_B"), None)
+        assert set_b is not None
+        assert len(set_b["questions"]) == 1
+        q_b = set_b["questions"][0]
+        assert q_b["multiple_choice"] is True
+        assert len(q_b["correct_options"]) == 2
+
+        # Check that the option texts corresponding to Tuple and Frozenset are in q_b correct_options
+        b_opts_map = {o["id"]: o["text"] for o in q_b["options"]}
+        for corr_id in q_b["correct_options"]:
+            assert b_opts_map[corr_id] in ("Tuple", "Frozenset")
+
+        # 3. Register candidates and test student paper sanitization
+        for roll, name in [("STU-FULL", "Full Student"), ("STU-PARTIAL", "Partial Student"), ("STU-WRONG", "Wrong Student")]:
+            repo.insert(
+                "candidates",
+                {
+                    "id": f"{slot['id']}:{roll}",
+                    "slot_id": slot["id"],
+                    "roll_number": roll,
+                    "full_name": name,
+                    "assigned_set": "SET_A",
+                    "password_hash": "dummyhash",
+                    "status": "ACTIVE",
+                    "mcq_responses": {},
+                },
+            )
+
+        # Launch exam
+        repo.update("exam_slots", {"status": "LAUNCHED"}, {"id": slot["id"]})
+        live_slot = service.require_slot(slot["id"])
+
+        # Check paper endpoint: should not leak answers
+        cand_full = service.get_candidate(slot["id"], "STU-FULL")
+        paper = service.get_student_mcq_paper(live_slot, cand_full)
+        assert len(paper["questions"]) == 1
+        student_q = paper["questions"][0]
+        assert student_q["multiple_choice"] is True
+        assert "correct_option" not in student_q
+        assert "correct_options" not in student_q
+
+        # 4. Student 1: Selects all correct options (["A", "C"])
+        service.save_student_mcq_response(live_slot, cand_full, "msq1", ["A", "C"])
+        sub_full = service.submit_student_mcq_exam(slot["id"], "STU-FULL")
+        assert sub_full["score"] == 4.0
+        assert sub_full["evaluation"]["correct"] == 1
+
+        # 5. Student 2: Selects partial correct option (["A"] only, no incorrect guesses)
+        cand_partial = service.get_candidate(slot["id"], "STU-PARTIAL")
+        service.save_student_mcq_response(live_slot, cand_partial, "msq1", ["A"])
+        sub_partial = service.submit_student_mcq_exam(slot["id"], "STU-PARTIAL")
+        # Proportional credit: 1 of 2 correct = 2.0 points
+        assert sub_partial["score"] == 2.0
+        assert sub_partial["evaluation"]["correct"] == 1
+
+        # 6. Student 3: Selects an incorrect option (["A", "B"] where B is List, which is mutable)
+        cand_wrong = service.get_candidate(slot["id"], "STU-WRONG")
+        service.save_student_mcq_response(live_slot, cand_wrong, "msq1", ["A", "B"])
+        sub_wrong = service.submit_student_mcq_exam(slot["id"], "STU-WRONG")
+        # Incorrect option selected -> penalty deduction applied (-1.0 point, clipped at 0.0)
+        assert sub_wrong["score"] == 0.0
+        assert sub_wrong["evaluation"]["incorrect"] == 1
+        assert sub_wrong["evaluation"]["negative_deductions"] == 1.0
+
+    finally:
+        try:
+            repo.delete("candidates", {"slot_id": slot["id"]})
+            repo.delete("final_submissions", {"slot_id": slot["id"]})
+            repo.delete("question_sets", {"slot_id": slot["id"]})
+            repo.delete("exam_slots", {"id": slot["id"]})
+        except Exception:
+            pass
+
+

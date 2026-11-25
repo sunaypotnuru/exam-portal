@@ -221,6 +221,11 @@ The application has been verified across all target environments:
 - **Dynamic State Synchronization & Draft Mode Switching**:
   - Resolved `PapersTab.jsx` state desynchronization on browser refresh by introducing dynamic React keys (`${slot.id}-${active}-${currentSet?.updated_at || 'v1'}`) and state synchronization hooks.
   - Enabled seamless toggling between `LAB` and `MCQ` exam modes while slots remain in `DRAFT`.
+- **Zero-Friction Multi-Choice (MSQ / Multiple Correct Options) Support**:
+  - Faculty authoring requires no special mode switch or extra toggle: checkboxes next to option letters allow checking one, two, or all correct answers directly. If a faculty checks A and B, both are marked and saved as correct keys (`correct_options: ['A', 'B']`). If only A is checked, it operates as a standard single-choice question.
+  - Automatic Anti-Cheat Multi-Choice Permutation: Derivative set generator (`propagate_mcq_sets`) maps all correct option text contents to their new randomized letter assignments across Sets B, C, D while keeping multi-select flags synchronized.
+  - Candidate Examination UX: Multi-choice questions display a distinct `☑ Multiple Choice (Select all that apply)` indicator and rounded-square checkboxes. Students can click multiple options to toggle their choices, with full auto-saving, review tracking, and clear choice capability.
+  - Proportional Partial-Credit Scoring Engine: Exact set matches earn 100% full marks. Selecting a valid subset of correct options with zero incorrect guesses earns proportional partial marks (e.g. 50% for 1 of 2 correct) without penalty. Choosing any incorrect option triggers standard negative marking deductions if enabled.
 
 ---
 

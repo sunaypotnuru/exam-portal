@@ -1313,6 +1313,30 @@ class ExamService:
                         max_att = max(1, int(q.get("max_attempt")))
                     except (ValueError, TypeError):
                         max_att = None
+                raw_corr = q.get("correct_options")
+                if raw_corr is None:
+                    raw_corr = q.get("correct_option", "")
+                if isinstance(raw_corr, list):
+                    corr_opts = sorted(list(set(str(x).strip().upper() for x in raw_corr if str(x).strip())))
+                elif isinstance(raw_corr, str):
+                    if "," in raw_corr:
+                        corr_opts = sorted(list(set(str(x).strip().upper() for x in raw_corr.split(",") if str(x).strip())))
+                    else:
+                        raw_s = raw_corr.strip().upper()
+                        if len(raw_s) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in raw_s):
+                            corr_opts = sorted(list(set(raw_s)))
+                        elif raw_s:
+                            corr_opts = [raw_s]
+                        else:
+                            corr_opts = []
+                else:
+                    corr_opts = []
+
+                corr_opt_str = ",".join(corr_opts) if corr_opts else "A"
+                if not corr_opts:
+                    corr_opts = ["A"]
+                is_multi = len(corr_opts) > 1
+
                 clean_questions.append(
                     {
                         "id": str(q.get("id") or f"q{len(clean_questions)+1}").strip(),
@@ -1323,9 +1347,9 @@ class ExamService:
                         "description": str(q.get("description", "")),
                         "code_snippet": str(q.get("code_snippet", "")),
                         "options": clean_opts,
-                        "correct_option": str(q.get("correct_option", ""))
-                        .strip()
-                        .upper(),
+                        "correct_option": corr_opt_str,
+                        "correct_options": corr_opts,
+                        "multiple_choice": is_multi,
                         "points": pts,
                         "marks": pts,
                         "negative_points": float(q.get("negative_points") or 0.0),
@@ -1487,37 +1511,46 @@ class ExamService:
                 shuffled_sec_q = rng.sample(sec_questions, len(sec_questions))
                 for q in shuffled_sec_q:
                     opts = [dict(o) for o in (q.get("options") or [])]
-                    orig_correct_id = str(q.get("correct_option") or "").strip().upper()
-                    correct_text = next(
-                        (
-                            str(o.get("text", "")).strip()
-                            for o in opts
-                            if str(o.get("id", "")).strip().upper() == orig_correct_id
-                        ),
-                        None,
-                    )
+                    orig_correct_ids = set()
+                    if q.get("correct_options"):
+                        orig_correct_ids = {str(x).strip().upper() for x in q.get("correct_options") if str(x).strip()}
+                    elif q.get("correct_option"):
+                        c_raw = str(q.get("correct_option")).strip().upper()
+                        if "," in c_raw:
+                            orig_correct_ids = {str(x).strip() for x in c_raw.split(",") if str(x).strip()}
+                        elif len(c_raw) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw):
+                            orig_correct_ids = set(c_raw)
+                        elif c_raw:
+                            orig_correct_ids = {c_raw}
+
+                    correct_texts = {
+                        str(o.get("text", "")).strip()
+                        for o in opts
+                        if str(o.get("id", "")).strip().upper() in orig_correct_ids
+                    }
 
                     # Jumble options
                     shuffled_opts = rng.sample(opts, len(opts))
                     reindexed_opts = []
-                    new_correct_id = "A"
+                    new_correct_ids = []
                     for o_idx, opt in enumerate(shuffled_opts):
                         new_letter = chr(65 + o_idx)
+                        o_text = str(opt.get("text", "")).strip()
                         reindexed_opts.append(
                             {
                                 "id": new_letter,
-                                "text": str(opt.get("text", "")).strip(),
+                                "text": o_text,
                             }
                         )
-                        if (
-                            correct_text is not None
-                            and str(opt.get("text", "")).strip() == correct_text
-                        ):
-                            new_correct_id = new_letter
+                        if o_text in correct_texts:
+                            new_correct_ids.append(new_letter)
 
+                    new_correct_ids.sort()
                     new_q = dict(q)
                     new_q["options"] = reindexed_opts
-                    new_q["correct_option"] = new_correct_id
+                    new_q["correct_option"] = ",".join(new_correct_ids) if new_correct_ids else "A"
+                    new_q["correct_options"] = new_correct_ids if new_correct_ids else ["A"]
+                    new_q["multiple_choice"] = len(new_correct_ids) > 1
                     derived_questions.append(new_q)
 
             # Write derivative set
@@ -1584,6 +1617,7 @@ class ExamService:
         for quest in q.get("questions") or []:
             quest_copy = dict(quest)
             quest_copy.pop("correct_option", None)
+            quest_copy.pop("correct_options", None)
             quest_copy.pop("answer", None)
             sanitized_questions.append(quest_copy)
 
@@ -1662,6 +1696,7 @@ class ExamService:
                 except (ValueError, TypeError):
                     max_att = None
 
+            is_multi = bool(q.get("multiple_choice")) or len(q.get("correct_options") or []) > 1 or ("," in str(q.get("correct_option") or ""))
             sanitized.append(
                 {
                     "id": str(q.get("id") or f"q{idx+1}"),
@@ -1675,6 +1710,7 @@ class ExamService:
                     "section_name": str(q.get("section_name") or q.get("section") or "Section A").strip(),
                     "max_attempt": max_att,
                     "choice_group": str(q.get("choice_group") or "").strip(),
+                    "multiple_choice": is_multi,
                 }
             )
 
@@ -1717,7 +1753,7 @@ class ExamService:
         slot: Dict[str, Any],
         cand: Dict[str, Any],
         question_id: str,
-        selected_option: Optional[str] = None,
+        selected_option: Optional[Any] = None,
         marked_review: Optional[bool] = None,
     ) -> Dict[str, Any]:
         self.assert_can_work(slot, cand, "save mcq response")
@@ -1729,9 +1765,23 @@ class ExamService:
             responses = dict(cand_fresh.get("mcq_responses") or {})
             entry = dict(responses.get(qid) or {})
             if selected_option is not None:
-                entry["selected"] = (
-                    str(selected_option).strip() if selected_option else None
-                )
+                if isinstance(selected_option, list):
+                    clean_list = sorted(list(set(str(x).strip().upper() for x in selected_option if str(x).strip())))
+                    entry["selected"] = clean_list if clean_list else None
+                    entry["selected_options"] = clean_list
+                elif isinstance(selected_option, str):
+                    s_str = selected_option.strip()
+                    if "," in s_str:
+                        clean_list = sorted(list(set(str(x).strip().upper() for x in s_str.split(",") if str(x).strip())))
+                        entry["selected"] = clean_list if clean_list else None
+                        entry["selected_options"] = clean_list
+                    else:
+                        clean_val = s_str.upper() if s_str else None
+                        entry["selected"] = clean_val
+                        entry["selected_options"] = [clean_val] if clean_val else []
+                else:
+                    entry["selected"] = None
+                    entry["selected_options"] = []
             if marked_review is not None:
                 entry["marked_review"] = bool(marked_review)
             entry["updated_at"] = utcnow()
@@ -1809,20 +1859,55 @@ class ExamService:
                 for q in s_qs:
                     qid = str(q.get("id"))
                     q_points = float(q.get("points") or 1.0)
-                    correct_opt = str(q.get("correct_option") or "").strip().upper()
+
+                    # Extract canonical correct set
+                    correct_set = set()
+                    if q.get("correct_options"):
+                        correct_set = {str(x).strip().upper() for x in q.get("correct_options") if str(x).strip()}
+                    elif q.get("correct_option"):
+                        c_raw = str(q.get("correct_option")).strip().upper()
+                        if "," in c_raw:
+                            correct_set = {str(x).strip() for x in c_raw.split(",") if str(x).strip()}
+                        elif len(c_raw) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw):
+                            correct_set = set(c_raw)
+                        elif c_raw:
+                            correct_set = {c_raw}
+
+                    # Extract candidate selected set
                     resp = responses.get(qid) or {}
                     sel = resp.get("selected")
-                    sel_clean = str(sel).strip().upper() if sel else ""
+                    if sel is None:
+                        sel = resp.get("selected_options")
 
-                    if sel_clean:
+                    selected_set = set()
+                    if isinstance(sel, list):
+                        selected_set = {str(x).strip().upper() for x in sel if str(x).strip()}
+                    elif isinstance(sel, str) and sel.strip():
+                        s_raw = sel.strip().upper()
+                        if "," in s_raw:
+                            selected_set = {str(x).strip() for x in s_raw.split(",") if str(x).strip()}
+                        elif len(s_raw) > 1 and len(correct_set) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in s_raw):
+                            selected_set = set(s_raw)
+                        else:
+                            selected_set = {s_raw}
+
+                    if selected_set:
                         sec_attempted += 1
-                        is_corr = (sel_clean == correct_opt)
-                        if is_corr:
+                        if selected_set == correct_set:
                             sec_correct += 1
                             item_net = q_points
                             penalty = 0.0
+                            is_corr = True
+                        elif selected_set.issubset(correct_set) and len(correct_set) > 1:
+                            # Partial credit for subset with 0 wrong guesses
+                            frac = len(selected_set) / max(1, len(correct_set))
+                            item_net = round(q_points * frac, 2)
+                            penalty = 0.0
+                            is_corr = True
+                            sec_correct += 1
                         else:
                             sec_incorrect += 1
+                            is_corr = False
                             if neg_enabled:
                                 q_neg = q.get("negative_points")
                                 if q_neg is not None and str(q_neg).strip() != "":
@@ -1832,6 +1917,7 @@ class ExamService:
                             else:
                                 penalty = 0.0
                             item_net = -penalty
+
                         evaluated_items.append({
                             "question_id": qid,
                             "points": q_points,
@@ -1839,6 +1925,8 @@ class ExamService:
                             "penalty": penalty,
                             "net_points": item_net,
                             "choice_group": str(q.get("choice_group") or "").strip(),
+                            "selected": sorted(list(selected_set)),
+                            "correct": sorted(list(correct_set)),
                         })
                     else:
                         sec_unanswered += 1

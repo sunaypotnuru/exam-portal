@@ -253,25 +253,32 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
       setDraft({
         title: initialSet.title || `MCQ Paper — ${active.replace('_', ' ')}`,
         description: initialSet.description || 'Objective multiple-choice question paper with anti-cheat jumbling.',
-        questions: (initialSet.questions || []).map((q, idx) => ({
-          id: q.id || `q${idx + 1}`,
-          question: q.question || q.title || '',
-          code_snippet: q.code_snippet || '',
-          options: (q.options && q.options.length)
-            ? q.options.map((o) => ({ id: o.id || 'A', text: o.text || '' }))
-            : [
-                { id: 'A', text: '' },
-                { id: 'B', text: '' },
-                { id: 'C', text: '' },
-                { id: 'D', text: '' },
-              ],
-          correct_option: q.correct_option || 'A',
-          points: Number(q.points || q.marks || 1),
-          negative_points: Number(q.negative_points || 0),
-          section: q.section || q.section_name || 'Section A',
-          max_attempt: q.max_attempt != null && q.max_attempt !== '' ? Number(q.max_attempt) : '',
-          choice_group: q.choice_group || '',
-        })),
+        questions: (initialSet.questions || []).map((q, idx) => {
+          const parsedCorrList = Array.isArray(q.correct_options) && q.correct_options.length
+            ? q.correct_options
+            : (q.correct_option ? q.correct_option.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : ['A']);
+          return {
+            id: q.id || `q${idx + 1}`,
+            question: q.question || q.title || '',
+            code_snippet: q.code_snippet || '',
+            options: (q.options && q.options.length)
+              ? q.options.map((o) => ({ id: o.id || 'A', text: o.text || '' }))
+              : [
+                  { id: 'A', text: '' },
+                  { id: 'B', text: '' },
+                  { id: 'C', text: '' },
+                  { id: 'D', text: '' },
+                ],
+            correct_options: parsedCorrList.length ? parsedCorrList : ['A'],
+            correct_option: parsedCorrList.join(','),
+            multiple_choice: parsedCorrList.length > 1,
+            points: Number(q.points || q.marks || 1),
+            negative_points: Number(q.negative_points || 0),
+            section: q.section || q.section_name || 'Section A',
+            max_attempt: q.max_attempt != null && q.max_attempt !== '' ? Number(q.max_attempt) : '',
+            choice_group: q.choice_group || '',
+          };
+        }),
       });
       setDirty(false);
       if (onDirtyChange) onDirtyChange(false);
@@ -295,6 +302,28 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
     updQ(qIdx, { options: nextOpts });
   };
 
+  const toggleCorrectOption = (qIdx, optId) => {
+    const q = draft.questions[qIdx];
+    const cur = q.correct_options?.length
+      ? q.correct_options
+      : (q.correct_option ? q.correct_option.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : ['A']);
+    let next;
+    if (cur.includes(optId)) {
+      if (cur.length > 1) {
+        next = cur.filter((x) => x !== optId);
+      } else {
+        next = cur;
+      }
+    } else {
+      next = [...cur, optId].sort();
+    }
+    updQ(qIdx, {
+      correct_options: next,
+      correct_option: next.join(','),
+      multiple_choice: next.length > 1,
+    });
+  };
+
   const addQuestion = (defaultSec = 'Section A') => {
     const newQ = {
       id: `q${Date.now().toString(36)}`,
@@ -306,7 +335,9 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
         { id: 'C', text: '' },
         { id: 'D', text: '' },
       ],
+      correct_options: ['A'],
       correct_option: 'A',
+      multiple_choice: false,
       points: 2,
       negative_points: 0.5,
       section: defaultSec,
@@ -351,10 +382,18 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
         description: draft.description,
         files: [],
         test_cases: [],
-        questions: draft.questions.map((q) => ({
-          ...q,
-          max_attempt: q.max_attempt !== '' ? Number(q.max_attempt) : null,
-        })),
+        questions: draft.questions.map((q) => {
+          const qCorr = q.correct_options?.length
+            ? q.correct_options
+            : (q.correct_option ? q.correct_option.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : ['A']);
+          return {
+            ...q,
+            correct_options: qCorr,
+            correct_option: qCorr.join(','),
+            multiple_choice: qCorr.length > 1,
+            max_attempt: q.max_attempt !== '' ? Number(q.max_attempt) : null,
+          };
+        }),
         sync_all_sets: isMaster ? syncAll : false,
       });
       toast(`${active.replace('_', ' ')} MCQ paper saved successfully.`, 'success');
@@ -584,6 +623,20 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
                     OR Group: {q.choice_group}
                   </span>
                 )}
+                {(() => {
+                  const qCorr = q.correct_options?.length
+                    ? q.correct_options
+                    : (q.correct_option ? q.correct_option.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : ['A']);
+                  return qCorr.length > 1 ? (
+                    <span style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '2px 8px', borderRadius: 4, fontSize: '.75rem', color: '#065f46', fontWeight: 600 }}>
+                      Multiple Correct: {qCorr.join(', ')}
+                    </span>
+                  ) : (
+                    <span style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '2px 8px', borderRadius: 4, fontSize: '.75rem', color: '#166534', fontWeight: 600 }}>
+                      Key: {qCorr[0] || 'A'}
+                    </span>
+                  );
+                })()}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -685,39 +738,60 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
             </Field>
 
             <div style={{ marginTop: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <label style={{ fontSize: '.82rem', fontWeight: 600 }}>
-                  Answer Options & Correct Key (Anti-cheat will jumble choices per student):
-                </label>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {q.options.map((opt, optIdx) => (
-                  <div key={opt.id || optIdx} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: frozen ? 'default' : 'pointer' }} title="Mark as correct answer key">
-                      <input
-                        type="radio"
-                        name={`correct_${q.id || qIdx}`}
-                        checked={q.correct_option === opt.id}
-                        disabled={frozen}
-                        onChange={() => updQ(qIdx, { correct_option: opt.id })}
-                      />
-                      <span className="mono" style={{ fontWeight: 700, minWidth: 20 }}>{opt.id}.</span>
-                    </label>
-                    <input
-                      value={opt.text}
-                      disabled={frozen}
-                      placeholder={`Option ${opt.id} text…`}
-                      style={{ flex: 1 }}
-                      onChange={(e) => updOpt(qIdx, optIdx, e.target.value)}
-                    />
-                    {q.correct_option === opt.id && (
-                      <span style={{ fontSize: '.75rem', color: '#10b981', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <CheckCircle2 size={13} /> Correct Key
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
+              {(() => {
+                const qCorr = q.correct_options?.length
+                  ? q.correct_options
+                  : (q.correct_option ? q.correct_option.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : ['A']);
+                return (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+                      <label style={{ fontSize: '.82rem', fontWeight: 600 }}>
+                        Answer Options & Correct Key (Select one or multiple correct answers):
+                      </label>
+                      {qCorr.length > 1 ? (
+                        <span style={{ fontSize: '.75rem', background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
+                          Multi-Answer Question ({qCorr.join(', ')})
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '.75rem', color: '#64748b' }}>
+                          Single Answer ({qCorr[0] || 'None'})
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {q.options.map((opt, optIdx) => {
+                        const isOptionCorrect = qCorr.includes(opt.id);
+                        return (
+                          <div key={opt.id || optIdx} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: frozen ? 'default' : 'pointer' }} title="Toggle as correct answer key">
+                              <input
+                                type="checkbox"
+                                checked={isOptionCorrect}
+                                disabled={frozen}
+                                onChange={() => toggleCorrectOption(qIdx, opt.id)}
+                                style={{ cursor: frozen ? 'default' : 'pointer', width: 16, height: 16, accentColor: '#10b981' }}
+                              />
+                              <span className="mono" style={{ fontWeight: 700, minWidth: 20 }}>{opt.id}.</span>
+                            </label>
+                            <input
+                              value={opt.text}
+                              disabled={frozen}
+                              placeholder={`Option ${opt.id} text…`}
+                              style={{ flex: 1 }}
+                              onChange={(e) => updOpt(qIdx, optIdx, e.target.value)}
+                            />
+                            {isOptionCorrect && (
+                              <span style={{ fontSize: '.75rem', color: '#10b981', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '3px 8px', borderRadius: 4, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <CheckCircle2 size={13} /> Correct Key
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </section>
         ))}
