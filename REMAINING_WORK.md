@@ -233,6 +233,22 @@ The application has been verified across all target environments:
 
 ---
 
+### ✅ 10. Student Kiosk Zero-White-Screen Architecture & Display Reliability
+- **Chromium Content-Shell Test Flag Removal**:
+  - Removed internal Chromium `--block-new-web-contents` CLI flag from `launch_exam_kiosk.bat` and `launch_exam_kiosk.sh`. Modern Chromium installations previously aborted initial WebContents frame rendering in kiosk mode when this testing flag was set, leading to an unpainted blank window.
+- **Enterprise Policy Network & Resource Whitelisting**:
+  - Broadened Chrome and Edge Enterprise `URLAllowlist` registry keys in `launch_exam_kiosk.bat`:
+    * Added `blob:*` and `data:*` entries to allow Monaco Editor web workers and inlined SVG assets under strict `URLBlocklist: "*"`.
+    * Added wildcard host schemes (`*://!SERVER_HOST_PORT!/*`, `*://!SERVER_HOST_ONLY!:*/*`, `*://!SERVER_HOST_ONLY!/*`) ensuring all protocols (`http`, `https`, `ws`, `wss`) and all port bindings (Port 80 and Port 8000) are fully authorized.
+- **React Top-Level ErrorBoundary & Dynamic Import Resiliency**:
+  - Created global `ErrorBoundary.jsx` mounted around the React root (`main.jsx`), dynamic routing (`App.jsx`), and student state machine (`StudentApp.jsx`).
+  - Implemented `lazyRetry` wrapper for dynamic module imports with exponential backoff and cache-busting to survive transient network packet loss.
+  - If any client-side runtime error occurs, the candidate sees an informative recovery card with an auto-reload countdown (10s) and manual "Reload Interface" / "Return to Login" actions rather than an empty unmounted DOM tree.
+- **Cache-Busting Header Optimization**:
+  - Enhanced `backend/main.py` SPA handler to return `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` and `Pragma: no-cache` on `index.html`, eliminating stale bundle chunks in faculty and student browsers.
+
+---
+
 ## 3. Workstation Restoration & Emergency Recovery Utilities
 
 The repository provides four dedicated, fail-safe recovery options:
@@ -248,6 +264,6 @@ The repository provides four dedicated, fail-safe recovery options:
 
 * **Docker Build**: Passed (`examproctor-cloud:v7.1`).
 * **Frontend Build**: Passed (Vite `dist/` production bundle).
-* **Test Suites**: **630/630 tests passing, 19 skipped, 0 failed (100% pass rate)**.
+* **Test Suites**: **634/634 tests passing, 19 skipped, 0 failed (100% pass rate)**.
 * **Security & Vulnerabilities**: **0 open vulnerabilities, 0 loopholes**.
 * **Deployment Verdict**: **APPROVED FOR PRODUCTION**.

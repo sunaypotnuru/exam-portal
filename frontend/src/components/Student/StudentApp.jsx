@@ -6,6 +6,7 @@ import StudentView from './StudentView';
 import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
+import ErrorBoundary from '../Common/ErrorBoundary';
 import { studentApi, tokens } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
@@ -394,10 +395,20 @@ export default function StudentApp() {
     );
   }
 
-  if (!state) return <StudentLoginModal onLoginSuccess={handleLogin} />;
+  if (!state) {
+    return (
+      <ErrorBoundary>
+        <StudentLoginModal onLoginSuccess={handleLogin} />
+      </ErrorBoundary>
+    );
+  }
 
   if (state.status === 'REGISTERED') {
-    return <PreExamBriefing state={state} agentOnline={agentOnline} agentSanitized={agentSanitized} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />;
+    return (
+      <ErrorBoundary>
+        <PreExamBriefing state={state} agentOnline={agentOnline} agentSanitized={agentSanitized} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />
+      </ErrorBoundary>
+    );
   }
 
   const isMCQ = state.slot?.exam_type === 'MCQ';

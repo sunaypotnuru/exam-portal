@@ -349,6 +349,10 @@ def test_candidate_process_registry_and_termination():
         # Terminate sessions
         ps.terminate_candidate_sessions(slot_id, roll)
         assert key not in ps._active_processes
+        try:
+            proc.wait(timeout=1.0)
+        except Exception:
+            pass
         assert proc.poll() is not None or proc.returncode is not None
     finally:
         try:

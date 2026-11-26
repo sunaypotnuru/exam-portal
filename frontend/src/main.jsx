@@ -10,6 +10,7 @@ import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import './index.css';
 import App from './App.jsx';
 import { BrandingProvider } from './context/BrandingContext.jsx';
+import ErrorBoundary from './components/Common/ErrorBoundary.jsx';
 
 // Polyfill crypto.randomUUID for insecure HTTP environments (e.g. LAN access http://<IP>:8000)
 if (typeof window !== 'undefined') {
@@ -26,7 +27,14 @@ if (typeof window !== 'undefined') {
 }
 
 // Initialize default theme: Daylight White ('light')
-const initialTheme = (typeof window !== 'undefined' && localStorage.getItem('uai_theme')) || 'light';
+let initialTheme = 'light';
+try {
+  if (typeof window !== 'undefined') {
+    initialTheme = localStorage.getItem('uai_theme') || 'light';
+  }
+} catch {
+  initialTheme = 'light';
+}
 if (typeof document !== 'undefined') {
   document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
   document.body.classList.add(`theme-${initialTheme}`);
@@ -47,8 +55,10 @@ loader.config({ monaco });
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <BrandingProvider>
-      <App />
-    </BrandingProvider>
+    <ErrorBoundary>
+      <BrandingProvider>
+        <App />
+      </BrandingProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );

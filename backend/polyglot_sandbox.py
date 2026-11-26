@@ -867,6 +867,16 @@ def kill_tree(proc) -> None:
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
+    try:
+        if hasattr(proc, "wait"):
+            try:
+                proc.wait(timeout=0.5)
+            except Exception:
+                pass
+        if hasattr(proc, "poll"):
+            proc.poll()
+    except Exception:
+        pass
 
 
 def kill_uid(uid: Optional[int], exclude_pid: Optional[int] = None) -> None:

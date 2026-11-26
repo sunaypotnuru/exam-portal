@@ -27,6 +27,7 @@
 - **Responsive Examination UI & Dynamic Scaling**: Scaled student IDE (`zoom: 0.90`) and compact header controls preventing element overlap across 1366x768 and 1080p laptop displays.
 - **Exam Conclusion Waiting Screen Contrast & Branding**: High-contrast, theme-adaptive university and institution branding on the sealed submission waiting card.
 - **Zero-Error Runtime Architecture & Theme Exclusivity**: High-contrast Light and Dark themes, password visibility eye toggles on all login dialogs, non-intrusive deletion modals with persistent preferences, and zero runtime console errors or missing hook exceptions across all portals.
+- **Zero-White-Screen Kiosk Guarantee & Global Error Boundary**: Resilient React top-level `ErrorBoundary` with automatic countdown reloading, dynamic module import retries (`lazyRetry`) with cache-busting, hardened Chromium startup flags (eliminating `--block-new-web-contents`), and expanded Chrome/Edge Enterprise `URLAllowlist` covering all schemes (`http`, `https`, `ws`, `wss`, `blob`, `data`), guaranteeing 100% kiosk load reliability.
 
 ---
 

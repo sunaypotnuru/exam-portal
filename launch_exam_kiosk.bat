@@ -163,6 +163,7 @@ if "%CLEAN_SERVER_URL:~-1%"=="/" set "CLEAN_SERVER_URL=%CLEAN_SERVER_URL:~0,-1%"
 set "SERVER_HOST_PORT=%CLEAN_SERVER_URL%"
 if "%SERVER_HOST_PORT:~0,7%"=="http://" set "SERVER_HOST_PORT=%SERVER_HOST_PORT:~7%"
 if "%SERVER_HOST_PORT:~0,8%"=="https://" set "SERVER_HOST_PORT=%SERVER_HOST_PORT:~8%"
+for /f "delims=: tokens=1" %%H in ("!SERVER_HOST_PORT!") do set "SERVER_HOST_ONLY=%%H"
 
 :: Chrome Policies (HKLM and HKCU)
 for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Google\Chrome") do (
@@ -196,15 +197,22 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!SERVER_HOST_PORT!" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://localhost:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "http://127.0.0.1:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "localhost:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "127.0.0.1:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "chrome-error://" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "chrome-search://" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "*://!SERVER_HOST_PORT!/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "!SERVER_HOST_PORT!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "*://!SERVER_HOST_ONLY!:*/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "*://!SERVER_HOST_ONLY!/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "!SERVER_HOST_ONLY!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "blob:*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "data:*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "*://localhost:*/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 11 /t REG_SZ /d "*://127.0.0.1:*/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 12 /t REG_SZ /d "localhost" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 13 /t REG_SZ /d "127.0.0.1" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 14 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 15 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 16 /t REG_SZ /d "chrome-search://*" /f >nul 2>&1
 )
 
 :: Edge Policies (HKLM and HKCU)
@@ -242,16 +250,23 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg add %%R /v PreventSmartScreenPrompt /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!SERVER_HOST_PORT!" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "http://localhost:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "http://127.0.0.1:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "localhost:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "127.0.0.1:8000" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "edge://net-error" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "edge-error://" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "chrome-error://" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "*://!SERVER_HOST_PORT!/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 4 /t REG_SZ /d "!SERVER_HOST_PORT!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 5 /t REG_SZ /d "*://!SERVER_HOST_ONLY!:*/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 6 /t REG_SZ /d "*://!SERVER_HOST_ONLY!/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "!SERVER_HOST_ONLY!" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "blob:*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "data:*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "*://localhost:*/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 11 /t REG_SZ /d "*://127.0.0.1:*/*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 12 /t REG_SZ /d "localhost" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 13 /t REG_SZ /d "127.0.0.1" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 14 /t REG_SZ /d "edge://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 15 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 16 /t REG_SZ /d "edge-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 17 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
 )
 
 :: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit (HKLM, HKCU, HKU)
@@ -423,7 +438,7 @@ set /a LAUNCHES=0
 set /a LAUNCHES+=1
 if !LAUNCHES! equ 1 if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
 echo [KIOSK] Launching locked examination display (attempt !LAUNCHES!)...
-start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --block-new-web-contents --disable-print-preview --disable-search-engine-choice-screen --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost --autoplay-policy=no-user-gesture-required --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update --disable-speech-api "%KIOSK_URL%"
+start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost --autoplay-policy=no-user-gesture-required --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update --disable-speech-api "%KIOSK_URL%"
 
 :: ---- 7. Non-Deadlocking Watchdog Loop ---------------------------------------
 :: Polls browser status AND actively monitors for submission flag (finished_%ROLL%.flag).

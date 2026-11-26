@@ -5892,7 +5892,14 @@ def spa(full_path: str = ""):
         pass
     index = REACT_DIST_DIR / "index.html"
     if index.exists():
-        return FileResponse(str(index), headers={"Cache-Control": "no-cache"})
+        return FileResponse(
+            str(index),
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
     return JSONResponse(
         {
             "status": "UAI Lab Examinations API is running. Build the frontend (frontend → npm run build)."
