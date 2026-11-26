@@ -9,15 +9,16 @@ import {
 import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
+import CandidateMCQReview from './CandidateMCQReview';
 import { facultyApi, downloadUrl } from '../../services/api';
 import { useLiveEvent } from '../../hooks/useFacultySocket';
 
 const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 
-export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor, user, initialTab = 'code' }) {
+export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor, user, initialTab }) {
   const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
   const toast = useToast();
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(initialTab || (slot?.exam_type === 'MCQ' ? 'mcq' : 'code'));
   const [info, setInfo] = useState(null);
   const [file, setFile] = useState(null);
   const [telemetry, setTelemetry] = useState([]);
@@ -100,11 +101,17 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     setTimeout(() => setCopiedStdout(false), 2000);
   };
 
-  const syncMarks = React.useCallback((sub) => {
-    if (sub && !marksLoaded) {
-      setMarks(sub.faculty_marks !== null && sub.faculty_marks !== undefined ? String(sub.faculty_marks) : '');
-      setRemarks(sub.faculty_remarks || '');
-      setMarksLoaded(true);
+  const syncMarks = React.useCallback((sub, cand) => {
+    if (!marksLoaded) {
+      if (sub && sub.faculty_marks !== null && sub.faculty_marks !== undefined) {
+        setMarks(String(sub.faculty_marks));
+        setRemarks(sub.faculty_remarks || '');
+        setMarksLoaded(true);
+      } else if (cand?.evaluation?.score !== null && cand?.evaluation?.score !== undefined) {
+        setMarks(String(cand.evaluation.score));
+        setRemarks(cand.evaluation.percentage !== undefined ? `Auto-evaluated: ${cand.evaluation.percentage}%` : '');
+        setMarksLoaded(true);
+      }
     }
   }, [marksLoaded]);
 
@@ -112,7 +119,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     try {
       const r = await facultyApi.candFiles(slot.id, roll);
       setInfo(r);
-      syncMarks(r.submission);
+      syncMarks(r.submission, r.candidate);
       setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -141,7 +148,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
         if (!active) return;
         setFetchedAt(Date.now());
         setInfo(r);
-        syncMarks(r.submission);
+        syncMarks(r.submission, r.candidate);
         setFile((f) => f || r.files?.find((x) => !x.is_directory)?.file_path || null);
       } catch (e) {
         if (active) toast(e.message, 'error');
@@ -477,7 +484,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </button>
             )}
 
-            {isEditor && (
+            {isEditor && slot?.exam_type !== 'MCQ' && (
               <button
                 className="f-btn sm f-btn-primary"
                 style={{ background: '#0284c7', color: '#fff', borderColor: '#0369a1' }}
@@ -496,7 +503,13 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       }
     >
       <div className="f-tabs small">
-        {[
+        {(slot?.exam_type === 'MCQ' ? [
+          ['mcq', CheckCircle, 'MCQ Responses'],
+          ['identity', Camera, 'Webcam / Identity'],
+          ...(isEditor ? [['grading', Award, 'Grading']] : []),
+          ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter(isAnomalyEvent).length})`],
+          ['session', Info, 'Session & device'],
+        ] : [
           ['code', Code2, 'Live code'],
           ['timeline', History, 'Code timeline'],
           ['identity', Camera, 'Webcam / Identity'],
@@ -504,7 +517,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
           ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter(isAnomalyEvent).length})`],
           ['session', Info, 'Session & device'],
           ...(isEditor && evalRes ? [['eval', FlaskConical, 'Evaluation']] : []),
-        ].map(([k, Icon, l]) => (
+        ]).map(([k, Icon, l]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon size={14} /> {l}</button>
         ))}
       </div>
@@ -744,6 +757,15 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             )}
           </div>
         </div>
+      )}
+
+      {tab === 'mcq' && (
+        <CandidateMCQReview
+          candidate={c}
+          mcqPaper={info?.mcq_paper}
+          slot={slot}
+          timing={timing}
+        />
       )}
 
       {tab === 'grading' && (

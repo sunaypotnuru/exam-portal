@@ -3914,6 +3914,31 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
         )
         or bool(sub)
     )
+
+    mcq_paper = None
+    if slot.get("exam_type") == "MCQ":
+        try:
+            assigned_set = cand.get("assigned_set") or "SET_A"
+            qs_rows = repo.select(
+                "question_sets", {"id": f"{slot['id']}:{assigned_set}"}, limit=1
+            )
+            raw_qs = (qs_rows[0].get("questions") or []) if qs_rows else []
+            if not raw_qs:
+                master_rows = repo.select(
+                    "question_sets", {"id": f"{slot['id']}:SET_A"}, limit=1
+                )
+                raw_qs = (master_rows[0].get("questions") or []) if master_rows else []
+            raw_map = {str(q.get("id")): q for q in raw_qs}
+
+            paper = service.get_student_mcq_paper(slot, cand)
+            for q in paper.get("questions") or []:
+                raw_q = raw_map.get(str(q.get("id"))) or {}
+                q["correct_options"] = raw_q.get("correct_options") or []
+                q["correct_option"] = raw_q.get("correct_option") or (",".join(q["correct_options"]) if q["correct_options"] else "A")
+            mcq_paper = paper
+        except Exception as exc:
+            logger.warning(f"Could not build mcq_paper for cand {roll}: {exc}")
+
     return {
         "candidate": _public_candidate(cand),
         "timing": service.timing(slot, cand),
@@ -3922,6 +3947,7 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
         "submission": sub[0] if sub else None,
         "slot_status": slot.get("status"),
         "is_concluded": is_concluded,
+        "mcq_paper": mcq_paper,
     }
 
 

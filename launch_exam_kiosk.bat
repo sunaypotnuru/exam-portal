@@ -36,7 +36,9 @@ if %errorLevel% neq 0 (
 )
 cd /d "%~dp0"
 
-:: ---- 1b. Student Firewall Auto-Configuration (Port 8000 Outbound) -----------
+:: ---- 1b. Student Firewall Auto-Configuration (Port 80 & 8000 Outbound) -------
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
+netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port 80)" dir=out action=allow protocol=TCP remoteport=80 >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
 netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port 8000)" dir=out action=allow protocol=TCP remoteport=8000 >nul 2>&1
 
@@ -60,10 +62,20 @@ if "%SERVER_URL%"=="http://localhost:8000/" (
         set "SERVER_URL=!INPUT_IP!"
         if not "!SERVER_URL:~0,7!"=="http://" if not "!SERVER_URL:~0,8!"=="https://" set "SERVER_URL=http://!SERVER_URL!"
         echo !SERVER_URL! | findstr /R ":[0-9]" >nul || (
-            if "!SERVER_URL:~-1!"=="/" (
-                set "SERVER_URL=!SERVER_URL:~0,-1!:8000/"
+            set "PROBED_PORT="
+            for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "try { $u = '!SERVER_URL!'; if ($u.EndsWith('/')) { $u = $u.Substring(0, $u.Length-1) }; $r80 = Invoke-WebRequest -Uri ($u + '/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r80.StatusCode -eq 200) { '80'; exit } } catch {}; try { $r8000 = Invoke-WebRequest -Uri ($u + ':8000/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r8000.StatusCode -eq 200) { '8000'; exit } } catch {}; '8000'"`) do set "PROBED_PORT=%%P"
+            if "!PROBED_PORT!"=="80" (
+                if "!SERVER_URL:~-1!"=="/" (
+                    set "SERVER_URL=!SERVER_URL!"
+                ) else (
+                    set "SERVER_URL=!SERVER_URL!/"
+                )
             ) else (
-                set "SERVER_URL=!SERVER_URL!:8000/"
+                if "!SERVER_URL:~-1!"=="/" (
+                    set "SERVER_URL=!SERVER_URL:~0,-1!:8000/"
+                ) else (
+                    set "SERVER_URL=!SERVER_URL!:8000/"
+                )
             )
         )
         if not "!SERVER_URL:~-1!"=="/" set "SERVER_URL=!SERVER_URL!/"
@@ -522,6 +534,7 @@ reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
 
 :: Remove any stray outbound firewall rules, UAI Exam rules, ensure normal outbound access, and flush DNS
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP Outbound" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Outbound" >nul 2>&1
@@ -586,7 +599,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 :: Restore disabled audio endpoints and Bluetooth hardware / service
 net start bthserv >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds' -or $_.Class -eq 'Bluetooth' -or $_.Class -eq 'AudioEndpoint' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
+    "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds' -or $_.Class -eq 'Bluetooth' -or $_.Class -eq 'AudioEndpoint' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Get-PnpDevice -Class Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
 
 :: Restore Windows Shell auto-restart and relaunch explorer.exe
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
