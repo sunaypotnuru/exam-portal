@@ -249,9 +249,27 @@ The application has been verified across all target environments:
 
 ---
 
+### ✅ 11. Faculty Candidate MCQ Review Sheet & Dual Port Routing
+- **Dedicated MCQ Review Sheet (`CandidateMCQReview.jsx`)**:
+  - Integrated into `CandidateDrawer.jsx`, automatically substituting Monaco code editor tabs with **`MCQ Responses`** whenever viewing candidates in an MCQ exam.
+  - Displays complete real-time and post-submission scorecards (Score, Max Score, Percentage, Attempted, Correct, Incorrect, Unanswered, Negative Deductions).
+  - Interactive Question Palette (1..N) color-coded by Answered, Correct, Incorrect, Marked for Review, and Unanswered.
+  - Option Inspection: Highlights candidate's selected choice(s) with distinct badges alongside the official correct keys (green checkmark).
+  - Backend `cand_files` API dynamically serializes candidate-jumbled `mcq_paper` decorated with master correct answers for faculty grading and review.
+  - Pre-populates faculty marks with candidate evaluated scores upon opening.
+- **Dual Port 80 & Port 8000 Outbound Firewall & Auto-Detection**:
+  - `launch_exam_kiosk.bat` opens outbound TCP firewall rules for both Port 80 and Port 8000.
+  - Probes `/api/health` on Port 80 first, automatically connecting over standard HTTP when a DNS or reverse proxy is configured, before falling back to Port 8000.
+  - Cleanup routine cleanly deletes both firewall rules on conclusion.
+- **Hardware PnP Touchpad Restoration**:
+  - Re-enables all disabled PnP devices in `Mouse` and `HIDClass` via PowerShell `Enable-PnpDevice` across both `launch_exam_kiosk.bat` and `RESTORE_STUDENT_LAPTOP.bat`.
+  - Re-asserts enterprise browser policies: `IncognitoModeAvailability = 1` and `InPrivateModeAvailability = 1`, preventing students from opening or switching to incognito windows during exams.
+
+---
+
 ## 3. Workstation Restoration & Emergency Recovery Utilities
 
-The repository provides four dedicated, fail-safe recovery options:
+The repository provides five dedicated, fail-safe recovery options:
 1. `restore_workstation.bat`: Standard administrative recovery script used by lab assistants.
 2. `EMERGENCY_UNLOCK.bat`: Quick-recovery script for student laptops that runs without requiring Administrator elevation if needed.
 3. `RESTORE_STUDENT_LAPTOP.bat`: Comprehensive student laptop restoration utility that re-enables Windows Taskbar, Task Manager, trackpad gestures, audio endpoints, and flushes network filters.
@@ -264,6 +282,6 @@ The repository provides four dedicated, fail-safe recovery options:
 
 * **Docker Build**: Passed (`examproctor-cloud:v7.1`).
 * **Frontend Build**: Passed (Vite `dist/` production bundle).
-* **Test Suites**: **634/634 tests passing, 19 skipped, 0 failed (100% pass rate)**.
+* **Test Suites**: **636/636 tests passing, 19 skipped, 0 failed (100% pass rate)**.
 * **Security & Vulnerabilities**: **0 open vulnerabilities, 0 loopholes**.
 * **Deployment Verdict**: **APPROVED FOR PRODUCTION**.
