@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Key, AlertTriangle, Eye, EyeOff } from 'lucide-react';
+import { Key, Eye, EyeOff } from 'lucide-react';
 
 const COPY = {
   PAUSE: ['Pause for viva voce', 'The lab assistant enters the slot’s VIVA password to pause this workstation. The exam timer stops while paused.', 'Pause exam'],
@@ -7,7 +7,7 @@ const COPY = {
   SUBMIT: ['Final Examination Submission', 'The invigilator inspects this workstation and enters the FINISH password. Your workspace files will be cryptographically sealed (HMAC-SHA256) and cannot be changed afterwards.', 'Seal & submit exam'],
 };
 
-export default function AssistantModal({ action, onConfirm, onClose, examSummary }) {
+export default function AssistantModal({ action, onConfirm, onClose }) {
   const [pw, setPw] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
@@ -31,11 +31,6 @@ export default function AssistantModal({ action, onConfirm, onClose, examSummary
     }
   };
 
-  const total = examSummary?.total ?? 1;
-  const attempted = examSummary?.attempted ?? (action === 'SUBMIT' ? 1 : 0);
-  const unattempted = Math.max(0, total - attempted);
-  const review = examSummary?.review ?? 0;
-
   return (
     <div className="ovl" style={{ zIndex: 10050, background: 'rgba(2,6,23,.82)' }}>
       <form className="ovl-card" style={{ maxWidth: action === 'SUBMIT' ? 520 : 440, textAlign: 'left' }} onSubmit={submit} data-allow-paste="true">
@@ -44,35 +39,6 @@ export default function AssistantModal({ action, onConfirm, onClose, examSummary
           <h3 style={{ margin: 0, fontSize: '1.15rem' }}>{title}</h3>
         </div>
         <p style={{ fontSize: '.85rem', color: '#94a3b8', lineHeight: 1.5 }}>{text}</p>
-
-        {action === 'SUBMIT' && examSummary && (
-          <div style={{ margin: '14px 0 10px', background: '#0a101f', border: '1px solid #1e293b', borderRadius: '8px', padding: '12px' }}>
-            <div style={{ fontSize: '.8rem', fontWeight: 700, color: '#38bdf8', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Exam Completion Summary
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', textAlign: 'center' }}>
-              <div style={{ background: '#064e3b', border: '1px solid #059669', borderRadius: '6px', padding: '8px 4px' }}>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#4ade80' }}>{attempted}</div>
-                <div style={{ fontSize: '.7rem', color: '#a7f3d0' }}>Attempted</div>
-              </div>
-              <div style={{ background: unattempted > 0 ? '#451a03' : '#1e293b', border: `1px solid ${unattempted > 0 ? '#d97706' : '#334155'}`, borderRadius: '6px', padding: '8px 4px' }}>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: unattempted > 0 ? '#fbbf24' : '#94a3b8' }}>{unattempted}</div>
-                <div style={{ fontSize: '.7rem', color: unattempted > 0 ? '#fde68a' : '#cbd5e1' }}>Unattempted</div>
-              </div>
-              <div style={{ background: '#2e1065', border: '1px solid #7c3aed', borderRadius: '6px', padding: '8px 4px' }}>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#c084fc' }}>{review}</div>
-                <div style={{ fontSize: '.7rem', color: '#ddd6fe' }}>Marked Review</div>
-              </div>
-            </div>
-
-            {unattempted > 0 && (
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px', padding: '8px 10px', background: '#78350f', borderRadius: '6px', fontSize: '.78rem', color: '#fef3c7' }}>
-                <AlertTriangle size={16} color="#fbbf24" style={{ flexShrink: 0 }} />
-                <span>You have <b>{unattempted}</b> unanswered question(s). You may still submit, but unanswered questions receive 0 marks.</span>
-              </div>
-            )}
-          </div>
-        )}
 
         {err && <div className="stu-alert" style={{ marginTop: 10 }}>{err}</div>}
 

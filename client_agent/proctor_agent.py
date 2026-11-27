@@ -811,23 +811,35 @@ def restore_touchpad_gestures() -> None:
         # 3b. Vendor touchpad daemons remain intact (no taskkill of ETDCtrl.exe, ETDCtrlHelper.exe, SynTPEnh.exe)
         pass
 
-        # 4. Broadcast change
+        # 4. Broadcast change via Win32 API and SPI_SETTOUCHPADGESTURES
         try:
             user32 = ctypes.windll.user32
+            # SPI_SETTOUCHPADGESTURES = 0x0057
+            user32.SystemParametersInfoW(0x0057, 0, None, 3)
             HWND_BROADCAST = 0xFFFF
             WM_SETTINGCHANGE = 0x001A
-            for param in ("TouchGestureSetting", "Policy", "ImmersiveColorSet"):
+            for param in ("TouchGestureSetting", "PrecisionTouchPad", "Policy", "Environment", "Keyboard", "ImmersiveColorSet", ""):
                 user32.SendMessageTimeoutW(
                     HWND_BROADCAST,
                     WM_SETTINGCHANGE,
                     0,
                     ctypes.c_wchar_p(param),
                     0x0002,
-                    2000,
+                    1000,
                     None
                 )
         except Exception:
             pass
+
+        # 5. Re-enable any PnP mouse/touchpad devices disabled during exam
+        if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+            try:
+                subprocess.run([
+                    "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                    "try { Get-PnpDevice -Class Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}"
+                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, **_hidden_spawn_kwargs())
+            except Exception:
+                pass
 
         print("[TOUCHPAD] Three- and four-finger gestures and edge swipes restored")
         
@@ -1863,15 +1875,12 @@ class Watchdog:
                     if is_evac:
                         print("[AGENT] Workstation evacuation ordered by invigilator — releasing all locks and restrictions.")
                         self.report("AGENT_EVACUATED_CLEANLY", "Emergency evacuation ordered by invigilator; workstation released.")
-                        if IS_WINDOWS:
-                            try:
-                                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM chrome.exe >nul 2>&1')
-                                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM msedge.exe >nul 2>&1')
-                            except Exception:
-                                pass
+                        self._terminate_kiosk_browser()
                     else:
                         print("[AGENT] Exam submitted / concluded — releasing workstation.")
                         self.report("AGENT_STOPPED_CLEANLY", "Exam finished; agent exiting.")
+                        time.sleep(2.5)
+                        self._terminate_kiosk_browser()
                     self._flush_final()
                     self._write_flag()
                     self.stop()
@@ -1888,6 +1897,7 @@ class Watchdog:
                 if exc.code in (404, 410):
                     print(f"[AGENT] Exam concluded or candidate removed on server (HTTP {exc.code}) — releasing workstation.")
                     self.report("AGENT_STOPPED_CLEANLY", "Exam concluded or candidate removed; agent exiting.")
+                    self._terminate_kiosk_browser()
                     self._flush_final()
                     self._write_flag()
                     self.stop()
@@ -1984,13 +1994,43 @@ class Watchdog:
         except Exception:
             pass
 
-    def _write_flag(self) -> None:
+    def _terminate_kiosk_browser(self) -> None:
+        """Terminates the kiosk browser process holding profile locks so workstation recovers."""
+        if not IS_WINDOWS:
+            return
         try:
-            os.makedirs(self.state_dir, exist_ok=True)
-            with open(os.path.join(self.state_dir, f"finished_{self.roll}.flag"), "w") as fh:
-                fh.write(time.strftime("%Y-%m-%d %H:%M:%S"))
-        except OSError:
+            os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM chrome.exe >nul 2>&1')
+            os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM msedge.exe >nul 2>&1')
+            subprocess.run([
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and ($_.CommandLine -like '*ExamProctor*' -or $_.CommandLine -like '*UAIExam*' -or $_.CommandLine -like '*kiosk_profile*' -or $_.CommandLine -like '*--kiosk*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, **_hidden_spawn_kwargs())
+        except Exception:
             pass
+
+    def _write_flag(self) -> None:
+        target_dirs = [self.state_dir]
+        if IS_WINDOWS:
+            prog_data = os.environ.get("ProgramData", "C:\\ProgramData")
+            target_dirs.extend([
+                os.path.join(prog_data, "ExamProctor"),
+                os.path.join(prog_data, "UAIExam"),
+                os.path.join(os.path.expanduser("~"), ".uai_exam"),
+            ])
+        else:
+            target_dirs.extend([
+                os.path.join(os.path.expanduser("~"), ".uai_exam"),
+                "/tmp/uai_exam",
+            ])
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        for d in target_dirs:
+            try:
+                os.makedirs(d, exist_ok=True)
+                for fn in ("finished.flag", f"finished_{self.roll}.flag"):
+                    with open(os.path.join(d, fn), "w") as fh:
+                        fh.write(now_str)
+            except OSError:
+                pass
 
     # ---- detections -----------------------------------------------------------
     def _live_info(self) -> Dict[str, Any]:
@@ -3289,8 +3329,11 @@ class Watchdog:
 
                 # If RESTORE_STUDENT_LAPTOP.bat exists in same or parent directory, trigger it silently
                 cand_paths = [
+                    os.path.join(getattr(self, "state_dir", ""), "RESTORE_STUDENT_LAPTOP.bat"),
                     os.path.join(os.getcwd(), "RESTORE_STUDENT_LAPTOP.bat"),
                     os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "RESTORE_STUDENT_LAPTOP.bat"),
+                    os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "ExamProctor", "RESTORE_STUDENT_LAPTOP.bat"),
+                    os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "UAIExam", "RESTORE_STUDENT_LAPTOP.bat"),
                 ]
                 for rp in cand_paths:
                     if os.path.isfile(rp):

@@ -43,6 +43,28 @@ export default function StudentApp() {
     stateRef.current = state;
   }, [state]);
 
+  // Auto-close kiosk browser after submission or conclusion
+  useEffect(() => {
+    const isSubmitted = state?.status === 'SUBMITTED' || state?.status === 'COMPLETED' || !!submission;
+    const isFinishedRevoked = revoked && (
+      revoked.toLowerCase().includes('complet') ||
+      revoked.toLowerCase().includes('submit') ||
+      revoked.toLowerCase().includes('conclud') ||
+      revoked.toLowerCase().includes('finish')
+    );
+    if (isSubmitted || isFinishedRevoked) {
+      const timer = setTimeout(() => {
+        try {
+          window.open('', '_self', '');
+          window.close();
+        } catch {
+          /* ignore */
+        }
+      }, 3500);
+      return () => clearTimeout(timer);
+    }
+  }, [state?.status, submission, revoked]);
+
   const withAnchor = (st) => (st ? { ...st, timing: st.timing ? { ...st.timing, localAnchor: Date.now() } : st.timing } : st);
 
   const applyPatch = useCallback((patch) => setState((prev) => {
@@ -334,7 +356,10 @@ export default function StudentApp() {
             <button
               className="stu-btn stu-btn-ghost"
               onClick={() => {
-                try { window.close(); } catch { /* ignore */ }
+                try {
+                  window.open('', '_self', '');
+                  window.close();
+                } catch { /* ignore */ }
               }}
             >
               Close Window
@@ -379,7 +404,10 @@ export default function StudentApp() {
             <button
               className="stu-btn stu-btn-ghost"
               onClick={() => {
-                try { window.close(); } catch { /* ignore */ }
+                try {
+                  window.open('', '_self', '');
+                  window.close();
+                } catch { /* ignore */ }
               }}
             >
               Close Window

@@ -114,6 +114,10 @@ if exist "%~dp0exam_proctor_agent.exe" (
     del /q "%STATE_DIR%\exam_proctor_agent.exe" >nul 2>&1
     curl -s -f %CURL_CA_FLAG% "%SERVER_URL%api/kiosk/exam_proctor_agent.exe" -o "%STATE_DIR%\exam_proctor_agent.exe"
 )
+if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
+    copy /y "%~dp0RESTORE_STUDENT_LAPTOP.bat" "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" >nul 2>&1
+    copy /y "%~dp0RESTORE_STUDENT_LAPTOP.bat" "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" >nul 2>&1
+)
 if exist "%STATE_DIR%\exam_proctor_agent.exe" (
     for %%F in ("%STATE_DIR%\exam_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\exam_proctor_agent.exe""
 )
@@ -453,40 +457,38 @@ echo [KIOSK] Launching locked examination display (attempt !LAUNCHES!)...
 start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost --autoplay-policy=no-user-gesture-required --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update --disable-speech-api "%KIOSK_URL%"
 
 :: ---- 7. Non-Deadlocking Watchdog Loop ---------------------------------------
-:: Polls browser status AND actively monitors for submission flag (finished_%ROLL%.flag).
+:: Polls browser status AND actively monitors for submission flag (finished*.flag).
 :: If the candidate submitted, kills the kiosk browser to unlock the profile and exits immediately.
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$p = $env:PROFILE_DIR.ToLower(); " ^
-    "$l = Join-Path $p 'lockfile'; " ^
-    "$f = Join-Path $env:STATE_DIR ('finished_' + $env:ROLL + '.flag'); " ^
-    "function Busy { (Test-Path -LiteralPath $l) -or [bool](Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) }) }; " ^
-    "for ($i = 0; $i -lt 15 -and -not (Busy); $i++) { Start-Sleep 1 }; " ^
-    "while (Busy) { " ^
+    "function BrowserRunning { [bool](Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) }) }; " ^
+    "function HasFinishedFlag { " ^
+    "    $dirs = @($env:STATE_DIR, \"$env:ProgramData\ExamProctor\", \"$env:ProgramData\UAIExam\", \"$env:USERPROFILE\.uai_exam\"); " ^
+    "    foreach ($d in $dirs) { if (Test-Path -LiteralPath $d) { if (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue) { return $true } } }; " ^
+    "    return $false; " ^
+    "}; " ^
+    "for ($i = 0; $i -lt 15 -and -not (BrowserRunning); $i++) { Start-Sleep 1 }; " ^
+    "while (BrowserRunning) { " ^
     "    $agentAlive = [bool](Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.Contains('proctor_agent.py')) }); " ^
-
-    "    if (-not $agentAlive) { " ^
-
-    "        Write-Host '[ERROR] Proctoring agent process died unexpectedly! Closing kiosk display.' -ForegroundColor Red; " ^
-
-    "        Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
-
-    "        break; " ^
-
-    "    }; " ^
-
-    "    if (Test-Path -LiteralPath $f) { " ^
+    "    $isFinished = HasFinishedFlag; " ^
+    "    if ($isFinished -or -not $agentAlive) { " ^
     "        Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
     "        break; " ^
     "    }; " ^
     "    Start-Sleep -Seconds 2; " ^
     "}"
 
-:: Check for finished flag (case-insensitive and wildcard safe)
+:: Check for finished flag (case-insensitive and wildcard safe) across all state directories
 set "IS_FINISHED=0"
 if exist "%STATE_DIR%\finished*.flag" set "IS_FINISHED=1"
+if exist "%ProgramData%\ExamProctor\finished*.flag" set "IS_FINISHED=1"
+if exist "%ProgramData%\UAIExam\finished*.flag" set "IS_FINISHED=1"
+if exist "%USERPROFILE%\.uai_exam\finished*.flag" set "IS_FINISHED=1"
 if "!IS_FINISHED!"=="0" (
     for /l %%G in (1,1,4) do (
         if exist "%STATE_DIR%\finished*.flag" set "IS_FINISHED=1"
+        if exist "%ProgramData%\ExamProctor\finished*.flag" set "IS_FINISHED=1"
+        if exist "%ProgramData%\UAIExam\finished*.flag" set "IS_FINISHED=1"
         if "!IS_FINISHED!"=="0" timeout /t 1 >nul
     )
 )
@@ -511,6 +513,15 @@ echo ===========================================================================
 if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Invoking full workstation restoration utility...
     call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent
+) else if exist "%CD%\RESTORE_STUDENT_LAPTOP.bat" (
+    echo [RESTORE] Invoking full workstation restoration utility...
+    call "%CD%\RESTORE_STUDENT_LAPTOP.bat" --silent
+) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
+    echo [RESTORE] Invoking full workstation restoration utility...
+    call "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" --silent
+) else if exist "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" (
+    echo [RESTORE] Invoking full workstation restoration utility...
+    call "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" --silent
 )
 
 :: Restore Chrome Remote Desktop service if installed
@@ -628,10 +639,14 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1

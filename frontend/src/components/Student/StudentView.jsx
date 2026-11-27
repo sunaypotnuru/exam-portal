@@ -1641,7 +1641,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         onResumeViva={() => setAssistant('RESUME')}
         onUnlocked={(_cand) => setState((s) => ({ ...s, is_locked: false, lock_reason: '', violation_points: 0 }))}
       />
-      {assistant && <AssistantModal action={assistant} examSummary={examSummary} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
+      {assistant && <AssistantModal action={assistant} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />}
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
       {confirmModal && (
         <ConfirmModal

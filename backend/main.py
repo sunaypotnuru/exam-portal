@@ -1986,13 +1986,14 @@ def _kiosk_zip(
         if target == "windows":
             zf.writestr(script_name, script)
 
-            # Include RESTORE_STUDENT_LAPTOP.bat in student zip so the workstation is guaranteed
+            # Include RESTORE_STUDENT_LAPTOP.bat and restore_workstation.bat in student zip so the workstation is guaranteed
             # to be cleanly unlocked automatically when the exam concludes.
             for r_name in ("RESTORE_STUDENT_LAPTOP.bat", "restore_workstation.bat"):
                 r_src = PROJECT_ROOT / r_name
+                if not r_src.exists():
+                    r_src = PROJECT_ROOT.parent / r_name
                 if r_src.exists():
                     zf.write(r_src, r_name)
-                    break
 
             exe_bytes = _get_agent_exe_bytes()
             if exe_bytes:
