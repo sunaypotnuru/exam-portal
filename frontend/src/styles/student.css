@@ -186,11 +186,14 @@ body.theme-contrast .stu-login-bg .stu-btn-primary:hover:not(:disabled) {
   background: var(--d-bg);
   color: var(--d-text);
   overflow: hidden;
-  zoom: 0.90;
 }
 
 .mcq-view-container {
-  zoom: 0.90;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
 }
 
 .ide-top {

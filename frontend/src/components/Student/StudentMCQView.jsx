@@ -366,7 +366,7 @@ export default function StudentMCQView({
   }
 
   return (
-    <div className="mcq-view-container" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: mcqColors.bg, color: mcqColors.text, overflow: 'hidden' }}>
+    <div className="mcq-view-container" style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', background: mcqColors.bg, color: mcqColors.text, overflow: 'hidden' }}>
       {/* Top Navigation Bar */}
       <header style={{
         height: 60,
