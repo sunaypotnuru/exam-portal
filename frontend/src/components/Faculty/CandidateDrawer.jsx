@@ -191,6 +191,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const c = info?.candidate;
   const files = (info?.files || []).filter((f) => !f.is_directory);
   const current = files.find((f) => f.file_path === file);
+  const currentContent = (tab === 'timeline' ? snap?.file_content : current?.file_content) || '';
+  const hasInteractiveInput = React.useMemo(() => {
+    return /cin\s*>>|scanf\s*\(|input\s*\(|Scanner\s|readline\s*\(|System\.in/i.test(currentContent);
+  }, [currentContent]);
   const timing = info?.timing;
   const presence = info?.presence || {};
   const slotStatus = info?.slot_status || slot?.status;
@@ -565,12 +569,23 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <button
                   type="button"
                   className="f-btn sm"
-                  style={{ padding: '3px 9px', fontSize: '.75rem', background: showStdinBox ? 'var(--d-panel, #e2e8f0)' : 'transparent' }}
+                  style={{
+                    padding: '3px 9px',
+                    fontSize: '.75rem',
+                    background: (showStdinBox || (hasInteractiveInput && !customStdin.trim())) ? 'rgba(2, 132, 199, 0.15)' : 'transparent',
+                    borderColor: (hasInteractiveInput && !customStdin.trim()) ? '#0284c7' : undefined,
+                    color: (hasInteractiveInput && !customStdin.trim()) ? '#0284c7' : undefined,
+                    fontWeight: hasInteractiveInput ? 600 : 'normal',
+                  }}
                   onClick={() => setShowStdinBox(!showStdinBox)}
-                  title="Toggle custom stdin input"
+                  title={hasInteractiveInput ? "Program reads input (cin/scanf/input) — click to provide stdin values" : "Toggle custom stdin input"}
                 >
                   <Terminal size={13} /> {showStdinBox ? 'Hide Stdin' : 'Custom Stdin'}
-                  {customStdin.trim() && <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#0284c7', display: 'inline-block', marginLeft: 4 }} />}
+                  {customStdin.trim() ? (
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block', marginLeft: 4 }} title="Stdin provided" />
+                  ) : hasInteractiveInput ? (
+                    <span style={{ fontSize: '.68rem', background: '#0284c7', color: '#fff', borderRadius: 10, padding: '0 5px', marginLeft: 4 }}>Input</span>
+                  ) : null}
                 </button>
                 {execResult && (
                   <button
@@ -605,9 +620,9 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             </div>
 
             {showStdinBox && (
-              <div style={{ padding: '8px 12px', background: 'var(--d-panel-2, #f8fafc)', borderBottom: '1px solid var(--d-border, #e2e8f0)', display: 'flex', flexDirection: 'column', gap: 4, flexShrink: 0 }}>
+              <div style={{ padding: '8px 12px', background: 'var(--d-panel-2, #f8fafc)', borderBottom: '1px solid var(--d-border, #e2e8f0)', display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '.74rem', color: '#64748b' }}>
-                  <span>Custom Standard Input (stdin) for execution:</span>
+                  <span><b>Standard Input (stdin):</b> Values passed to <code>cin</code>, <code>scanf</code>, or <code>input()</code>:</span>
                   {customStdin && (
                     <button
                       type="button"
@@ -622,10 +637,23 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                   rows={2}
                   className="f-textarea"
                   style={{ fontFamily: 'monospace', fontSize: '.8rem', padding: '6px 8px', resize: 'vertical' }}
-                  placeholder="Enter stdin input values (e.g. 5 10 or test lines)..."
+                  placeholder="Enter stdin input values (e.g. 21, or multiple lines of numbers/strings)..."
                   value={customStdin}
                   onChange={(e) => setCustomStdin(e.target.value)}
                 />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                  {isEditor && (
+                    <button
+                      type="button"
+                      className="f-btn sm f-btn-primary"
+                      style={{ padding: '3px 10px', fontSize: '.74rem', background: '#0284c7', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      disabled={runningCode}
+                      onClick={() => handleCompileRun()}
+                    >
+                      {runningCode ? <Loader2 size={12} className="f-spin" /> : <Play size={12} />} Run with Stdin
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -700,6 +728,19 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                   </div>
                 </div>
                 <div style={{ padding: '8px 12px', overflowY: 'auto', flex: 1, fontFamily: 'Consolas, Monaco, "Courier New", monospace', fontSize: '.8rem', lineHeight: '1.4' }}>
+                  {hasInteractiveInput && !customStdin.trim() && (
+                    <div style={{ marginBottom: 10, padding: '7px 10px', background: 'rgba(2, 132, 199, 0.15)', border: '1px solid rgba(2, 132, 199, 0.4)', borderRadius: 6, fontSize: '.75rem', color: '#bae6fd', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span>💡 <b>Interactive Input:</b> This program reads input (<code>cin</code>/<code>scanf</code>/<code>input</code>). Because stdin was empty, uninitialized variables may print garbage. Click to provide test inputs.</span>
+                      <button
+                        type="button"
+                        className="f-btn sm"
+                        style={{ padding: '2px 8px', fontSize: '.72rem', background: '#0284c7', color: '#fff', border: 'none', whiteSpace: 'nowrap', cursor: 'pointer' }}
+                        onClick={() => setShowStdinBox(true)}
+                      >
+                        Enter Input
+                      </button>
+                    </div>
+                  )}
                   {execResult.stdout && (
                     <div style={{ marginBottom: execResult.stderr ? 8 : 0 }}>
                       <div style={{ color: '#38bdf8', fontSize: '.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>Output (stdout):</div>

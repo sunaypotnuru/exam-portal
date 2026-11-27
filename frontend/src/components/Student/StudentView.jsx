@@ -898,6 +898,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       const el = document.documentElement;
       const fn = el.requestFullscreen || el.webkitRequestFullscreen;
       if (fn) await fn.call(el);
+      if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+        try {
+          await navigator.keyboard.lock(['Escape']);
+        } catch { /* ignore */ }
+      }
     } catch { /* ignore */ }
   };
   const handleSubmitExamClick = async () => {

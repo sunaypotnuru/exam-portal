@@ -121,6 +121,11 @@ export default function StudentMCQView({
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
       }
+      if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+        try {
+          await navigator.keyboard.lock(['Escape']);
+        } catch { /* ignore */ }
+      }
       setIsFullscreen(true);
     } catch {
       // browser may block if not user gesture

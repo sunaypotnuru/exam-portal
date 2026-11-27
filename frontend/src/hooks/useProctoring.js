@@ -72,7 +72,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         const el = document.documentElement;
         const req = el.requestFullscreen || el.webkitRequestFullscreen;
         if (req) {
-          req.call(el).catch(() => {});
+          req.call(el).then(() => {
+            if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+              try { navigator.keyboard.lock(['Escape']); } catch {}
+            }
+          }).catch(() => {});
         }
       }
     };
@@ -81,6 +85,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
       if (fs) {
         clearTimeout(fsDebounce);
+        if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+          try { navigator.keyboard.lock(['Escape']); } catch {}
+        }
         if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(true);
         return;
       }
@@ -168,6 +175,14 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.stopPropagation();
         report('TASK_MANAGER_ATTEMPT', 'Blocked Shift+Escape (Browser Task Manager)');
         blocked('Task Manager is disabled during the exam.');
+        return;
+      }
+
+      // 3b. Escape key fullscreen exit trap
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        tryAutoFullscreen();
         return;
       }
 

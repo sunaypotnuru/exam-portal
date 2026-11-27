@@ -100,7 +100,7 @@ BLACKLIST_POSIX = {
     "code", "code-insiders", "code - insiders", "visual studio code", "vscodium", "codium", "idea", "idea.sh",
     "pycharm", "pycharm.sh", "clion", "webstorm", "datagrip", "rider", "goland", "phpstorm", "rubymine",
     "android studio", "studio.sh", "eclipse", "netbeans", "sublime_text", "sublime text", "subl", "atom",
-    "spyder", "jupyter-notebook", "jupyter-lab", "jupyter", "thonny", "codeblocks", "dbeaver", "mysql-workbench",
+    "spyder", "jupyter-notebook", "jupyter-lab", "jupyter", "ipython", "idle", "thonny", "codeblocks", "cb_console_runner", "dbeaver", "mysql-workbench",
     "mysqlworkbench", "pgadmin4", "postman", "insomnia", "geany", "kate", "kwrite", "gedit", "mousepad",
     "gnome-text-editor", "textedit", "xcode", "bbedit", "brackets", "notepadqq", "obsidian", "notion",
     "rstudio", "matlab", "mathematica",

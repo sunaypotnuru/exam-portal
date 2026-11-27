@@ -102,7 +102,8 @@ BLACKLIST_PROCESSES = {
     "code.exe", "code - insiders.exe", "vscodium.exe", "devenv.exe", "idea64.exe", "idea.exe", "pycharm64.exe",
     "pycharm.exe", "clion64.exe", "webstorm64.exe", "datagrip64.exe", "rider64.exe", "eclipse.exe", "netbeans64.exe",
     "notepad++.exe", "sublime_text.exe", "atom.exe", "spyder.exe", "jupyter-notebook.exe", "jupyter-lab.exe",
-    "anaconda-navigator.exe", "thonny.exe", "codeblocks.exe", "devcpp.exe", "dbeaver.exe", "mysqlworkbench.exe",
+    "anaconda-navigator.exe", "thonny.exe", "codeblocks.exe", "cb_console_runner.exe", "cb_launcher.exe", "cb_share_config.exe", "devcpp.exe", "dbeaver.exe", "mysqlworkbench.exe",
+    "ipython.exe", "idle.exe", "idlew.exe",
     "ssms.exe", "pgadmin4.exe", "heidisql.exe", "postman.exe", "notepad.exe", "wordpad.exe", "winword.exe",
     "onenote.exe", "obsidian.exe", "notion.exe",
     # remote desktop & screen sharing
