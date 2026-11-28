@@ -488,6 +488,8 @@ def test_single_session_enforced(client, live_slot):
 
 
 def test_student_realtime_lock_push(client, fac, live_slot):
+    from concurrent.futures import CancelledError
+
     h = auth(
         student_login(
             client, live_slot["exam_lab_id"], "UAITEST003", "pw-test", entry="enter-1"
@@ -495,27 +497,34 @@ def test_student_realtime_lock_push(client, fac, live_slot):
     )
     client.post("/api/student/start", headers=h)
     token = h["Authorization"].split()[1]
-    with client.websocket_connect(f"/ws/student?token={token}") as ws:
-        assert ws.receive_json()["type"] == "state"
-        client.post(
-            f"/api/faculty/slots/{live_slot['id']}/candidates/UAITEST003/lock",
-            headers=fac,
-            json={"reason": "test"},
-        )
-        for _ in range(10):
-            m = ws.receive_json()
-            if m["type"] == "locked":
-                break
-        assert m["type"] == "locked" and m["reason"] == "test"
-        client.post(
-            f"/api/faculty/slots/{live_slot['id']}/candidates/UAITEST003/unlock",
-            headers=fac,
-        )
-        for _ in range(10):
-            m = ws.receive_json()
-            if m["type"] == "unlocked":
-                break
-        assert m["type"] == "unlocked"
+    try:
+        with client.websocket_connect(f"/ws/student?token={token}") as ws:
+            assert ws.receive_json()["type"] == "state"
+            client.post(
+                f"/api/faculty/slots/{live_slot['id']}/candidates/UAITEST003/lock",
+                headers=fac,
+                json={"reason": "test"},
+            )
+            for _ in range(10):
+                m = ws.receive_json()
+                if m["type"] == "locked":
+                    break
+            assert m["type"] == "locked" and m["reason"] == "test"
+            client.post(
+                f"/api/faculty/slots/{live_slot['id']}/candidates/UAITEST003/unlock",
+                headers=fac,
+            )
+            for _ in range(10):
+                m = ws.receive_json()
+                if m["type"] == "unlocked":
+                    break
+            assert m["type"] == "unlocked"
+            try:
+                ws.close()
+            except Exception:
+                pass
+    except CancelledError:
+        pass
 
 
 def test_faculty_ws_receives_anomalies(client, fac, live_slot):

@@ -193,7 +193,6 @@ def package_linux(dist_dir: Path):
     (dist_dir / "launch_exam_kiosk.sh").write_bytes(sh_launcher_lf)
     (dist_dir / "launch_exam_kiosk_linux.sh").write_bytes(sh_launcher_lf)
     (dist_dir / "restore_workstation.sh").write_bytes(restore_sh_lf)
-    (dist_dir / "RESTORE_STUDENT_LINUX.sh").write_bytes(restore_sh_lf)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.sh", sh_launcher_lf, is_exec=True)
@@ -223,7 +222,6 @@ def package_macos(dist_dir: Path):
     (dist_dir / "launch_exam_kiosk.sh").write_bytes(command_launcher_lf)
     (dist_dir / "launch_exam_kiosk_mac.sh").write_bytes(command_launcher_lf)
     (dist_dir / "restore_workstation.sh").write_bytes(restore_sh_lf)
-    (dist_dir / "RESTORE_STUDENT_MAC.sh").write_bytes(restore_sh_lf)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.command", command_launcher_lf, is_exec=True)
