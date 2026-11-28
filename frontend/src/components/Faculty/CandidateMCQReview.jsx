@@ -9,17 +9,23 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
   const [filterStatus, setFilterStatus] = useState('ALL'); // ALL, CORRECT, INCORRECT, UNANSWERED, REVIEW
   const [copiedCodeId, setCopiedCodeId] = useState(null);
 
+  const rawPreview = submission?.layer1_preview;
   const parsedPreview = useMemo(() => {
-    if (!submission?.layer1_preview) return null;
-    if (typeof submission.layer1_preview === 'object') return submission.layer1_preview;
+    if (!rawPreview) return null;
+    if (typeof rawPreview === 'object') return rawPreview;
     try {
-      return JSON.parse(submission.layer1_preview);
+      return JSON.parse(rawPreview);
     } catch {
       return null;
     }
-  }, [submission?.layer1_preview]);
+  }, [rawPreview]);
 
-  const responses = candidate?.mcq_responses || parsedPreview?.mcq_responses || {};
+  const candResponses = candidate?.mcq_responses;
+  const prevResponses = parsedPreview?.mcq_responses;
+  const responses = useMemo(
+    () => candResponses || prevResponses || {},
+    [candResponses, prevResponses]
+  );
   const evaluation = useMemo(() => {
     let ev = evaluationProp || submission?.evaluation || parsedPreview?.evaluation || candidate?.evaluation || null;
     if (typeof ev === 'string') {
@@ -36,7 +42,8 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
     }
     return ev || {};
   }, [evaluationProp, submission, parsedPreview, candidate?.evaluation]);
-  const questions = mcqPaper?.questions || [];
+  const paperQuestions = mcqPaper?.questions;
+  const questions = useMemo(() => paperQuestions || [], [paperQuestions]);
   const sections = mcqPaper?.sections || [];
 
   const isEvaluated = Boolean(evaluation && evaluation.score !== undefined && evaluation.score !== null);

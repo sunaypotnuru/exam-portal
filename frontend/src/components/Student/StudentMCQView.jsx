@@ -87,7 +87,6 @@ export default function StudentMCQView({
         setDisconnectedSecs(0);
       };
     }
-    setDisconnectedSecs(0);
     return undefined;
   }, [connected]);
 
@@ -115,24 +114,27 @@ export default function StudentMCQView({
   const timeOver = state.timing?.started && remaining <= 0 && !state.is_paused;
 
   // Load candidate paper with deterministic jumbling
-  const loadPaper = useCallback(async () => {
-    try {
-      const res = await studentApi.mcqQuestions();
-      setPaper(res);
-      setQuestions(res.questions || []);
-      const initialResponses = res.responses || {};
-      responsesRef.current = initialResponses;
-      setResponses(initialResponses);
-    } catch (err) {
-      console.error('Failed to load MCQ paper:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    loadPaper();
-  }, [loadPaper]);
+    let alive = true;
+    (async () => {
+      try {
+        const res = await studentApi.mcqQuestions();
+        if (!alive) return;
+        setPaper(res);
+        setQuestions(res.questions || []);
+        const initialResponses = res.responses || {};
+        responsesRef.current = initialResponses;
+        setResponses(initialResponses);
+      } catch (err) {
+        console.error('Failed to load MCQ paper:', err);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Fullscreen & Lockdown proctoring
   const handleThreshold = useCallback(() => {
@@ -369,9 +371,10 @@ export default function StudentMCQView({
   const markedCount = reviewOnlyCount + answeredAndReviewCount;
 
   // Extract sections list
+  const paperSections = paper?.sections;
   const sectionsList = useMemo(() => {
-    if (paper?.sections && paper.sections.length > 0) {
-      return paper.sections.map((sec) => {
+    if (paperSections && paperSections.length > 0) {
+      return paperSections.map((sec) => {
         const firstIdx = questions.findIndex((q) => (q.section || q.section_name || 'Section A') === sec.name);
         const secCount = sec.count ?? sec.total_questions ?? questions.filter((q) => (q.section || q.section_name || 'Section A') === sec.name).length;
         return {
@@ -391,7 +394,7 @@ export default function StudentMCQView({
       if (q.max_attempt && !m[s].max_attempt) m[s].max_attempt = q.max_attempt;
     });
     return Object.values(m);
-  }, [paper?.sections, questions]);
+  }, [paperSections, questions]);
 
   const isDark = theme === 'dark';
 

@@ -247,7 +247,7 @@ function lintPython(model, monaco) {
       if (blockHeader) {
         const kw = blockHeader[1];
         const rest = blockHeader[2].trim();
-        const opens = (codeNoStr.match(/[(\[{]/g) || []).length;
+        const opens = (codeNoStr.match(/[([{]/g) || []).length;
         const closes = (codeNoStr.match(/[)\]}]/g) || []).length;
         const netParens = opens - closes;
         const isOneLinerLambdaOrTernary = kw === 'if' && !trimmed.startsWith('if') && !trimmed.startsWith('elif');

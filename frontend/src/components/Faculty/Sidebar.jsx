@@ -45,8 +45,10 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
 
   useEffect(() => {
     if (page === 'anomalies') {
-      markAnomaliesSeen();
+      const t = setTimeout(markAnomaliesSeen, 0);
+      return () => clearTimeout(t);
     }
+    return undefined;
   }, [page, markAnomaliesSeen]);
 
   const navItems = user?.role === 'INVIGILATOR'

@@ -178,10 +178,11 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       }
 
       // Pipe mode (Windows / non-PTY server fallback): filter raw ANSI cursor/arrow escape sequences
+      const ESC = String.fromCharCode(0x1b);
       const cleanData = data
-        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-        .replace(/\x1bO[A-Za-z0-9]/g, '')
-        .replace(/\x1b[^\x1b]?/g, '');
+        .replace(new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g'), '')
+        .replace(new RegExp(`${ESC}O[A-Za-z0-9]`, 'g'), '')
+        .replace(new RegExp(`${ESC}[^${ESC}]?`, 'g'), '');
       for (let i = 0; i < cleanData.length; i += 1) {
         const ch = cleanData[i];
         if (ch === '\r' || ch === '\n') {

@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText, Shuffle, RefreshCw, Layers, Crown } from 'lucide-react';
-import { SetBadge, Field, Empty, FacultyConfirmModal, executeWithConfirm } from '../../common';
+import { SetBadge, Field, Empty, FacultyConfirmModal } from '../../common';
+import { executeWithConfirm } from '../../confirmHelper';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 
@@ -220,6 +221,39 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   );
 }
 
+function buildMcqDraft(initialSet, active) {
+  return {
+    title: initialSet?.title || `MCQ Paper — ${active.replace('_', ' ')}`,
+    description: initialSet?.description || 'Objective multiple-choice question paper with anti-cheat jumbling.',
+    questions: (initialSet?.questions || []).map((q, idx) => {
+      const parsedCorrList = Array.isArray(q.correct_options) && q.correct_options.length
+        ? q.correct_options
+        : (q.correct_option ? q.correct_option.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : ['A']);
+      return {
+        id: q.id || `q${idx + 1}`,
+        question: q.question || q.title || '',
+        code_snippet: q.code_snippet || '',
+        options: (q.options && q.options.length)
+          ? q.options.map((o) => ({ id: o.id || 'A', text: o.text || '' }))
+          : [
+              { id: 'A', text: '' },
+              { id: 'B', text: '' },
+              { id: 'C', text: '' },
+              { id: 'D', text: '' },
+            ],
+        correct_options: parsedCorrList.length ? parsedCorrList : ['A'],
+        correct_option: parsedCorrList.join(','),
+        multiple_choice: parsedCorrList.length > 1,
+        points: Number(q.points || q.marks || 1),
+        negative_points: Number(q.negative_points || 0),
+        section: q.section || q.section_name || 'Section A',
+        max_attempt: q.max_attempt != null && q.max_attempt !== '' ? Number(q.max_attempt) : '',
+        choice_group: q.choice_group || '',
+      };
+    }),
+  };
+}
+
 function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload, onDirtyChange }) {
   const toast = useToast();
   const isMaster = active === 'SET_A';
@@ -229,67 +263,7 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
   const [dirty, setDirty] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null);
 
-  const [draft, setDraft] = useState(() => ({
-    title: initialSet?.title || `MCQ Paper — ${active.replace('_', ' ')}`,
-    description: initialSet?.description || 'Objective multiple-choice question paper with anti-cheat jumbling.',
-    questions: (initialSet?.questions || []).map((q, idx) => ({
-      id: q.id || `q${idx + 1}`,
-      question: q.question || q.title || '',
-      code_snippet: q.code_snippet || '',
-      options: (q.options && q.options.length)
-        ? q.options.map((o) => ({ id: o.id || 'A', text: o.text || '' }))
-        : [
-            { id: 'A', text: '' },
-            { id: 'B', text: '' },
-            { id: 'C', text: '' },
-            { id: 'D', text: '' },
-          ],
-      correct_option: q.correct_option || 'A',
-      points: Number(q.points || q.marks || 1),
-      negative_points: Number(q.negative_points || 0),
-      section: q.section || q.section_name || 'Section A',
-      max_attempt: q.max_attempt != null && q.max_attempt !== '' ? Number(q.max_attempt) : '',
-      choice_group: q.choice_group || '',
-    })),
-  }));
-
-  // Synchronize state when initialSet changes (e.g. reload or switching sets)
-  useEffect(() => {
-    if (initialSet) {
-      setDraft({
-        title: initialSet.title || `MCQ Paper — ${active.replace('_', ' ')}`,
-        description: initialSet.description || 'Objective multiple-choice question paper with anti-cheat jumbling.',
-        questions: (initialSet.questions || []).map((q, idx) => {
-          const parsedCorrList = Array.isArray(q.correct_options) && q.correct_options.length
-            ? q.correct_options
-            : (q.correct_option ? q.correct_option.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : ['A']);
-          return {
-            id: q.id || `q${idx + 1}`,
-            question: q.question || q.title || '',
-            code_snippet: q.code_snippet || '',
-            options: (q.options && q.options.length)
-              ? q.options.map((o) => ({ id: o.id || 'A', text: o.text || '' }))
-              : [
-                  { id: 'A', text: '' },
-                  { id: 'B', text: '' },
-                  { id: 'C', text: '' },
-                  { id: 'D', text: '' },
-                ],
-            correct_options: parsedCorrList.length ? parsedCorrList : ['A'],
-            correct_option: parsedCorrList.join(','),
-            multiple_choice: parsedCorrList.length > 1,
-            points: Number(q.points || q.marks || 1),
-            negative_points: Number(q.negative_points || 0),
-            section: q.section || q.section_name || 'Section A',
-            max_attempt: q.max_attempt != null && q.max_attempt !== '' ? Number(q.max_attempt) : '',
-            choice_group: q.choice_group || '',
-          };
-        }),
-      });
-      setDirty(false);
-      if (onDirtyChange) onDirtyChange(false);
-    }
-  }, [initialSet?.id, initialSet?.updated_at, active]);
+  const [draft, setDraft] = useState(() => buildMcqDraft(initialSet, active));
 
   const upd = (patch) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -897,7 +871,7 @@ export default function PapersTab({ slot, editor, onSaved }) {
       {!currentSet ? <Empty text="Set not found." /> : (
         slot.exam_type === 'MCQ' ? (
           <MCQPaperSetEditor
-            key={`${slot.id}-${active}-${currentSet?.updated_at || 'v1'}`}
+            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}-${currentSet?.updated_at || 'v1'}`}
             slot={slot}
             active={active}
             initialSet={currentSet}

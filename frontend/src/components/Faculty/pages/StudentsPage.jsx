@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Edit2, FileSpreadsheet, Eye, EyeOff, Copy, Check } from 'lucide-react';
-import { Empty, Modal, Field, FacultyConfirmModal, executeWithConfirm } from '../common';
+import { Empty, Modal, Field, FacultyConfirmModal } from '../common';
+import { executeWithConfirm } from '../confirmHelper';
 import { useAsync, useToast, getStoredAcademicYears, getStoredDepartments } from '../facultyUtils';
 import { facultyApi, downloadUrl } from '../../../services/api';
 

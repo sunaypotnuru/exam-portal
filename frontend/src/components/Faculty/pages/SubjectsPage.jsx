@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Trash2, BookMarked, Edit2, Search, RotateCcw } from 'lucide-react';
-import { Empty, Field, FacultyConfirmModal, executeWithConfirm } from '../common';
+import { Empty, Field, FacultyConfirmModal } from '../common';
+import { executeWithConfirm } from '../confirmHelper';
 import { useAsync, useToast, getStoredDepartments } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 

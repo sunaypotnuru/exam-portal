@@ -117,4 +117,4 @@ export function Toggle({ checked, onChange, label, hint }) {
   );
 }
 
-export { default as FacultyConfirmModal, executeWithConfirm } from './FacultyConfirmModal';
+export { default as FacultyConfirmModal } from './FacultyConfirmModal';

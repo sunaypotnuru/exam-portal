@@ -38,7 +38,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     shuffle_options: slot?.shuffle_options ?? true,
     negative_marking: slot?.negative_marking ?? false,
     negative_factor: slot?.negative_factor ?? 0.25,
-    exam_lab_id: slot?.exam_lab_id || defaultExamId,
+    exam_lab_id: slot?.exam_lab_id ?? null,
     exam_title: slot?.exam_title || '',
     subject_id: slot?.subject_id || '',
     subject_code: slot?.subject_code || '',
@@ -132,22 +132,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     }).catch(() => {});
   }, [slot]);
 
-  useEffect(() => {
-    if (!slot) {
-      setF((x) => {
-        if (!x.exam_lab_id || x.exam_lab_id.startsWith('EXAM-') || x.exam_lab_id.match(/^[A-Z0-9]+-\d{4}-/)) {
-          const suffix = x.exam_lab_id
-            ? x.exam_lab_id.replace(/^([A-Z0-9]+-\d{4}-|EXAM-|[A-Z0-9]+-)/, '')
-            : '';
-          return {
-            ...x,
-            exam_lab_id: `${brandPrefix}-${suffix}`,
-          };
-        }
-        return x;
-      });
-    }
-  }, [brandPrefix, slot]);
+  const effectiveExamLabId = f.exam_lab_id !== null ? f.exam_lab_id : defaultExamId;
 
   const setExamType = (type) => {
     if (live) return;
@@ -163,12 +148,15 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
   const pickSubject = (id) => {
     const s = subjects.find((x) => x.id === id);
-    setF((x) => ({
-      ...x, subject_id: id, subject_code: s?.subject_code || '', subject_name: s?.subject_name || '',
-      exam_title: x.exam_title || (s ? `${s.subject_name} — ${x.exam_type === 'MCQ' ? 'Multiple Choice Examination' : 'Laboratory Examination'}` : ''),
-      exam_lab_id: x.exam_lab_id.endsWith('-') && s ? `${x.exam_lab_id}${s.subject_code}` : x.exam_lab_id,
-      allowed_languages: s && /dbms|database/i.test(s.subject_name) && !x.allowed_languages.length ? ['sql', 'python'] : x.allowed_languages,
-    }));
+    setF((x) => {
+      const curId = x.exam_lab_id !== null ? x.exam_lab_id : defaultExamId;
+      return {
+        ...x, subject_id: id, subject_code: s?.subject_code || '', subject_name: s?.subject_name || '',
+        exam_title: x.exam_title || (s ? `${s.subject_name} — ${x.exam_type === 'MCQ' ? 'Multiple Choice Examination' : 'Laboratory Examination'}` : ''),
+        exam_lab_id: curId.endsWith('-') && s ? `${curId}${s.subject_code}` : x.exam_lab_id,
+        allowed_languages: s && /dbms|database/i.test(s.subject_name) && !x.allowed_languages.length ? ['sql', 'python'] : x.allowed_languages,
+      };
+    });
   };
   const toggleLang = (id) => setF((x) => ({ ...x, allowed_languages: x.allowed_languages.includes(id) ? x.allowed_languages.filter((l) => l !== id) : [...x.allowed_languages, id] }));
 
@@ -185,6 +173,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
       }
       const body = {
         ...f,
+        exam_lab_id: effectiveExamLabId,
         duration_mins: Number(f.duration_mins) || (f.exam_type === 'MCQ' ? 60 : 180),
         num_sets: Number(f.num_sets) || 4,
         late_entry_mins: Number(f.late_entry_mins) || 0,
@@ -285,7 +274,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
         <div className="f-section-title">Exam identity</div>
         <div className="f-grid3">
-          <Field label="Exam Lab ID *" hint={`Students type this to log in (e.g. ${brandPrefix}-CS101).`}><input required disabled={editing} value={f.exam_lab_id} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
+          <Field label="Exam Lab ID *" hint={`Students type this to log in (e.g. ${brandPrefix}-CS101).`}><input required disabled={editing} value={effectiveExamLabId} onChange={(e) => set('exam_lab_id')(e.target.value.toUpperCase())} className="mono" /></Field>
           <Field label="Subject *">
             <select required value={f.subject_id} onChange={(e) => pickSubject(e.target.value)} disabled={live}>
               <option value="">Select subject…</option>

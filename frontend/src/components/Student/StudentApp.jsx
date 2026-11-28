@@ -71,9 +71,11 @@ export default function StudentApp() {
       const timer = setTimeout(() => {
         attemptWindowClose();
       }, 3500);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        setCloseAttempted(false);
+      };
     }
-    setCloseAttempted(false);
     return undefined;
   }, [state?.status, submission, revoked, attemptWindowClose]);
 

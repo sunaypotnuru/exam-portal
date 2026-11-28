@@ -859,7 +859,7 @@ function parseJava(code) {
   const variables = {};
 
   // Methods
-  const methodRe = /(?:public|private|protected|static|final|synchronized|\s)+([a-zA-Z_][\w<>\[\]]*)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:throws\s+[^{]+)?\{/g;
+  const methodRe = /(?:public|private|protected|static|final|synchronized|\s)+([a-zA-Z_][\w<>[\]]*)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:throws\s+[^{]+)?\{/g;
   let mm;
   while ((mm = methodRe.exec(clean)) !== null) {
     const mName = mm[2];
@@ -911,7 +911,7 @@ function parseSql(code) {
   const tables = {};  // lowerName -> { name, columns: [{ name, type }] }
   const aliases = {}; // alias -> lowerTableName
 
-  const createRe = /CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"\[]?([a-zA-Z_]\w*)[`"\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+  const createRe = /CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"[]?([a-zA-Z_]\w*)[`"\]]?\s*\(([\s\S]*?)\)\s*;/gi;
   let cm;
   while ((cm = createRe.exec(code)) !== null) {
     const tableName = cm[1];
@@ -920,7 +920,7 @@ function parseSql(code) {
     for (const part of body.split(',')) {
       const colStr = part.trim();
       if (!colStr || /^(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i.test(colStr)) continue;
-      const colM = colStr.match(/^[`"\[]?([a-zA-Z_]\w*)[`"\]]?\s+([a-zA-Z_]\w*(?:\([^)]*\))?)/i);
+      const colM = colStr.match(/^[`"[]?([a-zA-Z_]\w*)[`"\]]?\s+([a-zA-Z_]\w*(?:\([^)]*\))?)/i);
       if (colM) {
         columns.push({ name: colM[1], type: colM[2].toUpperCase() });
       }
@@ -928,7 +928,7 @@ function parseSql(code) {
     tables[tableName.toLowerCase()] = { name: tableName, columns };
   }
 
-  const aliasRe = /\b(?:FROM|JOIN)\s+[`"\[]?([a-zA-Z_]\w*)[`"\]]?(?:\s+(?:AS\s+)?([a-zA-Z_]\w*))?/gi;
+  const aliasRe = /\b(?:FROM|JOIN)\s+[`"[]?([a-zA-Z_]\w*)[`"\]]?(?:\s+(?:AS\s+)?([a-zA-Z_]\w*))?/gi;
   let am;
   while ((am = aliasRe.exec(code)) !== null) {
     const tbl = am[1].toLowerCase();

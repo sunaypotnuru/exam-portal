@@ -1,34 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 
-export function executeWithConfirm({
-  title,
-  message,
-  confirmText = 'Delete Permanently',
-  confirmStyle = 'danger',
-  storageKey = 'uai_skip_delete_confirm',
-  onConfirm,
-  setConfirmModal,
-}) {
-  try {
-    if (storageKey && localStorage.getItem(storageKey) === 'true') {
-      onConfirm();
-      return;
-    }
-  } catch {
-    /* ignore localStorage errors */
-  }
-
-  setConfirmModal({
-    title,
-    message,
-    confirmText,
-    confirmStyle,
-    storageKey,
-    onConfirm,
-  });
-}
-
 export default function FacultyConfirmModal({
   title = 'Confirm Action',
   message,

@@ -135,7 +135,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
 
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
   const [markedForReview, setMarkedForReview] = useState({});
-  const [questionStatus, setQuestionStatus] = useState({});
+  const [questionStatus, setQuestionStatus] = useState({ 0: 'visited' });
 
   useEffect(() => {
     try {
@@ -996,19 +996,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     return [];
   }, [paper]);
 
-  const activeQ = questions[activeQuestionIdx] || questions[0] || null;
-
-  useEffect(() => {
-    if (activeQuestionIdx >= questions.length && questions.length > 0) {
-      setActiveQuestionIdx(0);
-    }
-  }, [questions.length, activeQuestionIdx]);
-
-  useEffect(() => {
-    if (questions.length > 0) {
-      setQuestionStatus((s) => (s[activeQuestionIdx] ? s : { ...s, [activeQuestionIdx]: 'visited' }));
-    }
-  }, [activeQuestionIdx, questions.length]);
+  const curQuestionIdx = (questions.length > 0 && activeQuestionIdx >= questions.length) ? 0 : activeQuestionIdx;
+  const activeQ = questions[curQuestionIdx] || questions[0] || null;
+  const selectQuestion = (nextIdx) => {
+    setActiveQuestionIdx(nextIdx);
+    setQuestionStatus((s) => (s[nextIdx] ? s : { ...s, [nextIdx]: 'visited' }));
+  };
 
   const availableLanguages = useMemo(() => {
     if (allowed && allowed.length > 0) {
@@ -1068,18 +1061,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
 
   const toggleMarkForReview = () => {
-    const nextVal = !markedForReview[activeQuestionIdx];
-    setMarkedForReview((prev) => ({ ...prev, [activeQuestionIdx]: nextVal }));
-    toast(nextVal ? `Question ${activeQuestionIdx + 1} marked for review` : `Question ${activeQuestionIdx + 1} unmarked`, 'info');
+    const nextVal = !markedForReview[curQuestionIdx];
+    setMarkedForReview((prev) => ({ ...prev, [curQuestionIdx]: nextVal }));
+    toast(nextVal ? `Question ${curQuestionIdx + 1} marked for review` : `Question ${curQuestionIdx + 1} unmarked`, 'info');
   };
-
-  const examSummary = useMemo(() => {
-    const total = questions.length;
-    const attempted = Object.values(questionStatus).filter((s) => s === 'attempted').length;
-    const marked = Object.values(markedForReview).filter(Boolean).length;
-    const unattempted = Math.max(0, total - attempted);
-    return { total, attempted, unattempted, marked };
-  }, [questions, questionStatus, markedForReview]);
   useEffect(() => {
     if (side === 'messages' && unreadMsgs) setMessages((ms) => ms.map((m) => ({ ...m, fresh: false })));
   }, [side, unreadMsgs, setMessages]);
@@ -1327,7 +1312,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 <div className="ide-question-header-left">
                   <BookOpen size={14} className="question-header-icon" />
                   <span className="question-header-title" title={activeQ?.title || paper.title || 'Question Paper'}>
-                    {activeQ ? `Q${activeQuestionIdx + 1}: ${activeQ.title}` : (paper.title || 'Question Paper')}
+                    {activeQ ? `Q${curQuestionIdx + 1}: ${activeQ.title}` : (paper.title || 'Question Paper')}
                   </span>
                   <span className={`set-badge set-badge-${(paper.set_code || state.assigned_set || 'SET_A').split('_')[1]?.toLowerCase() || 'a'}`}>
                     {(paper.set_code || state.assigned_set || 'SET_A').replace('_', ' ')}
@@ -1342,10 +1327,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                   {questions.length > 1 && (
                     <div className="question-palette">
                       {questions.map((q, idx) => {
-                        const isCur = idx === activeQuestionIdx;
+                        const isCur = idx === curQuestionIdx;
                         const isMkd = markedForReview[idx];
                         const isAtt = questionStatus[idx] === 'attempted';
-                        const isVis = questionStatus[idx] === 'visited';
+                        const isVis = questionStatus[idx] === 'visited' || isCur;
                         let cls = 'palette-btn';
                         if (isCur) cls += ' current';
                         if (isMkd) cls += ' marked';
@@ -1355,7 +1340,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                           <button
                             key={q.id || idx}
                             className={cls}
-                            onClick={() => setActiveQuestionIdx(idx)}
+                            onClick={() => selectQuestion(idx)}
                             title={`Jump to Q${idx + 1}: ${q.title || ''} (${isMkd ? 'Marked for Review' : isAtt ? 'Attempted' : isVis ? 'Visited' : 'Unvisited'})`}
                           >
                             {idx + 1}
@@ -1373,16 +1358,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                     <div className="question-nav-controls">
                       <button
                         className="question-nav-btn"
-                        disabled={activeQuestionIdx === 0}
-                        onClick={() => setActiveQuestionIdx((i) => Math.max(0, i - 1))}
+                        disabled={curQuestionIdx === 0}
+                        onClick={() => selectQuestion(Math.max(0, curQuestionIdx - 1))}
                         title="Previous Question"
                       >
                         <ChevronLeft size={13} /> Prev
                       </button>
                       <button
                         className="question-nav-btn"
-                        disabled={activeQuestionIdx >= questions.length - 1}
-                        onClick={() => setActiveQuestionIdx((i) => Math.min(questions.length - 1, i + 1))}
+                        disabled={curQuestionIdx >= questions.length - 1}
+                        onClick={() => selectQuestion(Math.min(questions.length - 1, curQuestionIdx + 1))}
                         title="Next Question"
                       >
                         Next <ChevronRight size={13} />
@@ -1391,12 +1376,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                   )}
 
                   <button
-                    className={`question-action-btn ${markedForReview[activeQuestionIdx] ? 'marked-review' : ''}`}
+                    className={`question-action-btn ${markedForReview[curQuestionIdx] ? 'marked-review' : ''}`}
                     onClick={toggleMarkForReview}
                     title="Toggle Mark for Review"
                   >
-                    <Bookmark size={13} fill={markedForReview[activeQuestionIdx] ? 'currentColor' : 'none'} />
-                    <span>{markedForReview[activeQuestionIdx] ? 'Marked' : 'Review'}</span>
+                    <Bookmark size={13} fill={markedForReview[curQuestionIdx] ? 'currentColor' : 'none'} />
+                    <span>{markedForReview[curQuestionIdx] ? 'Marked' : 'Review'}</span>
                   </button>
 
                   {!questionCollapsed && (

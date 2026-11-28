@@ -4,7 +4,8 @@ import {
   XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive, BookMarked, Zap, Briefcase, Building2,
   Pencil, Eye, EyeOff
 } from 'lucide-react';
-import { Empty, Field, Toggle, FacultyConfirmModal, executeWithConfirm } from '../common';
+import { Empty, Field, Toggle, FacultyConfirmModal } from '../common';
+import { executeWithConfirm } from '../confirmHelper';
 import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import ExamLogo from '../../Common/ExamLogo';
@@ -109,18 +110,6 @@ function Profile({ user, setUser, onLogout }) {
     department: user?.department || 'Computer Science & AI',
   });
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      const p = parseNamePrefix(user.full_name || '');
-      setPrefix(user.title_prefix || p.prefix);
-      setForm({
-        full_name: p.clean,
-        designation: user.designation || 'Assistant Professor',
-        department: user.department || 'Computer Science & AI',
-      });
-    }
-  }, [user]);
 
   const handleUpdate = async (e) => {
     e.preventDefault();
@@ -1689,7 +1678,14 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
       </div>
       <div className="f-tabs">{sections.map(([k, Icon, l]) => <button key={k} className={activeSection === k ? 'on' : ''} onClick={() => go('settings', k)}><Icon size={15} /> {l}</button>)}</div>
       <div className="f-tab-body">
-        {activeSection === 'profile' && <Profile user={user} setUser={setUser} onLogout={onLogout} />}
+        {activeSection === 'profile' && (
+          <Profile
+            key={`${user?.id || user?.email || 'anon'}:${user?.full_name || ''}:${user?.designation || ''}:${user?.department || ''}:${user?.title_prefix || ''}`}
+            user={user}
+            setUser={setUser}
+            onLogout={onLogout}
+          />
+        )}
         {activeSection === 'security' && <Security onLogout={onLogout} />}
         {activeSection === 'branding' && <BrandingSection user={user} />}
         {activeSection === 'notifications' && <Notifications />}

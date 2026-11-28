@@ -31,8 +31,7 @@ const FILTERS = [
 
 export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const toast = useToast();
-  const { data, reload, loading } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 10000 });
-  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
+  const { data, reload, loading, fetchedAt } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 10000 });
   const [now, setNow] = useState(() => Date.now());
   const [baseSnapTime, setBaseSnapTime] = useState(() => Date.now());
   const [snapTimes, setSnapTimes] = useState({});
@@ -62,14 +61,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const refresh = useDebounced(async () => {
     await reload();
     setDeltas({});
-    setFetchedAt(Date.now());
   }, 1200);
-
-  useEffect(() => {
-    if (data) {
-      setFetchedAt(Date.now());
-    }
-  }, [data]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);

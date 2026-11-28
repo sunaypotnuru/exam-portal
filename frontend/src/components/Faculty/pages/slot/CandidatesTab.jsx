@@ -3,7 +3,8 @@ import {
   UserPlus, Users, Shuffle, Trash2, Search, FileSpreadsheet,
   Upload, Key, Send, TimerReset, Printer, KeyRound,
 } from 'lucide-react';
-import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal, executeWithConfirm } from '../../common';
+import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal } from '../../common';
+import { executeWithConfirm } from '../../confirmHelper';
 import { useAsync, useToast, useDebounced, getStoredAcademicYears } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';

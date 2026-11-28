@@ -29,6 +29,7 @@ export function useAsync(fn, deps = [], { interval } = {}) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
   const fnRef = useRef(fn);
   const activeRef = useRef(true);
 
@@ -41,6 +42,7 @@ export function useAsync(fn, deps = [], { interval } = {}) {
       const d = await fnRef.current();
       if (!activeRef.current) return;
       setData(d);
+      setFetchedAt(Date.now());
       setError('');
     } catch (e) {
       if (!activeRef.current) return;
@@ -63,7 +65,7 @@ export function useAsync(fn, deps = [], { interval } = {}) {
     };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { data, error, loading, reload, setData };
+  return { data, error, loading, reload, setData, fetchedAt };
 }
 
 export function useDebounced(fn, ms = 600) {

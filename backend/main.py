@@ -1951,6 +1951,8 @@ def _posix_instructions(script_name: str, target: str) -> str:
 
 
 _kiosk_zip_cache: Dict[str, Tuple[float, bytes]] = {}
+_kiosk_zip_cache_bytes: int = 0
+_KIOSK_ZIP_MAX_BYTES: int = 192 * 1024 * 1024
 _cached_agent_exe_data: Optional[bytes] = None
 _cached_agent_exe_path: Optional[Path] = None
 _cached_agent_exe_mtime: float = 0.0
@@ -1987,12 +1989,15 @@ def _kiosk_zip(
     key: str = "",
     target: str = "windows",
 ) -> bytes:
-    # High-concurrency in-memory cache: 1,500 - 2,000 students downloading simultaneously
-    # are served pre-built zip bytes directly from RAM with 0ms latency and 0 CPU load.
+    global _kiosk_zip_cache_bytes
+    # Cache generic zips and lightweight POSIX zips, but skip caching per-student
+    # Windows zips containing the ~80 MB PyInstaller binary so 1,500+ unique downloads
+    # never multiply an 80 MB payload in RAM (generation from _cached_agent_exe_data takes ~12ms).
     exe_bytes = _get_agent_exe_bytes() if target == "windows" else None
+    should_cache = not (target == "windows" and bool(roll) and exe_bytes)
     cache_key = f"{slot_id}:{roll}:{target}:{key}:{lab_id}:{str(CLIENT_AGENT_DIR)}:{_cached_agent_exe_mtime}"
     now = time.time()
-    if cache_key in _kiosk_zip_cache:
+    if should_cache and cache_key in _kiosk_zip_cache:
         ts, cached_zip = _kiosk_zip_cache[cache_key]
         if now - ts < 1800:
             return cached_zip
@@ -2097,9 +2102,15 @@ def _kiosk_zip(
 
         zf.writestr("README_INSTRUCTIONS.txt", instructions)
     zip_bytes = buf.getvalue()
-    if len(_kiosk_zip_cache) > 500:
-        _kiosk_zip_cache.clear()
-    _kiosk_zip_cache[cache_key] = (now, zip_bytes)
+    if should_cache:
+        if len(_kiosk_zip_cache) >= 200 or _kiosk_zip_cache_bytes + len(zip_bytes) > _KIOSK_ZIP_MAX_BYTES:
+            _kiosk_zip_cache.clear()
+            _kiosk_zip_cache_bytes = 0
+        old = _kiosk_zip_cache.get(cache_key)
+        if old:
+            _kiosk_zip_cache_bytes = max(0, _kiosk_zip_cache_bytes - len(old[1]))
+        _kiosk_zip_cache[cache_key] = (now, zip_bytes)
+        _kiosk_zip_cache_bytes += len(zip_bytes)
     return zip_bytes
 
 
