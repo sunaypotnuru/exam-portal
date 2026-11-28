@@ -53,6 +53,86 @@ self.MonacoEnvironment = {
 };
 loader.config({ monaco });
 
+// Configure offline TypeScript/JavaScript/React IntelliSense in Monaco 0.57.0
+if (monaco.typescript) {
+  const compilerOptions = {
+    target: monaco.typescript.ScriptTarget.ES2022 ?? monaco.typescript.ScriptTarget.ESNext,
+    module: monaco.typescript.ModuleKind.ESNext,
+    moduleResolution: monaco.typescript.ModuleResolutionKind.NodeJs,
+    jsx: monaco.typescript.JsxEmit.ReactJSX,
+    allowJs: true,
+    allowNonTsExtensions: true,
+    esModuleInterop: true,
+  };
+
+  const reactAmbientDts = `
+declare module 'react' {
+  export type ReactNode = string | number | boolean | null | undefined | JSX.Element | ReactNode[];
+  export type FC<P = {}> = (props: P & { children?: ReactNode }) => JSX.Element | null;
+  export function useState<T>(initialState: T | (() => T)): [T, (value: T | ((prev: T) => T)) => void];
+  export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
+  export function useCallback<T extends (...args: any[]) => any>(callback: T, deps: readonly unknown[]): T;
+  export function useRef<T>(initialValue: T): { current: T };
+  export function useContext<T>(context: { _currentValue?: T }): T;
+  export function useReducer<S, A>(reducer: (state: S, action: A) => S, initialState: S): [S, (action: A) => void];
+  const React: {
+    useState: typeof useState;
+    useEffect: typeof useEffect;
+    useMemo: typeof useMemo;
+    useCallback: typeof useCallback;
+    useRef: typeof useRef;
+    useContext: typeof useContext;
+    useReducer: typeof useReducer;
+  };
+  export default React;
+}
+
+declare namespace JSX {
+  interface Element {}
+  interface IntrinsicElements {
+    [elemName: string]: any;
+    div: any;
+    span: any;
+    p: any;
+    h1: any;
+    h2: any;
+    h3: any;
+    button: any;
+    input: any;
+    form: any;
+    label: any;
+    ul: any;
+    ol: any;
+    li: any;
+    a: any;
+    img: any;
+    section: any;
+    main: any;
+    header: any;
+    footer: any;
+    table: any;
+    thead: any;
+    tbody: any;
+    tr: any;
+    th: any;
+    td: any;
+  }
+}
+`;
+
+  if (monaco.typescript.typescriptDefaults) {
+    monaco.typescript.typescriptDefaults.setCompilerOptions(compilerOptions);
+    monaco.typescript.typescriptDefaults.setEagerModelSync(true);
+    monaco.typescript.typescriptDefaults.addExtraLib(reactAmbientDts, 'file:///node_modules/@types/react/index.d.ts');
+  }
+  if (monaco.typescript.javascriptDefaults) {
+    monaco.typescript.javascriptDefaults.setCompilerOptions(compilerOptions);
+    monaco.typescript.javascriptDefaults.setEagerModelSync(true);
+    monaco.typescript.javascriptDefaults.addExtraLib(reactAmbientDts, 'file:///node_modules/@types/react/index.d.ts');
+  }
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary>

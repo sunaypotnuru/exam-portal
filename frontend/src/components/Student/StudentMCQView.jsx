@@ -38,8 +38,10 @@ export default function StudentMCQView({
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [responses, setResponses] = useState({});
+  const responsesRef = useRef({});
   const [visited, setVisited] = useState(() => new Set([0]));
-  const [isFullscreen, setIsFullscreen] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(() => (typeof document !== 'undefined' ? !!(document.fullscreenElement || document.webkitFullscreenElement) : true));
+  const [disconnectedSecs, setDisconnectedSecs] = useState(0);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [finishPw, setFinishPw] = useState('');
   const [showFinishPw, setShowFinishPw] = useState(false);
@@ -70,16 +72,47 @@ export default function StudentMCQView({
     setTheme((t) => (t === 'light' ? 'dark' : 'light'));
   };
 
-  // Timer calculations anchored to server tick
+  // Timer calculations anchored to server tick / serverNow+deadline offset
   const [now, setNow] = useState(() => Date.now());
-  const anchor = state.timing?.localAnchor || now;
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(t);
   }, []);
 
-  const remaining = Math.max(0, (state.timing?.remaining_seconds ?? 0) - (now - anchor) / 1000);
-  const timeOver = state.timing?.started && remaining <= 0;
+  useEffect(() => {
+    if (!connected) {
+      const t = setInterval(() => setDisconnectedSecs((s) => s + 1), 1000);
+      return () => {
+        clearInterval(t);
+        setDisconnectedSecs(0);
+      };
+    }
+    setDisconnectedSecs(0);
+    return undefined;
+  }, [connected]);
+
+  useEffect(() => {
+    responsesRef.current = responses;
+  }, [responses]);
+
+  const remaining = useMemo(() => {
+    const t = state.timing;
+    if (!t) return 0;
+    if (state.is_paused) return Math.max(0, t.remaining_seconds ?? 0);
+    const serverNowStr = t.serverNow || t.server_now;
+    if (t.started && t.deadline && serverNowStr) {
+      const srvMs = Date.parse(serverNowStr);
+      const ddlMs = Date.parse(t.deadline);
+      const anchorMs = t.localAnchor || now;
+      if (!Number.isNaN(srvMs) && !Number.isNaN(ddlMs)) {
+        const estimatedServerNow = srvMs + Math.max(0, now - anchorMs);
+        return Math.max(0, (ddlMs - estimatedServerNow) / 1000);
+      }
+    }
+    const anchorMs = t.localAnchor || now;
+    return Math.max(0, (t.remaining_seconds ?? 0) - (now - anchorMs) / 1000);
+  }, [state.timing, state.is_paused, now]);
+  const timeOver = state.timing?.started && remaining <= 0 && !state.is_paused;
 
   // Load candidate paper with deterministic jumbling
   const loadPaper = useCallback(async () => {
@@ -87,7 +120,9 @@ export default function StudentMCQView({
       const res = await studentApi.mcqQuestions();
       setPaper(res);
       setQuestions(res.questions || []);
-      setResponses(res.responses || {});
+      const initialResponses = res.responses || {};
+      responsesRef.current = initialResponses;
+      setResponses(initialResponses);
     } catch (err) {
       console.error('Failed to load MCQ paper:', err);
     } finally {
@@ -132,19 +167,42 @@ export default function StudentMCQView({
     }
   };
 
-  // Auto-submit when time expires
+  // Auto-submit when time expires (with 1.5s backoff retry on client/server clock skew)
   const autoSubmitRef = useRef(false);
+  const autoSubmitTimerRef = useRef(null);
   useEffect(() => {
-    if (timeOver && !autoSubmitRef.current && state.status === 'ACTIVE') {
+    if (!timeOver || state.status !== 'ACTIVE') return undefined;
+    if (autoSubmitRef.current) return undefined;
+    let cancelled = false;
+    const attemptAutoSubmit = () => {
+      if (cancelled || autoSubmitRef.current) return;
       autoSubmitRef.current = true;
       studentApi.mcqSubmit('')
         .then((res) => {
-          onSubmitted(res);
+          if (!cancelled) onSubmitted(res);
         })
-        .catch(() => {
-          // Retry or server will auto-seal
+        .catch((err) => {
+          if (cancelled) return;
+          if (err?.status === 409) {
+            studentApi.state().then((st) => {
+              const fresh = st?.state || st;
+              if (!cancelled && fresh?.status === 'SUBMITTED') onSubmitted(fresh);
+            }).catch(() => {});
+            return;
+          }
+          // Reset flag and retry after 1.5s backoff so clock skew never stalls auto-submit
+          autoSubmitRef.current = false;
+          autoSubmitTimerRef.current = setTimeout(attemptAutoSubmit, 1500);
         });
-    }
+    };
+    attemptAutoSubmit();
+    return () => {
+      cancelled = true;
+      if (autoSubmitTimerRef.current) {
+        clearTimeout(autoSubmitTimerRef.current);
+        autoSubmitTimerRef.current = null;
+      }
+    };
   }, [timeOver, state.status, onSubmitted]);
 
   // Track visited questions
@@ -175,36 +233,33 @@ export default function StudentMCQView({
   const handleSelectOption = useCallback(async (optionId) => {
     if (!currentQ || state.is_locked || timeOver) return;
     const nowIso = new Date().toISOString();
-    let isMarked = false;
+    const prevResponses = responsesRef.current || {};
+    const cur = prevResponses[currentQ.id] || {};
+    const isMarked = !!cur.marked_review;
     let nextSelected = null;
 
-    setResponses((prev) => {
-      const cur = prev[currentQ.id] || {};
-      isMarked = !!cur.marked_review;
-      if (currentQ.multiple_choice) {
-        // Multi-select toggle
-        const curList = getSelectedList(cur);
-        let updatedList;
-        if (curList.includes(optionId)) {
-          updatedList = curList.filter((x) => x !== optionId);
-        } else {
-          updatedList = [...curList, optionId].sort();
-        }
-        nextSelected = updatedList.length > 0 ? updatedList : null;
-      } else {
-        // Single-choice select
-        nextSelected = optionId;
-      }
+    if (currentQ.multiple_choice) {
+      // Multi-select toggle
+      const curList = getSelectedList(cur);
+      const updatedList = curList.includes(optionId)
+        ? curList.filter((x) => x !== optionId)
+        : [...curList, optionId].sort();
+      nextSelected = updatedList.length > 0 ? updatedList : null;
+    } else {
+      // Single-choice select
+      nextSelected = optionId;
+    }
 
-      return {
-        ...prev,
-        [currentQ.id]: {
-          ...cur,
-          selected: nextSelected,
-          updated_at: nowIso,
-        },
-      };
-    });
+    const nextResponses = {
+      ...prevResponses,
+      [currentQ.id]: {
+        ...cur,
+        selected: nextSelected,
+        updated_at: nowIso,
+      },
+    };
+    responsesRef.current = nextResponses;
+    setResponses(nextResponses);
 
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 1800);
@@ -220,21 +275,21 @@ export default function StudentMCQView({
   const handleToggleReview = useCallback(async () => {
     if (!currentQ || state.is_locked || timeOver) return;
     const nowIso = new Date().toISOString();
-    let selectedVal = null;
-    let nextReview = false;
-    setResponses((prev) => {
-      const cur = prev[currentQ.id] || {};
-      nextReview = !cur.marked_review;
-      selectedVal = cur.selected ?? cur.selected_options ?? null;
-      return {
-        ...prev,
-        [currentQ.id]: {
-          ...cur,
-          marked_review: nextReview,
-          updated_at: nowIso,
-        },
-      };
-    });
+    const prevResponses = responsesRef.current || {};
+    const cur = prevResponses[currentQ.id] || {};
+    const nextReview = !cur.marked_review;
+    const selectedVal = cur.selected ?? cur.selected_options ?? null;
+
+    const nextResponses = {
+      ...prevResponses,
+      [currentQ.id]: {
+        ...cur,
+        marked_review: nextReview,
+        updated_at: nowIso,
+      },
+    };
+    responsesRef.current = nextResponses;
+    setResponses(nextResponses);
 
     try {
       await studentApi.mcqResponse(currentQ.id, selectedVal, nextReview);
@@ -247,19 +302,20 @@ export default function StudentMCQView({
   const handleClearResponse = useCallback(async () => {
     if (!currentQ || state.is_locked || timeOver) return;
     const nowIso = new Date().toISOString();
-    let isMarked = false;
-    setResponses((prev) => {
-      const cur = prev[currentQ.id] || {};
-      isMarked = !!cur.marked_review;
-      return {
-        ...prev,
-        [currentQ.id]: {
-          ...cur,
-          selected: null,
-          updated_at: nowIso,
-        },
-      };
-    });
+    const prevResponses = responsesRef.current || {};
+    const cur = prevResponses[currentQ.id] || {};
+    const isMarked = !!cur.marked_review;
+
+    const nextResponses = {
+      ...prevResponses,
+      [currentQ.id]: {
+        ...cur,
+        selected: null,
+        updated_at: nowIso,
+      },
+    };
+    responsesRef.current = nextResponses;
+    setResponses(nextResponses);
 
     try {
       await studentApi.mcqResponse(currentQ.id, null, isMarked);
@@ -314,7 +370,17 @@ export default function StudentMCQView({
 
   // Extract sections list
   const sectionsList = useMemo(() => {
-    if (paper?.sections && paper.sections.length > 0) return paper.sections;
+    if (paper?.sections && paper.sections.length > 0) {
+      return paper.sections.map((sec) => {
+        const firstIdx = questions.findIndex((q) => (q.section || q.section_name || 'Section A') === sec.name);
+        const secCount = sec.count ?? sec.total_questions ?? questions.filter((q) => (q.section || q.section_name || 'Section A') === sec.name).length;
+        return {
+          ...sec,
+          startIndex: sec.startIndex ?? (firstIdx >= 0 ? firstIdx : 0),
+          count: secCount,
+        };
+      });
+    }
     const m = {};
     questions.forEach((q, idx) => {
       const s = q.section || q.section_name || 'Section A';
@@ -1059,7 +1125,7 @@ export default function StudentMCQView({
         state={state}
         isFullscreen={isFullscreen}
         connected={connected}
-        disconnectedSecs={0}
+        disconnectedSecs={disconnectedSecs}
         agentOnline={agentOnline}
         timeOver={timeOver}
         onReenterFullscreen={reenterFs}

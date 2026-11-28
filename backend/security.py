@@ -392,10 +392,15 @@ class RateLimiter:
     """Sliding-window limiter: at most `limit` hits per `window` seconds per key."""
 
     def __init__(
-        self, limit: int, window: float = 300.0, window_seconds: Optional[float] = None
+        self,
+        limit: int,
+        window: float = 300.0,
+        window_seconds: Optional[float] = None,
+        max_keys: int = 20_000,
     ):
         self.limit = limit
         self.window = window_seconds if window_seconds is not None else window
+        self.max_keys = max(100, int(max_keys))
         self._hits: Dict[str, deque] = {}
         self._lock = threading.Lock()
         self._calls = 0
@@ -412,7 +417,7 @@ class RateLimiter:
             self._calls += 1
             if self._calls % 200 == 0:
                 self._sweep(now)
-                if len(self._hits) > 100_000:
+                if len(self._hits) > self.max_keys:
                     self._hits.clear()
             q = self._hits.get(key)
             if q is not None:
@@ -424,6 +429,10 @@ class RateLimiter:
             if q is not None and len(q) >= self.limit:
                 return False
             if q is None:
+                if len(self._hits) >= self.max_keys:
+                    self._sweep(now)
+                    if len(self._hits) >= self.max_keys:
+                        self._hits.clear()
                 q = self._hits[key] = deque()
             q.append(now)
             return True
@@ -467,7 +476,9 @@ class RateLimiter:
 class AccountLockout:
     """Track failed login attempts and lock accounts after repeated failures."""
 
-    def __init__(self, max_failures: int = 5, lockout_minutes: int = 15):
+    def __init__(
+        self, max_failures: int = 5, lockout_minutes: int = 15, max_keys: int = 20_000
+    ):
         """
         Initialize account lockout tracker.
 
@@ -477,6 +488,7 @@ class AccountLockout:
         """
         self.max_failures = max_failures
         self.lockout_seconds = lockout_minutes * 60
+        self.max_keys = max(100, int(max_keys))
         self._failures: Dict[str, list] = defaultdict(list)
         self._lockout_until: Dict[str, float] = {}
         self._lock = threading.Lock()
@@ -500,6 +512,17 @@ class AccountLockout:
                 ]
                 if not self._failures[key]:
                     del self._failures[key]
+
+        # Hard cap to prevent unbounded memory growth under spray attacks
+        if len(self._failures) > self.max_keys:
+            excess = len(self._failures) - self.max_keys
+            for k in list(self._failures.keys())[:excess]:
+                if k not in self._lockout_until:
+                    self._failures.pop(k, None)
+        if len(self._lockout_until) > self.max_keys:
+            excess = len(self._lockout_until) - self.max_keys
+            for k in list(self._lockout_until.keys())[:excess]:
+                self._lockout_until.pop(k, None)
 
     def record_failure(self, roll_number: str) -> None:
         """Record a failed login attempt for a roll number."""

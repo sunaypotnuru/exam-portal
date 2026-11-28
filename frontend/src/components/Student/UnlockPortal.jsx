@@ -70,10 +70,32 @@ export default function UnlockPortal() {
     }
   };
 
-  const handleCopyCommand = () => {
+  const handleCopyCommand = async () => {
     const cmd = 'chmod +x restore_workstation.sh && ./restore_workstation.sh';
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(cmd);
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(cmd);
+        ok = true;
+      }
+    } catch {
+      /* fallback below */
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = cmd;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (ok) {
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 2000);
     }

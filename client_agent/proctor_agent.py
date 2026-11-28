@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import getpass
+import importlib.util
 import json
 import os
 import platform
@@ -410,6 +411,39 @@ def speak(text: str) -> None:
 
 
 _touchpad_orig_settings: Dict[str, Any] = {}
+_touchpad_orig_types: Dict[str, int] = {}
+_accessibility_orig_settings: Dict[str, Tuple[Any, int]] = {}
+
+
+def _snapshot_accessibility_settings() -> None:
+    """Snapshot pre-exam Windows accessibility flags and timing values before lockdown."""
+    if not IS_WINDOWS or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
+        return
+    if _accessibility_orig_settings:
+        return
+    try:
+        import winreg
+        targets = (
+            (r"Control Panel\Accessibility\StickyKeys", ("Flags",)),
+            (
+                r"Control Panel\Accessibility\Keyboard Response",
+                ("Flags", "DelayBeforeAcceptance", "AutoRepeatDelay", "AutoRepeatRate", "BounceTime"),
+            ),
+            (r"Control Panel\Accessibility\ToggleKeys", ("Flags",)),
+        )
+        for subkey, val_names in targets:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_READ) as key:
+                    for val_name in val_names:
+                        try:
+                            val, val_type = winreg.QueryValueEx(key, val_name)
+                            _accessibility_orig_settings[f"{subkey}\\{val_name}"] = (val, val_type)
+                        except FileNotFoundError:
+                            pass
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 
 def disable_touchpad_gestures() -> bool:
@@ -438,7 +472,7 @@ def disable_touchpad_gestures() -> bool:
     
     try:
         import winreg
-        global _touchpad_orig_settings
+        global _touchpad_orig_settings, _touchpad_orig_types
         
         # 1. Main touch/trackpad gesture setting in Control Panel\Desktop
         try:
@@ -449,10 +483,11 @@ def disable_touchpad_gestures() -> bool:
                 winreg.KEY_READ | winreg.KEY_SET_VALUE
             )
             try:
-                val, _ = winreg.QueryValueEx(key, "TouchGestureSetting")
+                val, val_type = winreg.QueryValueEx(key, "TouchGestureSetting")
                 _touchpad_orig_settings["TouchGestureSetting"] = val
+                _touchpad_orig_types["TouchGestureSetting"] = val_type
             except FileNotFoundError:
-                _touchpad_orig_settings["TouchGestureSetting"] = 1
+                _touchpad_orig_settings["TouchGestureSetting"] = None
             winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, 0)
             winreg.CloseKey(key)
         except Exception as exc:
@@ -490,8 +525,9 @@ def disable_touchpad_gestures() -> bool:
                 )
                 for k in ptp_keys:
                     try:
-                        val, _ = winreg.QueryValueEx(key, k)
+                        val, val_type = winreg.QueryValueEx(key, k)
                         _touchpad_orig_settings[f"{hive_name}_PTP_{k}"] = val
+                        _touchpad_orig_types[f"{hive_name}_PTP_{k}"] = val_type
                     except FileNotFoundError:
                         _touchpad_orig_settings[f"{hive_name}_PTP_{k}"] = None
                     winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
@@ -514,8 +550,9 @@ def disable_touchpad_gestures() -> bool:
                     )
                     for k in elan_keys:
                         try:
-                            val, _ = winreg.QueryValueEx(key, k)
+                            val, val_type = winreg.QueryValueEx(key, k)
                             _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = val
+                            _touchpad_orig_types[f"{hive_name}_{pfx}_{k}"] = val_type
                         except FileNotFoundError:
                             _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = None
                         winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
@@ -535,8 +572,9 @@ def disable_touchpad_gestures() -> bool:
                     )
                     for k in syn_keys:
                         try:
-                            val, _ = winreg.QueryValueEx(key, k)
+                            val, val_type = winreg.QueryValueEx(key, k)
                             _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = val
+                            _touchpad_orig_types[f"{hive_name}_{pfx}_{k}"] = val_type
                         except FileNotFoundError:
                             _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = None
                         winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
@@ -552,8 +590,9 @@ def disable_touchpad_gestures() -> bool:
                     alps_keys = ("ThreeFingerGesture", "FourFingerGesture", "ThreeFingerSwipe", "FourFingerSwipe", "MultiFingerEnable")
                     for k in alps_keys:
                         try:
-                            val, _ = winreg.QueryValueEx(key, k)
+                            val, val_type = winreg.QueryValueEx(key, k)
                             _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = val
+                            _touchpad_orig_types[f"{hive_name}_{pfx}_{k}"] = val_type
                         except FileNotFoundError:
                             _touchpad_orig_settings[f"{hive_name}_{pfx}_{k}"] = None
                         winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
@@ -568,8 +607,9 @@ def disable_touchpad_gestures() -> bool:
                 asus_keys = ("ThreeFingerSwipe", "FourFingerSwipe", "ThreeFingerTap", "FourFingerTap")
                 for k in asus_keys:
                     try:
-                        val, _ = winreg.QueryValueEx(key, k)
+                        val, val_type = winreg.QueryValueEx(key, k)
                         _touchpad_orig_settings[f"{hive_name}_ASUS_{k}"] = val
+                        _touchpad_orig_types[f"{hive_name}_ASUS_{k}"] = val_type
                     except FileNotFoundError:
                         _touchpad_orig_settings[f"{hive_name}_ASUS_{k}"] = None
                     winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 0)
@@ -588,8 +628,9 @@ def disable_touchpad_gestures() -> bool:
                 )
                 for policy_key in ("AllowEdgeSwipe", "TurnOffMultitaskingGestures"):
                     try:
-                        val, _ = winreg.QueryValueEx(key, policy_key)
+                        val, val_type = winreg.QueryValueEx(key, policy_key)
                         _touchpad_orig_settings[f"{hive_name}_{policy_key}"] = val
+                        _touchpad_orig_types[f"{hive_name}_{policy_key}"] = val_type
                     except FileNotFoundError:
                         _touchpad_orig_settings[f"{hive_name}_{policy_key}"] = None
                     winreg.SetValueEx(key, policy_key, 0, winreg.REG_DWORD, 0 if policy_key == "AllowEdgeSwipe" else 1)
@@ -622,7 +663,7 @@ def disable_touchpad_gestures() -> bool:
                 user32.SystemParametersInfoW(0x0057, 0, 0, 3)
             except Exception:
                 pass
-            # Force immediate Explorer gesture table refresh without reboot
+            # Force immediate Explorer gesture table refresh without restarting explorer.exe during active exam
             try:
                 subprocess.run(
                     ["rundll32.exe", "user32.dll,UpdatePerUserSystemParameters", "1,", "True"],
@@ -633,24 +674,6 @@ def disable_touchpad_gestures() -> bool:
                 )
             except Exception:
                 pass
-            # If launched standalone and Explorer was not restarted by launcher, restart to flush gesture cache
-            if not os.environ.get("UAI_EXPLORER_RESTARTED") and not os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("UAI_MOCK_ENV"):
-                try:
-                    subprocess.run(
-                        ["taskkill", "/F", "/IM", "explorer.exe"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=2,
-                        **_hidden_spawn_kwargs()
-                    )
-                    subprocess.Popen(
-                        ["explorer.exe"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        **_hidden_spawn_kwargs()
-                    )
-                except Exception:
-                    pass
         except Exception:
             pass
 
@@ -665,14 +688,41 @@ def disable_touchpad_gestures() -> bool:
 def restore_touchpad_gestures() -> None:
     """
     Restore trackpad gestures, precision touchpad settings, and edge swipes on agent exit.
-    Restores original values or safe defaults (1 = enabled for gestures; deletes policy keys if not originally present).
+    Restores original types/values across HKCU and HKLM, and deletes values created by lockdown when orig is None.
     """
     if not IS_WINDOWS:
         return
     
     try:
         import winreg
-        global _touchpad_orig_settings
+        global _touchpad_orig_settings, _touchpad_orig_types
+
+        def _restore_reg_keys(hive, subkey_path: str, key_names: Tuple[str, ...], key_prefix: str) -> None:
+            try:
+                key = winreg.OpenKey(hive, subkey_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+            except OSError:
+                return
+            try:
+                for k in key_names:
+                    store_key = f"{key_prefix}_{k}"
+                    if store_key in _touchpad_orig_settings:
+                        orig = _touchpad_orig_settings[store_key]
+                        if orig is None:
+                            try:
+                                winreg.DeleteValue(key, k)
+                            except OSError:
+                                pass
+                        else:
+                            vtype = _touchpad_orig_types.get(store_key, winreg.REG_DWORD)
+                            winreg.SetValueEx(key, k, 0, vtype, orig)
+                    else:
+                        try:
+                            _, vtype = winreg.QueryValueEx(key, k)
+                            winreg.SetValueEx(key, k, 0, vtype, 1)
+                        except FileNotFoundError:
+                            pass
+            finally:
+                winreg.CloseKey(key)
 
         # 1. Restore TouchGestureSetting
         try:
@@ -680,127 +730,103 @@ def restore_touchpad_gestures() -> None:
                 winreg.HKEY_CURRENT_USER,
                 r"Control Panel\Desktop",
                 0,
-                winreg.KEY_SET_VALUE
+                winreg.KEY_READ | winreg.KEY_SET_VALUE
             )
-            val = _touchpad_orig_settings.get("TouchGestureSetting", 1)
-            if not val or not isinstance(val, int):
-                val = 1
-            winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, val)
+            if "TouchGestureSetting" in _touchpad_orig_settings:
+                orig_tgs = _touchpad_orig_settings["TouchGestureSetting"]
+                if orig_tgs is None:
+                    try:
+                        winreg.DeleteValue(key, "TouchGestureSetting")
+                    except OSError:
+                        pass
+                else:
+                    vtype = _touchpad_orig_types.get("TouchGestureSetting", winreg.REG_DWORD)
+                    winreg.SetValueEx(key, "TouchGestureSetting", 0, vtype, orig_tgs)
+            else:
+                winreg.SetValueEx(key, "TouchGestureSetting", 0, winreg.REG_DWORD, 1)
             winreg.CloseKey(key)
         except Exception as exc:
             print(f"[TOUCHPAD] Could not restore TouchGestureSetting: {exc}")
 
-        # 2. Restore PrecisionTouchPad settings
-        try:
-            key = winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
+        # 2. Restore PrecisionTouchPad settings (across HKCU and HKLM)
+        ptp_keys = (
+            "ThreeFingerSlideEnabled",
+            "FourFingerSlideEnabled",
+            "ThreeFingerTapEnabled",
+            "FourFingerTapEnabled",
+            "ThreeFingerSwipeEnabled",
+            "FourFingerSwipeEnabled",
+            "ThreeFingerSlideHorzAction",
+            "ThreeFingerSlideVertAction",
+            "FourFingerSlideHorzAction",
+            "FourFingerSlideVertAction",
+            "ThreeFingerHorzAction",
+            "ThreeFingerUpAction",
+            "ThreeFingerDownAction",
+            "ThreeFingerTapAction",
+            "FourFingerHorzAction",
+            "FourFingerUpAction",
+            "FourFingerDownAction",
+            "FourFingerTapAction",
+            "EnableEdgy",
+        )
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            _restore_reg_keys(
+                hive,
                 r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad",
-                0,
-                winreg.KEY_SET_VALUE
+                ptp_keys,
+                f"{hive_name}_PTP",
             )
-            ptp_keys = (
-                "ThreeFingerSlideEnabled",
-                "FourFingerSlideEnabled",
-                "ThreeFingerTapEnabled",
-                "FourFingerTapEnabled",
-                "ThreeFingerSwipeEnabled",
-                "FourFingerSwipeEnabled",
-                "ThreeFingerSlideHorzAction",
-                "ThreeFingerSlideVertAction",
-                "FourFingerSlideHorzAction",
-                "FourFingerSlideVertAction",
-                "ThreeFingerHorzAction",
-                "ThreeFingerUpAction",
-                "ThreeFingerDownAction",
-                "ThreeFingerTapAction",
-                "FourFingerHorzAction",
-                "FourFingerUpAction",
-                "FourFingerDownAction",
-                "FourFingerTapAction",
-                "EnableEdgy",
-            )
-            for k in ptp_keys:
-                orig = _touchpad_orig_settings.get(f"PTP_{k}")
-                if orig is None:
-                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, 1)
-                else:
-                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, orig)
-            winreg.CloseKey(key)
-        except Exception:
-            pass
 
-        # 2b. Restore ELAN SmartPad (ETDCtrl.exe) settings
-        for elan_path, pfx in ((r"Software\Elantech\SmartPad", "ELAN_SmartPad"), (r"Software\Elantech\Gesture", "ELAN_Gesture")):
-            try:
-                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, elan_path, 0, winreg.KEY_SET_VALUE)
-                elan_keys = (
-                    "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
-                    "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
-                    "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable",
-                    "3FingerSlideEnabled", "4FingerSlideEnabled",
-                    "3FingerTapEnabled", "4FingerTapEnabled",
-                    "SwitchWindow_Enable", "ShowDesktop_Enable"
-                )
-                for k in elan_keys:
-                    orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
-                    val = 1 if orig is None else orig
-                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
-                winreg.CloseKey(key)
-            except Exception:
-                pass
+        # 2b. Restore ELAN SmartPad (ETDCtrl.exe) settings (across HKCU and HKLM)
+        elan_keys = (
+            "ThreeFinger_Swipe_Enable", "ThreeFinger_Tap_Enable", "ThreeFingerMove_Enable",
+            "FourFinger_Swipe_Enable", "FourFinger_Tap_Enable", "FourFingerMove_Enable",
+            "Edge_Swipe_Enable", "Mag_Enable", "Rotation_Enable",
+            "3FingerSlideEnabled", "4FingerSlideEnabled",
+            "3FingerTapEnabled", "4FingerTapEnabled",
+            "SwitchWindow_Enable", "ShowDesktop_Enable"
+        )
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            for elan_path, pfx in ((r"Software\Elantech\SmartPad", "ELAN_SmartPad"), (r"Software\Elantech\Gesture", "ELAN_Gesture")):
+                _restore_reg_keys(hive, elan_path, elan_keys, f"{hive_name}_{pfx}")
 
-        # 2c. Restore Synaptics Touchpad settings
-        for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
-            try:
-                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, syn_path, 0, winreg.KEY_SET_VALUE)
-                syn_keys = (
-                    "3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe",
-                    "3FingerTap", "4FingerTap",
-                    "ThreeFingerAction", "FourFingerAction",
-                    "MultiFingerGestures", "ThreeFingerSwipeAction", "FourFingerSwipeAction"
-                )
-                for k in syn_keys:
-                    orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
-                    val = 1 if orig is None else orig
-                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
-                winreg.CloseKey(key)
-            except Exception:
-                pass
+        # 2c. Restore Synaptics Touchpad settings (across HKCU and HKLM)
+        syn_keys = (
+            "3FingerGestures", "4FingerGestures", "3FingerSwipe", "4FingerSwipe",
+            "3FingerTap", "4FingerTap",
+            "ThreeFingerAction", "FourFingerAction",
+            "MultiFingerGestures", "ThreeFingerSwipeAction", "FourFingerSwipeAction"
+        )
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            for syn_path, pfx in ((r"Software\Synaptics\SynTP\Defaults", "SYN_Defaults"), (r"Software\Synaptics\SynTPEnh", "SYN_Enh")):
+                _restore_reg_keys(hive, syn_path, syn_keys, f"{hive_name}_{pfx}")
 
-        # 2d. Restore ALPS Touchpad settings
-        for alps_path, pfx in ((r"Software\Alps\Apoint\Gesture", "ALPS_Gesture"), (r"Software\Alps\Apoint", "ALPS_Apoint")):
-            try:
-                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, alps_path, 0, winreg.KEY_SET_VALUE)
-                alps_keys = ("ThreeFingerGesture", "FourFingerGesture", "ThreeFingerSwipe", "FourFingerSwipe", "MultiFingerEnable")
-                for k in alps_keys:
-                    orig = _touchpad_orig_settings.get(f"{pfx}_{k}")
-                    val = 1 if orig is None else orig
-                    winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
-                winreg.CloseKey(key)
-            except Exception:
-                pass
+        # 2d. Restore ALPS Touchpad settings (across HKCU and HKLM)
+        alps_keys = ("ThreeFingerGesture", "FourFingerGesture", "ThreeFingerSwipe", "FourFingerSwipe", "MultiFingerEnable")
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            for alps_path, pfx in ((r"Software\Alps\Apoint\Gesture", "ALPS_Gesture"), (r"Software\Alps\Apoint", "ALPS_Apoint")):
+                _restore_reg_keys(hive, alps_path, alps_keys, f"{hive_name}_{pfx}")
 
-        # 2e. Restore ASUS Smart Gesture settings
-        try:
-            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\ASUS\ASUS Smart Gesture", 0, winreg.KEY_SET_VALUE)
-            asus_keys = ("ThreeFingerSwipe", "FourFingerSwipe", "ThreeFingerTap", "FourFingerTap")
-            for k in asus_keys:
-                orig = _touchpad_orig_settings.get(f"ASUS_{k}")
-                val = 1 if orig is None else orig
-                winreg.SetValueEx(key, k, 0, winreg.REG_DWORD, val)
-            winreg.CloseKey(key)
-        except Exception:
-            pass
+        # 2e. Restore ASUS Smart Gesture settings (across HKCU and HKLM)
+        asus_keys = ("ThreeFingerSwipe", "FourFingerSwipe", "ThreeFingerTap", "FourFingerTap")
+        for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            _restore_reg_keys(hive, r"Software\ASUS\ASUS Smart Gesture", asus_keys, f"{hive_name}_ASUS")
 
         # 3. Restore EdgeUI policies (AllowEdgeSwipe, TurnOffMultitaskingGestures)
         for hive, hive_name in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
             try:
                 key = winreg.OpenKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI", 0, winreg.KEY_SET_VALUE)
                 for val_name in ("AllowEdgeSwipe", "TurnOffMultitaskingGestures"):
-                    try:
-                        winreg.DeleteValue(key, val_name)
-                    except OSError:
-                        pass
+                    store_key = f"{hive_name}_{val_name}"
+                    if store_key in _touchpad_orig_settings and _touchpad_orig_settings[store_key] is not None:
+                        vtype = _touchpad_orig_types.get(store_key, winreg.REG_DWORD)
+                        winreg.SetValueEx(key, val_name, 0, vtype, _touchpad_orig_settings[store_key])
+                    else:
+                        try:
+                            winreg.DeleteValue(key, val_name)
+                        except OSError:
+                            pass
                 winreg.CloseKey(key)
                 try:
                     winreg.DeleteKey(hive, r"SOFTWARE\Policies\Microsoft\Windows\EdgeUI")
@@ -1662,7 +1688,6 @@ def _keyboard_proc(n_code, w_param, l_param):
                 is_common_edit = (
                     vk in (
                         ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
-                        ord("c"), ord("v"), ord("s"), ord("a"), ord("z"), ord("x"), ord("y"),
                     )
                     or (0x30 <= vk <= 0x5A)  # 0-9, A-Z
                     or (VK["SPACE"] <= vk <= VK["DOWN"])
@@ -1671,7 +1696,6 @@ def _keyboard_proc(n_code, w_param, l_param):
                     (is_common_edit and not (alt or win))
                     or (ctrl and not (alt or win) and vk in (
                         ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
-                        ord("c"), ord("v"), ord("s"), ord("a"), ord("z"), ord("x"), ord("y"),
                     ))
                 )
                 if allowed_injected:
@@ -1817,6 +1841,7 @@ class Watchdog:
         self._has_announced_lock: bool = False
         self._touchpad_disabled = False
         if IS_WINDOWS and not os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("UAI_MOCK_ENV"):
+            _snapshot_accessibility_settings()
             self._touchpad_disabled = disable_touchpad_gestures()
             if self._touchpad_disabled:
                 self.report("TOUCHPAD_GESTURES_DISABLED", 
@@ -1876,14 +1901,16 @@ class Watchdog:
                     if is_evac:
                         print("[AGENT] Workstation evacuation ordered by invigilator — releasing all locks and restrictions.")
                         self.report("AGENT_EVACUATED_CLEANLY", "Emergency evacuation ordered by invigilator; workstation released.")
+                        self._flush_final()
+                        self._write_flag()
                         self._terminate_kiosk_browser()
                     else:
                         print("[AGENT] Exam submitted / concluded — releasing workstation.")
                         self.report("AGENT_STOPPED_CLEANLY", "Exam finished; agent exiting.")
+                        self._flush_final()
+                        self._write_flag()
                         time.sleep(2.5)
                         self._terminate_kiosk_browser()
-                    self._flush_final()
-                    self._write_flag()
                     self.stop()
                     return
                 if cmd == "locked" or resp.get("is_locked") is True:
@@ -1898,9 +1925,9 @@ class Watchdog:
                 if exc.code in (404, 410):
                     print(f"[AGENT] Exam concluded or candidate removed on server (HTTP {exc.code}) — releasing workstation.")
                     self.report("AGENT_STOPPED_CLEANLY", "Exam concluded or candidate removed; agent exiting.")
-                    self._terminate_kiosk_browser()
                     self._flush_final()
                     self._write_flag()
+                    self._terminate_kiosk_browser()
                     self.stop()
                     return
                 if exc.code == 401:
@@ -1925,8 +1952,48 @@ class Watchdog:
             else:
                 time.sleep(5 if failures == 0 else min(10, 2 + failures))
 
+    @staticmethod
+    def _is_webcam_in_use_by_browser() -> bool:
+        """Check Windows ConsentStore to see if browser getUserMedia already holds the webcam."""
+        if not IS_WINDOWS:
+            return False
+        try:
+            import winreg
+            base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+            for sub in ("NonPackaged", ""):
+                path = f"{base}\\{sub}" if sub else base
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ) as root:
+                        idx = 0
+                        while True:
+                            try:
+                                name = winreg.EnumKey(root, idx)
+                                idx += 1
+                            except OSError:
+                                break
+                            low = name.lower()
+                            if sub == "NonPackaged" and not any(b in low for b in ("chrome", "msedge", "firefox", "brave", "opera")):
+                                continue
+                            try:
+                                with winreg.OpenKey(root, name, 0, winreg.KEY_READ) as app_key:
+                                    start_t, _ = winreg.QueryValueEx(app_key, "LastUsedTimeStart")
+                                    stop_t, _ = winreg.QueryValueEx(app_key, "LastUsedTimeStop")
+                                    if int(start_t) > 0 and int(stop_t) == 0:
+                                        return True
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+        except Exception:
+            pass
+        return False
+
     def capture_webcam_frame(self) -> Optional[bytes]:
         """Capture a single frame from the primary webcam and encode as JPEG bytes."""
+        if importlib.util.find_spec("cv2") is None:
+            return None
+        if IS_WINDOWS and self._is_webcam_in_use_by_browser():
+            return None
         try:
             import cv2
             cap = cv2.VideoCapture(0, cv2.CAP_DSHOW if IS_WINDOWS else cv2.CAP_ANY)
@@ -1954,6 +2021,8 @@ class Watchdog:
 
     def camera_loop(self) -> None:
         """Periodic webcam snapshot loop (baseline at startup, then every 30 seconds)."""
+        if IS_WINDOWS and importlib.util.find_spec("cv2") is None:
+            return
         time.sleep(3.0)
         while self.running:
             try:
@@ -2010,7 +2079,7 @@ class Watchdog:
         else:
             try:
                 subprocess.run(["pkill", "-f", "kiosk_profile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
-                subprocess.run(["pkill", "-f", "--kiosk"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+                subprocess.run(["pkill", "-f", "--", "--kiosk"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
             except Exception:
                 pass
 
@@ -3146,15 +3215,50 @@ class Watchdog:
             pass
 
     @staticmethod
-    def _restore_system_policies() -> None:
-        """Removes all exam restrictions from Windows Registry across HKCU and HKLM."""
+    def _restore_system_policies(state_dir: str = "") -> None:
+        """Removes all exam restrictions from Windows Registry across HKCU, HKLM, and HKU."""
         if not IS_WINDOWS:
             return
         sys_keys = ["DisableTaskMgr", "DisableLockWorkstation", "DisableChangePassword", "DisableRegistryTools"]
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        exp_keys = [
+            "NoWinKeys", "NoDesktop", "NoTrayContextMenu", "NoViewContextMenu",
+            "DisabledHotkeys", "DisableVirtualDesktopManager", "NoWindowsHotKey", "ClassicShell",
+        ]
+        browser_vals = [
+            "DeveloperToolsAvailability", "PrintingEnabled", "BrowserGuestModeEnabled",
+            "IncognitoModeAvailability", "InPrivateModeAvailability", "GenAiDefaultSettings",
+            "GeminiSettings", "AIModeSettings", "SearchSuggestEnabled", "TranslateEnabled",
+            "HubsSidebarEnabled", "CopilotPageContext", "EdgeCopilotEnabled",
+            "DiscoverPageContextEnabled", "ComposeInlineEnabled",
+            "HelpMeWriteSettings", "TabOrganizerSettings", "CreateThemesSettings",
+            "AutofillPredictionImprovements", "LensOverlaySettings", "DefaultSearchProviderEnabled",
+            "PasswordManagerEnabled", "AutofillAddressEnabled", "AutofillCreditCardEnabled",
+            "DefaultPopupsSetting", "DefaultClipboardSetting", "BookmarkBarEnabled",
+            "EditBookmarksEnabled", "PromptForDownloadLocation", "DefaultWebBluetoothGuardSetting",
+            "DefaultWebUsbGuardSetting", "ScreenCaptureAllowed", "TaskManagerEndProcessEnabled",
+            "SmartScreenEnabled", "PreventSmartScreenPrompt", "EdgeEntraCopilotPageContext",
+            "ShowAIPromoBadge", "SearchContextEnabled", "WebWidgetAllowed",
+        ]
+
+        # Collect loaded HKU profile SIDs (excluding _Classes)
+        hku_sids: List[str] = []
+        try:
+            idx = 0
+            while True:
+                try:
+                    sid = winreg.EnumKey(winreg.HKEY_USERS, idx)
+                    idx += 1
+                    if not sid.lower().endswith("_classes") and sid != ".DEFAULT":
+                        hku_sids.append(sid)
+                except OSError:
+                    break
+        except Exception:
+            pass
+
+        def _delete_vals(root, subkey_path: str, names: List[str]) -> None:
             try:
-                with winreg.OpenKey(root, r"Software\Microsoft\Windows\CurrentVersion\Policies\System", 0, winreg.KEY_SET_VALUE) as key:
-                    for val in sys_keys:
+                with winreg.OpenKey(root, subkey_path, 0, winreg.KEY_SET_VALUE) as key:
+                    for val in names:
                         try:
                             winreg.DeleteValue(key, val)
                         except FileNotFoundError:
@@ -3162,18 +3266,32 @@ class Watchdog:
             except OSError:
                 pass
 
-        exp_keys = ["NoWinKeys", "NoDesktop", "NoTrayContextMenu", "NoViewContextMenu", "DisabledHotkeys", "DisableVirtualDesktopManager"]
         for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            for subkey_path in (r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", r"SOFTWARE\Policies\Microsoft\Windows\Explorer"):
-                try:
-                    with winreg.OpenKey(root, subkey_path, 0, winreg.KEY_SET_VALUE) as key:
-                        for val in exp_keys:
-                            try:
-                                winreg.DeleteValue(key, val)
-                            except FileNotFoundError:
-                                pass
-                except OSError:
-                    pass
+            _delete_vals(root, r"Software\Microsoft\Windows\CurrentVersion\Policies\System", sys_keys)
+            for subkey_path in (
+                r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer",
+                r"SOFTWARE\Policies\Microsoft\Windows\Explorer",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer",
+                r"SOFTWARE\WOW6432Node\Policies\Microsoft\Windows\Explorer",
+            ):
+                _delete_vals(root, subkey_path, exp_keys)
+            _delete_vals(root, r"SOFTWARE\Policies\Microsoft\Windows\System", ["AllowClipboardHistory"])
+
+        for sid in hku_sids:
+            _delete_vals(winreg.HKEY_USERS, f"{sid}\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", sys_keys)
+            for subkey_path in (
+                f"{sid}\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+                f"{sid}\\Software\\Policies\\Microsoft\\Windows\\Explorer",
+            ):
+                _delete_vals(winreg.HKEY_USERS, subkey_path, exp_keys)
+            _delete_vals(winreg.HKEY_USERS, f"{sid}\\Software\\Policies\\Microsoft\\Windows\\System", ["AllowClipboardHistory"])
+            _delete_vals(winreg.HKEY_USERS, f"{sid}\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", ["DisabledHotkeys"])
+            _delete_vals(winreg.HKEY_USERS, f"{sid}\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce", ["UAIExamAutoRestore", "UAIExamCrashRecovery"])
+            try:
+                with winreg.OpenKey(winreg.HKEY_USERS, f"{sid}\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.SetValueEx(key, "TaskbarSd", 0, winreg.REG_DWORD, 1)
+            except OSError:
+                pass
 
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", 0, winreg.KEY_SET_VALUE) as key:
@@ -3185,11 +3303,20 @@ class Watchdog:
         except OSError:
             pass
 
-        # Re-enable Windows Shell auto-restart across HKCU and HKLM Winlogon
+        _delete_vals(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\RunOnce", ["UAIExamAutoRestore", "UAIExamCrashRecovery"])
+
+        # Re-enable Windows Shell auto-restart & verify Shell across HKCU and HKLM Winlogon
         for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
             try:
                 with winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", 0, winreg.KEY_SET_VALUE) as key:
                     winreg.SetValueEx(key, "AutoRestartShell", 0, winreg.REG_DWORD, 1)
+                    if root == winreg.HKEY_LOCAL_MACHINE:
+                        winreg.SetValueEx(key, "Shell", 0, winreg.REG_SZ, "explorer.exe")
+                    else:
+                        try:
+                            winreg.DeleteValue(key, "Shell")
+                        except FileNotFoundError:
+                            pass
             except OSError:
                 pass
 
@@ -3201,34 +3328,15 @@ class Watchdog:
         except OSError:
             pass
 
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            try:
-                with winreg.OpenKey(root, r"SOFTWARE\Policies\Microsoft\Windows\System", 0, winreg.KEY_SET_VALUE) as key:
-                    try:
-                        winreg.DeleteValue(key, "AllowClipboardHistory")
-                    except FileNotFoundError:
-                        pass
-            except OSError:
-                pass
+        _delete_vals(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Keyboard Layout", ["Scancode Map"])
 
-        browser_vals = [
-            "DeveloperToolsAvailability", "PrintingEnabled", "BrowserGuestModeEnabled",
-            "IncognitoModeAvailability", "InPrivateModeAvailability", "GenAiDefaultSettings",
-            "GeminiSettings", "AIModeSettings", "SearchSuggestEnabled", "TranslateEnabled",
-            "HubsSidebarEnabled", "CopilotPageContext", "EdgeCopilotEnabled",
-            "DiscoverPageContextEnabled", "ComposeInlineEnabled",
-        ]
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            for browser_key in (r"SOFTWARE\Policies\Google\Chrome", r"SOFTWARE\Policies\Microsoft\Edge"):
-                try:
-                    with winreg.OpenKey(root, browser_key, 0, winreg.KEY_SET_VALUE) as key:
-                        for val in browser_vals:
-                            try:
-                                winreg.DeleteValue(key, val)
-                            except FileNotFoundError:
-                                pass
-                except OSError:
-                    pass
+        for root, prefix in (
+            (winreg.HKEY_CURRENT_USER, ""),
+            (winreg.HKEY_LOCAL_MACHINE, ""),
+            *[(winreg.HKEY_USERS, f"{sid}\\") for sid in hku_sids],
+        ):
+            for browser_key in (f"{prefix}SOFTWARE\\Policies\\Google\\Chrome", f"{prefix}SOFTWARE\\Policies\\Microsoft\\Edge"):
+                _delete_vals(root, browser_key, browser_vals)
                 for sub in ("URLBlocklist", "URLAllowlist", "ExtensionInstallBlocklist"):
                     try:
                         winreg.DeleteKey(root, f"{browser_key}\\{sub}")
@@ -3241,17 +3349,46 @@ class Watchdog:
         except OSError:
             pass
 
-        acc_defaults = {
-            r"Control Panel\Accessibility\StickyKeys": ("Flags", "510"),
-            r"Control Panel\Accessibility\Keyboard Response": ("Flags", "126"),
-            r"Control Panel\Accessibility\ToggleKeys": ("Flags", "62"),
-        }
-        for subkey, (val_name, default_val) in acc_defaults.items():
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
-                    winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
-            except OSError:
-                pass
+        # Restore accessibility settings (pre-exam .reg export -> Python snapshot -> aligned defaults)
+        restored_acc_from_reg = False
+        if state_dir and not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+            reg_backup = os.path.join(state_dir, "orig_accessibility.reg")
+            if os.path.isfile(reg_backup):
+                try:
+                    res_imp = subprocess.run(
+                        ["reg", "import", reg_backup],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+                        **_hidden_spawn_kwargs(),
+                    )
+                    if res_imp.returncode == 0:
+                        restored_acc_from_reg = True
+                except Exception:
+                    pass
+
+        acc_defaults = (
+            (r"Control Panel\Accessibility\StickyKeys", "Flags", "506"),
+            (r"Control Panel\Accessibility\Keyboard Response", "Flags", "122"),
+            (r"Control Panel\Accessibility\Keyboard Response", "DelayBeforeAcceptance", "0"),
+            (r"Control Panel\Accessibility\Keyboard Response", "AutoRepeatDelay", "0"),
+            (r"Control Panel\Accessibility\Keyboard Response", "AutoRepeatRate", "0"),
+            (r"Control Panel\Accessibility\Keyboard Response", "BounceTime", "0"),
+            (r"Control Panel\Accessibility\ToggleKeys", "Flags", "58"),
+        )
+        if not restored_acc_from_reg:
+            for subkey, val_name, default_val in acc_defaults:
+                snap_key = f"{subkey}\\{val_name}"
+                val, val_type = _accessibility_orig_settings.get(snap_key, (default_val, winreg.REG_SZ))
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                        winreg.SetValueEx(key, val_name, 0, val_type, val)
+                except OSError:
+                    pass
+                for sid in hku_sids:
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_USERS, f"{sid}\\{subkey}", 0, winreg.KEY_SET_VALUE) as key:
+                            winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
+                    except OSError:
+                        pass
 
         try:
             restore_touchpad_gestures()
@@ -3281,14 +3418,33 @@ class Watchdog:
             pass
 
         try:
-            subprocess.run(
-                ["netsh", "advfirewall", "firewall", "delete", "rule", "name=UAI Exam - HTTP (Port 8000)"],
-                capture_output=True, timeout=3, check=False
-            )
+            for rule_name in (
+                "UAI Exam - HTTP (Port 8080)",
+                "UAI Exam - HTTP (Port 8000)",
+                "UAI Exam - HTTP (Port 80)",
+                "UAI Exam - HTTP (Custom)",
+                "UAI Exam - HTTP Outbound",
+                "UAI Exam - HTTPS Outbound",
+                "UAI Exam - HTTPS Redirect",
+                "UAI Exam - Dev Port Outbound",
+                "UAI Exam - Dev Port",
+                "UAI Exam - WebSocket",
+            ):
+                subprocess.run(
+                    ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_name}"],
+                    capture_output=True, timeout=3, check=False, **_hidden_spawn_kwargs()
+                )
             subprocess.run(
                 ["netsh", "advfirewall", "set", "allprofiles", "firewallpolicy", "blockinbound,allowoutbound"],
-                capture_output=True, timeout=3, check=False
+                capture_output=True, timeout=3, check=False, **_hidden_spawn_kwargs()
             )
+            if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                     "Get-NetFirewallRule -DisplayName '*UAI Exam*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
+                     "Get-NetFirewallRule -DisplayName '*sandbox*block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False, **_hidden_spawn_kwargs()
+                )
         except Exception:
             pass
 
@@ -3305,22 +3461,23 @@ class Watchdog:
             pass
 
         try:
-            # Re-enable Bluetooth support service, Windows Audio service & endpoints
-            subprocess.run(["net", "start", "bthserv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
-            subprocess.run(["net", "start", "Audiosrv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
+            # Re-enable Clipboard User Service, Bluetooth support service, Windows Audio service & endpoints
+            subprocess.run(["sc", "config", "cbdhsvc", "start=auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+            subprocess.run(["net", "start", "cbdhsvc"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+            subprocess.run(["net", "start", "bthserv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+            subprocess.run(["net", "start", "Audiosrv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             ps_audio_restore = (
                 "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | "
                 "Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}"
             )
             subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_audio_restore],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False, **_hidden_spawn_kwargs())
         except Exception:
             pass
 
         try:
             # Refresh Windows Explorer hotkey tables so Win+D, Win+X, Win+V work immediately without reboot
             if not os.environ.get("PYTEST_CURRENT_TEST"):
-                # Broadcast settings change first
                 res = wintypes.DWORD(0)
                 try:
                     user32.SystemParametersInfoW(0x0057, 0, None, 3)
@@ -3329,27 +3486,32 @@ class Watchdog:
                 except Exception:
                     pass
 
-                # Cleanly restart Explorer to reload fresh hotkey table from registry
-                subprocess.run(["taskkill", "/F", "/IM", "explorer.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
+                # Cleanly restart Explorer ONLY during stop() / restoration
+                subprocess.run(["taskkill", "/F", "/IM", "explorer.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
                 subprocess.Popen(["explorer.exe"], shell=False)
 
-                # If RESTORE_STUDENT_LAPTOP.bat exists in same or parent directory, trigger it silently
+                # Launch RESTORE_STUDENT_LAPTOP.bat detached with --no-kill-agent --no-restart-explorer
+                # so the agent finishes stop() cleanly without being killed mid-restoration
                 cand_paths = [
-                    os.path.join(getattr(self, "state_dir", ""), "RESTORE_STUDENT_LAPTOP.bat"),
+                    os.path.join(state_dir, "RESTORE_STUDENT_LAPTOP.bat") if state_dir else "",
                     os.path.join(os.getcwd(), "RESTORE_STUDENT_LAPTOP.bat"),
                     os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "RESTORE_STUDENT_LAPTOP.bat"),
                     os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "ExamProctor", "RESTORE_STUDENT_LAPTOP.bat"),
                     os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "UAIExam", "RESTORE_STUDENT_LAPTOP.bat"),
                 ]
                 for rp in cand_paths:
-                    if os.path.isfile(rp):
+                    if rp and os.path.isfile(rp):
                         try:
-                            subprocess.run([rp, "--silent"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, **_hidden_spawn_kwargs())
+                            subprocess.Popen(
+                                ["cmd.exe", "/c", rp, "--silent", "--no-kill-agent", "--no-restart-explorer"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                **_hidden_spawn_kwargs(),
+                            )
                             break
                         except Exception:
                             pass
             else:
-                # In test environment, verify explorer without killing host desktop
                 if not user32.FindWindowW("Shell_TrayWnd", None):
                     subprocess.Popen(["explorer.exe"], shell=False)
         except Exception:
@@ -3446,7 +3608,7 @@ class Watchdog:
                 except Exception:
                     pass
                 _mouse_hook_handle = None
-            self._restore_system_policies()
+            self._restore_system_policies(self.state_dir)
             if IS_WINDOWS:
                 restore_taskbar_global()
                 restore_topmost_windows()
@@ -3498,9 +3660,9 @@ class Watchdog:
         # 2b. Restore Bluetooth Service and Audio Endpoints if disabled
         if IS_WINDOWS and not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
             try:
+                subprocess.run(["net", "start", "bthserv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
                 subprocess.run(
                     ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                     "net start bthserv >nul 2>&1; "
                      "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}"],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, **_hidden_spawn_kwargs()
                 )
@@ -3518,7 +3680,7 @@ class Watchdog:
             self._secondary_blankers.clear()
 
         # 4. Restore Task Manager & System Registry Policies
-        self._restore_system_policies()
+        self._restore_system_policies(self.state_dir)
 
         # 5. Join worker threads cleanly
         for th in self._worker_threads:
@@ -3557,7 +3719,7 @@ def single_instance(name: str, state_dir: str = ""):
 
 def main() -> None:
     p = argparse.ArgumentParser(description="UAI Lab Examinations security agent")
-    p.add_argument("--server", "-s", default="http://localhost:8000")
+    p.add_argument("--server", "-s", default="http://localhost:8080")
     p.add_argument("--roll", "-r", default="")
     p.add_argument("--slot", default="")
     p.add_argument("--key", default="")

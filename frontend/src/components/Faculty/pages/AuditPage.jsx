@@ -31,7 +31,11 @@ export default function AuditPage() {
       toast('No audit logs to export', 'info');
       return;
     }
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = (v) => {
+      let s = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
     const headers = ['Time', 'Actor', 'Role', 'Action', 'Target', 'Details', 'IP'];
     const csvContent = [headers.join(',')];
     rows.forEach((a) => {

@@ -27,6 +27,7 @@ export default function WebcamCapture() {
     let alive = true;
     let baselineTimerId = null;
     let analysisTimerId = null;
+    let audioTimerId = null;
 
     // Tracking state counters for temporal debouncing
     let absenceTicks = 0;
@@ -457,7 +458,8 @@ export default function WebcamCapture() {
                 }
               };
 
-              setInterval(checkAudio, 800);
+              if (audioTimerId) clearInterval(audioTimerId);
+              audioTimerId = setInterval(checkAudio, 800);
             }
           } catch (audioErr) {
             console.warn('[WebcamProctor] Web Audio setup warning:', audioErr);
@@ -480,6 +482,7 @@ export default function WebcamCapture() {
       alive = false;
       if (baselineTimerId) clearInterval(baselineTimerId);
       if (analysisTimerId) clearInterval(analysisTimerId);
+      if (audioTimerId) clearInterval(audioTimerId);
       if (audioCtxRef.current) {
         try {
           audioCtxRef.current.close().catch(() => {});

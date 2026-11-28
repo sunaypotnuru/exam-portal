@@ -87,7 +87,8 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   const termRef = useRef(null);
   const fitRef = useRef(null);
   const wsRef = useRef(null);
-  const modeRef = useRef({ pty: true, line: '' });
+  const modeRef = useRef({ pty: true, line: '', sigintSent: false });
+  const restRunningRef = useRef(false);
   const [running, setRunning] = useState(false);
 
   // High-throughput output buffering
@@ -155,11 +156,18 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
-      // Handle Ctrl+C interrupt immediately regardless of mode
+      // Handle Ctrl+C interrupt: send SIGINT (\x03) first in PTY mode before offering hard kill
       if (data === '\x03') {
-        ws.send(JSON.stringify({ type: 'kill' }));
         if (modeRef.current.pty) {
-          ws.send(JSON.stringify({ type: 'stdin', data: '\x03' }));
+          if (!modeRef.current.sigintSent) {
+            modeRef.current.sigintSent = true;
+            ws.send(JSON.stringify({ type: 'stdin', data: '\x03' }));
+            term.write('^C');
+          } else {
+            ws.send(JSON.stringify({ type: 'kill' }));
+          }
+        } else {
+          ws.send(JSON.stringify({ type: 'kill' }));
         }
         return;
       }
@@ -169,12 +177,16 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
         return;
       }
 
-      // Pipe mode (Windows / non-PTY server fallback): local line editing & multi-char pastes
-      for (let i = 0; i < data.length; i += 1) {
-        const ch = data[i];
+      // Pipe mode (Windows / non-PTY server fallback): filter raw ANSI cursor/arrow escape sequences
+      const cleanData = data
+        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+        .replace(/\x1bO[A-Za-z0-9]/g, '')
+        .replace(/\x1b[^\x1b]?/g, '');
+      for (let i = 0; i < cleanData.length; i += 1) {
+        const ch = cleanData[i];
         if (ch === '\r' || ch === '\n') {
           // If CRLF sequence, skip duplicate LF
-          if (ch === '\r' && i + 1 < data.length && data[i + 1] === '\n') {
+          if (ch === '\r' && i + 1 < cleanData.length && cleanData[i + 1] === '\n') {
             i += 1;
           }
           term.write('\r\n');
@@ -264,7 +276,8 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
 
     term.writeln(`\r\n\x1b[33m▶ ${entryFile}\x1b[0m`);
     if (onDiagnostics) onDiagnostics([], entryFile);
-    modeRef.current = { pty: true, line: '' };
+    modeRef.current = { pty: true, line: '', sigintSent: false };
+    restRunningRef.current = false;
     let opened = false;
 
     const ws = new WebSocket(wsUrl('/ws/run', {
@@ -318,17 +331,19 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     ws.onclose = () => {
       flushOutput();
       wsRef.current = null;
-      if (isMountedRef.current) setRun(false);
+      if (isMountedRef.current && !restRunningRef.current) setRun(false);
     };
 
     ws.onerror = async () => {
       flushOutput();
-      if (!opened) {
+      if (!opened && !restRunningRef.current) {
+        restRunningRef.current = true;
         try {
           await restRun(term, entryFile);
         } catch (e) {
           if (isMountedRef.current) term.writeln(`\x1b[31m${e.message}\x1b[0m`);
         } finally {
+          restRunningRef.current = false;
           if (isMountedRef.current) setRun(false);
         }
       }
@@ -361,14 +376,32 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       text = lines.join('\n');
     }
     if (text) {
+      let ok = false;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
+          ok = true;
         }
       } catch {
-        /* ignore */
+        /* fallback below */
+      }
+      if (!ok) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (ok) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
       }
     }
   };

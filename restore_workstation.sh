@@ -22,11 +22,11 @@ run_as_user() {
 
 # 1. stop kiosk browser + agent
 pkill -f -- "--user-data-dir=$REAL_HOME/.uai_exam/kiosk_profile" >/dev/null 2>&1
-for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py"; do
+for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py" "exam_proctor_agent"; do
     sudo pkill -TERM -f "$agent_script" >/dev/null 2>&1
 done
 sleep 2
-for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py"; do
+for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py" "exam_proctor_agent"; do
     sudo pkill -KILL -f "$agent_script" >/dev/null 2>&1
 done
 sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1
@@ -48,6 +48,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
         done
     done
     run_as_user defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1
+    run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
     killall -u "$REAL_USER" Dock cfprefsd >/dev/null 2>&1
     sudo security remove-trusted-cert -d "$REAL_HOME/.uai_exam/server_ca.crt" >/dev/null 2>&1
 else
@@ -59,6 +60,23 @@ else
         sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
     fi
     command -v certutil >/dev/null 2>&1 && certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
+    if command -v gsettings >/dev/null 2>&1; then
+        run_as_user gsettings set org.gnome.desktop.peripherals.touchpad send-events 'enabled' >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.shell.overrides dynamic-workspaces true >/dev/null 2>&1 || true
+    fi
+    if command -v xinput >/dev/null 2>&1; then
+        run_as_user xinput list 2>/dev/null | grep -iE 'touchpad|synps/2|trackpad|alps|elan' | grep -o 'id=[0-9]*' | cut -d= -f2 | while read -r dev_id; do
+            [ -n "$dev_id" ] || continue
+            run_as_user xinput set-prop "$dev_id" "Device Enabled" 1 >/dev/null 2>&1 || true
+            run_as_user xinput set-prop "$dev_id" "libinput Tapping Enabled" 1 >/dev/null 2>&1 || true
+            run_as_user xinput set-prop "$dev_id" "libinput Scroll Method Enabled" 1 0 0 >/dev/null 2>&1 || true
+        done
+    fi
+    command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
+    command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
+    amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
+    amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
     amixer -c 0 set Headphone unmute 100% >/dev/null 2>&1 || true
 fi
 

@@ -37,6 +37,24 @@ UAI_KEY_MAGIC = pa.UAI_KEY_MAGIC
 
 # Function re-exports
 is_blacklisted_process = pa.is_blacklisted_process
+
+
+def is_blacklisted_windows(name: str, path: str = "") -> bool:
+    """Checks whether a Windows process name or executable path is blacklisted."""
+    candidates = []
+    if name:
+        candidates.append(name)
+        if not name.lower().endswith(".exe"):
+            candidates.append(f"{name}.exe")
+    if path:
+        base = os.path.basename(path)
+        if base:
+            candidates.append(base)
+            if not base.lower().endswith(".exe"):
+                candidates.append(f"{base}.exe")
+    return any(is_blacklisted_process(c) for c in candidates)
+
+
 kill_task_manager = pa.kill_task_manager
 speak = pa.speak
 post_json = pa.post_json
@@ -99,6 +117,7 @@ __all__ = [
     "WindowsWatchdog",
     "make_windows_watchdog",
     "is_blacklisted_process",
+    "is_blacklisted_windows",
     "kill_task_manager",
     "speak",
     "post_json",

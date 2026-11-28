@@ -569,6 +569,35 @@ def workspace_dir(slot_id: str, roll: str) -> Path:
     return WORKSPACES_DIR / _safe_component(slot_id) / _safe_component(roll.upper())
 
 
+def _manifest_path(slot_id: str, roll: str) -> Path:
+    """Store workspace manifests outside student-writable workspace directories."""
+    mdir = WORKSPACES_DIR / ".manifests"
+    mdir.mkdir(parents=True, exist_ok=True)
+    if IS_POSIX and hasattr(os, "chmod"):
+        try:
+            os.chmod(mdir, 0o700)
+        except OSError:
+            pass
+    return mdir / f"{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
+
+
+def _read_regular_text_nofollow(path: Path) -> str:
+    if path.is_symlink():
+        raise OSError("Refusing to follow symlink")
+    if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
 def prepare_workspace(
     slot_id: str, roll: str, files: List[Dict[str, Any]]
 ) -> Tuple[Path, Optional[int]]:
@@ -583,13 +612,36 @@ def prepare_workspace(
         except OSError:
             pass
 
-    manifest_file = wdir / ".manifest.json"
-    previous: List[str] = []
-    if manifest_file.exists():
+    # Never trust or write .manifest.json inside student-writable wdir (symlink privilege escalation defense).
+    legacy_manifest = wdir / ".manifest.json"
+    if legacy_manifest.is_symlink():
         try:
-            previous = json.loads(manifest_file.read_text())
+            legacy_manifest.unlink()
+        except OSError:
+            pass
+
+    manifest_file = _manifest_path(slot_id, roll)
+    if manifest_file.is_symlink():
+        try:
+            manifest_file.unlink()
+        except OSError:
+            pass
+
+    previous: List[str] = []
+    if manifest_file.exists() and not manifest_file.is_symlink():
+        try:
+            previous = json.loads(_read_regular_text_nofollow(manifest_file))
         except Exception:
             previous = []
+    elif legacy_manifest.exists() and not legacy_manifest.is_symlink():
+        try:
+            previous = json.loads(_read_regular_text_nofollow(legacy_manifest))
+        except Exception:
+            previous = []
+        try:
+            legacy_manifest.unlink()
+        except OSError:
+            pass
 
     current: List[str] = []
     for item in files:
@@ -606,7 +658,8 @@ def prepare_workspace(
                 except OSError:
                     pass
             target.mkdir(parents=True, exist_ok=True)
-            current.append(rel)
+            if _contained(wdir, target):
+                current.append(rel)
             continue
         if target.is_dir() and not target.is_symlink():
             shutil.rmtree(target, ignore_errors=True)
@@ -639,6 +692,8 @@ def prepare_workspace(
                 target.unlink()
             except OSError:
                 pass
+        if not _contained(wdir, target):
+            continue
         if not target.exists() or target.read_bytes() != data:
             target.write_bytes(data)
         current.append(rel)
@@ -661,7 +716,20 @@ def prepare_workspace(
                         t_del.unlink()
             except (OSError, ValueError):
                 pass
-    manifest_file.write_text(json.dumps(current))
+
+    tmp_manifest = manifest_file.with_suffix(".tmp")
+    tmp_manifest.write_text(json.dumps(current), encoding="utf-8")
+    if IS_POSIX and hasattr(os, "chmod"):
+        try:
+            os.chmod(tmp_manifest, 0o600)
+        except OSError:
+            pass
+    os.replace(tmp_manifest, manifest_file)
+    if IS_POSIX and hasattr(os, "chmod"):
+        try:
+            os.chmod(manifest_file, 0o600)
+        except OSError:
+            pass
 
     for sub in (".tmp", ".build", ".cache", ".build/java", ".build/ts"):
         (wdir / sub).mkdir(parents=True, exist_ok=True)
@@ -675,7 +743,6 @@ def prepare_workspace(
                     pass
         os.chown(wdir, uid, uid)
         os.chmod(wdir, 0o700)
-        os.chmod(manifest_file, 0o600)
     return wdir, uid
 
 
@@ -691,6 +758,22 @@ def purge_workspace(slot_id: str, roll: Optional[str] = None) -> None:
             WORKSPACES_DIR.resolve()
         ):
             shutil.rmtree(resolved, ignore_errors=True)
+    except Exception:
+        pass
+    try:
+        mdir = WORKSPACES_DIR / ".manifests"
+        if mdir.is_dir():
+            if roll:
+                mf = mdir / f"{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
+                if mf.exists() or mf.is_symlink():
+                    mf.unlink()
+            else:
+                prefix = f"{_safe_component(slot_id)}__"
+                for mf in mdir.glob(f"{prefix}*.json"):
+                    try:
+                        mf.unlink()
+                    except OSError:
+                        pass
     except Exception:
         pass
 
@@ -769,10 +852,12 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "QT_QPA_PLATFORM": "offscreen",
         "TF_CPP_MIN_LOG_LEVEL": "2",
         "TF_ENABLE_ONEDNN_OPTS": "0",
+        "TF_NUM_INTRAOP_THREADS": "1",
+        "TF_NUM_INTEROP_THREADS": "1",
         "GOCACHE": str(wdir / ".cache" / "go"),
         "GOPATH": str(wdir / ".cache" / "gopath"),
         "GO111MODULE": "off",
-        "GOMEMLIMIT": f"{max(64, MEMORY_LIMIT_MB // 2)}MiB",
+        "GOMEMLIMIT": f"{min(256, max(64, MEMORY_LIMIT_MB // 2))}MiB",
         "OPENBLAS_NUM_THREADS": "1",
         "OMP_NUM_THREADS": "1",
         "MKL_NUM_THREADS": "1",
@@ -784,7 +869,7 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "https_proxy": "http://127.0.0.1:9",
         "ALL_PROXY": "http://127.0.0.1:9",
         "NO_PROXY": "",
-        "NODE_OPTIONS": f"--max-old-space-size={max(64, MEMORY_LIMIT_MB // 2)}",
+        "NODE_OPTIONS": f"--max-old-space-size={min(256, max(64, MEMORY_LIMIT_MB // 2))}",
     }
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "C:\\Windows")
@@ -792,6 +877,14 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
     if extra:
         env.update(_clean_extra_env(extra))
     return env
+
+
+def _compute_rlimit_as_bytes() -> int:
+    """Compute a safe RLIMIT_AS virtual address space cap respecting MEMORY_LIMIT_MB.
+    Note: RLIMIT_AS limits virtual address space (mmap reservations for TensorFlow/Eigen/OpenBLAS),
+    not physical RSS, so allow >= 6 GiB virtual address space when MEMORY_LIMIT_MB >= 1024."""
+    limit_mb = max(int(MEMORY_LIMIT_MB or 512), 512)
+    return max(limit_mb * 4, 6144) * 1024 * 1024
 
 
 def _make_preexec(
@@ -810,7 +903,6 @@ def _make_preexec(
                 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
             except OSError:
                 pass
-        mem = MEMORY_LIMIT_MB * 1024 * 1024
         limits = [
             (resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1)),
             (resource.RLIMIT_FSIZE, (32 * 1024 * 1024, 32 * 1024 * 1024)),
@@ -820,7 +912,7 @@ def _make_preexec(
         if uid is not None:
             limits.append((resource.RLIMIT_NPROC, (1024, 1024)))
         if limit_memory:
-            as_limit = max(mem * 4, 8 * 1024 * 1024 * 1024)
+            as_limit = _compute_rlimit_as_bytes()
             limits.append((resource.RLIMIT_AS, (as_limit, as_limit)))
         for res, val in limits:
             try:
@@ -1183,7 +1275,183 @@ def parse_diagnostics(text: str, target_file: str) -> List[Dict[str, Any]]:
 # Build / run plans
 # =============================================================================
 _JAVA_PKG = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.M)
-_JAVA_PUBLIC_CLASS = re.compile(r"public\s+(?:final\s+|abstract\s+)?class\s+(\w+)")
+_JAVA_PUBLIC_CLASS = re.compile(
+    r"\bpublic\s+(?:(?:final|abstract|sealed|non-sealed)\s+)*class\s+([A-Za-z_]\w*)"
+)
+_JAVA_MAIN_METHOD = re.compile(
+    r"\b(?:(?:public|protected|private|static|final|synchronized|strictfp)\s+)*void\s+main\s*\(\s*"
+    r"(?:String(?:\s*\[\s*\]\s+[A-Za-z_]\w*|\s*\.\.\.\s+[A-Za-z_]\w*|\s+[A-Za-z_]\w*\s*\[\s*\]))?\s*\)"
+)
+_C_LIKE_COMMENT_OR_STR = re.compile(
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/)'
+)
+
+
+def _strip_comments_and_strings(src: str) -> str:
+    """Replace // and /*...*/ comments with spaces (preserving strings as empty quotes)
+    so regex detection is not fooled by commented-out classes or main() methods."""
+    def _repl(m: re.Match) -> str:
+        tok = m.group(0)
+        if tok.startswith('"'):
+            return '""'
+        if tok.startswith("'"):
+            return "''"
+        return "\n" * tok.count("\n") or " "
+
+    return _C_LIKE_COMMENT_OR_STR.sub(_repl, src)
+
+
+def _detect_java_main_class(src: str, stem: str = "Main") -> str:
+    """Detect the fully qualified Java main class name from source code."""
+    clean = _strip_comments_and_strings(src)
+    pkg_m = _JAVA_PKG.search(clean)
+    pkg_prefix = f"{pkg_m.group(1)}." if pkg_m else ""
+
+    main_m = _JAVA_MAIN_METHOD.search(clean)
+    if main_m:
+        # Find the top-level (or enclosing) class declaration containing main_m.start()
+        main_pos = main_m.start()
+        depth = 0
+        class_stack: List[Tuple[int, str]] = []
+        active_top_class: Optional[str] = None
+        i = 0
+        n = len(clean)
+        class_kw = re.compile(
+            r"\b(?:(?:public|protected|private|final|abstract|static|sealed|non-sealed)\s+)*class\s+([A-Za-z_]\w*)"
+        )
+        # Scan tokens up to main_pos tracking brace depth and class declarations
+        while i < main_pos:
+            ch = clean[i]
+            if ch == "{":
+                depth += 1
+                i += 1
+                continue
+            if ch == "}":
+                depth = max(0, depth - 1)
+                while class_stack and class_stack[-1][0] > depth:
+                    class_stack.pop()
+                if depth == 0:
+                    active_top_class = None
+                i += 1
+                continue
+            if ch in ("c", "p", "f", "a", "s", "n") and (
+                i == 0 or not (clean[i - 1].isalnum() or clean[i - 1] == "_")
+            ):
+                cm = class_kw.match(clean, i)
+                if cm:
+                    cls_name = cm.group(1)
+                    if depth == 0:
+                        active_top_class = cls_name
+                    class_stack.append((depth + 1, cls_name))
+                    i = cm.end()
+                    continue
+            i += 1
+        if active_top_class:
+            return f"{pkg_prefix}{active_top_class}"
+        if class_stack:
+            return f"{pkg_prefix}{class_stack[0][1]}"
+        # Java 21 compact / unnamed main method without explicit class wrapper
+        return f"{pkg_prefix}{stem}"
+
+    pub = _JAVA_PUBLIC_CLASS.search(clean)
+    if pub:
+        return f"{pkg_prefix}{pub.group(1)}"
+    return f"{pkg_prefix}{stem}"
+
+
+_C_GNU_CACHE: Dict[str, List[str]] = {}
+_CPP_GNU_CACHE: Dict[str, List[str]] = {}
+
+
+def _preferred_c_std_flags(cc: str) -> List[str]:
+    """Prefer -std=gnu17 (enables M_PI, strcasecmp, etc.) with probe & safe fallback."""
+    if cc in _C_GNU_CACHE:
+        return _C_GNU_CACHE[cc]
+    import subprocess
+
+    flags: List[str] = []
+    for std in ("gnu17", "gnu11", "gnu99"):
+        try:
+            r = subprocess.run(
+                [cc, f"-std={std}", "-x", "c", "-fsyntax-only", "-"],
+                input=b"int uai_probe;\n",
+                capture_output=True,
+                timeout=20,
+            )
+            if r.returncode == 0:
+                flags = [f"-std={std}"]
+                break
+        except Exception:
+            continue
+    if not flags:
+        flags = _c_std_flags(cc)
+    _C_GNU_CACHE[cc] = flags
+    return flags
+
+
+def _preferred_cpp_std_flags(cxx: str) -> List[str]:
+    """Prefer -std=gnu++20 (enables POSIX/GNU extensions) with probe & safe fallback."""
+    if cxx in _CPP_GNU_CACHE:
+        return _CPP_GNU_CACHE[cxx]
+    import subprocess
+
+    flags: List[str] = []
+    for std in ("gnu++20", "gnu++17", "gnu++14", "gnu++11"):
+        try:
+            r = subprocess.run(
+                [cxx, f"-std={std}", "-x", "c++", "-fsyntax-only", "-"],
+                input=b"int uai_probe;\n",
+                capture_output=True,
+                timeout=20,
+            )
+            if r.returncode == 0:
+                flags = [f"-std={std}"]
+                break
+        except Exception:
+            continue
+    if not flags:
+        flags = _cpp_std_flags(cxx)
+    _CPP_GNU_CACHE[cxx] = flags
+    return flags
+
+
+def _c_family_linked_siblings(
+    entry_rel: str, wdir: Path, exts: List[str]
+) -> List[str]:
+    """Return sibling source files without main() only when entry_rel includes local headers."""
+    try:
+        raw_src = (wdir / entry_rel).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
+    # Strip comments only (keep quote contents)
+    no_comments = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", " ", raw_src)
+    local_includes = re.findall(
+        r'^\s*#\s*include\s*"([^"]+)"', no_comments, re.M
+    )
+    if not local_includes:
+        return []
+    # Exclude source files directly included via #include "foo.c" to avoid duplicate symbols
+    entry_parent = posixpath.dirname(entry_rel)
+    direct_src_includes = set()
+    header_includes = []
+    for inc in local_includes:
+        inc_norm = posixpath.normpath(
+            posixpath.join(entry_parent, inc) if entry_parent else inc
+        )
+        if os.path.splitext(inc)[1].lower() in exts:
+            direct_src_includes.add(inc_norm)
+            direct_src_includes.add(inc.replace("\\", "/"))
+        else:
+            header_includes.append(inc)
+    if not header_includes:
+        return []
+    return [
+        s
+        for s in _sources(wdir, exts)
+        if s != entry_rel
+        and s not in direct_src_includes
+        and not _has_main(wdir / s)
+    ]
 
 
 class RunPlan:
@@ -1223,21 +1491,27 @@ def build_plan(
     if lang not in LANGUAGES or not spec.get("bin"):
         raise RuntimeError(f"Language '{lang}' is not installed on this exam server.")
 
+    node_heap_mb = min(256, max(64, MEMORY_LIMIT_MB // 2))
+    java_heap_mb = min(256, max(64, MEMORY_LIMIT_MB // 2))
+
     if lang == "python":
         plan.run_cmd = [spec["bin"], "-u", entry]
     elif lang == "c":
-        others = [
-            s
-            for s in _sources(wdir, [".c"])
-            if s != entry_rel and not _has_main(wdir / s)
-        ]
+        others = _c_family_linked_siblings(entry_rel, wdir, [".c"])
+        inc_flags = [f"-I{wdir}"]
+        entry_dir = str(Path(entry).parent)
+        if entry_dir != str(wdir):
+            inc_flags.append(f"-I{entry_dir}")
         plan.compile_cmds = [
             [
                 spec["bin"],
-                *_c_std_flags(spec["bin"]),
+                *_preferred_c_std_flags(spec["bin"]),
+                "-D_GNU_SOURCE",
+                "-D_USE_MATH_DEFINES",
                 "-O2",
                 "-Wall",
                 "-pipe",
+                *inc_flags,
                 "-o",
                 exe,
                 entry,
@@ -1247,18 +1521,21 @@ def build_plan(
         ]
         plan.run_cmd = [exe]
     elif lang == "cpp":
-        others = [
-            s
-            for s in _sources(wdir, [".cpp", ".cc", ".cxx"])
-            if s != entry_rel and not _has_main(wdir / s)
-        ]
+        others = _c_family_linked_siblings(entry_rel, wdir, [".cpp", ".cc", ".cxx"])
+        inc_flags = [f"-I{wdir}"]
+        entry_dir = str(Path(entry).parent)
+        if entry_dir != str(wdir):
+            inc_flags.append(f"-I{entry_dir}")
         plan.compile_cmds = [
             [
                 spec["bin"],
-                *(_cpp_std_flags(spec["bin"]) or ["-std=c++17"]),
+                *_preferred_cpp_std_flags(spec["bin"]),
+                "-D_GNU_SOURCE",
+                "-D_USE_MATH_DEFINES",
                 "-O2",
                 "-Wall",
                 "-pipe",
+                *inc_flags,
                 "-o",
                 exe,
                 entry,
@@ -1268,32 +1545,39 @@ def build_plan(
         ]
         plan.run_cmd = [exe]
     elif lang == "java":
-        out_dir = str(wdir / ".build" / "java")
+        out_dir = str(wdir / ".build" / "java" / _safe_component(entry_rel))
+        shutil.rmtree(out_dir, ignore_errors=True)
         Path(out_dir).mkdir(parents=True, exist_ok=True)
-        all_java = [str(wdir / s) for s in _sources(wdir, [".java"])]
+        entry_parent = str(Path(entry).parent)
+        sourcepath = (
+            f"{wdir}{os.pathsep}{entry_parent}"
+            if entry_parent != str(wdir)
+            else str(wdir)
+        )
+        # Compile only entry with -sourcepath so javac compiles referenced helpers
+        # without failing on unrelated/broken sibling scratch .java files.
         plan.compile_cmds = [
-            [spec["bin"], "-encoding", "UTF-8", "-d", out_dir, *all_java]
+            [
+                spec["bin"],
+                "-J-Xmx256m",
+                "-J-Xss8m",
+                "-encoding",
+                "UTF-8",
+                "-sourcepath",
+                sourcepath,
+                "-d",
+                out_dir,
+                entry,
+            ]
         ]
         src = Path(entry).read_text(encoding="utf-8", errors="replace")
-        pkg = _JAVA_PKG.search(src)
-        pub = _JAVA_PUBLIC_CLASS.search(src)
-        if pub:
-            cls = pub.group(1)
-        else:
-            main_idx = src.find("public static void main")
-            matches = (
-                list(re.finditer(r"\bclass\s+([A-Za-z_]\w*)", src[:main_idx]))
-                if main_idx != -1
-                else []
-            )
-            cls = matches[-1].group(1) if matches else stem
-        main_cls = f"{pkg.group(1)}.{cls}" if pkg else cls
+        main_cls = _detect_java_main_class(src, stem)
         java_bin = _sibling_binary(spec["bin"], "java") or "java"
         plan.run_cmd = [
             java_bin,
             "-Djava.awt.headless=true",
-            f"-Xmx{max(64, MEMORY_LIMIT_MB // 2)}m",
-            "-Xss64m",
+            f"-Xmx{java_heap_mb}m",
+            "-Xss8m",
             "-XX:+UseSerialGC",
             "-XX:TieredStopAtLevel=1",
             "-cp",
@@ -1302,7 +1586,7 @@ def build_plan(
         ]
         plan.limit_memory = False
     elif lang == "javascript":
-        plan.run_cmd = [spec["bin"], entry]
+        plan.run_cmd = [spec["bin"], f"--max-old-space-size={node_heap_mb}", entry]
         plan.limit_memory = False
     elif lang == "typescript":
         out_dir = str(wdir / ".build" / "ts")
@@ -1329,7 +1613,11 @@ def build_plan(
             cand_js = os.path.join(
                 out_dir, os.path.splitext(os.path.basename(entry_rel))[0] + ".js"
             )
-        plan.run_cmd = [shutil.which("node"), cand_js]
+        plan.run_cmd = [
+            shutil.which("node"),
+            f"--max-old-space-size={node_heap_mb}",
+            cand_js,
+        ]
         plan.limit_memory = False
     elif lang == "go":
         plan.compile_cmds = [[spec["bin"], "build", "-o", exe, entry]]
@@ -1365,10 +1653,13 @@ def build_plan(
 
 def _has_main(path: Path) -> bool:
     try:
+        src = _strip_comments_and_strings(
+            path.read_text(encoding="utf-8", errors="ignore")
+        )
         return bool(
             re.search(
                 r"\b(?:int|void|auto|signed\s+int)\s+main\s*\(",
-                path.read_text(encoding="utf-8", errors="ignore"),
+                src,
             )
         )
     except OSError:
@@ -1409,7 +1700,7 @@ async def compile_plan(
             COMPILE_TIMEOUT_SECONDS,
             uid,
             int(COMPILE_TIMEOUT_SECONDS) + 5,
-            False,
+            plan.limit_memory,
         )
         compile_duration = time.monotonic() - compile_start
 
@@ -1444,21 +1735,53 @@ async def compile_plan(
         f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded"
     )
 
-    # Make compiled binaries executable
-    if plan.run_cmd and os.path.isfile(plan.run_cmd[0]):
-        try:
-            import stat
+    # Make compiled binaries executable (only regular files inside wdir; never follow symlinks)
+    if plan.run_cmd:
+        bin_path = Path(plan.run_cmd[0])
+        if (
+            not bin_path.is_symlink()
+            and _contained(wdir, bin_path)
+            and bin_path.is_file()
+        ):
+            try:
+                import stat
 
-            os.chmod(
-                plan.run_cmd[0],
-                os.stat(plan.run_cmd[0]).st_mode
-                | stat.S_IXUSR
-                | stat.S_IXGRP
-                | stat.S_IXOTH,
-            )
-            logger.info(f"[COMPILE] Made executable: {plan.run_cmd[0]}")
-        except OSError as e:
-            logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
+                rel_parts = os.path.relpath(
+                    os.path.realpath(bin_path), os.path.realpath(wdir)
+                ).split(os.sep)
+                cur = wdir
+                has_sym = False
+                for part in rel_parts:
+                    cur = cur / part
+                    if cur.is_symlink():
+                        has_sym = True
+                        break
+                if not has_sym:
+                    if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
+                        fd = os.open(str(bin_path), os.O_RDONLY | os.O_NOFOLLOW)
+                        try:
+                            st = os.fstat(fd)
+                            if stat.S_ISREG(st.st_mode):
+                                os.fchmod(
+                                    fd,
+                                    st.st_mode
+                                    | stat.S_IXUSR
+                                    | stat.S_IXGRP
+                                    | stat.S_IXOTH,
+                                )
+                        finally:
+                            os.close(fd)
+                    else:
+                        os.chmod(
+                            str(bin_path),
+                            os.stat(str(bin_path)).st_mode
+                            | stat.S_IXUSR
+                            | stat.S_IXGRP
+                            | stat.S_IXOTH,
+                        )
+                    logger.info(f"[COMPILE] Made executable: {plan.run_cmd[0]}")
+            except OSError as e:
+                logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
 
     return None
 
@@ -2052,11 +2375,23 @@ async def _pty_session(
     os.set_blocking(master, False)
 
     out_q: asyncio.Queue = asyncio.Queue(maxsize=32)
+    _OUTPUT_LIMIT_SENTINEL = object()
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     total = 0
     total_read = 0
     reading_paused = False
     captured: List[str] = []
+
+    def _force_put(item: Any) -> None:
+        while True:
+            try:
+                out_q.put_nowait(item)
+                return
+            except asyncio.QueueFull:
+                try:
+                    out_q.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
 
     def on_readable():
         nonlocal reading_paused, total_read, last_activity
@@ -2071,10 +2406,7 @@ async def _pty_session(
                 loop.remove_reader(master)
             except Exception:
                 pass
-            try:
-                out_q.put_nowait(None)
-            except asyncio.QueueFull:
-                pass
+            _force_put(None)
             return
         last_activity = time.monotonic()
         total_read += len(data)
@@ -2084,10 +2416,8 @@ async def _pty_session(
             except Exception:
                 pass
             kill_tree(proc)
-            try:
-                out_q.put_nowait(None)
-            except Exception:
-                pass
+            _force_put(_OUTPUT_LIMIT_SENTINEL)
+            _force_put(None)
             return
         try:
             out_q.put_nowait(data)
@@ -2102,10 +2432,24 @@ async def _pty_session(
 
     async def writer():
         nonlocal total, reading_paused
+        limit_notified = False
         while True:
             data = await out_q.get()
             if data is None:
                 return
+            if data is _OUTPUT_LIMIT_SENTINEL:
+                if not limit_notified:
+                    limit_notified = True
+                    try:
+                        await send(
+                            {
+                                "type": "stderr",
+                                "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n",
+                            }
+                        )
+                    except Exception:
+                        pass
+                continue
             if reading_paused and out_q.qsize() < 16:
                 try:
                     loop.add_reader(master, on_readable)
@@ -2122,15 +2466,17 @@ async def _pty_session(
                 kill_tree(proc)
                 return
             if total > MAX_OUTPUT_BYTES:
-                try:
-                    await send(
-                        {
-                            "type": "stderr",
-                            "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n",
-                        }
-                    )
-                except Exception:
-                    pass
+                if not limit_notified:
+                    limit_notified = True
+                    try:
+                        await send(
+                            {
+                                "type": "stderr",
+                                "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n",
+                            }
+                        )
+                    except Exception:
+                        pass
                 kill_tree(proc)
                 return
 
@@ -2142,9 +2488,9 @@ async def _pty_session(
             except Exception:
                 kill_tree(proc)
                 return
-            last_activity = time.monotonic()
             mtype = msg.get("type")
             if mtype == "stdin":
+                last_activity = time.monotonic()
                 data_bytes = str(msg.get("data", ""))[:65536].encode("utf-8")
                 total_written = 0
                 while total_written < len(data_bytes):
@@ -2176,6 +2522,7 @@ async def _pty_session(
                 except Exception:
                     pass
             elif mtype == "eof":
+                last_activity = time.monotonic()
                 try:
                     os.write(master, b"\x04")
                 except OSError:

@@ -157,7 +157,7 @@ export default function CandidatesTab({ slot, editor, user }) {
         rows.push([
           esc(c.roll_number),
           esc(c.full_name),
-          esc(c.password_plain || c.password || (c.roll_number && c.roll_number.length >= 5 ? `exam${c.roll_number.slice(-5)}` : 'exam2026')),
+          esc(c.password_plain || c.password || '******'),
           esc(c.assigned_set),
           esc(slot.subject_name || slot.exam_title),
           esc(slot.start_time),
@@ -179,12 +179,18 @@ export default function CandidatesTab({ slot, editor, user }) {
         toast('Popup blocked — please allow popups to view printable slips.', 'warn');
         return;
       }
+      const escapeHtml = (v) => String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
       const html = `
         <!DOCTYPE html>
         <html>
           <head>
             <meta charset="utf-8" />
-            <title>Candidate Slips - ${slot.exam_lab_id || slot.id}</title>
+            <title>Candidate Slips - ${escapeHtml(slot.exam_lab_id || slot.id)}</title>
             <style>
               body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 20px; color: #0f172a; }
               .header { text-align: center; margin-bottom: 24px; border-bottom: 2px solid #0284c7; padding-bottom: 12px; }
@@ -208,19 +214,19 @@ export default function CandidatesTab({ slot, editor, user }) {
               🖨️ Print Slips
             </button>
             <div class="header">
-              <h2>${slot.exam_lab_id || 'EXAM'} — ${slot.subject_name || slot.exam_title || 'Examination'}</h2>
+              <h2>${escapeHtml(slot.exam_lab_id || 'EXAM')} — ${escapeHtml(slot.subject_name || slot.exam_title || 'Examination')}</h2>
               <p>Candidate Entry Slips · Keep Confidential</p>
             </div>
             <div class="grid">
               ${list.map((c) => `
                 <div class="slip">
                   <div class="slip-head">
-                    <span>${slot.exam_lab_id || ''}</span>
-                    <span>Set: ${(c.assigned_set || 'SET_A').replace('_', ' ')}</span>
+                    <span>${escapeHtml(slot.exam_lab_id || '')}</span>
+                    <span>Set: ${escapeHtml((c.assigned_set || 'SET_A').replace('_', ' '))}</span>
                   </div>
-                  <div class="field"><b>Roll Number:</b> <span class="mono">${c.roll_number}</span></div>
-                  <div class="field"><b>Full Name:</b> <span>${c.full_name || 'N/A'}</span></div>
-                  <div class="field"><b>Password:</b> <span class="mono">${c.password_plain || c.password || (c.roll_number && c.roll_number.length >= 5 ? `exam${c.roll_number.slice(-5)}` : 'exam2026')}</span></div>
+                  <div class="field"><b>Roll Number:</b> <span class="mono">${escapeHtml(c.roll_number)}</span></div>
+                  <div class="field"><b>Full Name:</b> <span>${escapeHtml(c.full_name || 'N/A')}</span></div>
+                  <div class="field"><b>Password:</b> <span class="mono">${escapeHtml(c.password_plain || c.password || '******')}</span></div>
                 </div>
               `).join('')}
             </div>
@@ -535,7 +541,12 @@ export default function CandidatesTab({ slot, editor, user }) {
               <button
                 className="f-btn f-btn-primary"
                 onClick={() => act(
-                  () => facultyApi.enroll(slot.id, enroll.rolls.trim() ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) } : { year: enroll.year }),
+                  () => facultyApi.enroll(
+                    slot.id,
+                    enroll.rolls.trim()
+                      ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) }
+                      : { year: enroll.year, ...(slot.department ? { department: slot.department } : {}) }
+                  ),
                   (r) => {
                     if (r.enrolled > 0) {
                       return `${r.enrolled} new student(s) enrolled & distributed across sets${r.already_enrolled ? ` (${r.already_enrolled} were already enrolled)` : ''}. Total in exam: ${r.total_enrolled || (cands.length + r.enrolled)}.`;

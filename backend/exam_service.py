@@ -124,6 +124,45 @@ def set_departments(departments: List[str]) -> List[str]:
     return clean
 
 
+DEFAULT_DESIGNATIONS = [
+    "Professor",
+    "Associate Professor",
+    "Assistant Professor",
+    "Head of Department (HOD)",
+    "Dean & Professor",
+    "Visiting Faculty",
+    "Lab Instructor",
+    "Invigilator",
+]
+
+
+def get_designations() -> List[str]:
+    """Retrieve configured faculty designations from system_settings or default."""
+    try:
+        rows = repo.select("system_settings", {"key": "designations"}, limit=1)
+        if rows and rows[0].get("value"):
+            loaded = json.loads(rows[0]["value"])
+            if isinstance(loaded, list) and loaded:
+                return [str(d).strip() for d in loaded if str(d).strip()]
+    except Exception:
+        pass
+    return list(DEFAULT_DESIGNATIONS)
+
+
+def set_designations(designations: List[str]) -> List[str]:
+    """Updates configured faculty designations in system_settings."""
+    clean = [str(d).strip() for d in designations if str(d).strip()]
+    if not clean:
+        raise ServiceError(400, "At least one designation is required.")
+    payload = json.dumps(clean)
+    repo.upsert(
+        "system_settings",
+        {"key": "designations", "value": payload, "updated_at": utcnow()},
+        "key",
+    )
+    return clean
+
+
 class ServiceError(Exception):
     def __init__(self, status: int, detail: str):
         super().__init__(detail)
@@ -330,6 +369,15 @@ class ExamService:
         key = (str(slot_id).strip(), (roll or "").strip().upper())
         with self._locks_guard:
             if key not in self._locks:
+                if len(self._locks) > 5000:
+                    # Evict oldest unheld locks to bound memory
+                    for k in list(self._locks.keys())[:1000]:
+                        lk = self._locks.get(k)
+                        if lk is not None and lk.acquire(blocking=False):
+                            try:
+                                del self._locks[k]
+                            finally:
+                                lk.release()
                 self._locks[key] = threading.RLock()
             return self._locks[key]
 
@@ -339,6 +387,11 @@ class ExamService:
         key = (str(slot_id).strip(), (roll or "").strip().upper())
         with self._eval_locks_guard:
             if key not in self._eval_locks:
+                if len(self._eval_locks) > 5000:
+                    for k in list(self._eval_locks.keys())[:1000]:
+                        lk = self._eval_locks.get(k)
+                        if lk is not None and not lk.locked():
+                            del self._eval_locks[k]
                 self._eval_locks[key] = asyncio.Lock()
             return self._eval_locks[key]
 
@@ -686,17 +739,20 @@ class ExamService:
         return out
 
     def _assert_actor_slot_access(
-        self, slot: Dict[str, Any], actor: Optional[Dict[str, Any]]
+        self,
+        slot: Dict[str, Any],
+        actor: Optional[Dict[str, Any]],
+        require_owner: bool = False,
     ) -> None:
         """
-        CRITICAL-002 FIX: Enforce role-based access control for slot modifications.
+        CRITICAL-002 FIX: Enforce role-based access control for slot access/modifications.
 
         Access Rules:
         - SUPER_ADMIN: Full access to all slots
-        - FACULTY: Can only access slots they created (created_by) or are assigned as faculty_email
-        - INVIGILATOR: Read-only access to slots where listed in assigned_invigilators
-
-        Prevents Faculty A from modifying Faculty B's exam slots (OWASP A01:2021 - Broken Access Control)
+        - FACULTY: Owners (created_by / faculty_email) have full access; if not require_owner,
+          FACULTY listed in assigned_invigilators may open and monitor the slot.
+        - INVIGILATOR: Monitor access only to slots where listed in assigned_invigilators;
+          denied if require_owner=True.
         """
         if not actor:
             return
@@ -705,29 +761,38 @@ class ExamService:
             return
 
         actor_email = str(actor.get("email") or "").strip().lower()
+        invigs = [
+            str(x).strip().lower()
+            for x in (slot.get("assigned_invigilators") or [])
+        ]
 
         if role == "FACULTY":
-            # Faculty can only modify slots they created or are assigned to
             created_by = str(slot.get("created_by") or "").strip().lower()
             faculty_email = str(slot.get("faculty_email") or "").strip().lower()
-
-            if actor_email != created_by and actor_email != faculty_email:
-                raise ServiceError(
-                    403,
-                    f"Faculty can only modify slots they created or are assigned to. This slot belongs to {slot.get('created_by', 'another faculty')}.",
-                )
+            is_owner = actor_email in (created_by, faculty_email)
+            if is_owner:
+                return
+            if not require_owner and actor_email in invigs:
+                return
+            raise ServiceError(
+                403,
+                f"Faculty can only modify slots they created or are assigned to. This slot belongs to {slot.get('created_by', 'another faculty')}.",
+            )
 
         if role == "INVIGILATOR":
-            email = actor_email
-            invigs = [
-                str(x).strip().lower()
-                for x in (slot.get("assigned_invigilators") or [])
-            ]
-            if email not in invigs:
+            if require_owner:
+                raise ServiceError(
+                    403,
+                    "Invigilators cannot alter exam configuration or administrative settings.",
+                )
+            if actor_email not in invigs:
                 raise ServiceError(
                     403,
                     "Invigilators can only access slots where they are listed in assigned_invigilators.",
                 )
+            return
+
+        raise ServiceError(403, "Insufficient permissions for this exam slot.")
 
     def create_slot(
         self, data: Dict[str, Any], actor: Dict[str, Any]
@@ -835,11 +900,15 @@ class ExamService:
         if (data.get("auto_enroll", False) or data.get("rolls")) and row.get(
             "target_year"
         ):
+            slot_dept = str(row.get("department") or "").strip()
+            enroll_dept = (
+                slot_dept if (slot_dept and slot_dept.upper() != "ALL") else None
+            )
             enrolled = self.enroll_from_directory(
                 slot_id,
                 row["target_year"],
                 actor,
-                department=None,
+                department=enroll_dept,
                 quiet=True,
                 rolls=data.get("rolls"),
             )
@@ -933,7 +1002,7 @@ class ExamService:
         slot = self.require_slot(slot_id)
 
         # CRITICAL-002 FIX: Enforce access control before allowing modifications
-        self._assert_actor_slot_access(slot, actor)
+        self._assert_actor_slot_access(slot, actor, require_owner=True)
 
         clean = self._clean_slot_input(data)
         if slot["status"] == "LAUNCHED":
@@ -1032,11 +1101,30 @@ class ExamService:
             {"fields": list(clean.keys())},
         )
         hub.publish_faculty("slot_changed", slot["id"])
-        return self.require_slot(slot["id"])
+        updated_slot = self.require_slot(slot["id"])
+        if updated_slot.get("status") == "LAUNCHED":
+            hub.broadcast_slot(
+                slot["id"],
+                "slot_updated",
+                slot={
+                    "allow_code_completion": bool(
+                        updated_slot.get("allow_code_completion", True)
+                    ),
+                    "instructions": updated_slot.get("instructions", ""),
+                    "room": updated_slot.get("room", ""),
+                    "max_violations": updated_slot.get("max_violations", 10),
+                    "auto_lock": bool(updated_slot.get("auto_lock", True)),
+                    "require_agent": bool(updated_slot.get("require_agent", False)),
+                    "faculty_in_charge": updated_slot.get("faculty_in_charge", ""),
+                },
+            )
+        return updated_slot
 
     def launch_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot launch exam slots.")
         slot = self.require_slot(slot_id)
-        self._assert_actor_slot_access(slot, actor)
+        self._assert_actor_slot_access(slot, actor, require_owner=True)
         if slot["status"] == "LAUNCHED":
             return slot
         if slot["status"] == "COMPLETED":
@@ -1071,8 +1159,10 @@ class ExamService:
         return self.require_slot(slot["id"])
 
     def complete_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot conclude exam slots.")
         slot = self.require_slot(slot_id)
-        self._assert_actor_slot_access(slot, actor)
+        self._assert_actor_slot_access(slot, actor, require_owner=True)
         if slot["status"] == "COMPLETED":
             return {"slot": slot, "sealed": 0}
         sealed = 0
@@ -1148,8 +1238,10 @@ class ExamService:
         }
 
     def reopen_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+        if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+            raise ServiceError(403, "Invigilators cannot reopen exam slots.")
         slot = self.require_slot(slot_id)
-        self._assert_actor_slot_access(slot, actor)
+        self._assert_actor_slot_access(slot, actor, require_owner=True)
         if slot["status"] != "COMPLETED":
             raise ServiceError(409, "Only completed exams can be re-opened.")
         repo.update(
@@ -1393,7 +1485,11 @@ class ExamService:
                         "multiple_choice": is_multi,
                         "points": pts,
                         "marks": pts,
-                        "negative_points": float(q.get("negative_points") or 0.0),
+                        "negative_points": (
+                            float(q["negative_points"])
+                            if q.get("negative_points") not in (None, "")
+                            else None
+                        ),
                         "section": sec,
                         "section_name": sec,
                         "max_attempt": max_att,
@@ -1564,18 +1660,13 @@ class ExamService:
                         elif c_raw:
                             orig_correct_ids = {c_raw}
 
-                    correct_texts = {
-                        str(o.get("text", "")).strip()
-                        for o in opts
-                        if str(o.get("id", "")).strip().upper() in orig_correct_ids
-                    }
-
-                    # Jumble options
+                    # Jumble options (match by original option id, not text, so duplicate/blank text never corrupts keys)
                     shuffled_opts = rng.sample(opts, len(opts))
                     reindexed_opts = []
                     new_correct_ids = []
                     for o_idx, opt in enumerate(shuffled_opts):
                         new_letter = chr(65 + o_idx)
+                        orig_id = str(opt.get("id", "")).strip().upper()
                         o_text = str(opt.get("text", "")).strip()
                         reindexed_opts.append(
                             {
@@ -1583,7 +1674,7 @@ class ExamService:
                                 "text": o_text,
                             }
                         )
-                        if o_text in correct_texts:
+                        if orig_id in orig_correct_ids:
                             new_correct_ids.append(new_letter)
 
                     new_correct_ids.sort()
@@ -1951,7 +2042,7 @@ class ExamService:
                             is_corr = False
                             if neg_enabled:
                                 q_neg = q.get("negative_points")
-                                if q_neg is not None and str(q_neg).strip() != "":
+                                if q_neg is not None and str(q_neg).strip() != "" and float(q_neg) > 0:
                                     penalty = abs(float(q_neg))
                                 else:
                                     penalty = abs(q_points * default_factor)
@@ -2025,7 +2116,7 @@ class ExamService:
 
             final_score = max(0.0, round(earned_score, 2))
             max_score = round(max_score, 2)
-            percentage = round((final_score / max(max_score, 1.0)) * 100, 2)
+            percentage = round((final_score / max_score) * 100, 2) if max_score > 0 else 0.0
 
             evaluation = {
                 "total_questions": total_questions,
@@ -4677,7 +4768,9 @@ class ExamService:
             "evaluated_at": utcnow(),
         }
 
-    async def evaluate_submission(self, slot_id: str, roll: str) -> Dict[str, Any]:
+    async def evaluate_submission(
+        self, slot_id: str, roll: str, force: bool = False
+    ) -> Dict[str, Any]:
         import asyncio as _aio
         import base64
         import io
@@ -4695,8 +4788,118 @@ class ExamService:
                 None,
                 1,
             )
+            exam_type = str(slot.get("exam_type") or "LAB").strip().upper()
+            if exam_type == "MCQ":
+                if subs and subs[0].get("evaluation") and not force:
+                    return subs[0]["evaluation"]
+                # Re-score MCQ safely from saved candidate responses (never run coding tests on MCQ slots)
+                qs = await _aio.to_thread(
+                    self.get_question_set, slot["id"], cand.get("assigned_set") or "SET_A"
+                )
+                questions = qs.get("questions") or []
+                responses = cand.get("mcq_responses") or {}
+                if not responses and subs and isinstance(subs[0].get("layer1_preview"), dict):
+                    responses = subs[0]["layer1_preview"].get("mcq_responses") or {}
+                neg_enabled = bool(slot.get("negative_marking", False))
+                default_factor = float(slot.get("negative_factor", 0.25) or 0.25)
+                sections_map: Dict[str, List[Dict[str, Any]]] = {}
+                for q in questions:
+                    sections_map.setdefault(q.get("section") or "Section A", []).append(q)
+                attempted = correct = incorrect = unanswered = 0
+                earned_score = max_score = total_deductions = 0.0
+                sections_result = []
+                for s_name, s_qs in sections_map.items():
+                    s_max_attempt = None
+                    for q in s_qs:
+                        if q.get("max_attempt") is not None:
+                            s_max_attempt = int(q["max_attempt"])
+                            break
+                    sec_attempted = sec_correct = sec_incorrect = sec_unanswered = 0
+                    evaluated_items = []
+                    for q in s_qs:
+                        qid = str(q.get("id") or "")
+                        q_points = float(q.get("points") or 1.0)
+                        correct_set = {str(x).strip().upper() for x in (q.get("correct_options") or []) if str(x).strip()}
+                        if not correct_set and q.get("correct_option"):
+                            c_raw = str(q.get("correct_option")).strip().upper()
+                            correct_set = {x.strip() for x in c_raw.split(",") if x.strip()} if "," in c_raw else (set(c_raw) if len(c_raw) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw) else {c_raw})
+                        resp = responses.get(qid) or {}
+                        sel = resp.get("selected") if resp.get("selected") is not None else resp.get("selected_options")
+                        selected_set = set()
+                        if isinstance(sel, list):
+                            selected_set = {str(x).strip().upper() for x in sel if str(x).strip()}
+                        elif isinstance(sel, str) and sel.strip():
+                            s_raw = sel.strip().upper()
+                            selected_set = {x.strip() for x in s_raw.split(",") if x.strip()} if "," in s_raw else (set(s_raw) if len(s_raw) > 1 and len(correct_set) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in s_raw) else {s_raw})
+                        if selected_set:
+                            sec_attempted += 1
+                            if selected_set == correct_set:
+                                sec_correct += 1
+                                item_net, penalty, is_corr = q_points, 0.0, True
+                            elif selected_set.issubset(correct_set) and len(correct_set) > 1:
+                                sec_correct += 1
+                                item_net, penalty, is_corr = round(q_points * len(selected_set) / max(1, len(correct_set)), 2), 0.0, True
+                            else:
+                                sec_incorrect += 1
+                                is_corr = False
+                                q_neg = q.get("negative_points")
+                                penalty = (abs(float(q_neg)) if (q_neg is not None and str(q_neg).strip() != "" and float(q_neg) > 0) else abs(q_points * default_factor)) if neg_enabled else 0.0
+                                item_net = -penalty
+                            evaluated_items.append({
+                                "question_id": qid, "points": q_points, "is_correct": is_corr,
+                                "penalty": penalty, "net_points": item_net,
+                                "choice_group": str(q.get("choice_group") or "").strip(),
+                                "selected": sorted(list(selected_set)), "correct": sorted(list(correct_set)),
+                            })
+                        else:
+                            sec_unanswered += 1
+                    cg_filtered, grouped_by_cg = [], {}
+                    for it in evaluated_items:
+                        if it["choice_group"]:
+                            grouped_by_cg.setdefault(it["choice_group"], []).append(it)
+                        else:
+                            cg_filtered.append(it)
+                    for group in grouped_by_cg.values():
+                        group.sort(key=lambda x: x["net_points"], reverse=True)
+                        cg_filtered.append(group[0])
+                    if s_max_attempt is not None and len(cg_filtered) > s_max_attempt:
+                        cg_filtered.sort(key=lambda x: x["net_points"], reverse=True)
+                        counted_items = cg_filtered[:s_max_attempt]
+                    else:
+                        counted_items = cg_filtered
+                    sec_score = max(0.0, sum(it["net_points"] for it in counted_items))
+                    sec_deductions = sum(it["penalty"] for it in counted_items)
+                    sec_max_score = sum(sorted([float(q.get("points") or 1.0) for q in s_qs], reverse=True)[:s_max_attempt]) if (s_max_attempt is not None and len(s_qs) > s_max_attempt) else sum(float(q.get("points") or 1.0) for q in s_qs)
+                    attempted += sec_attempted; correct += sec_correct; incorrect += sec_incorrect; unanswered += sec_unanswered
+                    earned_score += sec_score; max_score += sec_max_score; total_deductions += sec_deductions
+                    sections_result.append({
+                        "section_name": s_name, "total_questions": len(s_qs), "max_attempt": s_max_attempt,
+                        "attempted": sec_attempted, "counted_attempts": len(counted_items),
+                        "correct": sec_correct, "incorrect": sec_incorrect,
+                        "score": round(sec_score, 2), "max_score": round(sec_max_score, 2),
+                    })
+                final_score = max(0.0, round(earned_score, 2))
+                max_score = round(max_score, 2)
+                result = {
+                    "total_questions": len(questions), "attempted": attempted, "correct": correct,
+                    "incorrect": incorrect, "unanswered": unanswered, "score": final_score,
+                    "max_score": max_score, "percentage": round((final_score / max_score) * 100, 2) if max_score > 0 else 0.0,
+                    "negative_deductions": round(total_deductions, 2), "sections": sections_result,
+                    "evaluated_at": utcnow(),
+                }
+                if subs:
+                    await _aio.to_thread(
+                        repo.update,
+                        "final_submissions",
+                        {"evaluation": result, "score": result["score"], "max_score": result["max_score"], "updated_at": utcnow()},
+                        {"slot_id": slot["id"], "roll_number": roll.upper()},
+                    )
+                hub.publish_faculty("evaluation", slot["id"], roll_number=roll.upper(), score=result["score"], max_score=result["max_score"])
+                return result
+
             if (
-                subs
+                not force
+                and subs
                 and subs[0].get("evaluation")
                 and subs[0]["evaluation"].get("results")
             ):

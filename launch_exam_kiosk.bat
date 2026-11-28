@@ -15,7 +15,7 @@ set "ROLL=__ROLL__"
 set "SLOT_ID=__SLOT_ID__"
 set "AGENT_KEY=__AGENT_KEY__"
 
-if "%SERVER_URL:~0,2%"=="__" set "SERVER_URL=http://localhost:8000/"
+if "%SERVER_URL:~0,2%"=="__" set "SERVER_URL=http://localhost:8080/"
 if "%LAB_ID:~0,2%"=="__" set "LAB_ID="
 if "%ROLL:~0,2%"=="__" set "ROLL="
 if "%SLOT_ID:~0,2%"=="__" set "SLOT_ID="
@@ -36,13 +36,7 @@ if %errorLevel% neq 0 (
 )
 cd /d "%~dp0"
 
-:: ---- 1b. Student Firewall Auto-Configuration (Port 80 & 8000 Outbound) -------
-netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
-netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port 80)" dir=out action=allow protocol=TCP remoteport=80 >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
-netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port 8000)" dir=out action=allow protocol=TCP remoteport=8000 >nul 2>&1
-
-:: ---- 1b2. Suspend Chrome Remote Desktop background service during exam --------
+:: ---- 1b. Suspend Chrome Remote Desktop background service during exam --------
 sc stop chromoting >nul 2>&1
 sc config chromoting start=disabled >nul 2>&1
 net stop "Chrome Remote Desktop Service" >nul 2>&1
@@ -50,7 +44,7 @@ taskkill /F /IM remoting_host.exe >nul 2>&1
 taskkill /F /IM remoting-me2me-host.exe >nul 2>&1
 
 :: ---- 1c. Server IP configuration (Prompts only if SERVER_URL is still localhost)
-if "%SERVER_URL%"=="http://localhost:8000/" (
+if "%SERVER_URL%"=="http://localhost:8080/" (
     echo.
     echo ===============================================================================
     echo   UAI LAB EXAMINATIONS - SERVER CONNECTION SETUP
@@ -63,7 +57,7 @@ if "%SERVER_URL%"=="http://localhost:8000/" (
         if not "!SERVER_URL:~0,7!"=="http://" if not "!SERVER_URL:~0,8!"=="https://" set "SERVER_URL=http://!SERVER_URL!"
         echo !SERVER_URL! | findstr /R ":[0-9]" >nul || (
             set "PROBED_PORT="
-            for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "try { $u = '!SERVER_URL!'; if ($u.EndsWith('/')) { $u = $u.Substring(0, $u.Length-1) }; $r80 = Invoke-WebRequest -Uri ($u + '/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r80.StatusCode -eq 200) { '80'; exit } } catch {}; try { $r8000 = Invoke-WebRequest -Uri ($u + ':8000/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r8000.StatusCode -eq 200) { '8000'; exit } } catch {}; '8000'"`) do set "PROBED_PORT=%%P"
+            for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "try { $u = '!SERVER_URL!'; if ($u.EndsWith('/')) { $u = $u.Substring(0, $u.Length-1) }; try { $r8080 = Invoke-WebRequest -Uri ($u + ':8080/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r8080.StatusCode -eq 200) { '8080'; exit } } catch {}; try { $r80 = Invoke-WebRequest -Uri ($u + '/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r80.StatusCode -eq 200) { '80'; exit } } catch {}; try { $r8000 = Invoke-WebRequest -Uri ($u + ':8000/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r8000.StatusCode -eq 200) { '8000'; exit } } catch {}; '8080' } catch { '8080' }"`) do set "PROBED_PORT=%%P"
             if "!PROBED_PORT!"=="80" (
                 if "!SERVER_URL:~-1!"=="/" (
                     set "SERVER_URL=!SERVER_URL!"
@@ -72,15 +66,25 @@ if "%SERVER_URL%"=="http://localhost:8000/" (
                 )
             ) else (
                 if "!SERVER_URL:~-1!"=="/" (
-                    set "SERVER_URL=!SERVER_URL:~0,-1!:8000/"
+                    set "SERVER_URL=!SERVER_URL:~0,-1!:!PROBED_PORT!/"
                 ) else (
-                    set "SERVER_URL=!SERVER_URL!:8000/"
+                    set "SERVER_URL=!SERVER_URL!:!PROBED_PORT!/"
                 )
             )
         )
         if not "!SERVER_URL:~-1!"=="/" set "SERVER_URL=!SERVER_URL!/"
     )
 )
+
+:: ---- 1d. Student Firewall Auto-Configuration (Dynamic Target Port) -----------
+set "PARSED_PORT=8080"
+for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "try { $u = [uri]$env:SERVER_URL; if ($u.Port -gt 0) { $u.Port } elseif ($u.Scheme -eq 'https') { 443 } else { 80 } } catch { 8080 }"`) do set "PARSED_PORT=%%P"
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8080)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Custom)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" >nul 2>&1
+netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" dir=out action=allow protocol=TCP remoteport=!PARSED_PORT! >nul 2>&1
 cls
 echo ===============================================================================
 echo     ONLINE LAB EXAMINATIONS - SECURE KIOSK
@@ -116,6 +120,7 @@ if exist "%~dp0exam_proctor_agent.exe" (
 )
 if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
     copy /y "%~dp0RESTORE_STUDENT_LAPTOP.bat" "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" >nul 2>&1
+    if not exist "%ProgramData%\UAIExam" mkdir "%ProgramData%\UAIExam" 2>nul
     copy /y "%~dp0RESTORE_STUDENT_LAPTOP.bat" "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" >nul 2>&1
 )
 if exist "%STATE_DIR%\exam_proctor_agent.exe" (
@@ -287,7 +292,13 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
 
 :: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit (HKLM, HKCU, HKU)
 :: Set a fail-safe RunOnce key: if laptop crashes or powers off, Windows automatically restores upon next login
-reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --silent" /f >nul 2>&1
+if exist "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" (
+    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat\" --silent" /f >nul 2>&1
+) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
+    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat\" --silent" /f >nul 2>&1
+) else (
+    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --silent" /f >nul 2>&1
+)
 
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
@@ -522,6 +533,9 @@ if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
 ) else if exist "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Invoking full workstation restoration utility...
     call "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" --silent
+) else if exist "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" (
+    echo [RESTORE] Invoking full workstation restoration utility...
+    call "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" --silent
 )
 
 :: Restore Chrome Remote Desktop service if installed
@@ -547,6 +561,9 @@ reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
 :: Remove any stray outbound firewall rules, UAI Exam rules, ensure normal outbound access, and flush DNS
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8080)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Custom)" >nul 2>&1
+if defined PARSED_PORT netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP Outbound" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Outbound" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&1
@@ -744,7 +761,7 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $
 
 :: Allow OS File Handles to Dissipate Before Wiping Storage
 timeout /t 2 >nul
-powershell -NoProfile -Command "Remove-Item -LiteralPath '$env:STATE_DIR' -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
+powershell -NoProfile -Command "Remove-Item -LiteralPath \"$env:STATE_DIR\" -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
 if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
 
 :: Clean up extracted files and downloaded ZIP (safe guard: never touch development repository)
@@ -754,6 +771,9 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
     del /f /q "%~dp0server_ca.crt" >nul 2>&1
     del /f /q "%~dp0README_INSTRUCTIONS.txt" >nul 2>&1
     del /f /q "%~dp0restore_workstation.bat" >nul 2>&1
+    del /f /q "%~dp0RESTORE_STUDENT_LAPTOP.bat" >nul 2>&1
+    del /f /q "%~dp0EMERGENCY_UNLOCK.bat" >nul 2>&1
+    del /f /q "%~dp0pre_exam_check.bat" >nul 2>&1
     if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" >nul 2>&1
     if exist "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" >nul 2>&1
 )
@@ -763,18 +783,19 @@ echo        All exam files and agent binaries have been removed.
 echo        You may collect your belongings and exit the examination hall.
 timeout /t 5 >nul
 
-:: Self-destruct launcher batch file and remove empty extraction directory on exit
+:: Self-destruct launcher batch file and remove empty extraction directory on exit (never rmdir /s /q on user folder)
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
     set "FOLDER=%~dp0"
     if "!FOLDER:~-1!"=="\" set "FOLDER=!FOLDER:~0,-1!"
     set "IS_SPECIAL_DIR=0"
     if /i "!FOLDER!"=="%USERPROFILE%\Downloads" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%\Desktop" set "IS_SPECIAL_DIR=1"
+    if /i "!FOLDER!"=="%USERPROFILE%\Documents" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%" set "IS_SPECIAL_DIR=1"
     if "!IS_SPECIAL_DIR!"=="1" (
         start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1"
     ) else (
-        start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1 & rmdir /s /q \"!FOLDER!\" >nul 2>&1"
+        start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1 & rmdir \"!FOLDER!\" >nul 2>&1"
     )
 )
 exit /b

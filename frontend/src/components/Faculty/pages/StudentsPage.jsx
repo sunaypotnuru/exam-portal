@@ -111,7 +111,21 @@ export default function StudentsPage({ user }) {
     );
   };
 
-  const editOne = () => act(() => facultyApi.addStudent({ ...editingStudent }), `${editingStudent.roll_number} updated`);
+  const editOne = () => {
+    const payload = {
+      roll_number: editingStudent.roll_number,
+      full_name: editingStudent.full_name,
+      section: editingStudent.section || '',
+      year: editingStudent.year,
+      department: editingStudent.department,
+      email: editingStudent.email || '',
+    };
+    const existingPw = editingStudent.password || editingStudent.password_plain;
+    if (existingPw) {
+      payload.password = existingPw;
+    }
+    return act(() => facultyApi.addStudent(payload), `${editingStudent.roll_number} updated`);
+  };
 
   const addBulk = () => {
     const targetCohort = bulkCohort || currentDefaultYear;
@@ -153,7 +167,7 @@ export default function StudentsPage({ user }) {
     );
   };
   const resetPw = (s) => {
-    const defaultVal = s.password_plain || (s.roll_number && s.roll_number.length >= 5 ? `exam${s.roll_number.slice(-5)}` : 'exam2026');
+    const defaultVal = s.password_plain || '';
     const pw = window.prompt(`New password for ${s.roll_number}:`, defaultVal);
     if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)');
   };
@@ -182,11 +196,15 @@ export default function StudentsPage({ user }) {
       toast('No students found to export', 'info');
       return;
     }
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = (v) => {
+      let str = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(str)) str = "'" + str;
+      return `"${str.replace(/"/g, '""')}"`;
+    };
     const headers = ['Roll Number', 'Full Name', 'Password', 'Year', 'Section', 'Department', 'Email'];
     const csvContent = [headers.join(',')];
     rows.forEach((s) => {
-      const pw = s.password_plain || (s.roll_number && s.roll_number.length >= 5 ? `exam${s.roll_number.slice(-5)}` : 'exam2026');
+      const pw = s.password_plain || '';
       csvContent.push([
         esc(s.roll_number),
         esc(s.full_name),
@@ -256,41 +274,43 @@ export default function StudentsPage({ user }) {
               </thead>
               <tbody>{rows.map((s) => {
                 const isRevealed = showAllPasswords || revealedPasswords[s.roll_number];
-                const pw = s.password_plain || (s.roll_number && s.roll_number.length >= 5 ? `exam${s.roll_number.slice(-5)}` : 'exam2026');
+                const pw = s.password_plain || '';
                 return (
                   <tr key={s.roll_number}>
                     <td className="mono"><b>{s.roll_number}</b></td>
                     <td>{s.full_name}</td>
                     <td className="mono" style={{ whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ letterSpacing: isRevealed ? 'normal' : '2px', fontWeight: 600, color: isRevealed ? '#0369a1' : '#64748b' }}>
-                          {isRevealed ? pw : '••••••••'}
+                        <span style={{ letterSpacing: isRevealed || !pw ? 'normal' : '2px', fontWeight: 600, color: isRevealed && pw ? '#0369a1' : '#64748b' }}>
+                          {pw ? (isRevealed ? pw : '••••••••') : '—'}
                         </span>
-                        <button
-                          type="button"
-                          className="f-icon-btn"
-                          style={{ padding: 2, height: 22, width: 22 }}
-                          title={isRevealed ? 'Hide password' : 'Show password'}
-                          onClick={() => setRevealedPasswords((prev) => ({ ...prev, [s.roll_number]: !prev[s.roll_number] }))}
-                        >
-                          {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
-                        </button>
-                        <button
-                          type="button"
-                          className="f-icon-btn"
-                          style={{ padding: 2, height: 22, width: 22 }}
-                          title="Copy password"
-                          onClick={() => {
-                            if (pw) {
-                              navigator.clipboard?.writeText?.(pw);
-                              setCopiedRoll(s.roll_number);
-                              setTimeout(() => setCopiedRoll(null), 1800);
-                              toast(`Password copied for ${s.roll_number}`, 'info', 2500);
-                            }
-                          }}
-                        >
-                          {copiedRoll === s.roll_number ? <Check size={13} color="#16a34a" /> : <Copy size={13} />}
-                        </button>
+                        {pw && (
+                          <>
+                            <button
+                              type="button"
+                              className="f-icon-btn"
+                              style={{ padding: 2, height: 22, width: 22 }}
+                              title={isRevealed ? 'Hide password' : 'Show password'}
+                              onClick={() => setRevealedPasswords((prev) => ({ ...prev, [s.roll_number]: !prev[s.roll_number] }))}
+                            >
+                              {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="f-icon-btn"
+                              style={{ padding: 2, height: 22, width: 22 }}
+                              title="Copy password"
+                              onClick={() => {
+                                navigator.clipboard?.writeText?.(pw);
+                                setCopiedRoll(s.roll_number);
+                                setTimeout(() => setCopiedRoll(null), 1800);
+                                toast(`Password copied for ${s.roll_number}`, 'info', 2500);
+                              }}
+                            >
+                              {copiedRoll === s.roll_number ? <Check size={13} color="#16a34a" /> : <Copy size={13} />}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                     <td>{s.year}</td>

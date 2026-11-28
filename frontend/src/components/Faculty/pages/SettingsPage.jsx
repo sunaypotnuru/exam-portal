@@ -74,8 +74,23 @@ const SECTIONS = [
 function Profile({ user, setUser, onLogout }) {
   const toast = useToast();
   const [editing, setEditing] = useState(false);
-  const designations = getStoredDesignations();
-  const departments = getStoredDepartments();
+  const [designations, setDesignations] = useState(getStoredDesignations);
+  const [departments, setDepartments] = useState(getStoredDepartments);
+
+  useEffect(() => {
+    facultyApi.designations?.().then((r) => {
+      if (r?.designations?.length) {
+        setDesignations(r.designations);
+        try { localStorage.setItem('uai_faculty_designations', JSON.stringify(r.designations)); } catch {}
+      }
+    }).catch(() => {});
+    facultyApi.departments?.().then((r) => {
+      if (r?.departments?.length) {
+        setDepartments(r.departments);
+        try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
+      }
+    }).catch(() => {});
+  }, []);
 
   const parseNamePrefix = (name = '') => {
     for (const p of PREFIX_OPTIONS) {
@@ -716,8 +731,23 @@ function ResetPasswordModal({ targetUser, onClose, onSaved }) {
 function Access({ user, setUser }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.users(), []);
-  const designations = getStoredDesignations();
-  const departments = getStoredDepartments();
+  const [designations, setDesignations] = useState(getStoredDesignations);
+  const [departments, setDepartments] = useState(getStoredDepartments);
+
+  useEffect(() => {
+    facultyApi.designations?.().then((r) => {
+      if (r?.designations?.length) {
+        setDesignations(r.designations);
+        try { localStorage.setItem('uai_faculty_designations', JSON.stringify(r.designations)); } catch {}
+      }
+    }).catch(() => {});
+    facultyApi.departments?.().then((r) => {
+      if (r?.departments?.length) {
+        setDepartments(r.departments);
+        try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
+      }
+    }).catch(() => {});
+  }, []);
   const [prefix, setPrefix] = useState('Dr.');
   const [confirmModal, setConfirmModal] = useState(null);
   const [editUser, setEditUser] = useState(null);
@@ -991,6 +1021,15 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
         }
       })
       .catch(() => {});
+
+    facultyApi.designations?.()
+      .then((r) => {
+        if (r?.designations?.length) {
+          setDesignations(r.designations);
+          try { localStorage.setItem('uai_faculty_designations', JSON.stringify(r.designations)); } catch {}
+        }
+      })
+      .catch(() => {});
   }, [toast]);
 
   useEffect(() => {
@@ -1072,7 +1111,28 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   };
 
   // Designation handlers
-  const handleAddDesignation = (e) => {
+  const saveDesignations = async (updated) => {
+    setBusy(true);
+    try {
+      const res = await facultyApi.saveDesignations?.(updated);
+      const finalList = res?.designations?.length ? res.designations : updated;
+      setDesignations(finalList);
+      try { localStorage.setItem('uai_faculty_designations', JSON.stringify(finalList)); } catch {}
+      return true;
+    } catch (e) {
+      if (e?.status === 404) {
+        setDesignations(updated);
+        try { localStorage.setItem('uai_faculty_designations', JSON.stringify(updated)); } catch {}
+        return true;
+      }
+      toast(e.message || 'Failed to save designations', 'error');
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddDesignation = async (e) => {
     e.preventDefault();
     const clean = newDesignation.trim();
     if (!clean) return;
@@ -1081,10 +1141,11 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       return;
     }
     const updated = [...designations, clean];
-    setDesignations(updated);
-    localStorage.setItem('uai_faculty_designations', JSON.stringify(updated));
-    setNewDesignation('');
-    toast('Designation added', 'success');
+    try {
+      await saveDesignations(updated);
+      setNewDesignation('');
+      toast('Designation added', 'success');
+    } catch { /* error toasted */ }
   };
 
   const handleDeleteDesignation = (idx) => {
@@ -1099,11 +1160,12 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       confirmText: 'Remove Designation',
       storageKey: 'uai_skip_delete_designation',
       setConfirmModal,
-      onConfirm: () => {
+      onConfirm: async () => {
         const updated = designations.filter((_, i) => i !== idx);
-        setDesignations(updated);
-        localStorage.setItem('uai_faculty_designations', JSON.stringify(updated));
-        toast('Designation removed', 'info');
+        try {
+          await saveDesignations(updated);
+          toast('Designation removed', 'info');
+        } catch { /* error toasted */ }
       },
     });
   };
@@ -1114,26 +1176,33 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       message: 'Reset faculty designations to the standard university default list?',
       confirmText: 'Reset Designations',
       confirmStyle: 'warning',
-      onConfirm: () => {
-        setDesignations(DEFAULT_DESIGNATIONS);
-        localStorage.setItem('uai_faculty_designations', JSON.stringify(DEFAULT_DESIGNATIONS));
-        toast('Designations reset to defaults', 'success');
+      onConfirm: async () => {
+        try {
+          await saveDesignations(DEFAULT_DESIGNATIONS);
+          toast('Designations reset to defaults', 'success');
+        } catch { /* error toasted */ }
       },
     });
   };
 
   // Department handlers
   const saveDepartments = async (updated) => {
-    setDepartments(updated);
-    try { localStorage.setItem('uai_faculty_departments', JSON.stringify(updated)); } catch {}
+    setBusy(true);
     try {
-      await facultyApi.setDepartments?.(updated);
+      const res = await facultyApi.setDepartments(updated);
+      const finalList = res?.departments?.length ? res.departments : updated;
+      setDepartments(finalList);
+      try { localStorage.setItem('uai_faculty_departments', JSON.stringify(finalList)); } catch {}
+      return true;
     } catch (e) {
-      console.warn('Could not sync departments to backend:', e);
+      toast(e.message || 'Failed to save departments', 'error');
+      throw e;
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleAddDepartment = (e) => {
+  const handleAddDepartment = async (e) => {
     e.preventDefault();
     const clean = newDepartment.trim();
     if (!clean) return;
@@ -1142,9 +1211,11 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       return;
     }
     const updated = [...departments, clean];
-    saveDepartments(updated);
-    setNewDepartment('');
-    toast('Department added', 'success');
+    try {
+      await saveDepartments(updated);
+      setNewDepartment('');
+      toast('Department added', 'success');
+    } catch { /* error toasted */ }
   };
 
   const handleDeleteDepartment = (idx) => {
@@ -1159,10 +1230,12 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       confirmText: 'Remove Department',
       storageKey: 'uai_skip_delete_department',
       setConfirmModal,
-      onConfirm: () => {
+      onConfirm: async () => {
         const updated = departments.filter((_, i) => i !== idx);
-        saveDepartments(updated);
-        toast('Department removed', 'info');
+        try {
+          await saveDepartments(updated);
+          toast('Department removed', 'info');
+        } catch { /* error toasted */ }
       },
     });
   };
@@ -1173,9 +1246,11 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       message: 'Reset departments to the standard university default list?',
       confirmText: 'Reset Departments',
       confirmStyle: 'warning',
-      onConfirm: () => {
-        saveDepartments(DEFAULT_DEPARTMENTS);
-        toast('Departments reset to defaults', 'success');
+      onConfirm: async () => {
+        try {
+          await saveDepartments(DEFAULT_DEPARTMENTS);
+          toast('Departments reset to defaults', 'success');
+        } catch { /* error toasted */ }
       },
     });
   };

@@ -5,6 +5,14 @@ import { SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 
+const lang = (p) => ({
+  py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
+  java: 'java', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
+  ts: 'typescript', tsx: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby',
+  sql: 'sql', html: 'html', htm: 'html', css: 'css', sh: 'shell', bash: 'shell',
+  r: 'r', json: 'json', md: 'markdown', xml: 'xml', yaml: 'yaml', yml: 'yaml',
+}[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
+
 export default function SimilarityTab({ slot }) {
   const toast = useToast();
   const [threshold, setThreshold] = useState(0.45);
@@ -58,6 +66,7 @@ export default function SimilarityTab({ slot }) {
           <div style={{ height: '65vh' }}>
             <DiffEditor height="100%"
               theme="vs"
+              language={lang(compare.file)}
               original={compare.a} modified={compare.b} options={{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }} />
           </div>
         </Modal>

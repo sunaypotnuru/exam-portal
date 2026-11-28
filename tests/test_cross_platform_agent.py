@@ -19,8 +19,8 @@ import pytest
 
 CLIENT_AGENT_DIR = Path(__file__).resolve().parent.parent / "client_agent"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(CLIENT_AGENT_DIR))
+sys.path.insert(0, str(PROJECT_ROOT))
 
 import proctor_agent_posix as px  # noqa: E402
 

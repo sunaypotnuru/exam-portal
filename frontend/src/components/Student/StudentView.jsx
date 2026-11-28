@@ -25,11 +25,11 @@ import { isPreviewable } from '../../services/webviewUtils';
 const PREVIEW_TAB = '__preview__';
 
 const MOD = isMac() ? 'Cmd' : 'Ctrl';
-import { registerObsidianDarkTheme, setupErrorLens, setupAutoCloseTag, registerPylanceIntelliSense } from '../../services/editorExtensions';
+import { registerObsidianDarkTheme, setupErrorLens, setupAutoCloseTag, setBuiltinWorkersCompletionEnabled, registerPylanceIntelliSense } from '../../services/editorExtensions';
 
 const LANG_BY_EXT = {
-  py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript',
-  ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', r: 'r', sh: 'shell', bash: 'shell', sql: 'sql', html: 'html', htm: 'html',
+  py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', java: 'java', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
+  ts: 'typescript', tsx: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', r: 'r', sh: 'shell', bash: 'shell', sql: 'sql', html: 'html', htm: 'html',
   css: 'css', json: 'json', md: 'markdown', xml: 'xml', yaml: 'yaml', yml: 'yaml', txt: 'plaintext', csv: 'plaintext',
 };
 const RUNNABLE = { py: 'python', c: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', r: 'r', sh: 'bash', bash: 'bash', sql: 'sql' };
@@ -160,6 +160,38 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const announcedRef = useRef({});
   const knownPlotsRef = useRef(new Set());
   const boilerplatesRef = useRef({});
+  const allowCodeCompletionRef = useRef(allowCodeCompletion);
+  const allowCompletionCtxRef = useRef(null);
+  const errorLensDispRef = useRef(null);
+  const autoCloseDispRef = useRef(null);
+  const contentChangeDispRef = useRef(null);
+  const editorDisposeDispRef = useRef(null);
+
+  const disposeEditorListeners = useCallback(() => {
+    try { errorLensDispRef.current?.dispose?.(); } catch {}
+    try { autoCloseDispRef.current?.dispose?.(); } catch {}
+    try { contentChangeDispRef.current?.dispose?.(); } catch {}
+    try { editorDisposeDispRef.current?.dispose?.(); } catch {}
+    errorLensDispRef.current = null;
+    autoCloseDispRef.current = null;
+    contentChangeDispRef.current = null;
+    editorDisposeDispRef.current = null;
+    allowCompletionCtxRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    allowCodeCompletionRef.current = allowCodeCompletion;
+    if (allowCompletionCtxRef.current) {
+      allowCompletionCtxRef.current.set(!!allowCodeCompletion);
+    }
+    if (monacoRef.current) {
+      setBuiltinWorkersCompletionEnabled(monacoRef.current, !!allowCodeCompletion);
+    }
+  }, [allowCodeCompletion]);
+
+  useEffect(() => () => {
+    disposeEditorListeners();
+  }, [disposeEditorListeners]);
 
   useEffect(() => {
     contentsRef.current = contents;
@@ -381,8 +413,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       const payload = paths.filter((p) => !readOnly.includes(p) && !isBinary(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
       const ks = keystrokesRef.current;
       try {
-        if (payload.length) await studentApi.save(payload, ks);
-        keystrokesRef.current -= ks;
+        if (payload.length) {
+          await studentApi.save(payload, ks);
+          keystrokesRef.current = Math.max(0, keystrokesRef.current - ks);
+        }
         setDirty((d) => {
           const n = { ...d };
           paths.forEach((p) => {
@@ -462,13 +496,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   // ---- editor wiring ----------------------------------------------------------------
   const beforeMount = (monaco) => {
     registerObsidianDarkTheme(monaco);
-    registerPylanceIntelliSense(monaco);
+    setBuiltinWorkersCompletionEnabled(monaco, !!allowCodeCompletionRef.current);
+    registerPylanceIntelliSense(monaco, () => allowCodeCompletionRef.current);
   };
   const onMount = (editor, monaco) => {
+    disposeEditorListeners();
     editorRef.current = editor;
     monacoRef.current = monaco;
-    setupErrorLens(editor, monaco);
-    setupAutoCloseTag(editor, monaco);
+    errorLensDispRef.current = setupErrorLens(editor, monaco);
+    autoCloseDispRef.current = setupAutoCloseTag(editor, monaco);
+    allowCompletionCtxRef.current = editor.createContextKey('allowCodeCompletion', !!allowCodeCompletionRef.current);
     const K = monaco.KeyMod.CtrlCmd;
     const selText = () => {
       const model = editor.getModel();
@@ -506,7 +543,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       if (!text && navigator.clipboard && navigator.clipboard.readText) {
         try {
           const sysText = await navigator.clipboard.readText();
-          if (sysText && (sysText === window.__uai_internal_clip || sysText.length < 500)) {
+          if (sysText && typeof window !== 'undefined' && window.__uai_internal_clip && sysText === window.__uai_internal_clip) {
             text = sysText;
           }
         } catch { /* ignore */ }
@@ -523,11 +560,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     editor.addCommand(K | monaco.KeyCode.KeyS, () => { saveAll().catch(() => {}); });
     editor.addCommand(K | monaco.KeyCode.Enter, () => termRef.current && termRef.current.run());
     editor.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () => formatCode());
-    if (!allowCodeCompletion) {
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Space, () => {});
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Space, () => {});
-    }
-    editor.onDidChangeModelContent((e) => {
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Space, () => {}, '!allowCodeCompletion');
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Space, () => {}, '!allowCodeCompletion');
+    contentChangeDispRef.current = editor.onDidChangeModelContent((e) => {
       if (e.isFlush) return;
       let typed = 0;
       for (const ch of e.changes) {
@@ -538,6 +573,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         }
       }
       keystrokesRef.current += typed;
+    });
+    editorDisposeDispRef.current = editor.onDidDispose(() => {
+      disposeEditorListeners();
     });
   };
 
@@ -600,7 +638,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const createFile = async () => {
     const err = validName(newName);
     if (err) { toast(err, 'error'); return; }
-    const p = newName.trim();
+    const p = newName.trim().replace(/\\/g, '/');
     setContents((c) => ({ ...c, [p]: '' }));
     setFiles((f) => [...f, { file_path: p }].sort((a, b) => a.file_path.localeCompare(b.file_path)));
     setDirty((d) => ({ ...d, [p]: true }));
@@ -979,7 +1017,20 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     return LANG_OPTIONS;
   }, [allowed]);
 
-  const currentActiveLang = runLang(activeFile) || monacoLang(activeFile);
+  const inferMonacoLang = useCallback((p) => {
+    const e = ext(p);
+    if (e === 'h') {
+      const hasCppSibling = files.some((f) => ['cpp', 'cc', 'cxx', 'hpp'].includes(ext(f.file_path)));
+      const content = contents[p] || '';
+      if (hasCppSibling || /#include\s*<(iostream|vector|string|map|set|algorithm|bits\/stdc\+\+\.h)>|\bstd::|\bnamespace\b|\bclass\b/.test(content)) {
+        return 'cpp';
+      }
+      return 'c';
+    }
+    return monacoLang(p);
+  }, [files, contents]);
+
+  const currentActiveLang = runLang(activeFile) || inferMonacoLang(activeFile);
 
   const handleLanguageChange = (langId) => {
     const targetFile = LANG_MAIN_FILES[langId] || `solution.${langId}`;
@@ -1487,7 +1538,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                   ) : (
                     <Editor
                       path={activeFile}
-                      language={monacoLang(activeFile)}
+                      language={inferMonacoLang(activeFile)}
                       value={contents[activeFile] ?? ''}
                       theme={theme === 'dark' ? 'obsidian-dark' : 'vs'}
                       beforeMount={beforeMount}
@@ -1501,6 +1552,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                         pasteAs: { enabled: false }, readOnly: !workable || readOnly.includes(activeFile), formatOnPaste: false, copyWithSyntaxHighlighting: false,
                         quickSuggestions: allowCodeCompletion ? { other: true, comments: false, strings: false } : false,
                         suggestOnTriggerCharacters: allowCodeCompletion,
+                        hover: { enabled: allowCodeCompletion },
+                        inlineSuggest: { enabled: allowCodeCompletion },
                         parameterHints: { enabled: allowCodeCompletion },
                         wordBasedSuggestions: allowCodeCompletion ? 'currentDocument' : 'off',
                         snippetSuggestions: allowCodeCompletion ? 'inline' : 'none',
@@ -1606,7 +1659,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               A+
             </button>
           </span>
-          <span>{monacoLang(activeFile).toUpperCase()}</span>
+          <span>{inferMonacoLang(activeFile).toUpperCase()}</span>
         </div>
 
         <div className="ide-status-right">

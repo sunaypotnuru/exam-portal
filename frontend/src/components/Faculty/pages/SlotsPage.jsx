@@ -41,27 +41,11 @@ export default function SlotsPage({ go, user }) {
 
   const handleCloneSlot = async (e, s) => {
     e.stopPropagation();
+    const newLabId = window.prompt('Exam Lab ID for the copy:', `${s.exam_lab_id || 'LAB'}-B`);
+    if (!newLabId || !newLabId.trim()) return;
     try {
-      const clonedTitle = `${s.exam_title || s.subject_name} (Copy)`;
-      const newLabId = `${s.exam_lab_id || 'LAB'}_COPY_${Date.now().toString().slice(-4)}`;
-      const payload = {
-        subject_id: s.subject_id,
-        exam_lab_id: newLabId,
-        exam_title: clonedTitle,
-        duration_mins: s.duration_mins,
-        late_entry_mins: s.late_entry_mins,
-        target_year: s.target_year,
-        room: s.room,
-        allowed_languages: s.allowed_languages || [],
-        require_agent: s.require_agent,
-        allow_code_completion: s.allow_code_completion,
-        allow_file_create: s.allow_file_create,
-        assigned_invigilators: s.assigned_invigilators || [],
-        num_sets: s.num_sets || 1,
-        set_codes: s.set_codes || ['SET_A'],
-      };
-      const res = await facultyApi.createSlot(payload);
-      toast(`Slot cloned as "${newLabId}"`, 'success');
+      const res = await facultyApi.clone(s.id, newLabId.trim());
+      toast(`Slot cloned as "${res?.slot?.exam_lab_id || newLabId.trim()}" (papers copied, no candidates).`, 'success');
       reload();
       if (res?.slot?.id) {
         go('slots', res.slot.id, 'papers');

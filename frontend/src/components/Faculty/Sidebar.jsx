@@ -52,7 +52,6 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
   const navItems = user?.role === 'INVIGILATOR'
     ? [
         ['slots', CalendarClock, 'My Exam Duties'],
-        ['anomalies', Radar, 'Live Anomalies'],
       ]
     : user?.role === 'FACULTY'
     ? [

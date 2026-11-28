@@ -15,7 +15,7 @@ ROLL='__ROLL__'
 SLOT_ID='__SLOT_ID__'
 AGENT_KEY='__AGENT_KEY__'
 
-case "$SERVER_URL" in __*) SERVER_URL="http://localhost:8000/" ;; esac
+case "$SERVER_URL" in __*) SERVER_URL="http://localhost:8080/" ;; esac
 case "$LAB_ID" in __*) LAB_ID="" ;; esac
 case "$ROLL" in __*) ROLL="" ;; esac
 case "$SLOT_ID" in __*) SLOT_ID="" ;; esac
@@ -34,6 +34,36 @@ case "$OS_NAME" in
     Linux)  PLATFORM="linux" ;;
     *) echo "[ERROR] Unsupported operating system: $OS_NAME (supported: macOS, Linux, Windows)."; exit 1 ;;
 esac
+
+REAL_USER="${SUDO_USER:-$(whoami)}"
+run_as_user() {
+    if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
+        if [ "$PLATFORM" = "macos" ]; then
+            local uid
+            uid="$(id -u "$REAL_USER" 2>/dev/null)"
+            if [ -n "$uid" ] && command -v launchctl >/dev/null 2>&1; then
+                launchctl asuser "$uid" sudo -u "$REAL_USER" "$@"
+            else
+                sudo -u "$REAL_USER" "$@"
+            fi
+        else
+            local env_args=""
+            [ -n "${DISPLAY:-}" ] && env_args="$env_args DISPLAY=$DISPLAY"
+            [ -n "${WAYLAND_DISPLAY:-}" ] && env_args="$env_args WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
+            [ -n "${XAUTHORITY:-}" ] && env_args="$env_args XAUTHORITY=$XAUTHORITY"
+            if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+                local uid
+                uid="$(id -u "$REAL_USER" 2>/dev/null)"
+                [ -n "$uid" ] && [ -S "/run/user/$uid/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+            fi
+            [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && env_args="$env_args DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+            # shellcheck disable=SC2086
+            sudo -u "$REAL_USER" env $env_args "$@"
+        fi
+    else
+        "$@"
+    fi
+}
 
 say_step() { printf '%s\n' "$*"; }
 fail() { printf '\n[ERROR] %s\n' "$*"; printf 'Press Enter to close...'; read -r _; exit 1; }
@@ -211,36 +241,6 @@ cleanup() {
     sleep 2
     if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT" >/dev/null 2>&1; else pkill -KILL -f "$AGENT" >/dev/null 2>&1; fi
     sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
-    if [ "$PLATFORM" = "macos" ]; then
-        for key in mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
-            defaults delete com.apple.dock "$key" >/dev/null 2>&1
-        done
-        for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
-            for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
-                       TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
-                       TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
-                       TrackpadTwoFingerFromRightEdgeSwipeGesture; do
-                defaults write "$dom" "$key" -int 2 >/dev/null 2>&1
-            done
-        done
-        defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1
-        killall Dock >/dev/null 2>&1
-        killall cfprefsd >/dev/null 2>&1
-    elif [ "$PLATFORM" = "linux" ]; then
-        if command -v gsettings >/dev/null 2>&1; then
-            gsettings set org.gnome.desktop.peripherals.touchpad send-events 'enabled' >/dev/null 2>&1 || true
-            gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 >/dev/null 2>&1 || true
-            gsettings set org.gnome.shell.overrides dynamic-workspaces true >/dev/null 2>&1 || true
-        fi
-        if command -v xinput >/dev/null 2>&1; then
-            xinput list 2>/dev/null | grep -iE 'touchpad|synps/2|trackpad|alps|elan' | grep -o 'id=[0-9]*' | cut -d= -f2 | while read -r dev_id; do
-                [ -n "$dev_id" ] || continue
-                xinput set-prop "$dev_id" "Device Enabled" 1 >/dev/null 2>&1 || true
-                xinput set-prop "$dev_id" "libinput Horizontal Scroll Enabled" 1 >/dev/null 2>&1 || true
-                xinput set-prop "$dev_id" "libinput Tapping Enabled" 1 >/dev/null 2>&1 || true
-            done
-        fi
-    fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     rm -rf "$STATE_DIR" >/dev/null 2>&1
@@ -263,33 +263,33 @@ sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERV
 
 # Audio Jack & Speaker Output Enforcement (Forces internal speakers at 100% volume)
 if [ "$PLATFORM" = "macos" ]; then
-    osascript -e 'set volume output volume 100 without output muted' >/dev/null 2>&1 || true
+    run_as_user osascript -e 'set volume output volume 100 without output muted' >/dev/null 2>&1 || true
 
     # Trackpad & Gesture Lockdown (Disable Mission Control, App Expose, and 3/4-finger swipe gestures)
-    defaults write com.apple.dock mcx-expose-disabled -bool true >/dev/null 2>&1 || true
-    defaults write com.apple.dock showMissionControlGestureEnabled -bool false >/dev/null 2>&1 || true
-    defaults write -g AppleEnableSwipeNavigateWithScrolls -bool false >/dev/null 2>&1 || true
+    run_as_user defaults write com.apple.dock mcx-expose-disabled -bool true >/dev/null 2>&1 || true
+    run_as_user defaults write com.apple.dock showMissionControlGestureEnabled -bool false >/dev/null 2>&1 || true
+    run_as_user defaults write -g AppleEnableSwipeNavigateWithScrolls -bool false >/dev/null 2>&1 || true
     for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
         for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
                    TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
                    TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
                    TrackpadTwoFingerFromRightEdgeSwipeGesture; do
-            defaults write "$dom" "$key" -int 0 >/dev/null 2>&1 || true
+            run_as_user defaults write "$dom" "$key" -int 0 >/dev/null 2>&1 || true
         done
     done
-    killall Dock >/dev/null 2>&1 || true
-    killall cfprefsd >/dev/null 2>&1 || true
+    run_as_user killall Dock >/dev/null 2>&1 || true
+    run_as_user killall cfprefsd >/dev/null 2>&1 || true
 else
-    pactl set-sink-port @DEFAULT_SINK@ analog-output-speaker >/dev/null 2>&1 || true
+    run_as_user pactl set-sink-port @DEFAULT_SINK@ analog-output-speaker >/dev/null 2>&1 || true
     amixer -c 0 set Headphone mute 0% >/dev/null 2>&1 || true
     amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
     amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
 
     # Linux Touchpad & Multi-Finger Gesture Lockdown
     if command -v gsettings >/dev/null 2>&1; then
-        gsettings set org.gnome.desktop.wm.preferences num-workspaces 1 >/dev/null 2>&1 || true
-        gsettings set org.gnome.shell.overrides dynamic-workspaces false >/dev/null 2>&1 || true
-        gsettings set org.gnome.desktop.peripherals.touchpad disable-while-typing true >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 1 >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.shell.overrides dynamic-workspaces false >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.desktop.peripherals.touchpad disable-while-typing true >/dev/null 2>&1 || true
     fi
     if command -v xinput >/dev/null 2>&1; then
         HAS_EXT_MOUSE=""
@@ -379,7 +379,7 @@ while :; do
     echo "[KIOSK] Launching locked examination display..."
     STARTED="$(date +%s)"
     # shellcheck disable=SC2086
-    "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --disable-extensions \
+    run_as_user "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --disable-extensions \
         --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
         --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
         --autoplay-policy=no-user-gesture-required \

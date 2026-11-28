@@ -3,14 +3,17 @@ Snapshot Management System
 Handles webcam snapshot storage with automatic cleanup and first-image preservation
 """
 
+import re
 import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 import logging
 
 from config import DATA_DIR, SNAPSHOT_KEEP_LATEST
 
 logger = logging.getLogger(__name__)
+
+_SAFE_ID_RE = re.compile(r"[^A-Za-z0-9._\-@]")
 
 
 class SnapshotManager:
@@ -24,18 +27,41 @@ class SnapshotManager:
     def __init__(self):
         self.snapshots_dir = DATA_DIR / "snapshots"
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
-        self._last_cleanup: Dict[Tuple[str, str], float] = {}
+
+    @staticmethod
+    def _sanitize_component(value: str, uppercase: bool = False) -> str:
+        raw = str(value or "").strip()
+        if not raw or ".." in raw or "/" in raw or "\\" in raw or "\x00" in raw:
+            raise ValueError("Invalid snapshot identifier")
+        if uppercase:
+            raw = raw.upper()
+        safe = _SAFE_ID_RE.sub("_", raw).strip(".")
+        if not safe or safe in (".", "..") or ".." in safe:
+            raise ValueError("Invalid snapshot identifier")
+        return safe[:100]
+
+    def _safe_slot_dir(self, slot_id: str) -> Path:
+        base = self.snapshots_dir.resolve()
+        safe_slot = self._sanitize_component(slot_id)
+        slot_dir = (base / safe_slot).resolve()
+        if not slot_dir.is_relative_to(base) or slot_dir == base:
+            raise ValueError("Snapshot slot path escapes base directory")
+        return slot_dir
 
     def get_snapshot_dir(self, slot_id: str, roll_number: str) -> Path:
         """Get the snapshot directory for a specific candidate"""
-        roll = roll_number.upper()
-        candidate_dir = self.snapshots_dir / slot_id / roll
+        base = self.snapshots_dir.resolve()
+        safe_slot = self._sanitize_component(slot_id)
+        safe_roll = self._sanitize_component(roll_number, uppercase=True)
+        candidate_dir = (base / safe_slot / safe_roll).resolve()
+        if not candidate_dir.is_relative_to(base) or candidate_dir.parent == base:
+            raise ValueError("Snapshot candidate path escapes base directory")
         candidate_dir.mkdir(parents=True, exist_ok=True)
         return candidate_dir
 
     def get_first_snapshot_path(self, slot_id: str, roll_number: str) -> Path:
         """Get the path for the permanent first snapshot"""
-        roll = roll_number.upper()
+        roll = self._sanitize_component(roll_number, uppercase=True)
         return self.get_snapshot_dir(slot_id, roll) / f"{roll}.jpg"
 
     def save_snapshot(
@@ -44,7 +70,7 @@ class SnapshotManager:
         roll_number: str,
         image_data: bytes,
         timestamp: Optional[str] = None,
-    ) -> Dict[str, any]:
+    ) -> Dict[str, Any]:
         """
         Save a webcam snapshot with automatic cleanup.
 
@@ -57,16 +83,20 @@ class SnapshotManager:
         Returns:
             Dictionary with save result and paths
         """
-        roll = roll_number.upper()
+        roll = self._sanitize_component(roll_number, uppercase=True)
         candidate_dir = self.get_snapshot_dir(slot_id, roll)
 
         # Generate timestamp if not provided
         if timestamp is None:
-            timestamp = str(int(time.time()))
+            safe_ts = str(int(time.time()))
+        else:
+            safe_ts = self._sanitize_component(str(timestamp))
 
         # Paths
         first_snapshot = self.get_first_snapshot_path(slot_id, roll)
-        current_snapshot = candidate_dir / f"snapshot_{timestamp}.jpg"
+        current_snapshot = (candidate_dir / f"snapshot_{safe_ts}.jpg").resolve()
+        if not current_snapshot.is_relative_to(candidate_dir.resolve()):
+            raise ValueError("Invalid snapshot filename")
 
         # Check if first snapshot exists BEFORE saving
         first_existed_before = first_snapshot.exists()
@@ -112,11 +142,11 @@ class SnapshotManager:
             # Get all snapshot files (excluding the permanent first snapshot)
             snapshots = []
             for file in candidate_dir.glob("snapshot_*.jpg"):
-                if file != first_snapshot:
-                    snapshots.append((file.stat().st_mtime, file))
+                if file != first_snapshot and not file.is_symlink():
+                    snapshots.append((file.stat().st_mtime_ns, file.name, file))
 
-            # Sort by modification time (newest first)
-            snapshots.sort(reverse=True)
+            # Sort by modification time (newest first, deterministic tie-break on filename)
+            snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
 
             # Keep only the latest N snapshots
             keep_count = max(1, SNAPSHOT_KEEP_LATEST)  # At least keep 1
@@ -124,7 +154,7 @@ class SnapshotManager:
 
             # Delete old snapshots
             deleted = 0
-            for _, file_path in to_delete:
+            for _, _, file_path in to_delete:
                 try:
                     file_path.unlink()
                     deleted += 1
@@ -157,18 +187,19 @@ class SnapshotManager:
             # Get all snapshots (excluding first snapshot)
             snapshots = []
             for file in candidate_dir.glob("snapshot_*.jpg"):
-                snapshots.append((file.stat().st_mtime, file))
+                if not file.is_symlink():
+                    snapshots.append((file.stat().st_mtime_ns, file.name, file))
 
             if not snapshots:
                 # Return first snapshot if no current snapshots exist
                 first = self.get_first_snapshot_path(slot_id, roll_number)
-                if first.exists():
+                if first.exists() and not first.is_symlink():
                     return first.read_bytes()
                 return None
 
             # Return newest snapshot
-            snapshots.sort(reverse=True)
-            latest_file = snapshots[0][1]
+            snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            latest_file = snapshots[0][2]
             return latest_file.read_bytes()
 
         except Exception as e:
@@ -187,15 +218,16 @@ class SnapshotManager:
             logger.error(f"Failed to get first snapshot: {e}")
             return None
 
-    def get_snapshot_info(self, slot_id: str, roll_number: str) -> Dict[str, any]:
+    def get_snapshot_info(self, slot_id: str, roll_number: str) -> Dict[str, Any]:
         """Get information about snapshots for a candidate"""
-        roll = roll_number.upper()
-        candidate_dir = self.get_snapshot_dir(slot_id, roll)
-        first_snapshot = self.get_first_snapshot_path(slot_id, roll)
+        roll = self._sanitize_component(roll_number, uppercase=True)
+        safe_slot = self._sanitize_component(slot_id)
+        candidate_dir = self.get_snapshot_dir(safe_slot, roll)
+        first_snapshot = self.get_first_snapshot_path(safe_slot, roll)
 
         info = {
             "roll_number": roll,
-            "slot_id": slot_id,
+            "slot_id": safe_slot,
             "first_snapshot_exists": first_snapshot.exists(),
             "first_snapshot_path": (
                 str(first_snapshot) if first_snapshot.exists() else None
@@ -228,7 +260,7 @@ class SnapshotManager:
 
     def cleanup_slot_snapshots(self, slot_id: str):
         """Clean up all snapshots for a completed exam slot"""
-        slot_dir = self.snapshots_dir / slot_id
+        slot_dir = self._safe_slot_dir(slot_id)
 
         if not slot_dir.exists():
             return {"cleaned": 0}

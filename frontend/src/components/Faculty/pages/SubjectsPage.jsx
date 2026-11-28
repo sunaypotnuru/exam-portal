@@ -1,17 +1,30 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Plus, Trash2, BookMarked, Edit2, Search, RotateCcw } from 'lucide-react';
 import { Empty, Field, FacultyConfirmModal, executeWithConfirm } from '../common';
-import { useAsync, useToast } from '../facultyUtils';
+import { useAsync, useToast, getStoredDepartments } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 
 export default function SubjectsPage({ user, embedded = false }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.subjects(), []);
-  const [f, setF] = useState({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
+  const [departments, setDepartments] = useState(getStoredDepartments);
+  const defaultDept = departments[0] || 'Computer Science & AI';
+  const [f, setF] = useState({ subject_code: '', subject_name: '', department: defaultDept });
   const [editingId, setEditingId] = useState(null);
   const [q, setQ] = useState('');
   const [confirmModal, setConfirmModal] = useState(null);
   const editor = user?.role !== 'INVIGILATOR';
+
+  useEffect(() => {
+    facultyApi.departments?.()
+      .then((r) => {
+        if (r?.departments?.length) {
+          setDepartments(r.departments);
+          try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const rows = (data?.subjects || []).filter((s) => !q || `${s.subject_code} ${s.subject_name} ${s.department}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -21,7 +34,7 @@ export default function SubjectsPage({ user, embedded = false }) {
       const payload = editingId ? { ...f, id: editingId } : f;
       setData(await facultyApi.addSubject(payload));
       toast(editingId ? 'Subject updated' : 'Subject saved', 'success');
-      setF({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
+      setF({ subject_code: '', subject_name: '', department: departments[0] || 'Computer Science & AI' });
       setEditingId(null);
     } catch (ex) {
       toast(ex.message, 'error');
@@ -33,13 +46,13 @@ export default function SubjectsPage({ user, embedded = false }) {
     setF({
       subject_code: s.subject_code,
       subject_name: s.subject_name,
-      department: s.department || 'Computer Science & AI',
+      department: s.department || departments[0] || 'Computer Science & AI',
     });
   };
 
   const handleCancelEdit = () => {
     setEditingId(null);
-    setF({ subject_code: '', subject_name: '', department: 'Computer Science & AI' });
+    setF({ subject_code: '', subject_name: '', department: departments[0] || 'Computer Science & AI' });
   };
 
   const del = (s) => {
@@ -123,7 +136,12 @@ export default function SubjectsPage({ user, embedded = false }) {
               <input required value={f.subject_name} onChange={(e) => setF({ ...f, subject_name: e.target.value })} placeholder="Computer Networks Laboratory" />
             </Field>
             <Field label="Department">
-              <input value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} />
+              <select value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })}>
+                {f.department && !departments.includes(f.department) && (
+                  <option value={f.department}>{f.department}</option>
+                )}
+                {departments.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
             </Field>
             <button className="f-btn f-btn-primary f-btn-block">
               {editingId ? 'Update subject' : 'Save subject'}

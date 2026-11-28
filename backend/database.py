@@ -249,6 +249,8 @@ class SupabaseBackend:
         self._missing_columns: Dict[str, Set[str]] = {}
         self._missing_tables: Set[str] = set()
         self._fallback_cache: Dict[str, Dict[str, Any]] = {}
+        self._fallback_dirty: bool = False
+        self._fallback_last_save: float = 0.0
         self._lock = threading.RLock()
         try:
             self._fallback_path = Path(DATA_DIR) / "supabase_schema_fallback.json"
@@ -262,11 +264,16 @@ class SupabaseBackend:
         except Exception:
             self._fallback_path = None
 
-    def _save_fallback(self) -> None:
+    def _save_fallback(self, force: bool = False) -> None:
         if not self._fallback_path:
             return
         try:
             with self._lock:
+                if not self._fallback_dirty:
+                    return
+                now = time.monotonic()
+                if not force and (now - self._fallback_last_save) < 1.0:
+                    return
                 self._fallback_path.parent.mkdir(parents=True, exist_ok=True)
                 payload = {
                     "records": self._fallback_cache,
@@ -275,9 +282,13 @@ class SupabaseBackend:
                         k: list(v) for k, v in self._missing_columns.items()
                     },
                 }
-                self._fallback_path.write_text(
+                tmp_path = self._fallback_path.with_suffix(".tmp")
+                tmp_path.write_text(
                     json.dumps(payload, indent=2), encoding="utf-8"
                 )
+                os.replace(tmp_path, self._fallback_path)
+                self._fallback_dirty = False
+                self._fallback_last_save = now
         except Exception:
             pass
 
@@ -454,9 +465,10 @@ class SupabaseBackend:
 
         resp = self._request("GET", clean_table, params=params)
         if resp.status_code == 404 and "PGRST205" in resp.text:
-            self._missing_tables.add(clean_table)
-            self._save_fallback()
             with self._lock:
+                self._missing_tables.add(clean_table)
+                self._fallback_dirty = True
+                self._save_fallback(force=True)
                 tbl_records = self._fallback_cache.get(clean_table, {})
                 rows = [
                     dict(v)
@@ -489,9 +501,10 @@ class SupabaseBackend:
             headers={"Prefer": "count=exact", "Range": "0-0", "Range-Unit": "items"},
         )
         if resp.status_code == 404 and "PGRST205" in resp.text:
-            self._missing_tables.add(clean_table)
-            self._save_fallback()
             with self._lock:
+                self._missing_tables.add(clean_table)
+                self._fallback_dirty = True
+                self._save_fallback(force=True)
                 tbl_records = self._fallback_cache.get(clean_table, {})
                 return len(
                     [v for v in tbl_records.values() if self._matches_where(v, where)]
@@ -522,6 +535,7 @@ class SupabaseBackend:
                         r_copy["id"] = rec_id
                     tbl_records[rec_id] = r_copy
                     out.append(r_copy)
+                self._fallback_dirty = True
                 self._save_fallback()
                 return self._enrich_rows(clean_table, out)
 
@@ -545,6 +559,7 @@ class SupabaseBackend:
                             clean_table, {}
                         ).setdefault(rec_id, {})
                         rec.update(missing_vals)
+                        self._fallback_dirty = True
             item = {k: v for k, v in item.items() if k not in known_missing}
             curr_data.append(item)
 
@@ -561,7 +576,8 @@ class SupabaseBackend:
             )
             if resp.status_code < 400:
                 rows = resp.json()
-                self._save_fallback()
+                if self._fallback_dirty:
+                    self._save_fallback()
                 return self._enrich_rows(clean_table, rows)
             if "PGRST204" in resp.text:
                 m = re.search(
@@ -569,23 +585,24 @@ class SupabaseBackend:
                 )
                 if m:
                     missing_col = m.group(1)
-                    self._missing_columns.setdefault(clean_table, set()).add(
-                        missing_col
-                    )
-                    for idx, r in enumerate(curr_data):
-                        rec_id = str(r.get("id") or r.get("key") or "")
-                        if missing_col in r:
-                            if rec_id:
-                                with self._lock:
+                    with self._lock:
+                        self._missing_columns.setdefault(clean_table, set()).add(
+                            missing_col
+                        )
+                        self._fallback_dirty = True
+                        for idx, r in enumerate(curr_data):
+                            rec_id = str(r.get("id") or r.get("key") or "")
+                            if missing_col in r:
+                                if rec_id:
                                     rec = self._fallback_cache.setdefault(
                                         clean_table, {}
                                     ).setdefault(rec_id, {})
                                     rec[missing_col] = r[missing_col]
-                            r.pop(missing_col, None)
+                                r.pop(missing_col, None)
                     continue
             if "PGRST205" in resp.text:
-                self._missing_tables.add(clean_table)
                 with self._lock:
+                    self._missing_tables.add(clean_table)
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
                     out = []
                     for r in data:
@@ -597,7 +614,8 @@ class SupabaseBackend:
                             r_copy["id"] = rec_id
                         tbl_records[rec_id] = r_copy
                         out.append(r_copy)
-                    self._save_fallback()
+                    self._fallback_dirty = True
+                    self._save_fallback(force=True)
                     return self._enrich_rows(clean_table, out)
             raise DatabaseError(
                 f"Supabase POST {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
@@ -624,6 +642,7 @@ class SupabaseBackend:
                     )
                     tbl_records[rec_id] = dict(r)
                     out.append(dict(r))
+                self._fallback_dirty = True
                 self._save_fallback()
                 return self._enrich_rows(clean_table, out)
 
@@ -659,9 +678,11 @@ class SupabaseBackend:
                     for rid in rec_ids:
                         if rid:
                             tbl_cache.setdefault(rid, {}).update(missing_vals)
-                    self._save_fallback()
+                    self._fallback_dirty = True
             item = {k: v for k, v in item.items() if k not in known_missing}
             curr_data.append(item)
+        if self._fallback_dirty:
+            self._save_fallback()
 
         for attempt in range(5):
             chunk = self._uniform(curr_data)
@@ -681,10 +702,10 @@ class SupabaseBackend:
                 )
                 if m:
                     missing_col = m.group(1)
-                    self._missing_columns.setdefault(clean_table, set()).add(
-                        missing_col
-                    )
                     with self._lock:
+                        self._missing_columns.setdefault(clean_table, set()).add(
+                            missing_col
+                        )
                         tbl_cache = self._fallback_cache.setdefault(clean_table, {})
                         for r_orig in data:
                             if missing_col in r_orig:
@@ -702,13 +723,14 @@ class SupabaseBackend:
                                 for rid in rec_ids:
                                     if rid:
                                         tbl_cache.setdefault(rid, {})[missing_col] = val
-                        self._save_fallback()
+                        self._fallback_dirty = True
+                        self._save_fallback(force=True)
                     for r in curr_data:
                         r.pop(missing_col, None)
                     continue
             if "PGRST205" in resp.text:
-                self._missing_tables.add(clean_table)
                 with self._lock:
+                    self._missing_tables.add(clean_table)
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
                     out = []
                     for r in data:
@@ -720,7 +742,8 @@ class SupabaseBackend:
                         )
                         tbl_records[rec_id] = dict(r)
                         out.append(dict(r))
-                    self._save_fallback()
+                    self._fallback_dirty = True
+                    self._save_fallback(force=True)
                     return self._enrich_rows(clean_table, out)
             raise DatabaseError(
                 f"Supabase upsert {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
@@ -743,6 +766,7 @@ class SupabaseBackend:
                     if self._matches_where(rec, where):
                         rec.update(values)
                         updated.append(dict(rec))
+                self._fallback_dirty = True
                 self._save_fallback()
                 return self._enrich_rows(clean_table, updated)
 
@@ -770,6 +794,7 @@ class SupabaseBackend:
                     roll = str(where["roll_number"]).strip()
                     tbl_cache.setdefault(roll.upper(), {}).update(missing_vals)
                     tbl_cache.setdefault(f"stu-{roll.lower()}", {}).update(missing_vals)
+                self._fallback_dirty = True
                 self._save_fallback()
 
         stripped_values = {k: v for k, v in values.items() if k not in known_missing}
@@ -812,14 +837,17 @@ class SupabaseBackend:
                                     roll = str(where["roll_number"]).strip()
                                     tbl_cache.setdefault(roll.upper(), {})[missing_col] = stripped_values[missing_col]
                                     tbl_cache.setdefault(f"stu-{roll.lower()}", {})[missing_col] = stripped_values[missing_col]
-                                self._save_fallback()
+                                self._fallback_dirty = True
+                                self._save_fallback(force=True)
                         stripped_values.pop(missing_col, None)
                         if not stripped_values:
                             return self.select(clean_table, where=where)
                         continue
             if "PGRST205" in resp.text:
-                self._missing_tables.add(clean_table)
-                self._save_fallback()
+                with self._lock:
+                    self._missing_tables.add(clean_table)
+                    self._fallback_dirty = True
+                    self._save_fallback(force=True)
                 return [dict(values)]
             raise DatabaseError(
                 f"Supabase PATCH {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
@@ -961,17 +989,53 @@ class SQLiteBackend:
     def __init__(self, path: str):
         self.path = str(path)
         self._lock = threading.RLock()
+        self._local = threading.local()
+        self._read_conns: List[sqlite3.Connection] = []
+        self._read_conns_lock = threading.Lock()
+        self._use_thread_local = self.path != ":memory:" and not self.path.startswith("file:")
         self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.execute("PRAGMA busy_timeout=30000")
+        self.conn.execute("PRAGMA cache_size=-65536")
+        self.conn.execute("PRAGMA temp_store=MEMORY")
         if hasattr(os, "chmod") and os.name != "nt" and os.path.isfile(self.path):
             try:
                 os.chmod(self.path, 0o600)
             except Exception:
                 pass
         self._init_schema()
+
+    def _get_read_conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            return conn
+        conn = sqlite3.connect(self.path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA cache_size=-65536")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA query_only=ON")
+        self._local.conn = conn
+        with self._read_conns_lock:
+            self._read_conns.append(conn)
+        return conn
+
+    def close(self) -> None:
+        with self._read_conns_lock:
+            for c in self._read_conns:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            self._read_conns.clear()
+        with self._lock:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
 
     @staticmethod
     def _migrate_legacy_columns(cur):
@@ -1186,20 +1250,31 @@ class SQLiteBackend:
                 sql += f" OFFSET {int(offset)}"
         elif offset:
             sql += f" LIMIT -1 OFFSET {int(offset)}"
-        with self._lock:
+        if self._use_thread_local:
             try:
-                rows = self.conn.execute(sql, params).fetchall()
+                rows = self._get_read_conn().execute(sql, params).fetchall()
             except sqlite3.Error as exc:
                 raise DatabaseError(f"SQLite select error: {exc}") from exc
+        else:
+            with self._lock:
+                try:
+                    rows = self.conn.execute(sql, params).fetchall()
+                except sqlite3.Error as exc:
+                    raise DatabaseError(f"SQLite select error: {exc}") from exc
         return [self._decode_row(r) for r in rows]
 
     def count(self, table, where=None) -> int:
         w, params = self._where_sql(where)
+        sql = f"SELECT COUNT(*) FROM {_check_ident(table)}{w}"
+        if self._use_thread_local:
+            try:
+                row = self._get_read_conn().execute(sql, params).fetchone()
+                return int(row[0]) if row else 0
+            except sqlite3.Error as exc:
+                raise DatabaseError(f"SQLite count error: {exc}") from exc
         with self._lock:
             try:
-                row = self.conn.execute(
-                    f"SELECT COUNT(*) FROM {_check_ident(table)}{w}", params
-                ).fetchone()
+                row = self.conn.execute(sql, params).fetchone()
                 return int(row[0]) if row else 0
             except sqlite3.Error as exc:
                 raise DatabaseError(f"SQLite count error: {exc}") from exc

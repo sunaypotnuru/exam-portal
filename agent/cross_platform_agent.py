@@ -70,12 +70,7 @@ def is_blacklisted(name: str, path: str = "") -> bool:
     """Universal blacklist check across Windows, macOS, and Linux."""
     os_name = get_current_os()
     if os_name == "windows":
-        # Check both the raw name and with .exe extension
-        if agent_windows.is_blacklisted_process(name):
-            return True
-        if not name.lower().endswith(".exe") and agent_windows.is_blacklisted_process(name + ".exe"):
-            return True
-        return agent_linux.is_blacklisted_linux(name, path)
+        return agent_windows.is_blacklisted_windows(name, path)
     elif os_name == "macos":
         return agent_macos.is_blacklisted_macos(name, path)
     else:

@@ -22,7 +22,7 @@ if %ERRORLEVEL% EQU 0 (
     echo.
     echo ============================================
     echo Server started with GPU acceleration!
-    echo Faculty Portal: http://localhost:8000/
+    echo Faculty Portal: http://localhost:8080/
     echo ============================================
 ) else (
     echo.

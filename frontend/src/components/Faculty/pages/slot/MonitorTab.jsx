@@ -34,7 +34,8 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const { data, reload, loading } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 10000 });
   const [fetchedAt, setFetchedAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
-  const [snapTime, setSnapTime] = useState(() => Date.now());
+  const [baseSnapTime, setBaseSnapTime] = useState(() => Date.now());
+  const [snapTimes, setSnapTimes] = useState({});
   const [viewMode, setViewMode] = useState('webcam'); // 'webcam' | 'compact'
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('ALL');
@@ -77,7 +78,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
   // Periodic photo refresh for webcam grid every 30 seconds
   useEffect(() => {
-    const t = setInterval(() => setSnapTime(Date.now()), 30000);
+    const t = setInterval(() => {
+      setBaseSnapTime(Date.now());
+      setSnapTimes({});
+    }, 30000);
     return () => clearInterval(t);
   }, []);
 
@@ -159,7 +163,12 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
         },
       }));
     } else if (m.event === 'candidate_snapshot_updated') {
-      setSnapTime(Date.now());
+      if (m.roll_number) {
+        const ts = Date.now();
+        setSnapTimes((prev) => ({ ...prev, [m.roll_number]: ts }));
+      } else {
+        setBaseSnapTime(Date.now());
+      }
     }
 
     if (['telemetry', 'presence', 'candidate_changed', 'submission', 'submission_removed', 'evaluation', 'draft_saved', 'candidate_warned', 'incident_reported'].includes(m.event)) {
@@ -371,23 +380,21 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
             <RefreshCw size={13} /> Refresh
           </button>
           {viewMode === 'webcam' && (
-            <button className="f-btn sm" onClick={() => setSnapTime(Date.now())} title="Refresh all webcam frames">
+            <button className="f-btn sm" onClick={() => { setBaseSnapTime(Date.now()); setSnapTimes({}); }} title="Refresh all webcam frames">
               <Camera size={13} /> Webcams
             </button>
           )}
           {slot.status === 'LAUNCHED' && (
             <>
               <button className="f-btn sm" onClick={() => setBroadcast(true)}><Megaphone size={14} /> Message all</button>
-              {editor && <button className="f-btn sm" onClick={() => setExtendAll(true)}><TimerReset size={14} /> Time for all</button>}
-              {editor && (
-                <button
-                  className="f-btn sm f-btn-danger"
-                  onClick={() => { setLockAllReason('Protocol freeze ordered by invigilator'); setLockAllModal(true); }}
-                  title="Lock all active student workstations immediately"
-                >
-                  <Lock size={14} /> Lock All
-                </button>
-              )}
+              <button className="f-btn sm" onClick={() => setExtendAll(true)}><TimerReset size={14} /> Time for all</button>
+              <button
+                className="f-btn sm f-btn-danger"
+                onClick={() => { setLockAllReason('Protocol freeze ordered by invigilator'); setLockAllModal(true); }}
+                title="Lock all active student workstations immediately"
+              >
+                <Lock size={14} /> Lock All
+              </button>
             </>
           )}
           <div className="f-search"><Search size={15} /><input placeholder="Roll or name…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -434,8 +441,8 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                       <>
                         <img
                           loading="lazy"
-                          key={`${c.roll_number}-${snapTime}`}
-                          src={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTime)}
+                          key={`${c.roll_number}-${snapTimes[c.roll_number] || baseSnapTime}`}
+                          src={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTimes[c.roll_number] || baseSnapTime)}
                           alt={c.roll_number}
                           onError={(e) => {
                             e.currentTarget.style.display = 'none';

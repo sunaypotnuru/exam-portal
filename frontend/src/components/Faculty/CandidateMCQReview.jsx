@@ -4,13 +4,38 @@ import {
   Check, Copy, ListChecks
 } from 'lucide-react';
 
-export default function CandidateMCQReview({ candidate, mcqPaper, slot: _slot, timing: _timing }) {
+export default function CandidateMCQReview({ candidate, mcqPaper, submission, evaluation: evaluationProp, slot: _slot, timing: _timing }) {
   const [activeSection, setActiveSection] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL'); // ALL, CORRECT, INCORRECT, UNANSWERED, REVIEW
   const [copiedCodeId, setCopiedCodeId] = useState(null);
 
-  const responses = candidate?.mcq_responses || {};
-  const evaluation = candidate?.evaluation || {};
+  const parsedPreview = useMemo(() => {
+    if (!submission?.layer1_preview) return null;
+    if (typeof submission.layer1_preview === 'object') return submission.layer1_preview;
+    try {
+      return JSON.parse(submission.layer1_preview);
+    } catch {
+      return null;
+    }
+  }, [submission?.layer1_preview]);
+
+  const responses = candidate?.mcq_responses || parsedPreview?.mcq_responses || {};
+  const evaluation = useMemo(() => {
+    let ev = evaluationProp || submission?.evaluation || parsedPreview?.evaluation || candidate?.evaluation || null;
+    if (typeof ev === 'string') {
+      try { ev = JSON.parse(ev); } catch { ev = null; }
+    }
+    if (!ev && submission && submission.score !== undefined && submission.score !== null) {
+      const maxS = Number(submission.max_score || 0);
+      const sc = Number(submission.score || 0);
+      ev = {
+        score: sc,
+        max_score: maxS,
+        percentage: maxS > 0 ? Math.round((sc / maxS) * 10000) / 100 : 0,
+      };
+    }
+    return ev || {};
+  }, [evaluationProp, submission, parsedPreview, candidate?.evaluation]);
   const questions = mcqPaper?.questions || [];
   const sections = mcqPaper?.sections || [];
 
@@ -250,7 +275,7 @@ export default function CandidateMCQReview({ candidate, mcqPaper, slot: _slot, t
               }}
               onClick={() => setActiveSection(sec.name)}
             >
-              {sec.name} ({sec.questions_count})
+              {sec.name} ({sec.total_questions ?? sec.questions_count ?? 0})
             </button>
           ))}
         </div>

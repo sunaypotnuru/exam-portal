@@ -27,6 +27,7 @@ export default function StudentApp() {
   const [submission, setSubmission] = useState(null);
   const [agentOnline, setAgentOnline] = useState(false);
   const [agentSanitized, setAgentSanitized] = useState(true);
+  const [closeAttempted, setCloseAttempted] = useState(false);
   const stateRef = useRef(null);
 
   useEffect(() => {
@@ -43,6 +44,20 @@ export default function StudentApp() {
     stateRef.current = state;
   }, [state]);
 
+  const attemptWindowClose = useCallback(() => {
+    try {
+      window.open('', '_self', '');
+      window.close();
+    } catch {
+      /* ignore */
+    }
+    setTimeout(() => {
+      if (typeof window !== 'undefined' && !window.closed) {
+        setCloseAttempted(true);
+      }
+    }, 300);
+  }, []);
+
   // Auto-close kiosk browser after submission or conclusion
   useEffect(() => {
     const isSubmitted = state?.status === 'SUBMITTED' || state?.status === 'COMPLETED' || !!submission;
@@ -54,16 +69,13 @@ export default function StudentApp() {
     );
     if (isSubmitted || isFinishedRevoked) {
       const timer = setTimeout(() => {
-        try {
-          window.open('', '_self', '');
-          window.close();
-        } catch {
-          /* ignore */
-        }
+        attemptWindowClose();
       }, 3500);
       return () => clearTimeout(timer);
     }
-  }, [state?.status, submission, revoked]);
+    setCloseAttempted(false);
+    return undefined;
+  }, [state?.status, submission, revoked, attemptWindowClose]);
 
   const withAnchor = (st) => (st ? { ...st, timing: st.timing ? { ...st.timing, localAnchor: Date.now() } : st.timing } : st);
 
@@ -109,16 +121,55 @@ export default function StudentApp() {
     switch (msg.type) {
       case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); if (msg.state.agent_sanitized !== undefined) setAgentSanitized(!!msg.state.agent_sanitized); break;
       case 'tick': {
-        applyPatch({
-          timing: msg.timing,
-          is_locked: !!msg.is_locked,
-          lock_reason: msg.is_locked ? (stateRef.current?.lock_reason || '') : '',
-          is_paused: msg.is_paused,
-          status: msg.status,
-          violation_points: msg.violation_points,
+        setState((prev) => {
+          if (!prev) return prev;
+          const nextTiming = msg.timing ? { ...msg.timing, localAnchor: Date.now() } : prev.timing;
+          const nextSlot = prev.slot
+            ? {
+                ...prev.slot,
+                ...(msg.slot && typeof msg.slot === 'object' ? msg.slot : {}),
+                ...(msg.allow_code_completion !== undefined ? { allow_code_completion: !!msg.allow_code_completion } : {}),
+              }
+            : prev.slot;
+          return {
+            ...prev,
+            timing: nextTiming,
+            is_locked: !!msg.is_locked,
+            lock_reason: msg.is_locked ? (prev.lock_reason || '') : '',
+            is_paused: msg.is_paused,
+            status: msg.status,
+            violation_points: msg.violation_points,
+            ...(nextSlot ? { slot: nextSlot } : {}),
+          };
         });
         setAgentOnline(!!msg.agent_online);
         if (msg.agent_sanitized !== undefined) setAgentSanitized(!!msg.agent_sanitized);
+        break;
+      }
+      case 'slot_updated': {
+        const patchObj = (msg.slot && typeof msg.slot === 'object') ? msg.slot : {};
+        const hasInlineFields = Object.keys(patchObj).length > 0 || msg.allow_code_completion !== undefined;
+        if (hasInlineFields) {
+          setState((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              slot: {
+                ...(prev.slot || {}),
+                ...patchObj,
+                ...(msg.allow_code_completion !== undefined ? { allow_code_completion: !!msg.allow_code_completion } : {}),
+              },
+            };
+          });
+        } else {
+          studentApi.state().then((st) => {
+            const fresh = st?.state || st;
+            if (fresh?.roll_number) {
+              setState(withAnchor(fresh));
+              setAgentOnline(!!fresh.agent_online);
+            }
+          }).catch(() => {});
+        }
         break;
       }
       case 'lock':
@@ -298,9 +349,14 @@ export default function StudentApp() {
   };
 
   const logout = () => {
+    if (tokens.student()) {
+      studentApi.logout().catch(() => {});
+    }
     tokens.setStudent(null);
     setState(null);
+    setSubmission(null);
     setRevoked('');
+    setCloseAttempted(false);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   };
 
@@ -344,26 +400,34 @@ export default function StudentApp() {
             gap: 12,
             textAlign: 'left'
           }}>
-            <div className="spinner-sm" style={{ width: 20, height: 20, borderWidth: 2, borderColor: '#22c55e', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+            {closeAttempted ? (
+              <ShieldCheck size={22} color="#10b981" style={{ flexShrink: 0 }} />
+            ) : (
+              <div className="spinner-sm" style={{ width: 20, height: 20, borderWidth: 2, borderColor: '#22c55e', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
+            )}
             <div>
-              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: isDark ? '#a7f3d0' : '#166534' }}>Exam completed, please wait...</div>
+              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: isDark ? '#a7f3d0' : '#166534' }}>
+                {closeAttempted ? 'Exam Complete — Safe to Close Window' : 'Exam completed, please wait...'}
+              </div>
               <div style={{ fontSize: '0.82rem', color: isDark ? '#6ee7b7' : '#15803d', marginTop: 2 }}>
-                Workstation restrictions are now being restored. This window will close automatically.
+                {closeAttempted
+                  ? 'Your submission is sealed and workstation policies are restored. Your browser blocked automatic tab closing — you may now safely close this window.'
+                  : 'Workstation restrictions are now being restored. This window will close automatically.'}
               </div>
             </div>
           </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
             <button
               className="stu-btn stu-btn-ghost"
-              onClick={() => {
-                try {
-                  window.open('', '_self', '');
-                  window.close();
-                } catch { /* ignore */ }
-              }}
+              onClick={attemptWindowClose}
             >
               Close Window
             </button>
+            {closeAttempted && (
+              <button className="stu-btn stu-btn-primary" onClick={logout}>
+                <LogOut size={16} /> Return to Login
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -380,11 +444,13 @@ export default function StudentApp() {
         <div className="stu-card" style={{ maxWidth: 520, textAlign: 'center', borderTop: isEvac ? '4px solid #f59e0b' : isFinished ? '4px solid #10b981' : undefined }}>
           <ExamLogo size={44} showText />
           <h2 style={{ margin: '18px 0 8px', color: isDark ? '#f8fafc' : '#0f172a' }}>
-            {isFinished ? 'Exam Completed' : isEvac ? 'Workstation Released' : 'Session Closed'}
+            {isFinished ? (closeAttempted ? 'Exam Complete — Safe to Close Window' : 'Exam Completed') : isEvac ? 'Workstation Released' : 'Session Closed'}
           </h2>
           <p className="stu-muted" style={{ lineHeight: 1.6, color: isDark ? '#94a3b8' : '#475569' }}>
             {isFinished
-              ? 'Exam completed, please wait. Your workstation restrictions are being released and this window will close automatically.'
+              ? (closeAttempted
+                  ? 'All exam progress is safely sealed. Your browser prevented automatic tab closing — you may now safely close this window.'
+                  : 'Exam completed, please wait. Your workstation restrictions are being released and this window will close automatically.')
               : revoked}
           </p>
           <div style={{
@@ -403,16 +469,11 @@ export default function StudentApp() {
           <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', marginTop: 18 }}>
             <button
               className="stu-btn stu-btn-ghost"
-              onClick={() => {
-                try {
-                  window.open('', '_self', '');
-                  window.close();
-                } catch { /* ignore */ }
-              }}
+              onClick={attemptWindowClose}
             >
               Close Window
             </button>
-            {!isFinished && !isEvac && (
+            {((!isFinished && !isEvac) || closeAttempted) && (
               <button className="stu-btn stu-btn-primary" onClick={logout}>
                 <LogOut size={16} /> Sign in again
               </button>

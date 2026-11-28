@@ -306,8 +306,11 @@ METADATA_JSON = """
 HMAC_SIGNATURE = "{signature}"
 """).replace("\x00", "")
 
-    # Self-test container validity before returning
-    is_valid, _, count = verify_and_unpack(container, secret_key=key_bytes)
+    # Fast self-check: verify container structure, metadata JSON, and HMAC signature
+    # without redundant full ZIP base64 decoding & decompression during batch sealing.
+    is_valid, _, count = verify_and_unpack(
+        container, secret_key=key_bytes, verify_archive=False
+    )
     if not is_valid or count != total_files:
         raise ValueError(
             "[CRITICAL] Internal verification of packaged evidence failed!"
@@ -330,6 +333,7 @@ def verify_and_unpack(
     evidence_text: str,
     extract_dir: Optional[str] = None,
     secret_key: bytes = HMAC_SECRET_KEY,
+    verify_archive: bool = True,
 ) -> Tuple[bool, Dict[str, Any], int]:
     """
     Verify HMAC signature of evidence container.
@@ -401,6 +405,9 @@ def verify_and_unpack(
 
     if not hmac.compare_digest(computed_sig, extracted_sig):
         raise ValueError("[CRITICAL] TAMPERED: Cryptographic HMAC signature mismatch!")
+
+    if not verify_archive and not extract_dir:
+        return True, metadata, int(metadata.get("total_files") or 0)
 
     zip_bytes = base64.b64decode(zip_b64.encode("ascii"))
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:

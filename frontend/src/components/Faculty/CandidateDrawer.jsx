@@ -13,7 +13,13 @@ import CandidateMCQReview from './CandidateMCQReview';
 import { facultyApi, downloadUrl } from '../../services/api';
 import { useLiveEvent } from '../../hooks/useFacultySocket';
 
-const lang = (p) => ({ py: 'python', c: 'c', cpp: 'cpp', java: 'java', js: 'javascript', ts: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby', sql: 'sql', html: 'html', css: 'css', sh: 'shell', r: 'r', json: 'json' }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
+const lang = (p) => ({
+  py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
+  java: 'java', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
+  ts: 'typescript', tsx: 'typescript', go: 'go', rs: 'rust', php: 'php', rb: 'ruby',
+  sql: 'sql', html: 'html', htm: 'html', css: 'css', sh: 'shell', bash: 'shell',
+  r: 'r', json: 'json', md: 'markdown', xml: 'xml', yaml: 'yaml', yml: 'yaml',
+}[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
 
 export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor, user, initialTab }) {
   const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
@@ -804,6 +810,8 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
         <CandidateMCQReview
           candidate={c}
           mcqPaper={info?.mcq_paper}
+          submission={info?.submission}
+          evaluation={info?.submission?.evaluation}
           slot={slot}
           timing={timing}
         />

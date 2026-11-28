@@ -784,10 +784,24 @@ def _euid() -> int:
 
 
 def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool = True) -> Tuple[int, str]:
-    """Run a helper command; never raises. When root (Linux launcher), desktop tools run as the logged-in user."""
+    """Run a helper command; never raises. When root, desktop tools run as the logged-in user."""
     if as_user and _euid() == 0 and os.environ.get("SUDO_USER") and os.environ["SUDO_USER"] != "root":
-        env = ["env"] + [f"{k}={os.environ[k]}" for k in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if os.environ.get(k)]
-        cmd = ["sudo", "-n", "-u", os.environ["SUDO_USER"]] + env + cmd
+        sudo_user = os.environ["SUDO_USER"]
+        user_home = os.path.expanduser(f"~{sudo_user}")
+        env_pairs = [f"HOME={user_home}"] + [
+            f"{k}={os.environ[k]}"
+            for k in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+            if os.environ.get(k)
+        ]
+        if IS_MAC:
+            try:
+                import pwd
+                uid = str(pwd.getpwnam(sudo_user).pw_uid)
+                cmd = ["launchctl", "asuser", uid, "sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+            except Exception:
+                cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+        else:
+            cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, text=text)
         return r.returncode, (r.stdout or "").strip()
@@ -1067,20 +1081,45 @@ class AudioPosix:
 
 
 # =============================================================================
-# Sub-millisecond in-memory AppKit helpers (macOS)
+# Sub-millisecond in-memory AppKit helpers (macOS, arm64-safe)
 # =============================================================================
+def _mac_objc_runtime():
+    """Load libobjc + AppKit and return (objc, msg_addr) with typed helper wrappers."""
+    objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+    ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+    objc.objc_getClass.restype = ctypes.c_void_p
+    objc.objc_getClass.argtypes = [ctypes.c_char_p]
+    objc.sel_registerName.restype = ctypes.c_void_p
+    objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    objc.objc_msgSend.restype = ctypes.c_void_p
+    objc.objc_msgSend.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    msg_addr = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+    return objc, msg_addr
+
+
 def _mac_instant_activate() -> bool:
     """Activates Google Chrome in-memory via AppKit NSRunningApplication in < 1ms without spawning subprocesses."""
     if not IS_MAC:
         return False
+    pool = None
+    send_void = None
+    sel_drain = None
     try:
-        objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
-        ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+        objc, msg_addr = _mac_objc_runtime()
+        send_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_cstr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p)(msg_addr)
+        send_ptr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        activate_func = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(msg_addr)
 
-        objc.objc_getClass.restype = ctypes.c_void_p
-        objc.objc_getClass.argtypes = [ctypes.c_char_p]
-        objc.sel_registerName.restype = ctypes.c_void_p
-        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
+        sel_alloc = objc.sel_registerName(b"alloc")
+        sel_init = objc.sel_registerName(b"init")
+        sel_drain = objc.sel_registerName(b"drain")
+        if cls_pool:
+            pool_raw = send_0(cls_pool, sel_alloc)
+            if pool_raw:
+                pool = send_0(pool_raw, sel_init)
 
         cls_nsrunningapp = objc.objc_getClass(b"NSRunningApplication")
         cls_nsstring = objc.objc_getClass(b"NSString")
@@ -1092,42 +1131,51 @@ def _mac_instant_activate() -> bool:
         sel_first_object = objc.sel_registerName(b"firstObject")
         sel_activate = objc.sel_registerName(b"activateWithOptions:")
 
-        msg_send = objc.objc_msgSend
-        msg_send.restype = ctypes.c_void_p
-
-        bundle_id_str = msg_send(cls_nsstring, sel_str_utf8, b"com.google.Chrome")
+        bundle_id_str = send_cstr(cls_nsstring, sel_str_utf8, b"com.google.Chrome")
         if not bundle_id_str:
             return False
 
-        apps = msg_send(cls_nsrunningapp, sel_running_apps, bundle_id_str)
+        apps = send_ptr(cls_nsrunningapp, sel_running_apps, bundle_id_str)
         if not apps:
             return False
 
-        app = msg_send(apps, sel_first_object)
+        app = send_0(apps, sel_first_object)
         if not app:
             return False
 
         # NSApplicationActivateAllWindows (1) | NSApplicationActivateIgnoringOtherApps (2) = 3
-        activate_func = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(
-            ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
-        )
         return bool(activate_func(app, sel_activate, ctypes.c_ulong(3)))
     except Exception:
         return False
+    finally:
+        if pool and send_void and sel_drain:
+            try:
+                send_void(pool, sel_drain)
+            except Exception:
+                pass
 
 
 def _mac_frontmost_bundle_id() -> str:
     """Returns the bundle identifier of the frontmost application via AppKit in microseconds."""
     if not IS_MAC:
         return ""
+    pool = None
+    send_void = None
+    sel_drain = None
     try:
-        objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
-        ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+        objc, msg_addr = _mac_objc_runtime()
+        send_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        c_str_func = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
 
-        objc.objc_getClass.restype = ctypes.c_void_p
-        objc.objc_getClass.argtypes = [ctypes.c_char_p]
-        objc.sel_registerName.restype = ctypes.c_void_p
-        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
+        sel_alloc = objc.sel_registerName(b"alloc")
+        sel_init = objc.sel_registerName(b"init")
+        sel_drain = objc.sel_registerName(b"drain")
+        if cls_pool:
+            pool_raw = send_0(cls_pool, sel_alloc)
+            if pool_raw:
+                pool = send_0(pool_raw, sel_init)
 
         cls_nsworkspace = objc.objc_getClass(b"NSWorkspace")
         if not cls_nsworkspace:
@@ -1137,27 +1185,27 @@ def _mac_frontmost_bundle_id() -> str:
         sel_bundle_id = objc.sel_registerName(b"bundleIdentifier")
         sel_utf8 = objc.sel_registerName(b"UTF8String")
 
-        msg_send = objc.objc_msgSend
-        msg_send.restype = ctypes.c_void_p
-
-        ws = msg_send(cls_nsworkspace, sel_shared)
+        ws = send_0(cls_nsworkspace, sel_shared)
         if not ws:
             return ""
-        app = msg_send(ws, sel_frontmost)
+        app = send_0(ws, sel_frontmost)
         if not app:
             return ""
-        bid = msg_send(app, sel_bundle_id)
+        bid = send_0(app, sel_bundle_id)
         if not bid:
             return ""
 
-        c_str_func = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p)(
-            ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
-        )
         val = c_str_func(bid, sel_utf8)
         if val:
             return val.decode("utf-8", "ignore")
     except Exception:
         pass
+    finally:
+        if pool and send_void and sel_drain:
+            try:
+                send_void(pool, sel_drain)
+            except Exception:
+                pass
     return ""
 
 
@@ -1341,7 +1389,7 @@ class LinuxKeyboardGuard:
             return False
         try:
             fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
-            for k in range(1, 256):
+            for k in range(1, 0x300):
                 fcntl.ioctl(fd, UI_SET_KEYBIT, k)
             setup = struct.pack("HHHH80sI", 0x03, 0x1209, 0x5541, 1, VIRTUAL_KBD_NAME, 0)
             fcntl.ioctl(fd, UI_DEV_SETUP, setup)
@@ -1888,28 +1936,28 @@ def _make_watchdog_class():
             if IS_MAC:
                 # 1. Dock autohide, Mission Control, hot corners
                 for k in self._DOCK_KEYS:
-                    rc, val = _run(["defaults", "read", "com.apple.dock", k])
+                    rc, val = _run(["defaults", "read", "com.apple.dock", k], as_user=True)
                     self._dock_saved[f"dock:{k}"] = val if rc == 0 else None
-                _run(["defaults", "write", "com.apple.dock", "autohide", "-bool", "true"])
-                _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"])
-                _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"])
+                _run(["defaults", "write", "com.apple.dock", "autohide", "-bool", "true"], as_user=True)
+                _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"], as_user=True)
+                _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"], as_user=True)
                 for k in self._DOCK_KEYS[3:]:
-                    _run(["defaults", "write", "com.apple.dock", k, "-int", "0"])
+                    _run(["defaults", "write", "com.apple.dock", k, "-int", "0"], as_user=True)
 
                 # 2. Multitouch trackpad gestures (swiping spaces/windows, Exposé, Launchpad, Notification Center)
                 for dom in self._TRACKPAD_DOMAINS:
                     for k in self._TRACKPAD_INT_KEYS:
-                        rc, val = _run(["defaults", "read", dom, k])
+                        rc, val = _run(["defaults", "read", dom, k], as_user=True)
                         self._dock_saved[f"{dom}:{k}"] = val if rc == 0 else None
-                        _run(["defaults", "write", dom, k, "-int", "0"])
+                        _run(["defaults", "write", dom, k, "-int", "0"], as_user=True)
 
                 # 3. Global swipe history navigation
-                rc, val = _run(["defaults", "read", "-g", "AppleEnableSwipeNavigateWithScrolls"])
+                rc, val = _run(["defaults", "read", "-g", "AppleEnableSwipeNavigateWithScrolls"], as_user=True)
                 self._dock_saved["global:AppleEnableSwipeNavigateWithScrolls"] = val if rc == 0 else None
-                _run(["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"])
+                _run(["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"], as_user=True)
 
-                _run(["killall", "Dock"])
-                _run(["killall", "cfprefsd"])
+                _run(["killall", "Dock"], as_user=True)
+                _run(["killall", "cfprefsd"], as_user=True)
             elif IS_LINUX:
                 # Linux panel / dock / gesture suppression:
                 # 1. GNOME / Ubuntu Dash-to-Dock
@@ -2019,29 +2067,29 @@ def _make_watchdog_class():
                             _run(["defaults", "delete", "com.apple.dock", k])
                         else:
                             flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
+                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
                         continue
 
                     prefix, k = entry.split(":", 1)
                     if prefix == "dock":
                         if v is None:
-                            _run(["defaults", "delete", "com.apple.dock", k])
+                            _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
                         else:
                             flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v])
+                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
                     elif prefix in self._TRACKPAD_DOMAINS:
                         if v is None:
-                            _run(["defaults", "delete", prefix, k])
+                            _run(["defaults", "delete", prefix, k], as_user=True)
                         else:
-                            _run(["defaults", "write", prefix, k, "-int", str(v)])
+                            _run(["defaults", "write", prefix, k, "-int", str(v)], as_user=True)
                     elif prefix == "global":
                         if v is None:
-                            _run(["defaults", "delete", "-g", k])
+                            _run(["defaults", "delete", "-g", k], as_user=True)
                         else:
-                            _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")])
+                            _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
 
-                _run(["killall", "Dock"])
-                _run(["killall", "cfprefsd"])
+                _run(["killall", "Dock"], as_user=True)
+                _run(["killall", "cfprefsd"], as_user=True)
             elif IS_LINUX:
                 for entry, v in saved.items():
                     if entry.startswith("gsettings:"):
@@ -2055,7 +2103,7 @@ def _make_watchdog_class():
                         elif prop == "libinput Horizontal Scroll Enabled":
                             _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "1"], as_user=True)
                         elif prop == "libinput Scroll Method Enabled":
-                            _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "0", "1", "0"], as_user=True)
+                            _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "1", "0", "0"], as_user=True)
                         elif prop == "libinput Tapping Enabled":
                             _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "1"], as_user=True)
                 unmapped = saved.get("x11:unmapped_panels")

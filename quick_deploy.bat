@@ -49,13 +49,18 @@ if not defined IP (
     echo [SUCCESS] Detected server IP: %IP%
 )
 
+set "EXAM_PORT=8080"
+if exist "%~dp0.env" (
+    for /f "usebackq tokens=2 delims==" %%p in (`findstr /b "HOST_PORT=" "%~dp0.env"`) do set "EXAM_PORT=%%p"
+)
+
 echo.
 echo [STEP 2/5] Configuring Windows Firewall...
 :: Check if running as admin
 net session >nul 2>&1
 if %errorLevel% neq 0 (
     echo [WARNING] Not running as Administrator. Skipping firewall configuration.
-    echo           You may need to manually allow port 8000 through Windows Firewall.
+    echo           You may need to manually allow port %EXAM_PORT% through Windows Firewall.
     goto :skip_firewall
 )
 
@@ -67,11 +72,11 @@ netsh advfirewall firewall delete rule name="UAI Exam HTTPS" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam HTTP Redirect" >nul 2>&1
 
 :: Add HTTP rule
-netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=8000 >nul 2>&1
+netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
 if %errorLevel% equ 0 (
-    echo [FIREWALL] Port 8000 opened successfully
+    echo [FIREWALL] Port %EXAM_PORT% opened successfully
 ) else (
-    echo [WARNING] Failed to open port 8000. Firewall may block student connections.
+    echo [WARNING] Failed to open port %EXAM_PORT%. Firewall may block student connections.
 )
 
 :skip_firewall
@@ -124,8 +129,8 @@ echo.
 docker ps --filter "name=uai-exam" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 echo.
 echo ===============================================================================
-echo   Admin Portal: http://localhost:8000/
-echo   Network Access: http://%IP%:8000/
+echo   Admin Portal: http://localhost:%EXAM_PORT%/
+echo   Network Access: http://%IP%:%EXAM_PORT%/
 echo.
 echo   Admin Credentials:
 echo   Email: %ADMIN_EMAIL%
@@ -135,12 +140,12 @@ echo   All systems operational! Faculty portal opened in browser.
 echo   Next Steps:
 echo   1. Login with credentials above
 echo   2. Create exam slot in faculty portal
-echo   3. Students access: http://%IP%:8000/
+echo   3. Students access: http://%IP%:%EXAM_PORT%/
 echo ===============================================================================
 echo.
 
 :: Open browser
-start http://localhost:8000/
+start http://localhost:%EXAM_PORT%/
 
 pause
 exit /b 0

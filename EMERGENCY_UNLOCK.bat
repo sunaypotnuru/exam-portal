@@ -21,6 +21,7 @@ color 0a
 
 set "SILENT=0"
 set "RESTART_EXP=1"
+set "KILL_AGENT=1"
 for %%A in (%*) do (
     if /i "%%A"=="--silent" set "SILENT=1"
     if /i "%%A"=="/silent" set "SILENT=1"
@@ -28,6 +29,7 @@ for %%A in (%*) do (
     if /i "%%A"=="--restart-explorer" set "RESTART_EXP=1"
     if /i "%%A"=="/restart-explorer" set "RESTART_EXP=1"
     if /i "%%A"=="--no-restart-explorer" set "RESTART_EXP=0"
+    if /i "%%A"=="--no-kill-agent" set "KILL_AGENT=0"
 )
 
 if not "%SILENT%"=="1" cls
@@ -81,9 +83,11 @@ set "STATE_DIR=%ProgramData%\ExamProctor"
 set "PROFILE_DIR=%STATE_DIR%\kiosk_profile"
 
 if "%SILENT%"=="0" echo [2/8] Terminating any remaining proctoring processes and browser instances...
-taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
-taskkill /F /T /IM uai_proctor_agent.exe >nul 2>&1
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent*' -or $_.CommandLine -like '*launch_exam_kiosk*' -or $_.CommandLine -like '*UAI_Exam_Kiosk*' -or $_.Name -match 'exam_proctor' -or $_.MainWindowTitle -like '*UAI Lab Examinations*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+if "%KILL_AGENT%"=="1" (
+    taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
+    taskkill /F /T /IM uai_proctor_agent.exe >nul 2>&1
+    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent*' -or $_.CommandLine -like '*launch_exam_kiosk*' -or $_.CommandLine -like '*UAI_Exam_Kiosk*' -or $_.Name -match 'exam_proctor' -or $_.MainWindowTitle -like '*UAI Lab Examinations*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+)
 
 :: Close any orphaned browser instances running under the exam kiosk profile
 powershell -NoProfile -Command ^
@@ -288,8 +292,10 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
 )
 
 if "%SILENT%"=="0" echo [8/8] Resetting Windows Firewall, Bluetooth, and Restarting Explorer...
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8080)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Custom)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP Outbound" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Outbound" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&1
@@ -311,10 +317,13 @@ reg add "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRest
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /t REG_SZ /d "explorer.exe" /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f >nul 2>&1
 
-if exist "%ProgramData%\ExamProctor" rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1
+if exist "%ProgramData%\ExamProctor\orig_accessibility.reg" reg import "%ProgramData%\ExamProctor\orig_accessibility.reg" >nul 2>&1
+if "%KILL_AGENT%"=="1" (
+    if exist "%ProgramData%\ExamProctor" rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1
+)
 
 :: Purge student temp files & self-destruct unpacked agent files outside development repository
-if not exist "%~dp0tests" if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" (
+if "%KILL_AGENT%"=="1" if not exist "%~dp0tests" if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" (
     del /f /q "%~dp0exam_proctor_agent.exe" >nul 2>&1
     del /f /q "%~dp0proctor_agent.py" >nul 2>&1
     del /f /q "%~dp0server_ca.crt" >nul 2>&1

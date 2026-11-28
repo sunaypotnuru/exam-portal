@@ -139,6 +139,7 @@ export function downloadUrl(path) {
 
 export const studentApi = {
   login: (body) => request(null, 'POST', '/student/login', body),
+  logout: () => s('POST', '/student/logout'),
   state: () => s('GET', '/student/state'),
   start: () => s('POST', '/student/start'),
   paper: () => s('GET', '/student/paper'),
@@ -238,6 +239,7 @@ export const unlockApi = {
 
 export const facultyApi = {
   login: (email, password) => request(null, 'POST', '/faculty/login', { email, password }),
+  logout: () => f('POST', '/faculty/logout'),
   me: () => f('GET', '/faculty/me'),
   changePassword: (current_password, new_password) => f('POST', '/faculty/me/password', { current_password, new_password }),
   dashboard: () => f('GET', '/faculty/dashboard'),
@@ -246,6 +248,8 @@ export const facultyApi = {
   setAcademicYears: (years) => f('PUT', '/faculty/academic-years', { years }),
   departments: () => f('GET', '/faculty/departments'),
   setDepartments: (departments) => f('PUT', '/faculty/departments', { departments }),
+  designations: () => f('GET', '/faculty/designations'),
+  saveDesignations: (designations) => f('PUT', '/faculty/designations', { designations }),
   slots: () => f('GET', '/faculty/slots'),
   createSlot: (body) => f('POST', '/faculty/slots', body),
   slot: (id) => f('GET', `/faculty/slots/${enc(id)}`),
@@ -280,7 +284,7 @@ export const facultyApi = {
     downloadUrl(`/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot?snapshot_type=${enc(type)}&t=${timestamp || Date.now()}`),
   candSnapshotInfo: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot-info`),
   candTelemetry: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/telemetry`),
-  evaluate: (id, roll) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/evaluate`),
+  evaluate: (id, roll, force = false) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/evaluate${force ? '?force=true' : ''}`),
   candRun: (id, roll, entry_file, stdin = '', files = null) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/run`, { entry_file, stdin, files }),
   marks: (id, roll, faculty_marks, faculty_remarks) => f('PUT', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/marks`, { faculty_marks, faculty_remarks }),
   shuffle: (id, mode) => f('POST', `/faculty/slots/${enc(id)}/shuffle`, { mode }),
@@ -294,7 +298,13 @@ export const facultyApi = {
   slotTelemetry: (id, params = {}) => f('GET', `/faculty/slots/${enc(id)}/telemetry?${new URLSearchParams(params)}`),
   telemetry: (params = {}) => f('GET', `/faculty/telemetry?${new URLSearchParams(params)}`),
   submissions: (id) => f('GET', `/faculty/slots/${enc(id)}/submissions`),
-  evaluateAll: (id, asyncMode = false) => f('POST', `/faculty/slots/${enc(id)}/evaluate-all${asyncMode ? '?async_mode=true' : ''}`),
+  evaluateAll: (id, asyncMode = false, force = false) => {
+    const qs = new URLSearchParams();
+    if (asyncMode) qs.set('async_mode', 'true');
+    if (force) qs.set('force', 'true');
+    const q = qs.toString();
+    return f('POST', `/faculty/slots/${enc(id)}/evaluate-all${q ? `?${q}` : ''}`);
+  },
   evaluateJob: (id, jobId) => f('GET', `/faculty/slots/${enc(id)}/evaluate-job/${enc(jobId)}`),
   createExportJob: (id) => f('POST', `/faculty/slots/${enc(id)}/export-job`),
   getExportJob: (id, jobId) => f('GET', `/faculty/slots/${enc(id)}/export-job/${enc(jobId)}`),

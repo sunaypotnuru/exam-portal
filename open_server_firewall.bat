@@ -38,12 +38,17 @@ netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&
 netsh advfirewall firewall delete rule name="UAI Exam Server (Port 8000)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam Server - HTTP" >nul 2>&1
 
-:: Allow inbound TCP port 8000 (HTTP exam server)
-netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=8000 >nul 2>&1
+set "EXAM_PORT=8080"
+if exist "%~dp0.env" (
+    for /f "usebackq tokens=2 delims==" %%p in (`findstr /b "HOST_PORT=" "%~dp0.env"`) do set "EXAM_PORT=%%p"
+)
+
+:: Allow inbound TCP port %EXAM_PORT% (HTTP exam server)
+netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
 if %errorLevel% equ 0 (
-    echo [SUCCESS] Port 8000 (HTTP) - Incoming connections allowed
+    echo [SUCCESS] Port %EXAM_PORT% ^(HTTP^) - Incoming connections allowed
 ) else (
-    echo [WARNING] Failed to configure port 8000 rule
+    echo [WARNING] Failed to configure port %EXAM_PORT% rule
 )
 
 :: Allow Docker backend through firewall
@@ -69,13 +74,13 @@ echo ===========================================================================
 echo [SUCCESS] Server firewall configured!
 echo ===============================================================================
 echo.
-echo Students connect to: http://%SERVER_IP%:8000/
-echo Faculty portal:      http://%SERVER_IP%:8000/faculty
-echo Local access:        http://localhost:8000/
+echo Students connect to: http://%SERVER_IP%:%EXAM_PORT%/
+echo Faculty portal:      http://%SERVER_IP%:%EXAM_PORT%/faculty
+echo Local access:        http://localhost:%EXAM_PORT%/
 echo.
 echo NEXT STEPS:
 echo 1. Verify server is running: docker ps
-echo 2. Test from student laptop: http://%SERVER_IP%:8000/
+echo 2. Test from student laptop: http://%SERVER_IP%:%EXAM_PORT%/
 echo.
 
 pause

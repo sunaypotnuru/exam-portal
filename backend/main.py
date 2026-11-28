@@ -174,52 +174,19 @@ if CORS_ORIGINS and "*" not in CORS_ORIGINS:
         allow_headers=["*"],
     )
 else:
-    # Accept requests from arbitrary LAN IP addresses and ports over HTTP/HTTPS (e.g. http://<IP>:8000)
+    # Accept requests from localhost and private RFC1918 LAN IP addresses/ports (e.g. http://192.168.1.10:8080)
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"^https?://.*",
+        allow_origin_regex=(
+            r"^https?://(localhost|127\.0\.0\.1|\[::1\]|testserver|"
+            r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+            r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
+            r"192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$"
+        ),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
-
-
-# MEDIUM-003 FIX: Add HTTP security headers middleware
-@app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    """Add security headers to all HTTP responses."""
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
-    host = request.headers.get("host", "").strip()
-    if re.match(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$", host):
-        connect_endpoints = (
-            f"'self' http: ws: http://{host} ws://{host} https://{host} wss://{host}"
-        )
-    else:
-        connect_endpoints = "'self' http: ws:"
-    # CSP for exam environment (strict HTTP & WS support across LAN)
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob:; font-src 'self' data:; "
-        "worker-src 'self' blob:; "
-        f"connect-src {connect_endpoints}; "
-        "frame-src 'self' blob: data:; frame-ancestors 'none'; "
-        "object-src 'none'; base-uri 'self'; form-action 'self'"
-    )
-
-    # Add HSTS header if HTTPS is enforced or connection is already HTTPS (MEDIUM-001 fix)
-    from config import FORCE_HTTPS
-
-    if FORCE_HTTPS or request.url.scheme == "https":
-        response.headers["Strict-Transport-Security"] = (
-            "max-age=31536000; includeSubDomains; preload"
-        )
-
-    return response
 
 
 # MEDIUM-001 FIX: HTTPS enforcement middleware
@@ -250,8 +217,12 @@ async def enforce_https(request: Request, call_next):
 
         # Force HTTPS redirect
         if request.url.scheme != "https":
-            # Check X-Forwarded-Proto header (reverse proxy scenario)
-            forwarded_proto = request.headers.get("x-forwarded-proto", "").lower()
+            # Only trust X-Forwarded-Proto when behind a configured trusted reverse proxy
+            forwarded_proto = (
+                request.headers.get("x-forwarded-proto", "").lower()
+                if TRUST_PROXY_HEADERS
+                else ""
+            )
             if forwarded_proto != "https":
                 # Redirect HTTP to HTTPS
                 url = request.url.replace(scheme="https")
@@ -429,6 +400,12 @@ async def security_headers(request: Request, call_next):
     )
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
+    from config import FORCE_HTTPS
+
+    if FORCE_HTTPS or request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains; preload"
+        )
     return response
 
 
@@ -603,43 +580,53 @@ def super_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
 super_admin_auth = super_admin
 
 
-def _assert_slot_access(slot: Dict[str, Any], user: Dict[str, Any]) -> None:
+def _assert_slot_access(
+    slot: Dict[str, Any], user: Dict[str, Any], require_owner: bool = False
+) -> None:
     """
     CRITICAL-002 FIX: Verify user has permission to access/modify exam slot.
 
     Access Rules:
     - SUPER_ADMIN: Full access to all slots
-    - FACULTY: Can only access slots they created (created_by) or where they are faculty_email
-    - INVIGILATOR: Can only access slots where they are in assigned_invigilators list
+    - FACULTY: Owners (created_by / faculty_email) have full access; if not require_owner,
+      FACULTY listed in assigned_invigilators may open and monitor the slot.
+    - INVIGILATOR: Monitor access only to slots where listed in assigned_invigilators;
+      denied if require_owner=True.
 
     Raises:
         HTTPException(403): If user doesn't have access to this slot
     """
-    role = str(user.get("role") or "").strip()
+    role = str(user.get("role") or "").strip().upper()
     email = str(user.get("email") or "").strip().lower()
 
     # SUPER_ADMIN has unrestricted access
     if role == "SUPER_ADMIN":
         return
 
+    invigs = [
+        str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])
+    ]
+
     # INVIGILATOR: Must be in assigned_invigilators list
     if role == "INVIGILATOR":
-        invigs = [
-            str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])
-        ]
+        if require_owner:
+            raise HTTPException(
+                403, "Invigilators cannot modify exam configuration."
+            )
         if email not in invigs:
             raise HTTPException(
                 403, "Invigilators can only access slots where they are assigned."
             )
         return
 
-    # FACULTY: Must be the creator or faculty_email for this slot
+    # FACULTY: Must be the creator/faculty_email, or assigned invigilator for non-owner access
     if role == "FACULTY" or role == "FACULTY_EDITOR":
         created_by = str(slot.get("created_by") or "").strip().lower()
         faculty_email = str(slot.get("faculty_email") or "").strip().lower()
 
-        # Allow access if user created the slot OR is the faculty_email
         if email == created_by or email == faculty_email:
+            return
+        if not require_owner and email in invigs:
             return
 
         # CRITICAL-002 FIX: Deny access - faculty trying to modify another faculty's slot
@@ -862,6 +849,7 @@ class MarksReq(BaseModel):
 
 
 class SubjectIn(BaseModel):
+    id: Optional[str] = None
     subject_code: str
     subject_name: str
     department: str = "Computer Science & AI"
@@ -1278,16 +1266,29 @@ def student_telemetry(
 
 
 def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
+    import hmac as _hmac
+
     if not pw:
         return False, ""
-    if SUPER_ADMIN_PASSWORD and pw == SUPER_ADMIN_PASSWORD:
+    if SUPER_ADMIN_PASSWORD and _hmac.compare_digest(
+        pw.encode("utf-8"), SUPER_ADMIN_PASSWORD.encode("utf-8")
+    ):
         return True, "Super Administrator"
     try:
+        created_by = str(slot.get("created_by") or "").strip().lower()
+        faculty_email = str(slot.get("faculty_email") or "").strip().lower()
+        invigs = {
+            str(x).strip().lower()
+            for x in (slot.get("assigned_invigilators") or [])
+        }
         users = repo.select("faculty_users", {"is_active": True})
         for u in users:
+            role = str(u.get("role") or "FACULTY").upper()
+            u_email = str(u.get("email") or "").strip().lower()
+            if role != "SUPER_ADMIN" and u_email not in invigs and u_email not in (created_by, faculty_email):
+                continue
             p_hash = u.get("password_hash")
             if p_hash and verify_password(pw, p_hash):
-                role = u.get("role", "FACULTY")
                 name = u.get("full_name") or u.get("email") or "Faculty"
                 return True, f"{role} ({name})"
     except Exception:
@@ -1388,7 +1389,16 @@ def student_submit(
             )
 
     if req.files:
+        from security import validate_upload_file
+
         for f in req.files:
+            if not f.is_directory:
+                try:
+                    validate_upload_file(
+                        f.file_path, f.file_content, max_size_kb=MAX_FILE_SIZE_KB
+                    )
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc))
             if (
                 not f.is_directory
                 and sandbox.detect_language(f.file_path) != "unknown"
@@ -1909,26 +1919,26 @@ def _posix_instructions(script_name: str, target: str) -> str:
     if target == "macos":
         steps = (
             "1. Extract this zip into a folder (e.g. Downloads or Desktop).\n"
-            f"2. Run the launcher as administrator:\n"
+            f"2. Run the launcher in your normal user Terminal (Chrome stays in your user profile):\n"
             f"   - Option A (Terminal): Open Terminal in the extracted folder and run:\n"
-            f"     sudo bash ./launch_exam_kiosk.sh   (or: sudo bash ./{script_name})\n"
+            f"     bash ./launch_exam_kiosk.sh   (or: bash ./{script_name})\n"
             f"   - Option B (Finder): Right-click '{script_name}' > Open (first time: confirm Gatekeeper).\n"
-            "3. Enter your Mac administrator (sudo) password when asked.\n"
+            "3. Enter your Mac administrator password only if prompted for system lockdown hooks.\n"
             "4. System Settings > Privacy & Security > Accessibility AND Input Monitoring: enable 'Terminal'.\n"
             "   (The launcher opens this page for you.) The exam cannot start until the agent reports in.\n"
             "5. After the exam, the kiosk unlocks automatically. To unlock manually, run:\n"
-            "   sudo bash ./restore_workstation.sh\n\n"
-            "Requires: Google Chrome or Microsoft Edge, and Python 3.8+ (xcode-select --install).\n"
+            "   bash ./restore_workstation.sh\n\n"
+            "Requires: Google Chrome (recommended), and Python 3.8+ (xcode-select --install).\n"
         )
     else:
         steps = (
             "1. Extract this zip into a folder.\n"
-            f"2. Open a terminal there and run:  sudo bash ./launch_exam_kiosk.sh  (or: bash ./{script_name})\n"
-            "3. Enter your password when asked (sudo is needed for the keyboard lock and browser policies).\n"
+            f"2. Open a terminal there and run:  bash ./launch_exam_kiosk.sh  (or: bash ./{script_name})\n"
+            "3. Enter your password if prompted (elevates only the keyboard lock, never Chrome).\n"
             "4. After the exam, the kiosk unlocks automatically. To unlock manually, run:\n"
             "   sudo bash ./restore_workstation.sh\n\n"
-            "Requires: Google Chrome / Chromium / Edge, Python 3.8+. Recommended: xdotool, xsel (sudo apt install xdotool xsel).\n"
-            "For full enforcement use an Xorg session; on Wayland the focus check is unavailable (keyboard lock still works).\n"
+            "Requires: Google Chrome / Chromium, Python 3.8+. Recommended: xdotool, xsel (sudo apt install xdotool xsel).\n"
+            "For full enforcement use an Xorg session; on Wayland the focus check is limited (keyboard lock still works).\n"
         )
     return (
         "==========================================================\n"
@@ -2551,6 +2561,9 @@ def agent_snapshot_upload(
         raise HTTPException(401, "Invalid agent key.")
 
     roll = roll_number.strip().upper()
+    cand = service.get_candidate(slot_id, roll)
+    if not cand:
+        raise HTTPException(404, "Candidate not found for snapshot.")
 
     try:
         # Read image data
@@ -2788,6 +2801,9 @@ async def ws_student(websocket: WebSocket):
                         {
                             "type": "tick",
                             "timing": service.timing(slot, cand),
+                            "allow_code_completion": bool(
+                                slot.get("allow_code_completion", True)
+                            ),
                             "is_locked": cand["is_locked"],
                             "is_paused": cand["is_paused"],
                             "status": cand["status"],
@@ -2925,6 +2941,56 @@ def faculty_login(req: FacultyLogin, request: Request):
 @app.get("/api/faculty/me")
 def faculty_me(user=Depends(faculty_auth)):
     return user
+
+
+@app.post("/api/faculty/logout")
+def faculty_logout(user=Depends(faculty_auth)):
+    email = str(user.get("email") or "").strip().lower()
+    if email:
+        rows = repo.select("faculty_users", {"email": email}, limit=1)
+        if rows:
+            next_tv = int(rows[0].get("token_version") or 1) + 1
+            repo.update(
+                "faculty_users",
+                {"token_version": next_tv, "updated_at": utcnow()},
+                {"email": email},
+            )
+            _faculty_cache.pop(email, None)
+    service.audit(email, user.get("role", "FACULTY"), "FACULTY_LOGOUT")
+    return {"success": True}
+
+
+@app.post("/api/student/logout")
+def student_logout(ctx: StudentCtx = Depends(student_auth)):
+    service._update_candidate(
+        ctx.slot["id"], ctx.cand["roll_number"], {"active_session_id": ""}
+    )
+    service.audit(
+        ctx.cand["roll_number"], "STUDENT", "STUDENT_LOGOUT", ctx.slot["id"]
+    )
+    return {"success": True}
+
+
+@app.get("/api/faculty/designations")
+def get_faculty_designations(user=Depends(faculty_auth)):
+    from exam_service import get_designations
+
+    return {"designations": get_designations()}
+
+
+@app.put("/api/faculty/designations")
+def update_faculty_designations(req: Dict[str, Any], user=Depends(super_admin)):
+    from exam_service import set_designations
+
+    items = req.get("designations") if isinstance(req, dict) else []
+    saved = set_designations(items or [])
+    service.audit(
+        user["email"],
+        user["role"],
+        "DESIGNATIONS_UPDATED",
+        details={"count": len(saved)},
+    )
+    return {"designations": saved}
 
 
 @app.post("/api/faculty/me/password")
@@ -3430,9 +3496,9 @@ def _public_candidate(c: Dict[str, Any]) -> Dict[str, Any]:
             elif verify_password("exam2026", h):
                 pub["password_plain"] = "exam2026"
             else:
-                pub["password_plain"] = cand_pw
-        elif roll:
-            pub["password_plain"] = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
+                pub["password_plain"] = ""
+        else:
+            pub["password_plain"] = ""
     return pub
 
 
@@ -3823,6 +3889,13 @@ def cand_reset_password(
     pw_hash = hash_password(pw, validate_strength=False)
     now_ts = utcnow()
     service._update_candidate(slot["id"], roll, {"password_hash": pw_hash, "password_plain": pw})
+    for c_row in repo.select("candidates", {"roll_number": roll.upper()}):
+        if c_row.get("slot_id") != slot["id"] and c_row.get("status") != "SUBMITTED":
+            service._update_candidate(
+                c_row["slot_id"],
+                roll.upper(),
+                {"password_hash": pw_hash, "password_plain": pw},
+            )
     repo.update(
         "academic_students",
         {
@@ -4039,13 +4112,22 @@ def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/evaluate")
-async def cand_evaluate(slot_id: str, roll: str, request: Request):
+async def cand_evaluate(
+    slot_id: str,
+    roll: str,
+    request: Request,
+    force: bool = Query(False),
+):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user)
-    return await service.evaluate_submission(slot_id, roll)
+    return await (
+        service.evaluate_submission(slot_id, roll, force=True)
+        if force
+        else service.evaluate_submission(slot_id, roll)
+    )
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/run")
@@ -4260,8 +4342,10 @@ def all_telemetry(
         raise HTTPException(
             403, "Invigilators do not have access to global system telemetry."
         )
-    rows = service.telemetry(None, since=since, min_severity=min_severity, limit=limit)
     slots = {s["id"]: s for s in service.list_slots(user=user)}
+    rows = service.telemetry(None, since=since, min_severity=min_severity, limit=limit)
+    if user.get("role") != "SUPER_ADMIN":
+        rows = [r for r in rows if r.get("slot_id") in slots]
     for r in rows:
         s = slots.get(r["slot_id"], {})
         r["exam_lab_id"] = s.get("exam_lab_id", "")
@@ -4282,7 +4366,10 @@ _eval_jobs_lock = threading.Lock()
 
 @app.post("/api/faculty/slots/{slot_id}/evaluate-all")
 async def slot_evaluate_all(
-    slot_id: str, request: Request, async_mode: Optional[bool] = Query(False)
+    slot_id: str,
+    request: Request,
+    async_mode: Optional[bool] = Query(False),
+    force: bool = Query(False),
 ):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
@@ -4316,8 +4403,14 @@ async def slot_evaluate_all(
                 nonlocal done_count
                 async with sem:
                     try:
-                        r = await service.evaluate_submission(
-                            slot["id"], s["roll_number"]
+                        r = await (
+                            service.evaluate_submission(
+                                slot["id"], s["roll_number"], force=True
+                            )
+                            if force
+                            else service.evaluate_submission(
+                                slot["id"], s["roll_number"]
+                            )
                         )
                         job_results[s["roll_number"]] = {
                             "score": r["score"],
@@ -4384,7 +4477,13 @@ async def slot_evaluate_all(
     async def _eval_one_sync(s):
         async with sem:
             try:
-                r = await service.evaluate_submission(slot["id"], s["roll_number"])
+                r = await (
+                    service.evaluate_submission(
+                        slot["id"], s["roll_number"], force=True
+                    )
+                    if force
+                    else service.evaluate_submission(slot["id"], s["roll_number"])
+                )
                 return s["roll_number"], {
                     "score": r["score"],
                     "max_score": r["max_score"],
@@ -4531,6 +4630,12 @@ def results_csv(slot_id: str, user=Depends(faculty_editor)):
     )
 
 
+def _safe_xlsx_val(v: Any) -> Any:
+    if isinstance(v, str) and v and v[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
 @app.get("/api/faculty/slots/{slot_id}/results.xlsx")
 def results_xlsx(slot_id: str, user=Depends(faculty_editor)):
     import openpyxl
@@ -4541,17 +4646,17 @@ def results_xlsx(slot_id: str, user=Depends(faculty_editor)):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Results"
-    ws.append([f"{slot['exam_title']} — {slot['exam_lab_id']}"])
+    ws.append([_safe_xlsx_val(f"{slot['exam_title']} — {slot['exam_lab_id']}")])
     ws.append(
         [
-            f"Subject: {slot.get('subject_name', '')}",
-            f"Faculty in charge: {slot.get('faculty_in_charge', '')}",
-            f"Year: {slot.get('target_year', '')}",
+            _safe_xlsx_val(f"Subject: {slot.get('subject_name', '')}"),
+            _safe_xlsx_val(f"Faculty in charge: {slot.get('faculty_in_charge', '')}"),
+            _safe_xlsx_val(f"Year: {slot.get('target_year', '')}"),
         ]
     )
     ws.append([])
     for r in _results_rows(slot["id"]):
-        ws.append(r)
+        ws.append([_safe_xlsx_val(x) for x in r])
     for cell in ws[4]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", start_color="1E3A8A")
@@ -4579,16 +4684,16 @@ def results_xlsx(slot_id: str, user=Depends(faculty_editor)):
     for t in service.telemetry(slot["id"], limit=5000):
         ws2.append(
             [
-                t["timestamp"],
-                t["roll_number"],
-                t.get("student_name"),
-                t.get("assigned_set"),
-                t["event_type"],
-                t["severity"],
+                _safe_xlsx_val(t["timestamp"]),
+                _safe_xlsx_val(t["roll_number"]),
+                _safe_xlsx_val(t.get("student_name")),
+                _safe_xlsx_val(t.get("assigned_set")),
+                _safe_xlsx_val(t["event_type"]),
+                _safe_xlsx_val(t["severity"]),
                 t["points"],
-                t["source"],
-                (t.get("details") or {}).get("detail", ""),
-                t.get("client_ip"),
+                _safe_xlsx_val(t["source"]),
+                _safe_xlsx_val((t.get("details") or {}).get("detail", "")),
+                _safe_xlsx_val(t.get("client_ip")),
             ]
         )
     buf = io.BytesIO()
@@ -4826,6 +4931,20 @@ def _build_export_zip(slot_id: str) -> bytes:
 
 _export_jobs: Dict[str, Dict[str, Any]] = {}
 _export_jobs_lock = threading.Lock()
+_export_executor_lock = threading.Lock()
+_export_executor = None
+
+
+def _submit_export_job(fn):
+    global _export_executor
+    with _export_executor_lock:
+        if _export_executor is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _export_executor = ThreadPoolExecutor(
+                max_workers=2, thread_name_prefix="export-worker"
+            )
+    _export_executor.submit(fn)
 
 
 @app.post("/api/faculty/slots/{slot_id}/export-job", status_code=202)
@@ -4895,7 +5014,7 @@ async def create_export_job(slot_id: str, request: Request):
                 "export_error", slot["id"], job_id=job_id, error=str(exc)
             )
 
-    threading.Thread(target=_worker, daemon=True, name=f"export-{job_id}").start()
+    _submit_export_job(_worker)
     return JSONResponse(
         status_code=202,
         content={
@@ -5044,8 +5163,25 @@ def add_subject(req: SubjectIn, user=Depends(faculty_editor)):
     code = req.subject_code.strip().upper()
     if not code or not req.subject_name.strip():
         raise HTTPException(400, "Code and name are required.")
-    existing = repo.select("academic_subjects", {"subject_code": code}, limit=1)
     now_ts = utcnow()
+    if req.id:
+        existing_by_id = repo.select("academic_subjects", {"id": req.id}, limit=1)
+        if existing_by_id:
+            repo.update(
+                "academic_subjects",
+                {
+                    "subject_code": code,
+                    "subject_name": req.subject_name.strip(),
+                    "department": req.department.strip(),
+                    "updated_at": now_ts,
+                },
+                {"id": req.id},
+            )
+            service.audit(user["email"], user["role"], "SUBJECT_SAVED", target=code)
+            return {
+                "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+            }
+    existing = repo.select("academic_subjects", {"subject_code": code}, limit=1)
     row = {
         "id": existing[0]["id"] if existing else f"sub-{code.lower()}",
         "subject_code": code,
@@ -5083,9 +5219,9 @@ def _public_student(s):
             elif verify_password("exam2026", h):
                 res["password_plain"] = "exam2026"
             else:
-                res["password_plain"] = cand
-        elif roll:
-            res["password_plain"] = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
+                res["password_plain"] = ""
+        else:
+            res["password_plain"] = ""
     return res
 
 
@@ -5141,7 +5277,7 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
                     "5": "5th Year",
                 }
                 mapped = m.get(year[:1], fallback_default)
-                if mapped in valid_years:
+                if mapped in valid_years or (not default_year and mapped in m.values()):
                     year = mapped
                 elif fallback_default in valid_years:
                     year = fallback_default
@@ -5149,10 +5285,8 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
                     year = valid_years[0]
                 else:
                     year = fallback_default
-    pw = str(d.get("password") or d.get("default_password") or "").strip()
-    if not pw:
-        # Default password pattern for lab exams: exam + roll[-5:] if roll has >= 5 chars, else exam2026
-        pw = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
+    pw_explicit = str(d.get("password") or d.get("default_password") or "").strip()
+    pw = pw_explicit or (f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026")
 
     # Hash password without strict validation for bulk imports (but log warning if weak)
     # MEDIUM-002: Faculty should use strong passwords when creating individual students
@@ -5165,6 +5299,7 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
         "email": str(d.get("email") or "").strip(),
         "password_hash": hash_password(pw, validate_strength=False),
         "password_plain": pw,
+        "_pw_explicit": bool(pw_explicit),
     }
 
 
@@ -5177,15 +5312,21 @@ def _upsert_students(rows: List[Dict[str, Any]]) -> int:
             for s in repo.select(
                 "academic_students",
                 {"roll_number": chunk},
-                columns="id,roll_number,created_at",
+                columns="id,roll_number,created_at,password_hash,password_plain",
             ):
                 existing[s["roll_number"]] = s
     now_ts = utcnow()
     for r in rows:
+        pw_explicit = r.pop("_pw_explicit", True)
         ex = existing.get(r["roll_number"])
         r["id"] = ex["id"] if ex else f"stu-{r['roll_number'].lower()}"
         r["created_at"] = ex["created_at"] if ex else now_ts
         r["updated_at"] = now_ts
+        if ex and not pw_explicit:
+            if ex.get("password_hash"):
+                r["password_hash"] = ex["password_hash"]
+            if ex.get("password_plain"):
+                r["password_plain"] = ex["password_plain"]
     for i in range(0, len(rows), 200):
         repo.upsert("academic_students", rows[i : i + 200], "roll_number")
     return len(rows)
@@ -5226,7 +5367,7 @@ async def upload_students(
     request: Request,
     file: UploadFile = File(...),
     target_year: Optional[str] = Form(None),
-    override_year: str = Form("true"),
+    override_year: str = Form("false"),
 ):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
@@ -5816,14 +5957,33 @@ def _monitor_tick(scan_deadlines: bool) -> None:
         if scan_deadlines
         else None
     )
-    for key in list(presence.keys()):
+    # Batch-fetch active candidates per slot to avoid N+1 DB lookups every 3s
+    slot_cands_cache: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    keys_snapshot = list(presence.keys())
+    active_slot_ids = set()
+    for sid, _ in keys_snapshot:
+        sl = service.get_slot(sid, use_cache=True)
+        if sl and sl["status"] == "LAUNCHED":
+            active_slot_ids.add(sid)
+    for sid in active_slot_ids:
+        try:
+            cands_list = repo.select("candidates", {"slot_id": sid}, limit=10000)
+            slot_cands_cache[sid] = {
+                str(c.get("roll_number") or "").upper(): c for c in cands_list
+            }
+        except Exception:
+            slot_cands_cache[sid] = {}
+
+    for key in keys_snapshot:
         slot_id, roll = key
         slot = service.get_slot(slot_id, use_cache=True)
         if not slot or slot["status"] != "LAUNCHED":
             if slot and slot["status"] == "COMPLETED":
                 presence.clear_slot(slot_id)
             continue
-        cand = service.get_candidate(slot_id, roll, fresh=True)
+        cand = (slot_cands_cache.get(slot_id) or {}).get(roll.upper())
+        if cand is None:
+            cand = service.get_candidate(slot_id, roll, fresh=True)
         is_cand_evac = presence.is_evacuated(slot_id, roll) or (
             bool(
                 cand

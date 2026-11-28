@@ -30,6 +30,21 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     cb.current = { onFullscreenChange, onServerResult, onBlocked, onThresholdExceeded };
   });
 
+  // Always keep fullscreen state synchronized even when proctoring traps are paused (e.g. locked)
+  useEffect(() => {
+    const syncFs = () => {
+      const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
   useEffect(() => {
     if (!enabled) return undefined;
     const last = {};
@@ -258,8 +273,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
       // 11. Restricted browser shortcuts (Ctrl+P, Ctrl+O, Ctrl+H, Ctrl+T, etc.)
       if (mod(e) && !e.altKey && MOD_BLOCKED.has(k)) {
-        const isEditorFind = (k === 'f' || k === 'h') && !!e.target?.closest?.('.monaco-editor');
-        if (!isEditorFind) {
+        const isEditorAllowed = ['f', 'h', 'd', 'k'].includes(k) && !!e.target?.closest?.('.monaco-editor');
+        if (!isEditorAllowed) {
           e.preventDefault();
           e.stopPropagation();
           report('BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
@@ -357,6 +372,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     // Multi-Vector DevTools & Multi-Monitor Periodic Watchdog
     let devOpen = false;
     let multiMon = false;
+    let debuggerHighSamples = 0;
 
     // Console getter trap for DevTools detection
     const consoleTrapElement = typeof document !== 'undefined' ? document.createElement('div') : null;
@@ -373,25 +389,36 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     }
 
     const poll = setInterval(() => {
-      // Vector 1: Viewport dimension shrinking delta
-      const w = window.outerWidth - window.innerWidth;
-      const h = window.outerHeight - window.innerHeight;
-      const open = w > 170 || h > 170;
+      // Vector 1: Viewport dimension shrinking delta (accounting for devicePixelRatio / zoom)
+      const dpr = window.devicePixelRatio || 1;
+      const wDiffRaw = window.outerWidth - window.innerWidth;
+      const hDiffRaw = window.outerHeight - window.innerHeight;
+      const wDiffScaled = window.outerWidth - window.innerWidth * dpr;
+      const hDiffScaled = window.outerHeight - window.innerHeight * dpr;
+      const w = dpr > 1 && wDiffScaled >= 0 ? Math.min(wDiffRaw, wDiffScaled) : wDiffRaw;
+      const h = dpr > 1 && hDiffScaled >= 0 ? Math.min(hDiffRaw, hDiffScaled) : hDiffRaw;
+      const open = w > 170 * dpr || h > 170 * dpr;
       if (open && !devOpen) {
-        report('DEVTOOLS_OPENED', `Viewport shrunk by ${w}x${h}px — docked developer tools detected`);
+        report('DEVTOOLS_OPENED', `Viewport shrunk by ${Math.round(w)}x${Math.round(h)}px — docked developer tools detected`);
         checkStrikes('Docked DevTools detected');
       }
       devOpen = open;
 
-      // Vector 2: Debugger timing statement trap
+      // Vector 2: Debugger timing statement trap (require >=3 consecutive high-delta samples)
       try {
         const t0 = performance.now();
         // eslint-disable-next-line no-debugger
         (function() { debugger; })();
         const dt = performance.now() - t0;
         if (dt > 120) {
-          report('DEVTOOLS_OPENED', `DevTools debugger timing trap triggered (${Math.round(dt)}ms latency)`);
-          checkStrikes('DevTools debugger trap');
+          debuggerHighSamples += 1;
+          if (debuggerHighSamples >= 3) {
+            debuggerHighSamples = 0;
+            report('DEVTOOLS_OPENED', `DevTools debugger timing trap triggered (${Math.round(dt)}ms latency)`);
+            checkStrikes('DevTools debugger trap');
+          }
+        } else {
+          debuggerHighSamples = 0;
         }
       } catch { /* ignore */ }
 

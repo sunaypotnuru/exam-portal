@@ -66,7 +66,10 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
   // When not in fullscreen, request on user interaction (click/touch/key)
   useEffect(() => {
     if (isFullscreen) return undefined;
-    const tryFs = () => {
+    const tryFs = (e) => {
+      if (e?.type === 'keydown' && e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) {
+        return;
+      }
       onReenterFullscreen?.();
     };
     window.addEventListener('click', tryFs, { capture: true });

@@ -264,7 +264,18 @@ export default function FacultyView() {
     return () => window.removeEventListener('uai:faculty-unauthorized', on);
   }, []);
 
-  const logout = () => { tokens.setFaculty(null); setUser(null); window.location.hash = ''; };
+  const logout = async () => {
+    if (tokens.faculty()) {
+      try {
+        await facultyApi.logout();
+      } catch {
+        /* ensure local sign-out even if token already expired or offline */
+      }
+    }
+    tokens.setFaculty(null);
+    setUser(null);
+    window.location.hash = '';
+  };
 
   return (
     <ToastProvider>
