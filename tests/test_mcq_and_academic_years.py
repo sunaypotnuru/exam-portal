@@ -506,9 +506,40 @@ def test_custom_cohort_and_department_persistence(client, fac):
     assert created_slot["target_year"] == "2nd Year(Div A)(1 - 33)"
     assert created_slot["department"] == "Data Science & AI"
 
-    # 6. Clean up: restore default 4-years and default departments
+    # 6. Test separate cohort file uploads with override_year=true
+    csv_div_b = (
+        "Roll Number,Full Name,Year,Department,Section\n"
+        "2026DIVB01,Student Div B 1,2nd Year,Computer Science & Engineering,B\n"
+        "2026DIVB02,Student Div B 2,2nd Year,Computer Science & Engineering,B\n"
+    )
+    r_up_b = client.post(
+        "/api/faculty/students/upload",
+        files={"file": ("div_b.csv", csv_div_b.encode("utf-8"), "text/csv")},
+        data={"target_year": "2nd Year(Div B)(1 - 32)", "override_year": "true"},
+        headers=fac,
+    )
+    assert r_up_b.status_code == 200
+    assert r_up_b.json()["enrolled_count"] == 2
+
+    # Query 2nd Year(Div B)(1 - 32)
+    r_list_b = client.get("/api/faculty/students?year=2nd Year(Div B)(1 - 32)", headers=fac)
+    assert r_list_b.status_code == 200
+    b_rolls = [s["roll_number"] for s in r_list_b.json()["students"]]
+    assert "2026DIVB01" in b_rolls
+    assert "2026DIVB02" in b_rolls
+    assert test_roll not in b_rolls  # Div A student is NOT in Div B cohort
+
+    # Query 2nd Year(Div A)(1 - 33)
+    r_list_a = client.get("/api/faculty/students?year=2nd Year(Div A)(1 - 33)", headers=fac)
+    assert r_list_a.status_code == 200
+    a_rolls = [s["roll_number"] for s in r_list_a.json()["students"]]
+    assert test_roll in a_rolls
+    assert "2026DIVB01" not in a_rolls  # Div B students are NOT in Div A cohort
+
+    # 7. Clean up: restore default 4-years and default departments
     standard = ["1st Year", "2nd Year", "3rd Year", "4th Year"]
     client.put("/api/faculty/academic-years", json={"years": standard}, headers=fac)
     client.put("/api/faculty/departments", json={"departments": depts}, headers=fac)
+
 
 

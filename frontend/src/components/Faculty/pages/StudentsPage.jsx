@@ -15,7 +15,11 @@ export default function StudentsPage({ user }) {
   const [form, setForm] = useState({ roll_number: '', full_name: '', section: '', email: '', password: 'exam2026', department: '', year: '' });
   const [editingStudent, setEditingStudent] = useState(null);
   const [bulk, setBulk] = useState('');
+  const [bulkCohort, setBulkCohort] = useState('');
+  const [bulkDept, setBulkDept] = useState('');
   const [file, setFile] = useState(null);
+  const [uploadCohort, setUploadCohort] = useState('');
+  const [uploadOverride, setUploadOverride] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null);
   const editor = user?.role !== 'INVIGILATOR';
@@ -59,15 +63,56 @@ export default function StudentsPage({ user }) {
       setBusy(false);
     }
   };
-  const addOne = () => act(() => facultyApi.addStudent({
-    ...form,
-    year: form.year || currentDefaultYear,
-    department: form.department || currentDefaultDept,
-  }), `${form.roll_number} saved`);
+
+  const openAddModal = () => {
+    setForm({
+      roll_number: '',
+      full_name: '',
+      section: '',
+      email: '',
+      password: 'exam2026',
+      department: currentDefaultDept,
+      year: currentDefaultYear,
+    });
+    setDialog('add');
+  };
+
+  const openBulkModal = () => {
+    setBulk('');
+    setBulkCohort(currentDefaultYear);
+    setBulkDept(currentDefaultDept);
+    setDialog('bulk');
+  };
+
+  const openUploadModal = () => {
+    setFile(null);
+    setUploadCohort(currentDefaultYear);
+    setUploadOverride(true);
+    setDialog('upload');
+  };
+
+  const addOne = () => {
+    const targetCohort = form.year || currentDefaultYear;
+    return act(
+      () => facultyApi.addStudent({
+        ...form,
+        year: targetCohort,
+        department: form.department || currentDefaultDept,
+      }),
+      () => {
+        if (targetCohort && targetCohort !== 'ALL') {
+          setYear(targetCohort);
+        }
+        return `${form.roll_number} saved into ${targetCohort}`;
+      }
+    );
+  };
 
   const editOne = () => act(() => facultyApi.addStudent({ ...editingStudent }), `${editingStudent.roll_number} updated`);
 
   const addBulk = () => {
+    const targetCohort = bulkCohort || currentDefaultYear;
+    const targetDept = bulkDept || currentDefaultDept;
     const students = bulk.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
       const [roll_number, full_name, password, section, dept, yr] = l.split(/[,\t]/).map((x) => (x || '').trim());
       return {
@@ -75,13 +120,33 @@ export default function StudentsPage({ user }) {
         full_name: full_name || roll_number,
         password: password || 'exam2026',
         section,
-        department: dept || currentDefaultDept,
-        year: yr || currentDefaultYear,
+        department: dept || targetDept,
+        year: yr || targetCohort,
       };
     });
-    return act(() => facultyApi.bulkStudents(students), (r) => `${r.enrolled_count} saved${r.errors?.length ? `, ${r.errors.length} error(s)` : ''}`);
+    return act(
+      () => facultyApi.bulkStudents(students),
+      (r) => {
+        if (targetCohort && targetCohort !== 'ALL') {
+          setYear(targetCohort);
+        }
+        return `${r.enrolled_count} saved into ${targetCohort}${r.errors?.length ? `, ${r.errors.length} error(s)` : ''}`;
+      }
+    );
   };
-  const upload = () => act(() => facultyApi.uploadStudents(file, currentDefaultYear), (r) => `Imported ${r.enrolled_count} student(s)${r.errors?.length ? ` · ${r.errors.length} row error(s)` : ''}`);
+
+  const upload = () => {
+    const targetCohort = uploadCohort || currentDefaultYear;
+    return act(
+      () => facultyApi.uploadStudents(file, targetCohort, uploadOverride),
+      (r) => {
+        if (targetCohort && targetCohort !== 'ALL') {
+          setYear(targetCohort);
+        }
+        return `Imported ${r.enrolled_count} student(s) into ${targetCohort}${r.errors?.length ? ` · ${r.errors.length} row error(s)` : ''}`;
+      }
+    );
+  };
   const resetPw = (s) => { const pw = window.prompt(`New password for ${s.roll_number}:`, 'exam2026'); if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)'); };
   const del = (s) => {
     executeWithConfirm({
@@ -140,9 +205,9 @@ export default function StudentsPage({ user }) {
         {editor && <div className="f-btn-row">
           <a className="f-btn" href={downloadUrl('/faculty/students/template')}><Download size={15} /> Excel template</a>
           <button className="f-btn" onClick={exportDirectoryCsv} title="Export current student list as CSV"><FileSpreadsheet size={15} /> Export CSV</button>
-          <button className="f-btn" onClick={() => setDialog('upload')}><Upload size={15} /> Import Excel / CSV</button>
-          <button className="f-btn" onClick={() => setDialog('bulk')}><ClipboardList size={15} /> Paste list</button>
-          <button className="f-btn f-btn-primary" onClick={() => setDialog('add')}><UserPlus size={15} /> Add student</button>
+          <button className="f-btn" onClick={openUploadModal}><Upload size={15} /> Import Excel / CSV</button>
+          <button className="f-btn" onClick={openBulkModal}><ClipboardList size={15} /> Paste list</button>
+          <button className="f-btn f-btn-primary" onClick={openAddModal}><UserPlus size={15} /> Add student</button>
         </div>}
       </div>
       <div className="f-toolbar">
@@ -223,16 +288,62 @@ export default function StudentsPage({ user }) {
       )}
 
       {dialog === 'bulk' && (
-        <Modal title={`Paste students ${year === 'ALL' ? '' : `— ${year}`}`} subtitle="One per line: roll number, name, password, section (password & section optional)." onClose={() => setDialog(null)} width={640}
+        <Modal title="Paste students list" subtitle="One per line: roll number, name, password, section (password & section optional)." onClose={() => setDialog(null)} width={640}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !bulk.trim()} onClick={addBulk}>Save all</button></>}>
+          <div className="f-grid2" style={{ marginBottom: 12 }}>
+            <Field label="Target Academic Cohort / Section *">
+              <select value={bulkCohort || currentDefaultYear} onChange={(e) => setBulkCohort(e.target.value)} style={{ width: '100%' }}>
+                {academicYears.map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </Field>
+            <Field label="Department">
+              <select value={bulkDept || currentDefaultDept} onChange={(e) => setBulkDept(e.target.value)} style={{ width: '100%' }}>
+                {departmentsList.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+            </Field>
+          </div>
           <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'2026CS101, Aarav Sharma, exam2026, A\n2026CS102, Diya Patel'} />
         </Modal>
       )}
       {dialog === 'upload' && (
-        <Modal title="Import from Excel / CSV" subtitle="Columns detected automatically: Roll Number, Full Name, Year, Department, Section, Email, Password." onClose={() => setDialog(null)} width={560}
+        <Modal title="Import from Excel / CSV" subtitle="Columns detected automatically: Roll Number, Full Name, Year, Department, Section, Email, Password." onClose={() => setDialog(null)} width={580}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !file} onClick={upload}>{busy ? 'Importing…' : 'Import'}</button></>}>
-          <input type="file" accept=".xlsx,.csv" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          <p className="f-muted" style={{ marginTop: 10, fontSize: '.8rem' }}>Rows without a Year column go into <b>{currentDefaultYear}</b>. Existing roll numbers are updated.</p>
+          <div style={{ marginBottom: 14 }}>
+            <Field label="Target Academic Cohort / Section *">
+              <select
+                value={uploadCohort || currentDefaultYear}
+                onChange={(e) => setUploadCohort(e.target.value)}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: 6, fontSize: '.9rem' }}
+              >
+                {academicYears.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <Field label="Select Excel (.xlsx) or CSV file *">
+              <input type="file" accept=".xlsx,.csv" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+            </Field>
+          </div>
+          <div style={{ padding: '12px 14px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                style={{ marginTop: 3 }}
+                checked={uploadOverride}
+                onChange={(e) => setUploadOverride(e.target.checked)}
+              />
+              <div>
+                <strong style={{ fontSize: '.88rem', color: '#0f172a' }}>
+                  Assign all uploaded students to {uploadCohort || currentDefaultYear}
+                </strong>
+                <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.35 }}>
+                  Enables importing a separate file for each section or division even if the file's "Year" column says "2nd Year" or is empty.
+                </p>
+              </div>
+            </label>
+          </div>
         </Modal>
       )}
 

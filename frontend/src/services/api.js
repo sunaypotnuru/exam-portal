@@ -308,7 +308,13 @@ export const facultyApi = {
   students: (year) => f('GET', `/faculty/students${year && year !== 'ALL' ? `?year=${enc(year)}` : ''}`),
   addStudent: (body) => f('POST', '/faculty/students', body),
   bulkStudents: (students) => f('POST', '/faculty/students/bulk', { students }),
-  uploadStudents: (file, target_year) => { const fd = new FormData(); fd.append('file', file); fd.append('target_year', target_year); return f('POST', '/faculty/students/upload', fd); },
+  uploadStudents: (file, target_year, override_year = true) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (target_year) fd.append('target_year', target_year);
+    fd.append('override_year', override_year ? 'true' : 'false');
+    return f('POST', '/faculty/students/upload', fd);
+  },
   deleteStudent: (roll) => f('DELETE', `/faculty/students/${enc(roll)}`),
   studentPassword: (roll, password) => f('POST', `/faculty/students/${enc(roll)}/password`, { password }),
   users: () => f('GET', '/faculty/users'),

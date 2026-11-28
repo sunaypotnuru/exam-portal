@@ -5085,10 +5085,14 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
         raise ValueError(str(exc))
 
     valid_years = get_academic_years()
-    fallback_default = default_year or (valid_years[0] if valid_years else "1st Year")
-    year = str(d.get("year") or fallback_default).strip()
+    fallback_default = default_year if (default_year and default_year in valid_years) else (valid_years[0] if valid_years else "1st Year")
+    year = str(d.get("year") or "").strip()
 
-    if year not in valid_years:
+    if not year:
+        year = fallback_default
+    elif year in valid_years:
+        pass
+    else:
         matched = False
         for vy in valid_years:
             if vy.lower() == year.lower():
@@ -5096,20 +5100,25 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
                 matched = True
                 break
         if not matched:
-            m = {
-                "1": "1st Year",
-                "2": "2nd Year",
-                "3": "3rd Year",
-                "4": "4th Year",
-                "5": "5th Year",
-            }
-            mapped = m.get(year[:1], fallback_default)
-            if mapped in valid_years:
-                year = mapped
-            elif valid_years:
-                year = valid_years[0]
+            if default_year and default_year in valid_years:
+                year = default_year
             else:
-                year = fallback_default
+                m = {
+                    "1": "1st Year",
+                    "2": "2nd Year",
+                    "3": "3rd Year",
+                    "4": "4th Year",
+                    "5": "5th Year",
+                }
+                mapped = m.get(year[:1], fallback_default)
+                if mapped in valid_years:
+                    year = mapped
+                elif fallback_default in valid_years:
+                    year = fallback_default
+                elif valid_years:
+                    year = valid_years[0]
+                else:
+                    year = fallback_default
     pw = str(d.get("password") or d.get("default_password") or "exam2026").strip()
 
     # Hash password without strict validation for bulk imports (but log warning if weak)
@@ -5180,11 +5189,15 @@ def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
 
 @app.post("/api/faculty/students/upload")
 async def upload_students(
-    request: Request, file: UploadFile = File(...), target_year: str = Form("1st Year")
+    request: Request,
+    file: UploadFile = File(...),
+    target_year: Optional[str] = Form(None),
+    override_year: str = Form("true"),
 ):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
+    is_override = str(override_year).strip().lower() in ("true", "1", "yes")
     name = (file.filename or "").lower()
     MAX_ROSTER_SIZE = 10 * 1024 * 1024  # 10 MB
     data = await file.read(MAX_ROSTER_SIZE + 1)
@@ -5260,17 +5273,33 @@ async def upload_students(
     hmap = map_header(rows[0])
     if "roll_number" not in hmap:
         raise HTTPException(400, "A 'Roll Number' column is required.")
+    valid_years = get_academic_years()
+    clean_target = (target_year or "").strip()
+    if clean_target and clean_target not in valid_years:
+        for vy in valid_years:
+            if vy.lower() == clean_target.lower():
+                clean_target = vy
+                break
+
     for r in rows[1:]:
         if not r or not any(r):
             continue
         rec = {f: (r[i] if i < len(r) else None) for f, i in hmap.items()}
-        if not rec.get("year"):
-            rec["year"] = target_year
+        file_yr = str(rec.get("year") or "").strip()
+
+        # If override is requested AND clean_target is valid, assign clean_target
+        if is_override and clean_target in valid_years:
+            rec["year"] = clean_target
+        # Else if file_yr is empty or not in valid_years, assign clean_target if valid
+        elif not file_yr or (file_yr not in valid_years and not any(vy.lower() == file_yr.lower() for vy in valid_years)):
+            if clean_target in valid_years:
+                rec["year"] = clean_target
+
         records.append({k: ("" if v is None else str(v)) for k, v in rec.items()})
     rows_ok, errors = [], []
     for i, d in enumerate(records):
         try:
-            rows_ok.append(_student_row(d, target_year))
+            rows_ok.append(_student_row(d, clean_target if clean_target in valid_years else None))
         except ValueError as exc:
             errors.append(f"row {i + 2}: {exc}")
     n = await run_in_threadpool(_upsert_students, rows_ok)
