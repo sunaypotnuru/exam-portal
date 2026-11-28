@@ -1997,17 +1997,22 @@ class Watchdog:
 
     def _terminate_kiosk_browser(self) -> None:
         """Terminates the kiosk browser process holding profile locks so workstation recovers."""
-        if not IS_WINDOWS:
-            return
-        try:
-            os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM chrome.exe >nul 2>&1')
-            os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM msedge.exe >nul 2>&1')
-            subprocess.run([
-                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and ($_.CommandLine -like '*ExamProctor*' -or $_.CommandLine -like '*UAIExam*' -or $_.CommandLine -like '*kiosk_profile*' -or $_.CommandLine -like '*--kiosk*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, **_hidden_spawn_kwargs())
-        except Exception:
-            pass
+        if IS_WINDOWS:
+            try:
+                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM chrome.exe >nul 2>&1')
+                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM msedge.exe >nul 2>&1')
+                subprocess.run([
+                    "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                    "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and ($_.CommandLine -like '*ExamProctor*' -or $_.CommandLine -like '*UAIExam*' -or $_.CommandLine -like '*kiosk_profile*' -or $_.CommandLine -like '*--kiosk*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, **_hidden_spawn_kwargs())
+            except Exception:
+                pass
+        else:
+            try:
+                subprocess.run(["pkill", "-f", "kiosk_profile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+                subprocess.run(["pkill", "-f", "--kiosk"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+            except Exception:
+                pass
 
     def _write_flag(self) -> None:
         target_dirs = [self.state_dir]
