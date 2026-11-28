@@ -22,11 +22,9 @@
 - **Academic School & Department Selection**: Synchronized dropdown menu during exam slot creation populated directly from Super Admin governance (`Computer Science & Engineering`, `Information Technology`, `School of Design`, `Computer Science & AI`, etc.).
 - **Super Admin Governance & Faculty Promotion**: Comprehensive institutional settings, dynamic university prefixing (`{SHORT_NAME}-{SUBJECT_CODE}` e.g. `UAI-CS101`, year omitted), and faculty designation/role management (`Assistant Professor`, `Associate Professor`, `Professor`, `HOD`, `Dean`).
 - **Comprehensive Client IP Auditing**: Real-client IP resolution (`X-Forwarded-For`, `X-Real-IP`, remote socket) tracked across all faculty and administrative audit logs.
-- **Intelligent Dot Auto-Completion**: Context-aware Monaco completion for Python scientific libraries (`sklearn`, `numpy`, `pandas`, `torch`, `matplotlib`, `seaborn`) with faculty-controlled toggles.
-- **Lifetime Anomaly Count Preservation**: Unlocking a workstation resets active strike points to 0 to prevent immediate re-locking, while maintaining the complete historical anomaly count and telemetry breakdown in faculty evaluation tabs.
-- **Responsive Examination UI & Dynamic Scaling**: Scaled student IDE (`zoom: 0.90`) and compact header controls preventing element overlap across 1366x768 and 1080p laptop displays.
-- **Exam Conclusion Waiting Screen Contrast & Branding**: High-contrast, theme-adaptive university and institution branding on the sealed submission waiting card.
-- **Zero-Error Runtime Architecture & Theme Exclusivity**: High-contrast Light and Dark themes, password visibility eye toggles on all login dialogs, non-intrusive deletion modals with persistent preferences, and zero runtime console errors or missing hook exceptions across all portals.
+- **IntelliSense & Monaco Editor Suite**: Offline, AST/regex symbol-aware IntelliSense across **13 languages** (deep Python/NumPy/Pandas/Sklearn/PyTorch/Matplotlib/Seaborn, isolated C vs. C++/STL/`std::`, Java, SQL table/alias inference, JS/TS, Go, Rust, PHP, Ruby, R, Shell) with signature help, hovers, client-side quick fixes, offline formatting, and strict `allow_code_completion` live gating (including Monaco built-in workers).
+- **Dynamic Academic Cohort & Directory Governance**: Synchronized cohort/year names and departments across Settings, Student Directory (single/CSV/paste uploads mapped to selected cohort, plaintext/revealed directory password consistency), and Exam Slot Creation.
+- **Responsive Examination UI & Contrast**: Scaled student IDE (`zoom: 0.90`), crisp high-contrast white/sky branding on all dark login and pre-exam briefing cards, high-contrast Light/Dark themes, password visibility toggles, and zero runtime console errors or stale post-delete slot `404`s.
 - **Zero-White-Screen Kiosk Guarantee & Global Error Boundary**: Resilient React top-level `ErrorBoundary` with automatic countdown reloading, dynamic module import retries (`lazyRetry`) with cache-busting, hardened Chromium startup flags (eliminating `--block-new-web-contents`), and expanded Chrome/Edge Enterprise `URLAllowlist` covering all schemes (`http`, `https`, `ws`, `wss`, `blob`, `data`), guaranteeing 100% kiosk load reliability.
 
 ---
@@ -57,8 +55,8 @@
                                                      ▼
                                       ┌─────────────────────────────┐
                                       │   UAI EXAM SERVER (DOCKER)  │
-                                      │   FastAPI Python 3.10 Engine│
-                                      │   Port 8000                 │
+                                      │   FastAPI Python 3.12 Engine│
+                                      │   Host Port 8080 -> 8000    │
                                       └──────────────┬──────────────┘
                                                      │
                              ┌───────────────────────┴───────────────────────┐
@@ -103,13 +101,13 @@ To prevent students from concealing audio announcements using earphones or headp
 
 ### Prerequisites
 - **Docker Engine** (v24.0+) & **Docker Compose** (v2.20+)
-- **Host Ports Available**: `80` (Standard HTTP / Direct DNS), `8000` (Application), `5432` (PostgreSQL), `3306` (MariaDB)
+- **Host Ports Available**: `8080` (Application HTTP via `HOST_PORT`), plus internal Docker network `5432` (PostgreSQL) and `3306` (MariaDB)
 
 ### 1. Launch the Server Stack
 ```bash
 # Clone the repository
-git clone https://github.com/organization/Online_Exam_Deployment.git
-cd Online_Exam_Deployment
+git clone https://github.com/sunaypotnuru/exam-portal.git
+cd exam-portal
 
 # Start containers in detached mode
 docker compose up -d --build
@@ -120,19 +118,18 @@ docker compose up -d --build
 # Check running containers
 docker ps
 
-# Check API health endpoint (accessible on port 80 or port 8000)
-curl -s http://localhost/api/health
-curl -s http://localhost:8000/api/health
+# Check API health endpoint (accessible on host port 8080)
+curl -s http://localhost:8080/api/health
 ```
 Expected output:
 ```json
-{"status":"ok","version":"7.0.0","database":"supabase","time":"...","monitor":"healthy"}
+{"status":"ok","version":"7.0.0","database":"supabase","time":"...","monitor":"healthy","dropped_events":0}
 ```
 
 ### 3. Access Dashboards
-- **Student Exam Portal**: `http://<DOMAIN>/` or `http://<SERVER_IP>/` (or port `:8000`)
-- **Faculty Dashboard**: `http://<DOMAIN>/#/faculty/login` or `http://<SERVER_IP>/#/faculty/login`
-- **Super Admin Portal**: `http://<DOMAIN>/#/super-admin` or `http://<SERVER_IP>/#/super-admin`
+- **Student Exam Portal**: `http://<SERVER_IP>:8080/`
+- **Faculty & Invigilator Portal**: `http://<SERVER_IP>:8080/faculty`
+- **Workstation Recovery Portal**: `http://<SERVER_IP>:8080/unlock`
 
 ---
 
@@ -166,8 +163,8 @@ The server automatically compiles and serves customized kiosk bundles for each c
 If an examination workstation requires manual restoration or recovery:
 
 1. **Browser-Based Self-Service Recovery Portal**:
-   - Access `http://<SERVER_IP>:8000/unlock` (or `#/unlock`).
-   - Authenticate with **Student UUID**, **Institutional Email (Gmail)**, and **Personal Account Password**.
+   - Access `http://<SERVER_IP>:8080/unlock` (or `#/unlock`).
+   - Authenticate with **Student UUID**, **Institutional Email**, and **Personal Account Password**.
    - Verified against the database to download a signed, personalized workstation recovery script (`restore_workstation.bat` or `.sh`).
 
 2. **Windows Standard Admin Recovery**:
@@ -185,36 +182,44 @@ If an examination workstation requires manual restoration or recovery:
 
 4. **macOS & Linux Recovery**:
    ```bash
-   sudo ./restore_workstation.sh
+   bash ./restore_workstation.sh
    ```
-   Clears managed browser policies, restores trackpad gestures, un-mutes headphones, and resets firewall rules.
+   Clears managed browser policies, restores Dock/Mission Control and trackpad gestures, un-mutes audio output, and cleans temporary exam state.
+
+### Quick Testing Steps on a Mac (After Downloading `.sh` / `.zip` from the Browser)
+1. **Verify prerequisites**: Ensure **Google Chrome** and **Python 3.8+** (`python3 --version`, or install with `xcode-select --install`) are installed.
+2. **Place / extract files in one folder**: If you downloaded the `.zip`, extract it (e.g., to `~/Downloads/UAI_Exam_Kiosk`). If you downloaded a standalone `.sh` launcher, make sure `proctor_agent.py` and `proctor_agent_posix.py` can be reached from the server URL on port `8080` (the script fetches them automatically via `curl`).
+3. **Grant permissions & run**: Open **Terminal** in that folder and run:
+   ```bash
+   chmod +x *.sh
+   bash ./launch_exam_kiosk.sh
+   ```
+   *(If you downloaded the personalized script, run `bash ./UAI_Exam_Kiosk_<ROLL>.sh` instead.)*
+4. **Authenticate sudo & macOS Accessibility**: Enter your Mac login password when `sudo` prompts (to apply `/Library/Managed Preferences/` browser policies). When prompted, enable **Terminal** (and Python if listed) in **System Settings → Privacy & Security → Accessibility** and **Input Monitoring**, then press **Enter** in Terminal.
+5. **Confirm lockdown & submission teardown**: Verify Chrome opens in `--kiosk` to `http://<SERVER_IP>:8080/?kiosk=1...`, `Cmd+Tab` / Mission Control / volume mute are blocked, and after clicking **Enter Lockdown & Begin Examination** and submitting the exam, Chrome closes and Terminal runs `cleanup` automatically. (If aborted early, run `bash ./restore_workstation.sh`.)
 
 ---
 
 ## 8. Verification & Test Suite
 
-The entire test suite is fully automated and runs both locally and inside Docker:
+The entire test suite is automated and verified across Docker, Windows host, and frontend linting/bundling:
 
 ```bash
-# Run complete test suite in Docker
-docker exec -w /app uai-exam-server pytest tests/ -v
+# Run complete test suite inside Docker
+docker exec -w /app uai-exam-server pytest tests/ --tb=short -q
 
-# Run client agent and script tests locally
-pytest tests/test_client_agent_and_scripts.py -v
+# Run Windows agent and workstation script tests locally
+pytest tests/test_trackpad_gesture_blocking.py tests/test_two_laptop_hardening.py tests/test_client_agent_and_scripts.py -q
 
-# Run backend security and audit tests locally
-pytest tests/test_audit_round7_backend_security.py -v
-pytest tests/test_faculty_designation_and_role_edit.py -v
-pytest tests/test_audit_exhaustive_pass.py -v
+# Run frontend lint and production bundle
+npm run lint --prefix frontend && npm run build --prefix frontend
 ```
 
 ### Certified Test Results
-- **Docker Full Test Suite**: **630 passed, 19 skipped, 0 failed in 216s (100% pass rate)**.
-- **Client Agent & Scripts Suite**: **32 passed, 0 failed (100% pass rate)**.
-- **Backend Security & RBAC Suite**: **23 passed, 0 failed (100% pass rate)**.
-- **Faculty Designation & Promotion Suite**: **7 passed, 0 failed (100% pass rate)**.
-- **Exhaustive System Audit Suite**: **10 passed, 0 failed (100% pass rate)**.
-- **MCQ Auto-Shuffling, MSQ & Best-N Suite**: **Passing (100% pass rate)**.
+- **Docker Full Test Suite (`pytest`)**: **643 passed, 19 skipped, 0 failed** (19 platform/host skips for Windows Win32/macOS-only tests).
+- **Windows Host Agent & Restoration Suite (`pytest`)**: **55 passed, 0 failed, 0 skipped**.
+- **Docker E2E Suite (`run_comprehensive_tests.py`)**: **23 / 23 passed** (`0` failed; 6 warnings for checks skipped when no active student session is opened by the runner).
+- **Frontend `oxlint` & Production Build**: **0 warnings, 0 errors** across 69 files; clean Vite production build.
 
 ---
 

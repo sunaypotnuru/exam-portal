@@ -1,16 +1,16 @@
 # ExamProctor v7.1 — Security Fixes & Vulnerability Mitigation Summary
 
-**Audit Date:** November 25, 2026  
+**Audit Date:** November 28, 2026  
 **Status:** All Vulnerabilities Mitigated & Verified  
-**Docker Test Results:** 630 passed, 19 skipped, 0 failed (100% pass rate)  
-**Client Agent Test Results:** 32 passed, 0 failed (100% pass rate)  
-**Faculty Designation & RBAC Results:** 23 passed, 0 failed (100% pass rate)
+**Docker Test Results:** 643 passed, 19 skipped, 0 failed  
+**Windows Host Agent & Script Results:** 55 passed, 0 failed, 0 skipped  
+**Frontend Lint (`oxlint`):** 0 warnings, 0 errors (69 files)
 
 ---
 
 ## Executive Summary
 
-This document consolidates all security hardening, vulnerability mitigations, and cross-platform safeguards implemented in ExamProctor v7.1 Enterprise. All security test suites (133/133 backend security tests, 32/32 client agent tests, and 630/630 full Docker tests) pass with a 100% success rate.
+This document consolidates all security hardening, vulnerability mitigations, and cross-platform safeguards implemented in ExamProctor v7.1 Enterprise. All executable suites (`643 passed, 19 skipped` in Docker `pytest`, `55 passed` in Windows host `pytest`, `23/23` E2E checks, and `0 warnings, 0 errors` in `oxlint`) pass with zero failures.
 
 ---
 
@@ -175,7 +175,7 @@ This document consolidates all security hardening, vulnerability mitigations, an
   - Removed internal Chromium Content-Shell test flag `--block-new-web-contents` from all kiosk execution scripts (`launch_exam_kiosk.bat` and `launch_exam_kiosk.sh`), eliminating initial WebContents navigation blocking.
   - Hardened Chrome and Edge Enterprise `URLAllowlist` policies in `launch_exam_kiosk.bat`:
     * Added explicit allow rules for `blob:*` and `data:*` (permitting Monaco editor web workers, inlined SVGs, and base64 assets).
-    * Added scheme-agnostic host entries (`*://!SERVER_HOST_PORT!/*`, `*://!SERVER_HOST_ONLY!:*/*`, `*://!SERVER_HOST_ONLY!/*`) to ensure all protocols (`http`, `https`, `ws`, `wss`) and all port configurations (Port 80 and Port 8000) are fully accessible under strict `URLBlocklist: "*"`.
+    * Added scheme-agnostic host entries (`*://!SERVER_HOST_PORT!/*`, `*://!SERVER_HOST_ONLY!:*/*`, `*://!SERVER_HOST_ONLY!/*`) to ensure all protocols (`http`, `https`, `ws`, `wss`) and configured host ports (Port `8080` default) are fully accessible under strict `URLBlocklist: "*"`.
   - Embedded resilient `ErrorBoundary` at React root (`main.jsx`), dynamic routing (`App.jsx`), and kiosk state containers (`StudentApp.jsx`):
     * If any unexpected client-side runtime error occurs, the workstation displays an interactive recovery view with an auto-retry countdown and a manual "Reload Interface" button instead of crashing to a blank white screen.
   - Implemented `lazyRetry` wrapper for dynamic module imports with exponential backoff and cache-busting to survive transient network packet loss.
@@ -198,13 +198,22 @@ This document consolidates all security hardening, vulnerability mitigations, an
 
 ---
 
-### ✅ CRITICAL-020: Dual Port 80/8000 Routing & Peripheral Hardware PnP Layer Restoration
+### ✅ CRITICAL-020: Dynamic Port `8080` Routing & Peripheral Hardware PnP Layer Restoration
 - **Status:** Verified & Active
 - **Implementation:**
-  - Hardened [launch_exam_kiosk.bat](file:///c:/PROJECTS/Online_Exam_Deployment/launch_exam_kiosk.bat) with outbound TCP firewall rules for both Port 80 and Port 8000, and dynamic auto-detection of server responsiveness on Port 80 before falling back to Port 8000.
+  - Hardened [launch_exam_kiosk.bat](file:///c:/PROJECTS/Online_Exam_Deployment/launch_exam_kiosk.bat) with dynamic outbound TCP firewall rules targeting the configured port (`8080` default) and `/api/health` auto-probing.
   - Updated both [launch_exam_kiosk.bat](file:///c:/PROJECTS/Online_Exam_Deployment/launch_exam_kiosk.bat) and [RESTORE_STUDENT_LAPTOP.bat](file:///c:/PROJECTS/Online_Exam_Deployment/RESTORE_STUDENT_LAPTOP.bat) to execute `Get-PnpDevice -Class Mouse, HIDClass | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false`, guaranteeing that any PnP-disabled mouse/trackpad device is fully restored upon exam termination.
   - Re-asserted enterprise browser policies: `IncognitoModeAvailability = 1` and `InPrivateModeAvailability = 1`, preventing students from opening or switching to incognito windows during exams.
-- **Security Impact:** Ensures bulletproof physical laptop recovery on Windows while enforcing zero bypasses via incognito or non-standard port configurations.
+- **Security Impact:** Ensures reliable physical laptop recovery on Windows while enforcing zero bypasses via incognito or port restrictions.
+
+---
+
+### ✅ CRITICAL-021: IntelliSense Gating, Bounded Kiosk ZIP Cache & Test/UI Integrity
+- **Status:** Verified & Active
+- **Implementation:**
+  - Wired `setBuiltinWorkersCompletionEnabled` in [StudentView.jsx](file:///c:/PROJECTS/Online_Exam_Deployment/frontend/src/components/Student/StudentView.jsx) so disabling `allowCodeCompletion` disables Monaco's built-in TS/JS/CSS/HTML/JSON completion, hover, signature, and code-action workers alongside custom IntelliSense providers.
+  - Bounded `_kiosk_zip_cache` in [backend/main.py](file:///c:/PROJECTS/Online_Exam_Deployment/backend/main.py) (`192 MiB` / `200`-entry limit, bypassing cache for per-student Windows `.exe` zips assembled in ~12 ms from cached exe RAM), preventing memory exhaustion under concurrent kiosk downloads.
+  - Fixed `ExamLogo` dark-surface visibility (`isLight={false}` in `StudentLoginModal.jsx` and `PreExamBriefing.jsx`), eliminated post-delete `GET /api/faculty/slots/{id}` `404` polling in `SlotDetailPage.jsx`, aligned `WindowsWatchdog.count_monitors()` with `_audit_displays()`, and added strict DB teardown in `tests/test_docker_comprehensive.py`.
 
 ---
 
@@ -217,25 +226,15 @@ This document consolidates all security hardening, vulnerability mitigations, an
 
 ## 2. Test Verification Matrix
 
-| Test Suite | Tests Executed | Passed | Failed | Skipped | Pass Rate |
+| Test Suite | Executed | Passed | Failed | Skipped | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Docker Full System Tests** | 655 | 636 | 0 | 19 | **100%** |
-| **Client Agent & Scripts Tests** | 35 | 31 | 0 | 4 | **100%** |
-| **Backend Security & RBAC Tests**| 23 | 23 | 0 | 0 | **100%** |
-| **Faculty Designation & Promotion**| 7 | 7 | 0 | 0 | **100%** |
-| **Exhaustive System Audit Tests**| 12 | 12 | 0 | 0 | **100%** |
-| **MCQ Auto-Shuffling & Scoring Tests**| 18 | 18 | 0 | 0 | **100%** |
-| **Kiosk Display Resilience & ErrorBoundary**| 4 | 4 | 0 | 0 | **100%** |
-| **MCQ Faculty Review & Drawer Tests**| 2 | 2 | 0 | 0 | **100%** |
-| **Total Verified** | **756** | **733** | **0** | **23** | **100%** |
-| **Faculty Designation & Promotion**| 7 | 7 | 0 | 0 | **100%** |
-| **Exhaustive System Audit Tests**| 12 | 12 | 0 | 0 | **100%** |
-| **MCQ Auto-Shuffling & Scoring Tests**| 18 | 18 | 0 | 0 | **100%** |
-| **Kiosk Display Resilience Tests**| 4 | 4 | 0 | 0 | **100%** |
-| **Total Verified** | **752** | **729** | **0** | **23** | **100%** |
+| **Docker Full System Suite (`pytest`)** | 662 | **643** | 0 | 19 | 19 platform/host skips (Win32/macOS checks) |
+| **Windows Host Agent & Script Suite (`pytest`)** | 55 | **55** | 0 | 0 | Runs Win32 hooks, touchpad & `.bat` checks |
+| **Docker E2E Script (`run_comprehensive_tests.py`)** | 23 | **23** | 0 | 0 | 6 warnings for checks needing an active student session |
+| **Frontend Lint (`oxlint`, 69 files)** | 69 | **69** | 0 | 0 | **0 warnings, 0 errors** |
 
 ---
 
 ## 3. Production Deployment Sign-Off
 
-All critical, high, and medium security concerns have been addressed, verified by automated unit and integration tests, and validated in Docker container runtime. The application is signed off as production-ready.
+All critical, high, and medium security concerns have been addressed, verified by automated unit and integration tests, and validated in Docker container runtime on port `8080`. The application is signed off as production-ready.

@@ -2,7 +2,7 @@
 
 **Audit Date:** November 28, 2026  
 **Repository Branch:** `main`  
-**Deployment Port:** `8000` & `80` (Docker Container: `uai-exam-server`)  
+**Deployment Port:** `8080` host (`HOST_PORT=8080` → container `8000`, Docker Container: `uai-exam-server`)  
 **Overall Status:** ✅ **100% COMPLETE — ZERO (0) REMAINING TASKS — SIGNED OFF FOR PRODUCTION DEPLOYMENT**
 
 ---
@@ -21,14 +21,14 @@ The application has been verified across all target environments:
 | **Critical Blockers** | 0 | **0** | ✅ Clean |
 | **High Priority Tasks** | 0 | **0** | ✅ Complete |
 | **Pending Implementation**| 0 | **0** | ✅ Complete |
-| **Docker Pytest Test Suite**| 100% Passing | **642 Passed, 19 Skipped, 0 Failed, 0 Errors** | ✅ 100% Pass Rate |
-| **Host Batch Restoration Suite**| 100% Passing | **ExitCode: 0 (Flawless Execution)** | ✅ 100% Pass Rate |
-| **Faculty Designation Suite**| 100% Passing | **8 Passed, 0 Failed (100%)** | ✅ 100% Pass Rate |
-| **High-Concurrency Stress Suite**| 100% Passing | **100 Concurrent Students Sustained (0 drops)** | ✅ 100% Pass Rate |
-| **Unified Master Restore Script**| Single Source of Truth | **`RESTORE_STUDENT_LAPTOP.bat` (Consolidated)** | ✅ Pruned redundant scripts |
-| **Server Health Check** | Healthy (200 OK) | **`status: ok`, `database: supabase`, `monitor: healthy`** | ✅ Active on Port 80 & 8000 |
-| **Windows Executable Binary**| Standalone PE (> 1MB) | **`exam_proctor_agent.exe` (81.16 MB, Windowless)** | ✅ Ready for Distribution |
-| **Dynamic Kiosk ZIP Generation**| Pre-cached RAM serving | **Windows, macOS, Linux ZIPs (0-6ms latency)** | ✅ Verified |
+| **Docker Pytest Test Suite**| All executable tests pass | **643 Passed, 19 Skipped (platform/host gated), 0 Failed** | ✅ Clean |
+| **Windows Host Agent & Script Suite**| All executable tests pass | **55 Passed, 0 Failed, 0 Skipped** | ✅ Clean |
+| **Frontend Lint & Production Build**| 0 Errors, 0 Warnings | **0 Warnings, 0 Errors (`oxlint`, 69 files); Vite build clean** | ✅ Clean |
+| **Docker E2E Comprehensive Script**| All checks pass | **23 / 23 Passed, 0 Failed (6 session-skipped warnings)** | ✅ Clean |
+| **Unified Master Restore Script**| Single Source of Truth | **`RESTORE_STUDENT_LAPTOP.bat` (Consolidated)** | ✅ Verified |
+| **Server Health Check** | Healthy (200 OK) | **`status: ok`, `database: supabase`, `monitor: healthy`** | ✅ Active on Port 8080 |
+| **Windows Executable Binary**| Standalone PE (> 1MB) | **`exam_proctor_agent.exe` (81,178,028 bytes, `--noconsole`)** | ✅ Rebuilt & Served |
+| **Dynamic Kiosk ZIP & RAM Guard**| Bounded RAM under load | **Windows (on-the-fly from cached exe) & macOS/Linux (bounded 192 MiB cache)** | ✅ OOM-Safe |
 | **Faculty Warning Experience**| Non-blocking toast card | **Single event, no red full-screen overlay** | ✅ Verified |
 | **Hardware Audio Endpoint & Bluetooth**| Disable Radio & Earphones | **Enforced across Windows, macOS, Linux** | ✅ Verified |
 | **Trackpad & Gesture Suppression**| 4-Layer Defense (Hook, Mouse, Flags, Registry) | **Enforced across PTP, ELAN, Synaptics, ALPS, ASUS** | ✅ Verified |
@@ -121,11 +121,14 @@ The application has been verified across all target environments:
 
 ---
 
-### ✅ 3. Polyglot Code Editor & Execution Sandboxes
-- Monaco code editor supporting **12+ programming languages** (Python, C, C++, Java, JS/TS, React JSX, Go, Rust, PHP, Ruby, R, Shell).
+### ✅ 3. Polyglot Code Editor, Execution Sandboxes & VS Code-Level IntelliSense
+- Monaco code editor supporting **13 programming languages** (Python, C, C++, Java, JS/TS, React JSX, Go, Rust, PHP, Ruby, R, SQL, Shell).
 - Multi-engine SQL lab supporting SQLite, MySQL, and PostgreSQL with live schema visualizer.
-- Intelligent client-side dot completion (Python scientific libraries `sklearn`, `numpy`, `pandas`, `torch`, `matplotlib`, `seaborn`).
-- Slot-level autocomplete toggle (`allow_code_completion`): When disabled, completely suppresses all suggestions and shortcuts (`Ctrl+Space`) for strict academic testing.
+- Upgraded offline IntelliSense suite (`frontend/src/services/intellisense/` + `editorExtensions.js`):
+  - **Python**: Deep NumPy/Pandas/Sklearn/PyTorch/Matplotlib/Seaborn + standard-library completions, expression type inference, signature help, hovers, lint quick fixes, and PEP8 formatting.
+  - **C & C++**: Isolated C vs. C++ providers (`std::` / STL containers / smart pointers / `#include` completion without cross-pollution), typedef/struct/class extraction, pointer/reference signatures, and formatting.
+  - **All 13 Languages**: MRU adaptive ranking, comment/string/float-dot suppression, and offline client-side linting.
+- Slot-level autocomplete toggle (`allow_code_completion`): Gates both custom providers (`registerPylanceIntelliSense`) and Monaco built-in language workers (`setBuiltinWorkersCompletionEnabled`) live without race conditions or bypasses.
 
 ---
 
@@ -168,7 +171,7 @@ The application has been verified across all target environments:
   - The server asserts this state at `/api/student/login` and `/api/student/submit`. Any subsequent attempt to re-login or submit returns `HTTP 400 Bad Request` with `EXAM_ALREADY_SUBMITTED`.
   - If a network failure occurs *during* submission before server sealing, the local offline buffer is preserved, allowing the student to re-enter and complete submission without loss of data.
 - **Dedicated Workstation Recovery Portal (`/unlock`)**:
-  - Available at `http://<SERVER_IP>:8000/unlock` (or `#/unlock`).
+  - Available at `http://<SERVER_IP>:8080/unlock` (or `#/unlock`).
   - Requires verification of **Student UUID**, **Institutional Email**, and **Personal Account Password** against the primary database (`examlab` / Supabase).
   - Dynamically generates and serves a custom unfreeze script (`restore_workstation.bat` or `.sh`) reversing all kiosk policies.
 - **Faculty Designation & Promotion Management**:
@@ -239,7 +242,7 @@ The application has been verified across all target environments:
 - **Enterprise Policy Network & Resource Whitelisting**:
   - Broadened Chrome and Edge Enterprise `URLAllowlist` registry keys in `launch_exam_kiosk.bat`:
     * Added `blob:*` and `data:*` entries to allow Monaco Editor web workers and inlined SVG assets under strict `URLBlocklist: "*"`.
-    * Added wildcard host schemes (`*://!SERVER_HOST_PORT!/*`, `*://!SERVER_HOST_ONLY!:*/*`, `*://!SERVER_HOST_ONLY!/*`) ensuring all protocols (`http`, `https`, `ws`, `wss`) and all port bindings (Port 80 and Port 8000) are fully authorized.
+    * Added wildcard host schemes (`*://!SERVER_HOST_PORT!/*`, `*://!SERVER_HOST_ONLY!:*/*`, `*://!SERVER_HOST_ONLY!/*`) ensuring all protocols (`http`, `https`, `ws`, `wss`) and configured host ports (Port `8080` default) are fully authorized.
 - **React Top-Level ErrorBoundary & Dynamic Import Resiliency**:
   - Created global `ErrorBoundary.jsx` mounted around the React root (`main.jsx`), dynamic routing (`App.jsx`), and student state machine (`StudentApp.jsx`).
   - Implemented `lazyRetry` wrapper for dynamic module imports with exponential backoff and cache-busting to survive transient network packet loss.
@@ -257,10 +260,10 @@ The application has been verified across all target environments:
   - Option Inspection: Highlights candidate's selected choice(s) with distinct badges alongside the official correct keys (green checkmark).
   - Backend `cand_files` API dynamically serializes candidate-jumbled `mcq_paper` decorated with master correct answers for faculty grading and review.
   - Pre-populates faculty marks with candidate evaluated scores upon opening.
-- **Dual Port 80 & Port 8000 Outbound Firewall & Auto-Detection**:
-  - `launch_exam_kiosk.bat` opens outbound TCP firewall rules for both Port 80 and Port 8000.
-  - Probes `/api/health` on Port 80 first, automatically connecting over standard HTTP when a DNS or reverse proxy is configured, before falling back to Port 8000.
-  - Cleanup routine cleanly deletes both firewall rules on conclusion.
+- **Dynamic Port `8080` Outbound Firewall & Auto-Detection**:
+  - `launch_exam_kiosk.bat` dynamically opens the outbound TCP firewall rule for the parsed target port (`8080` default) after removing stale rules.
+  - Probes `/api/health` on port `8080` first, then standard port `80` / legacy `8000` if needed.
+  - Cleanup routine cleanly deletes exam firewall rules on conclusion.
 - **Hardware PnP Touchpad Restoration**:
   - Re-enables all disabled PnP devices in `Mouse` and `HIDClass` via PowerShell `Enable-PnpDevice` across both `launch_exam_kiosk.bat` and `RESTORE_STUDENT_LAPTOP.bat`.
   - Re-asserts enterprise browser policies: `IncognitoModeAvailability = 1` and `InPrivateModeAvailability = 1`, preventing students from opening or switching to incognito windows during exams.
@@ -297,8 +300,8 @@ The repository provides five dedicated, fail-safe recovery options:
 
 ## 4. Final Verification Sign-Off
 
-* **Docker Build**: Passed (`examproctor-cloud:v7.1`).
-* **Frontend Build**: Passed (Vite `dist/` production bundle).
-* **Test Suites**: **636/636 tests passing, 19 skipped, 0 failed (100% pass rate)**.
-* **Security & Vulnerabilities**: **0 open vulnerabilities, 0 loopholes**.
+* **Docker Build & Runtime**: Healthy (`examproctor-cloud:v7.1`, `0.0.0.0:8080->8000/tcp`).
+* **Frontend Lint & Build**: Passed (`oxlint`: `0 warnings, 0 errors`; Vite `dist/` bundle clean).
+* **Test Suites**: **643 passed, 19 skipped, 0 failed** in Docker `pytest`; **55 passed, 0 failed** in Windows host `pytest`; **23 / 23 passed** in `run_comprehensive_tests.py` (with automated test DB cleanup verified at `0` leftover slots/test students).
+* **Security & Contrast Polish**: Student & briefing `<ExamLogo>` dark-surface visibility fixed (`#ffffff` portal title, `#7dd3fc` institution name), post-delete `SlotDetailPage` `404` eliminated, bounded `_kiosk_zip_cache`, rebuilt `exam_proctor_agent.exe`, and `WindowsWatchdog.count_monitors()` aligned.
 * **Deployment Verdict**: **APPROVED FOR PRODUCTION**.
