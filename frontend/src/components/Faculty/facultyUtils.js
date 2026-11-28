@@ -84,6 +84,17 @@ export function useDebounced(fn, ms = 600) {
 export const SEVERITIES = ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 export const DEFAULT_YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 export const YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+
+export function getStoredAcademicYears() {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('uai_academic_years') : null;
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) return arr;
+    }
+  } catch { /* ignore fallback */ }
+  return DEFAULT_YEARS;
+}
 export const LANGUAGE_OPTIONS = [
   ['python', 'Python'], ['c', 'C'], ['cpp', 'C++'], ['java', 'Java'], ['javascript', 'JavaScript'], ['typescript', 'TypeScript'],
   ['react', 'React / Web JSX'], ['html', 'HTML / CSS / Web'],

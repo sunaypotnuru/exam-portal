@@ -83,6 +83,47 @@ def set_academic_years(years: List[str]) -> List[str]:
     return clean
 
 
+DEFAULT_DEPARTMENTS = [
+    "Computer Science & Engineering",
+    "Information Technology",
+    "School of Design",
+    "Computer Science & AI",
+    "Data Science & Analytics",
+    "Cybersecurity & Networks",
+    "Software Engineering",
+    "Electronics & Communication Engineering",
+    "School of Business & Management",
+    "School of Liberal Arts & Sciences",
+]
+
+
+def get_departments() -> List[str]:
+    """Retrieve configured academic departments/schools from system_settings or default."""
+    try:
+        rows = repo.select("system_settings", {"key": "departments"}, limit=1)
+        if rows and rows[0].get("value"):
+            loaded = json.loads(rows[0]["value"])
+            if isinstance(loaded, list) and loaded:
+                return [str(d).strip() for d in loaded if str(d).strip()]
+    except Exception:
+        pass
+    return list(DEFAULT_DEPARTMENTS)
+
+
+def set_departments(departments: List[str]) -> List[str]:
+    """Updates configured academic departments/schools in system_settings."""
+    clean = [str(d).strip() for d in departments if str(d).strip()]
+    if not clean:
+        raise ServiceError(400, "At least one academic department is required.")
+    payload = json.dumps(clean)
+    repo.upsert(
+        "system_settings",
+        {"key": "departments", "value": payload, "updated_at": utcnow()},
+        "key",
+    )
+    return clean
+
+
 class ServiceError(Exception):
     def __init__(self, status: int, detail: str):
         super().__init__(detail)

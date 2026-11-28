@@ -975,9 +975,22 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
 
   const load = useCallback(() => {
     facultyApi.academicYears()
-      .then((r) => setYears(r.years || ['1st Year', '2nd Year', '3rd Year', '4th Year']))
+      .then((r) => {
+        const list = r.years || ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+        setYears(list);
+        try { localStorage.setItem('uai_academic_years', JSON.stringify(list)); } catch {}
+      })
       .catch((e) => toast(e.message, 'error'))
       .finally(() => setLoading(false));
+
+    facultyApi.departments?.()
+      .then((r) => {
+        if (r?.departments?.length) {
+          setDepartments(r.departments);
+          try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
+        }
+      })
+      .catch(() => {});
   }, [toast]);
 
   useEffect(() => {
@@ -993,6 +1006,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
     try {
       const res = await facultyApi.setAcademicYears(updated);
       setYears(res.years);
+      try { localStorage.setItem('uai_academic_years', JSON.stringify(res.years)); } catch {}
       toast('Academic cohorts updated successfully.', 'success');
       setEditingIdx(null);
     } catch (e) {
@@ -1109,6 +1123,16 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   };
 
   // Department handlers
+  const saveDepartments = async (updated) => {
+    setDepartments(updated);
+    try { localStorage.setItem('uai_faculty_departments', JSON.stringify(updated)); } catch {}
+    try {
+      await facultyApi.setDepartments?.(updated);
+    } catch (e) {
+      console.warn('Could not sync departments to backend:', e);
+    }
+  };
+
   const handleAddDepartment = (e) => {
     e.preventDefault();
     const clean = newDepartment.trim();
@@ -1118,8 +1142,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       return;
     }
     const updated = [...departments, clean];
-    setDepartments(updated);
-    localStorage.setItem('uai_faculty_departments', JSON.stringify(updated));
+    saveDepartments(updated);
     setNewDepartment('');
     toast('Department added', 'success');
   };
@@ -1138,8 +1161,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       setConfirmModal,
       onConfirm: () => {
         const updated = departments.filter((_, i) => i !== idx);
-        setDepartments(updated);
-        localStorage.setItem('uai_faculty_departments', JSON.stringify(updated));
+        saveDepartments(updated);
         toast('Department removed', 'info');
       },
     });
@@ -1152,8 +1174,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       confirmText: 'Reset Departments',
       confirmStyle: 'warning',
       onConfirm: () => {
-        setDepartments(DEFAULT_DEPARTMENTS);
-        localStorage.setItem('uai_faculty_departments', JSON.stringify(DEFAULT_DEPARTMENTS));
+        saveDepartments(DEFAULT_DEPARTMENTS);
         toast('Departments reset to defaults', 'success');
       },
     });

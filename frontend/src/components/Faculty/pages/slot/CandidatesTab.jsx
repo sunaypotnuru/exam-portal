@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   UserPlus, Users, Shuffle, Trash2, Search, FileSpreadsheet,
   Upload, Key, Send, TimerReset, Printer, KeyRound,
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal, executeWithConfirm } from '../../common';
-import { useAsync, useToast, useDebounced, YEARS } from '../../facultyUtils';
+import { useAsync, useToast, useDebounced, getStoredAcademicYears } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
@@ -18,11 +18,21 @@ export default function CandidatesTab({ slot, editor, user }) {
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState({ roll_number: '', full_name: '', password: '', assigned_set: '' });
   const [enroll, setEnroll] = useState({ year: slot.target_year || 'ALL', rolls: '' });
+  const [academicYears, setAcademicYears] = useState(getStoredAcademicYears);
   const [bulkCsv, setBulkCsv] = useState('');
   const [activeCandidate, setActiveCandidate] = useState(null);
   const [newPw, setNewPw] = useState('');
   const [extendMins, setExtendMins] = useState('15');
   const [confirmModal, setConfirmModal] = useState(null);
+
+  useEffect(() => {
+    facultyApi.academicYears().then((r) => {
+      if (r?.years?.length) {
+        setAcademicYears(r.years);
+        try { localStorage.setItem('uai_academic_years', JSON.stringify(r.years)); } catch {}
+      }
+    }).catch(() => {});
+  }, []);
 
   const cands = (data?.candidates || []).filter((c) => {
     if (q && !`${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase())) return false;
@@ -545,7 +555,10 @@ export default function CandidatesTab({ slot, editor, user }) {
           <Field label="Academic year">
             <select value={enroll.year} onChange={(e) => setEnroll({ ...enroll, year: e.target.value })}>
               <option value="ALL">All years</option>
-              {YEARS.map((y) => <option key={y}>{y}</option>)}
+              {enroll.year && enroll.year !== 'ALL' && !academicYears.includes(enroll.year) && (
+                <option value={enroll.year}>{enroll.year}</option>
+              )}
+              {academicYears.map((y) => <option key={y} value={y}>{y}</option>)}
             </select>
           </Field>
           <Field label="…or specific roll numbers" hint="Comma / space / newline separated. Overrides the year.">

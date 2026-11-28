@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Modal, Field, Toggle } from './common';
-import { YEARS, LANGUAGE_OPTIONS, useToast, getStoredDepartments } from './facultyUtils';
+import { getStoredAcademicYears, getStoredDepartments, LANGUAGE_OPTIONS, useToast } from './facultyUtils';
 import { facultyApi } from '../../services/api';
 import { useBranding } from '../../hooks/useBranding';
 
@@ -26,8 +26,8 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const live = slot?.status === 'LAUNCHED';
   const toast = useToast();
   const [subjects, setSubjects] = useState([]);
-  const [academicYears, setAcademicYears] = useState(YEARS);
-  const [departmentsList] = useState(getStoredDepartments);
+  const [academicYears, setAcademicYears] = useState(getStoredAcademicYears);
+  const [departmentsList, setDepartmentsList] = useState(getStoredDepartments);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [availableUsers, setAvailableUsers] = useState([]);
@@ -45,8 +45,8 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     subject_name: slot?.subject_name || '',
     faculty_in_charge: slot?.faculty_in_charge || user?.full_name || '',
     faculty_email: slot?.faculty_email || user?.email || '',
-    target_year: slot?.target_year || '1st Year',
-    department: slot?.department || user?.department || 'Computer Science & Engineering',
+    target_year: slot?.target_year || (getStoredAcademicYears()[0] || '1st Year'),
+    department: slot?.department || user?.department || (getStoredDepartments()[0] || 'Computer Science & Engineering'),
     room: slot?.room || '',
     instructions: slot?.instructions || '',
     entry_password: slot?.entry_password || randomPw('entry-'),
@@ -102,8 +102,35 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   useEffect(() => {
     facultyApi.subjects().then((r) => setSubjects(r.subjects || [])).catch(() => {});
     facultyApi.users().then((r) => setAvailableUsers(r.users || [])).catch(() => {});
-    facultyApi.academicYears().then((r) => { if (r?.years?.length) setAcademicYears(r.years); }).catch(() => {});
-  }, []);
+    facultyApi.academicYears().then((r) => {
+      if (r?.years?.length) {
+        setAcademicYears(r.years);
+        try { localStorage.setItem('uai_academic_years', JSON.stringify(r.years)); } catch {}
+        if (!slot) {
+          setF((prev) => ({
+            ...prev,
+            target_year: (prev.target_year && (r.years.includes(prev.target_year) || prev.target_year === 'ALL'))
+              ? prev.target_year
+              : (r.years[0] || '1st Year'),
+          }));
+        }
+      }
+    }).catch(() => {});
+    facultyApi.departments?.().then((r) => {
+      if (r?.departments?.length) {
+        setDepartmentsList(r.departments);
+        try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
+        if (!slot) {
+          setF((prev) => ({
+            ...prev,
+            department: (prev.department && r.departments.includes(prev.department))
+              ? prev.department
+              : (r.departments[0] || prev.department),
+          }));
+        }
+      }
+    }).catch(() => {});
+  }, [slot]);
 
   useEffect(() => {
     if (!slot) {
@@ -266,7 +293,13 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
             </select>
           </Field>
           <Field label="Target year">
-            <select value={f.target_year} onChange={set('target_year')} disabled={live}>{academicYears.map((y) => <option key={y} value={y}>{y}</option>)}<option value="ALL">All years</option></select>
+            <select value={f.target_year} onChange={set('target_year')} disabled={live}>
+              {f.target_year && f.target_year !== 'ALL' && !academicYears.includes(f.target_year) && (
+                <option value={f.target_year}>{f.target_year}</option>
+              )}
+              {academicYears.map((y) => <option key={y} value={y}>{y}</option>)}
+              <option value="ALL">All years</option>
+            </select>
           </Field>
           <Field label="Exam title *" span={2}><input required value={f.exam_title} onChange={set('exam_title')} disabled={live} /></Field>
           <Field label="Room / Lab"><input value={f.room} onChange={set('room')} placeholder="e.g. Lab 3, Block B" /></Field>

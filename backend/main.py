@@ -86,8 +86,11 @@ from exam_service import (
     YEARS,
     ServiceError,
     get_academic_years,
-    service,
     set_academic_years,
+    get_departments,
+    set_departments,
+    DEFAULT_DEPARTMENTS,
+    service,
     set_codes,
 )
 from main_state import BOOT_TIME, presence
@@ -752,6 +755,10 @@ class MCQSubmitReq(BaseModel):
 
 class AcademicYearsReq(BaseModel):
     years: List[str]
+
+
+class DepartmentsReq(BaseModel):
+    departments: List[str]
 
 
 class FacultyLogin(BaseModel):
@@ -3192,6 +3199,30 @@ def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(faculty_auth)
         raise HTTPException(exc.status, exc.detail)
 
 
+@app.get("/api/faculty/departments")
+def faculty_get_departments(user=Depends(faculty_auth)):
+    return {"departments": get_departments()}
+
+
+@app.put("/api/faculty/departments")
+def faculty_set_departments(req: DepartmentsReq, user=Depends(faculty_auth)):
+    if user.get("role") not in ("FACULTY", "SUPER_ADMIN"):
+        raise HTTPException(403, "Invigilators cannot modify academic departments.")
+    try:
+        updated = set_departments(req.departments)
+        service.audit(
+            user["email"],
+            user["role"],
+            "DEPARTMENTS_UPDATED",
+            None,
+            "SYSTEM",
+            {"departments": updated},
+        )
+        return {"departments": updated}
+    except ServiceError as exc:
+        raise HTTPException(exc.status, exc.detail)
+
+
 # =============================================================================
 # Faculty API — slots
 # =============================================================================
@@ -5045,23 +5076,40 @@ def students(year: Optional[str] = None, user=Depends(faculty_auth)):
     }
 
 
-def _student_row(d: Dict[str, Any], default_year: str = "1st Year") -> Dict[str, Any]:
+def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[str, Any]:
     from exam_service import validate_roll as _validate_roll
 
     try:
         roll = _validate_roll(d.get("roll_number", ""))
     except ValueError as exc:
         raise ValueError(str(exc))
-    year = str(d.get("year") or default_year).strip()
-    if year not in YEARS:
-        m = {
-            "1": "1st Year",
-            "2": "2nd Year",
-            "3": "3rd Year",
-            "4": "4th Year",
-            "5": "5th Year",
-        }
-        year = m.get(year[:1], default_year)
+
+    valid_years = get_academic_years()
+    fallback_default = default_year or (valid_years[0] if valid_years else "1st Year")
+    year = str(d.get("year") or fallback_default).strip()
+
+    if year not in valid_years:
+        matched = False
+        for vy in valid_years:
+            if vy.lower() == year.lower():
+                year = vy
+                matched = True
+                break
+        if not matched:
+            m = {
+                "1": "1st Year",
+                "2": "2nd Year",
+                "3": "3rd Year",
+                "4": "4th Year",
+                "5": "5th Year",
+            }
+            mapped = m.get(year[:1], fallback_default)
+            if mapped in valid_years:
+                year = mapped
+            elif valid_years:
+                year = valid_years[0]
+            else:
+                year = fallback_default
     pw = str(d.get("password") or d.get("default_password") or "exam2026").strip()
 
     # Hash password without strict validation for bulk imports (but log warning if weak)

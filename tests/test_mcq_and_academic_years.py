@@ -430,3 +430,85 @@ def test_faculty_cand_pause_gating(client, fac):
     )
     assert r_pause.status_code == 400
     assert "Viva voce pause is not permitted for MCQ" in r_pause.json()["detail"]
+
+
+def test_custom_cohort_and_department_persistence(client, fac):
+    """Verify custom academic cohorts (e.g. '2nd Year(Div A)(1 - 33)') and departments are preserved."""
+    from exam_service import get_departments, set_departments
+
+    # 1. Test Departments Service & Endpoints
+    depts = get_departments()
+    assert len(depts) >= 1
+    new_depts = ["Computer Science & Engineering", "Data Science & AI", "School of Design"]
+    r_put_dept = client.put("/api/faculty/departments", json={"departments": new_depts}, headers=fac)
+    assert r_put_dept.status_code == 200
+    assert r_put_dept.json()["departments"] == new_depts
+    r_get_dept = client.get("/api/faculty/departments", headers=fac)
+    assert r_get_dept.status_code == 200
+    assert r_get_dept.json()["departments"] == new_depts
+
+    # 2. Test Custom Academic Cohorts (like user's: 2nd Year(Div A)(1 - 33))
+    custom_cohorts = [
+        "2nd Year(Div A)(1 - 33)",
+        "2nd Year(Div A)(34 - 66)",
+        "2nd Year(Div B)(1 - 32)",
+        "2nd Year(Div B)(32 - 64)",
+    ]
+    r_put_years = client.put("/api/faculty/academic-years", json={"years": custom_cohorts}, headers=fac)
+    assert r_put_years.status_code == 200
+    assert r_put_years.json()["years"] == custom_cohorts
+
+    # 3. Add student with custom cohort
+    test_roll = f"TESTCOHORT{int(time.time())}"
+    r_add_stud = client.post(
+        "/api/faculty/students",
+        json={
+            "roll_number": test_roll,
+            "full_name": "Cohort Test Student",
+            "year": "2nd Year(Div A)(1 - 33)",
+            "department": "Data Science & AI",
+            "section": "A",
+            "email": f"{test_roll.lower()}@universalai.in",
+            "password": "Password#123",
+        },
+        headers=fac,
+    )
+    assert r_add_stud.status_code == 200
+
+    # 4. Filter directory by this specific custom cohort
+    r_list = client.get(f"/api/faculty/students?year=2nd Year(Div A)(1 - 33)", headers=fac)
+    assert r_list.status_code == 200
+    students_in_cohort = r_list.json()["students"]
+    matching = [s for s in students_in_cohort if s["roll_number"] == test_roll]
+    assert len(matching) == 1
+    assert matching[0]["year"] == "2nd Year(Div A)(1 - 33)"
+    assert matching[0]["department"] == "Data Science & AI"
+
+    # 5. Create slot targeted at this custom cohort
+    slot_res = client.post(
+        "/api/faculty/slots",
+        json={
+            "exam_lab_id": f"TEST-COHORT-SLOT-{int(time.time())}",
+            "exam_title": "Cohort Specific Exam",
+            "faculty_in_charge": "Prof. Test",
+            "target_year": "2nd Year(Div A)(1 - 33)",
+            "department": "Data Science & AI",
+            "entry_password": "entry-pass-1",
+            "finish_password": "finish-pass-1",
+            "exam_type": "LAB",
+            "allow_viva_pause": False,
+            "duration_mins": 90,
+        },
+        headers=fac,
+    )
+    assert slot_res.status_code == 200
+    created_slot = slot_res.json()["slot"]
+    assert created_slot["target_year"] == "2nd Year(Div A)(1 - 33)"
+    assert created_slot["department"] == "Data Science & AI"
+
+    # 6. Clean up: restore default 4-years and default departments
+    standard = ["1st Year", "2nd Year", "3rd Year", "4th Year"]
+    client.put("/api/faculty/academic-years", json={"years": standard}, headers=fac)
+    client.put("/api/faculty/departments", json={"departments": depts}, headers=fac)
+
+
