@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Edit2, FileSpreadsheet } from 'lucide-react';
+import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Edit2, FileSpreadsheet, Eye, EyeOff, Copy, Check } from 'lucide-react';
 import { Empty, Modal, Field, FacultyConfirmModal, executeWithConfirm } from '../common';
 import { useAsync, useToast, getStoredAcademicYears, getStoredDepartments } from '../facultyUtils';
 import { facultyApi, downloadUrl } from '../../../services/api';
@@ -12,7 +12,7 @@ export default function StudentsPage({ user }) {
   const { data, reload, loading } = useAsync(() => facultyApi.students(year), [year]);
   const [q, setQ] = useState('');
   const [dialog, setDialog] = useState(null);
-  const [form, setForm] = useState({ roll_number: '', full_name: '', section: '', email: '', password: 'exam2026', department: '', year: '' });
+  const [form, setForm] = useState({ roll_number: '', full_name: '', section: '', email: '', password: '', department: '', year: '' });
   const [editingStudent, setEditingStudent] = useState(null);
   const [bulk, setBulk] = useState('');
   const [bulkCohort, setBulkCohort] = useState('');
@@ -22,8 +22,11 @@ export default function StudentsPage({ user }) {
   const [uploadOverride, setUploadOverride] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null);
+  const [showAllPasswords, setShowAllPasswords] = useState(false);
+  const [revealedPasswords, setRevealedPasswords] = useState({});
+  const [copiedRoll, setCopiedRoll] = useState(null);
   const editor = user?.role !== 'INVIGILATOR';
-  const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email}`.toLowerCase().includes(q.toLowerCase()));
+  const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email} ${s.password_plain || ''}`.toLowerCase().includes(q.toLowerCase()));
 
   useEffect(() => {
     facultyApi.academicYears().then((r) => {
@@ -70,7 +73,7 @@ export default function StudentsPage({ user }) {
       full_name: '',
       section: '',
       email: '',
-      password: 'exam2026',
+      password: '',
       department: currentDefaultDept,
       year: currentDefaultYear,
     });
@@ -115,10 +118,12 @@ export default function StudentsPage({ user }) {
     const targetDept = bulkDept || currentDefaultDept;
     const students = bulk.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
       const [roll_number, full_name, password, section, dept, yr] = l.split(/[,\t]/).map((x) => (x || '').trim());
+      const cleanRoll = (roll_number || '').toUpperCase();
+      const autoPw = cleanRoll.length >= 5 ? `exam${cleanRoll.slice(-5)}` : 'exam2026';
       return {
-        roll_number,
-        full_name: full_name || roll_number,
-        password: password || 'exam2026',
+        roll_number: cleanRoll,
+        full_name: full_name || cleanRoll,
+        password: password || autoPw,
         section,
         department: dept || targetDept,
         year: yr || targetCohort,
@@ -147,7 +152,11 @@ export default function StudentsPage({ user }) {
       }
     );
   };
-  const resetPw = (s) => { const pw = window.prompt(`New password for ${s.roll_number}:`, 'exam2026'); if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)'); };
+  const resetPw = (s) => {
+    const defaultVal = s.password_plain || (s.roll_number && s.roll_number.length >= 5 ? `exam${s.roll_number.slice(-5)}` : 'exam2026');
+    const pw = window.prompt(`New password for ${s.roll_number}:`, defaultVal);
+    if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)');
+  };
   const del = (s) => {
     executeWithConfirm({
       title: 'Delete Student',
@@ -174,12 +183,14 @@ export default function StudentsPage({ user }) {
       return;
     }
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const headers = ['Roll Number', 'Full Name', 'Year', 'Section', 'Department', 'Email'];
+    const headers = ['Roll Number', 'Full Name', 'Password', 'Year', 'Section', 'Department', 'Email'];
     const csvContent = [headers.join(',')];
     rows.forEach((s) => {
+      const pw = s.password_plain || (s.roll_number && s.roll_number.length >= 5 ? `exam${s.roll_number.slice(-5)}` : 'exam2026');
       csvContent.push([
         esc(s.roll_number),
         esc(s.full_name),
+        esc(pw),
         esc(s.year),
         esc(s.section),
         esc(s.department),
@@ -195,7 +206,7 @@ export default function StudentsPage({ user }) {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    toast('Student directory exported to CSV', 'success');
+    toast('Student directory exported to CSV with passwords', 'success');
   };
 
   return (
@@ -218,19 +229,84 @@ export default function StudentsPage({ user }) {
         {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text={year === 'ALL' ? 'No students in directory yet.' : `No students in ${year} yet.`} /> : (
           <div className="f-table-wrap">
             <table className="f-table">
-              <thead><tr><th>Roll number</th><th>Name</th><th>Year</th><th>Section</th><th>Department</th><th>Email</th><th /></tr></thead>
-              <tbody>{rows.map((s) => (
-                <tr key={s.roll_number}>
-                  <td className="mono"><b>{s.roll_number}</b></td><td>{s.full_name}</td><td>{s.year}</td><td>{s.section || '—'}</td><td>{s.department}</td><td>{s.email || '—'}</td>
-                  <td className="nowrap">{editor && (
-                    <>
-                      <button className="f-icon-btn" title="Edit student" onClick={() => { setEditingStudent({ ...s }); setDialog('edit'); }}><Edit2 size={14} /></button>
-                      <button className="f-icon-btn" title="Reset password" onClick={() => resetPw(s)}><KeyRound size={14} /></button>
-                      <button className="f-icon-btn danger" title="Remove" onClick={() => del(s)}><Trash2 size={14} /></button>
-                    </>
-                  )}</td>
+              <thead>
+                <tr>
+                  <th>Roll number</th>
+                  <th>Name</th>
+                  <th>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span>Password</span>
+                      <button
+                        type="button"
+                        className="f-icon-btn"
+                        style={{ padding: 2, height: 20, width: 20, background: showAllPasswords ? 'rgba(3,105,161,0.1)' : 'transparent' }}
+                        title={showAllPasswords ? 'Hide all passwords' : 'Show all passwords'}
+                        onClick={() => setShowAllPasswords((v) => !v)}
+                      >
+                        {showAllPasswords ? <EyeOff size={13} /> : <Eye size={13} />}
+                      </button>
+                    </div>
+                  </th>
+                  <th>Year</th>
+                  <th>Section</th>
+                  <th>Department</th>
+                  <th>Email</th>
+                  <th />
                 </tr>
-              ))}</tbody>
+              </thead>
+              <tbody>{rows.map((s) => {
+                const isRevealed = showAllPasswords || revealedPasswords[s.roll_number];
+                const pw = s.password_plain || (s.roll_number && s.roll_number.length >= 5 ? `exam${s.roll_number.slice(-5)}` : 'exam2026');
+                return (
+                  <tr key={s.roll_number}>
+                    <td className="mono"><b>{s.roll_number}</b></td>
+                    <td>{s.full_name}</td>
+                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ letterSpacing: isRevealed ? 'normal' : '2px', fontWeight: 600, color: isRevealed ? '#0369a1' : '#64748b' }}>
+                          {isRevealed ? pw : '••••••••'}
+                        </span>
+                        <button
+                          type="button"
+                          className="f-icon-btn"
+                          style={{ padding: 2, height: 22, width: 22 }}
+                          title={isRevealed ? 'Hide password' : 'Show password'}
+                          onClick={() => setRevealedPasswords((prev) => ({ ...prev, [s.roll_number]: !prev[s.roll_number] }))}
+                        >
+                          {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="f-icon-btn"
+                          style={{ padding: 2, height: 22, width: 22 }}
+                          title="Copy password"
+                          onClick={() => {
+                            if (pw) {
+                              navigator.clipboard?.writeText?.(pw);
+                              setCopiedRoll(s.roll_number);
+                              setTimeout(() => setCopiedRoll(null), 1800);
+                              toast(`Password copied for ${s.roll_number}`, 'info', 2500);
+                            }
+                          }}
+                        >
+                          {copiedRoll === s.roll_number ? <Check size={13} color="#16a34a" /> : <Copy size={13} />}
+                        </button>
+                      </div>
+                    </td>
+                    <td>{s.year}</td>
+                    <td>{s.section || '—'}</td>
+                    <td>{s.department}</td>
+                    <td>{s.email || '—'}</td>
+                    <td className="nowrap">{editor && (
+                      <>
+                        <button className="f-icon-btn" title="Edit student" onClick={() => { setEditingStudent({ ...s }); setDialog('edit'); }}><Edit2 size={14} /></button>
+                        <button className="f-icon-btn" title="Reset password" onClick={() => resetPw(s)}><KeyRound size={14} /></button>
+                        <button className="f-icon-btn danger" title="Remove" onClick={() => del(s)}><Trash2 size={14} /></button>
+                      </>
+                    )}</td>
+                  </tr>
+                );
+              })}</tbody>
             </table>
           </div>
         )}
@@ -240,7 +316,11 @@ export default function StudentsPage({ user }) {
         <Modal title={`Add student ${year === 'ALL' ? '' : `— ${year}`}`} onClose={() => setDialog(null)} width={600}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !form.roll_number} onClick={addOne}>Save</button></>}>
           <div className="f-grid2">
-            <Field label="Roll number *"><input className="mono" value={form.roll_number} onChange={(e) => setForm({ ...form, roll_number: e.target.value.toUpperCase() })} /></Field>
+            <Field label="Roll number *"><input className="mono" value={form.roll_number} onChange={(e) => {
+              const roll = e.target.value.toUpperCase();
+              const autoPw = roll.length >= 5 ? `exam${roll.slice(-5)}` : '';
+              setForm({ ...form, roll_number: roll, password: form.password && form.password !== `exam${form.roll_number.slice(-5)}` ? form.password : autoPw });
+            }} /></Field>
             <Field label="Full name *"><input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
             <Field label="Section"><input value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} /></Field>
             <Field label="Academic Year">
@@ -254,7 +334,7 @@ export default function StudentsPage({ user }) {
               </select>
             </Field>
             <Field label="Email"><input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-            <Field label="Password"><input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+            <Field label="Password" hint="Leave blank to auto-generate exam + roll suffix (e.g. exam12501)"><input value={form.password} placeholder={form.roll_number && form.roll_number.length >= 5 ? `exam${form.roll_number.slice(-5)}` : 'e.g. exam12501'} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
           </div>
         </Modal>
       )}
@@ -302,7 +382,7 @@ export default function StudentsPage({ user }) {
               </select>
             </Field>
           </div>
-          <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'2026CS101, Aarav Sharma, exam2026, A\n2026CS102, Diya Patel'} />
+          <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'UAI05BT12501, Aarav Sharma, exam12501, A\nUAI05BT12502, Diya Patel, exam12502, A'} />
         </Modal>
       )}
       {dialog === 'upload' && (

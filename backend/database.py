@@ -304,8 +304,15 @@ class SupabaseBackend:
         cached_table = self._fallback_cache.get(lookup_table, {})
         for r in rows:
             rec_id = str(r.get("id") or r.get("key") or r.get("email") or "")
-            if rec_id and rec_id in cached_table:
-                for k, v in cached_table[rec_id].items():
+            roll_id = str(r.get("roll_number") or "").strip()
+            # check rec_id, roll_id, or composite
+            matched_cache = None
+            for cand_id in (rec_id, roll_id, roll_id.upper(), roll_id.lower(), f"stu-{roll_id.lower()}"):
+                if cand_id and cand_id in cached_table:
+                    matched_cache = cached_table[cand_id]
+                    break
+            if matched_cache:
+                for k, v in matched_cache.items():
                     if v is not None:
                         r[k] = v
             if table == "faculty_users":
@@ -631,6 +638,28 @@ class SupabaseBackend:
             item = dict(r)
             if allowed:
                 item = {k: v for k, v in item.items() if k in allowed}
+            missing_vals = {
+                k: v
+                for k, v in r.items()
+                if k in known_missing or (allowed and k not in allowed)
+            }
+            if missing_vals:
+                with self._lock:
+                    tbl_cache = self._fallback_cache.setdefault(clean_table, {})
+                    rec_ids = [
+                        str(r.get(c.strip()) or "")
+                        for c in on_conflict.split(",")
+                        if r.get(c.strip())
+                    ]
+                    if r.get("id"):
+                        rec_ids.append(str(r["id"]))
+                    if r.get("roll_number"):
+                        roll = str(r["roll_number"]).strip()
+                        rec_ids.extend([roll, roll.upper(), f"stu-{roll.lower()}"])
+                    for rid in rec_ids:
+                        if rid:
+                            tbl_cache.setdefault(rid, {}).update(missing_vals)
+                    self._save_fallback()
             item = {k: v for k, v in item.items() if k not in known_missing}
             curr_data.append(item)
 
@@ -655,6 +684,25 @@ class SupabaseBackend:
                     self._missing_columns.setdefault(clean_table, set()).add(
                         missing_col
                     )
+                    with self._lock:
+                        tbl_cache = self._fallback_cache.setdefault(clean_table, {})
+                        for r_orig in data:
+                            if missing_col in r_orig:
+                                val = r_orig[missing_col]
+                                rec_ids = [
+                                    str(r_orig.get(c.strip()) or "")
+                                    for c in on_conflict.split(",")
+                                    if r_orig.get(c.strip())
+                                ]
+                                if r_orig.get("id"):
+                                    rec_ids.append(str(r_orig["id"]))
+                                if r_orig.get("roll_number"):
+                                    roll = str(r_orig["roll_number"]).strip()
+                                    rec_ids.extend([roll, roll.upper(), f"stu-{roll.lower()}"])
+                                for rid in rec_ids:
+                                    if rid:
+                                        tbl_cache.setdefault(rid, {})[missing_col] = val
+                        self._save_fallback()
                     for r in curr_data:
                         r.pop(missing_col, None)
                     continue
@@ -700,6 +748,30 @@ class SupabaseBackend:
 
         known_missing = self._missing_columns.get(clean_table, set())
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
+        target_id = None
+        if isinstance(where, dict):
+            target_id = where.get("id")
+            if not target_id and "slot_id" in where and "roll_number" in where:
+                target_id = f"{where['slot_id']}:{where['roll_number']}"
+            elif not target_id and "email" in where:
+                target_id = where["email"]
+            elif not target_id and "roll_number" in where:
+                target_id = str(where["roll_number"]).strip()
+        missing_vals = {
+            k: v
+            for k, v in values.items()
+            if k in known_missing or (allowed and k not in allowed)
+        }
+        if missing_vals and target_id:
+            with self._lock:
+                tbl_cache = self._fallback_cache.setdefault(clean_table, {})
+                tbl_cache.setdefault(str(target_id), {}).update(missing_vals)
+                if isinstance(where, dict) and "roll_number" in where:
+                    roll = str(where["roll_number"]).strip()
+                    tbl_cache.setdefault(roll.upper(), {}).update(missing_vals)
+                    tbl_cache.setdefault(f"stu-{roll.lower()}", {}).update(missing_vals)
+                self._save_fallback()
+
         stripped_values = {k: v for k, v in values.items() if k not in known_missing}
         if allowed:
             stripped_values = {k: v for k, v in stripped_values.items() if k in allowed}
@@ -708,26 +780,6 @@ class SupabaseBackend:
 
         if not stripped_values:
             return self.select(clean_table, where=where)
-
-        target_id = None
-        if isinstance(where, dict):
-            target_id = where.get("id")
-            if not target_id and "slot_id" in where and "roll_number" in where:
-                target_id = f"{where['slot_id']}:{where['roll_number']}"
-            elif not target_id and "email" in where:
-                target_id = where["email"]
-        missing_vals = {
-            k: v
-            for k, v in values.items()
-            if k in known_missing or (allowed and k not in allowed)
-        }
-        if missing_vals and target_id:
-            with self._lock:
-                rec = self._fallback_cache.setdefault(clean_table, {}).setdefault(
-                    str(target_id), {}
-                )
-                rec.update(missing_vals)
-                self._save_fallback()
 
         for attempt in range(5):
             resp = self._request(
@@ -752,10 +804,14 @@ class SupabaseBackend:
                     if missing_col in stripped_values:
                         if target_id:
                             with self._lock:
-                                rec = self._fallback_cache.setdefault(
+                                tbl_cache = self._fallback_cache.setdefault(
                                     clean_table, {}
-                                ).setdefault(str(target_id), {})
-                                rec[missing_col] = stripped_values[missing_col]
+                                )
+                                tbl_cache.setdefault(str(target_id), {})[missing_col] = stripped_values[missing_col]
+                                if isinstance(where, dict) and "roll_number" in where:
+                                    roll = str(where["roll_number"]).strip()
+                                    tbl_cache.setdefault(roll.upper(), {})[missing_col] = stripped_values[missing_col]
+                                    tbl_cache.setdefault(f"stu-{roll.lower()}", {})[missing_col] = stripped_values[missing_col]
                                 self._save_fallback()
                         stripped_values.pop(missing_col, None)
                         if not stripped_values:
@@ -928,6 +984,8 @@ class SQLiteBackend:
                 cur.execute(
                     "ALTER TABLE candidates ADD COLUMN mcq_responses TEXT DEFAULT '{}'"
                 )
+            if cols and "password_plain" not in cols:
+                cur.execute("ALTER TABLE candidates ADD COLUMN password_plain TEXT DEFAULT ''")
 
             cur.execute("PRAGMA table_info(exam_slots)")
             slot_cols = {r["name"] for r in cur.fetchall()}
@@ -1015,6 +1073,8 @@ class SQLiteBackend:
                 )
             if stu_cols and "updated_at" not in stu_cols:
                 cur.execute("ALTER TABLE academic_students ADD COLUMN updated_at TEXT")
+            if stu_cols and "password_plain" not in stu_cols:
+                cur.execute("ALTER TABLE academic_students ADD COLUMN password_plain TEXT DEFAULT ''")
 
             cur.execute("PRAGMA table_info(academic_subjects)")
             subj_cols = {r["name"] for r in cur.fetchall()}

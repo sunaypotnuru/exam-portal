@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS public.academic_students (
     section        TEXT NOT NULL DEFAULT '',
     email          TEXT NOT NULL DEFAULT '',
     password_hash  TEXT NOT NULL,
+    password_plain TEXT NOT NULL DEFAULT '',
     created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_login_at  TIMESTAMPTZ,
     password_changed_at TIMESTAMPTZ,
@@ -141,6 +142,7 @@ CREATE TABLE IF NOT EXISTS public.candidates (
     roll_number         TEXT NOT NULL,
     full_name           TEXT NOT NULL,
     password_hash       TEXT NOT NULL,
+    password_plain      TEXT NOT NULL DEFAULT '',
     assigned_set        TEXT NOT NULL DEFAULT 'SET_A',
     status              TEXT NOT NULL DEFAULT 'REGISTERED' CHECK (status IN ('REGISTERED', 'ACTIVE', 'SUBMITTED')),
     is_locked           BOOLEAN NOT NULL DEFAULT FALSE,
@@ -324,10 +326,12 @@ ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTA
 
 ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS section TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_plain TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
 ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
 ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students_year_check;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS password_plain TEXT NOT NULL DEFAULT '';
 
 -- 3. Exam Slots
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';

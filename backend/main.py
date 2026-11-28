@@ -874,7 +874,7 @@ class StudentIn(BaseModel):
     department: str = "Computer Science & AI"
     section: str = ""
     email: str = ""
-    password: str = "exam2026"
+    password: str = ""
 
 
 class BulkStudents(BaseModel):
@@ -3419,6 +3419,20 @@ def _public_candidate(c: Dict[str, Any]) -> Dict[str, Any]:
     ai = pub.get("agent_info")
     if isinstance(ai, dict):
         pub["is_evacuated"] = bool(ai.get("evacuated"))
+    if not pub.get("password_plain"):
+        roll = str(c.get("roll_number") or "").strip()
+        h = c.get("password_hash")
+        if roll and h:
+            from security import verify_password
+            cand_pw = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
+            if verify_password(cand_pw, h):
+                pub["password_plain"] = cand_pw
+            elif verify_password("exam2026", h):
+                pub["password_plain"] = "exam2026"
+            else:
+                pub["password_plain"] = cand_pw
+        elif roll:
+            pub["password_plain"] = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
     return pub
 
 
@@ -3808,11 +3822,12 @@ def cand_reset_password(
         raise HTTPException(400, "Password cannot be empty.")
     pw_hash = hash_password(pw, validate_strength=False)
     now_ts = utcnow()
-    service._update_candidate(slot["id"], roll, {"password_hash": pw_hash})
+    service._update_candidate(slot["id"], roll, {"password_hash": pw_hash, "password_plain": pw})
     repo.update(
         "academic_students",
         {
             "password_hash": pw_hash,
+            "password_plain": pw,
             "password_changed_at": now_ts,
             "updated_at": now_ts,
         },
@@ -5056,7 +5071,22 @@ def delete_subject(subject_id: str, user=Depends(faculty_editor)):
 
 
 def _public_student(s):
-    return {k: v for k, v in s.items() if k != "password_hash"}
+    res = {k: v for k, v in s.items() if k != "password_hash"}
+    if not res.get("password_plain"):
+        roll = str(s.get("roll_number") or "").strip()
+        h = s.get("password_hash")
+        if roll and h:
+            from security import verify_password
+            cand = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
+            if verify_password(cand, h):
+                res["password_plain"] = cand
+            elif verify_password("exam2026", h):
+                res["password_plain"] = "exam2026"
+            else:
+                res["password_plain"] = cand
+        elif roll:
+            res["password_plain"] = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
+    return res
 
 
 @app.get("/api/faculty/students")
@@ -5119,7 +5149,10 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
                     year = valid_years[0]
                 else:
                     year = fallback_default
-    pw = str(d.get("password") or d.get("default_password") or "exam2026").strip()
+    pw = str(d.get("password") or d.get("default_password") or "").strip()
+    if not pw:
+        # Default password pattern for lab exams: exam + roll[-5:] if roll has >= 5 chars, else exam2026
+        pw = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
 
     # Hash password without strict validation for bulk imports (but log warning if weak)
     # MEDIUM-002: Faculty should use strong passwords when creating individual students
@@ -5131,6 +5164,7 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
         "section": str(d.get("section") or "").strip(),
         "email": str(d.get("email") or "").strip(),
         "password_hash": hash_password(pw, validate_strength=False),
+        "password_plain": pw,
     }
 
 
@@ -5341,22 +5375,22 @@ def students_template(user=Depends(faculty_auth)):
         [
             "UAI05BT12501",
             "Aarav Sharma",
-            "3rd Year",
+            "2nd Year",
             "Computer Science & AI",
             "A",
             "aarav@universalai.in",
-            "exam2026",
+            "exam12501",
         ]
     )
     ws.append(
         [
             "UAI05BT12502",
             "Diya Patel",
-            "3rd Year",
+            "2nd Year",
             "Computer Science & AI",
             "A",
-            "",
-            "exam2026",
+            "diya@universalai.in",
+            "exam12502",
         ]
     )
     for col in "ABCDEFG":
@@ -5408,6 +5442,7 @@ def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
         "academic_students",
         {
             "password_hash": h,
+            "password_plain": req.password,
             "password_changed_at": now_ts,
             "updated_at": now_ts,
         },
@@ -5417,7 +5452,7 @@ def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
     for c in repo.select("candidates", {"roll_number": roll.upper()}):
         if c["status"] != "SUBMITTED":
             service._update_candidate(
-                c["slot_id"], c["roll_number"], {"password_hash": h}
+                c["slot_id"], c["roll_number"], {"password_hash": h, "password_plain": req.password}
             )
     service.audit(
         user["email"], user["role"], "STUDENT_PASSWORD_RESET", target=roll.upper()

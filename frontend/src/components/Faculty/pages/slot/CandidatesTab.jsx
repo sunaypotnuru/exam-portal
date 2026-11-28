@@ -157,7 +157,7 @@ export default function CandidatesTab({ slot, editor, user }) {
         rows.push([
           esc(c.roll_number),
           esc(c.full_name),
-          esc(c.password_plain || c.password || '******'),
+          esc(c.password_plain || c.password || (c.roll_number && c.roll_number.length >= 5 ? `exam${c.roll_number.slice(-5)}` : 'exam2026')),
           esc(c.assigned_set),
           esc(slot.subject_name || slot.exam_title),
           esc(slot.start_time),
@@ -220,7 +220,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                   </div>
                   <div class="field"><b>Roll Number:</b> <span class="mono">${c.roll_number}</span></div>
                   <div class="field"><b>Full Name:</b> <span>${c.full_name || 'N/A'}</span></div>
-                  <div class="field"><b>Password:</b> <span class="mono">${c.password_plain || c.password || '******'}</span></div>
+                  <div class="field"><b>Password:</b> <span class="mono">${c.password_plain || c.password || (c.roll_number && c.roll_number.length >= 5 ? `exam${c.roll_number.slice(-5)}` : 'exam2026')}</span></div>
                 </div>
               `).join('')}
             </div>
