@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Rocket, Flag, Pencil, Copy, Trash2, Download, FileSpreadsheet, Eye, EyeOff, RotateCcw, UserCheck, MapPin, Clock, Layers, Activity,
   Users, FileText, ShieldAlert, Award, GitCompare, ScrollText, Radio,
@@ -50,13 +50,19 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const [prevSlotId, setPrevSlotId] = useState(slotId);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastMsg, setBroadcastMsg] = useState('');
+  const deletingRef = useRef(false);
 
   if (slotId !== prevSlotId) {
     setPrevSlotId(slotId);
     setPasswords(null);
   }
-  const refresh = useDebounced(reload, 1500);
-  useLiveEvent((m) => { if (m.slot_id === slotId && ['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh(); }, [slotId]);
+  useEffect(() => {
+    deletingRef.current = false;
+  }, [slotId]);
+  const refresh = useDebounced(() => {
+    if (!deletingRef.current) reload();
+  }, 1500);
+  useLiveEvent((m) => { if (!deletingRef.current && m.slot_id === slotId && ['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh(); }, [slotId]);
   const editor = user?.role !== 'INVIGILATOR';
   const isInvigilator = user?.role === 'INVIGILATOR';
 
@@ -90,14 +96,22 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   if (error) return <div className="f-page"><button className="f-link" onClick={() => go('slots')}><ArrowLeft size={14} /> Back to slots</button><div className="f-alert" style={{ marginTop: 12 }}>{error}</div></div>;
   if (!slot) return <div className="f-center-pad"><div className="spinner" /></div>;
 
-  const act = async (fn, msg) => {
+  const act = async (fn, msg, { skipReload = false } = {}) => {
     setBusy(true);
-    try { const r = await fn(); toast(msg(r), 'success', 6000); setConfirm(null); reload(); return r; } catch (e) { toast(e.message, 'error', 7000); return null; } finally { setBusy(false); }
+    try { const r = await fn(); toast(msg(r), 'success', 6000); setConfirm(null); if (!skipReload) reload(); return r; } catch (e) { toast(e.message, 'error', 7000); return null; } finally { setBusy(false); }
   };
   const doLaunch = () => act(() => facultyApi.launch(slot.id), () => `${slot.exam_lab_id} is LIVE. Students can log in now.`);
   const doComplete = () => act(() => facultyApi.complete(slot.id), (r) => `Exam concluded. ${r?.sealed ?? 0} unsubmitted workspace(s) sealed automatically.`);
   const doReopen = () => act(() => facultyApi.reopen(slot.id), () => 'Exam re-opened.');
-  const doDelete = async () => { const r = await act(() => facultyApi.deleteSlot(slot.id), () => 'Slot deleted.'); if (r) go('slots'); };
+  const doDelete = async () => {
+    deletingRef.current = true;
+    const r = await act(() => facultyApi.deleteSlot(slot.id), () => 'Slot deleted.', { skipReload: true });
+    if (r) {
+      go('slots');
+    } else {
+      deletingRef.current = false;
+    }
+  };
   const doBroadcast = async () => {
     if (!broadcastMsg.trim()) return;
     setBusy(true);

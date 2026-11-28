@@ -97,7 +97,27 @@ def test_slot(admin_headers):
     slot_data["_full_lab_id"] = slot_data.get(
         "exam_lab_id", f"UAIEXAM-DOCKER-TEST-{unique_id}"
     )
-    return slot_data
+    try:
+        yield slot_data
+    finally:
+        sid = slot_data.get("id")
+        if sid:
+            try:
+                requests.post(
+                    f"{BASE_URL}/api/faculty/slots/{sid}/complete",
+                    headers=admin_headers,
+                    timeout=5,
+                )
+            except Exception:
+                pass
+            try:
+                requests.delete(
+                    f"{BASE_URL}/api/faculty/slots/{sid}",
+                    headers=admin_headers,
+                    timeout=5,
+                )
+            except Exception:
+                pass
 
 
 @pytest.fixture(scope="module")
@@ -174,7 +194,17 @@ def test_student(admin_headers, test_slot):
     if start_resp.status_code != 200:
         print(f"Exam start failed: {start_resp.status_code} - {start_resp.text}")
 
-    return {"token": token, "roll": unique_roll, "headers": headers}
+    try:
+        yield {"token": token, "roll": unique_roll, "headers": headers}
+    finally:
+        try:
+            requests.delete(
+                f"{BASE_URL}/api/faculty/students/{unique_roll}",
+                headers=admin_headers,
+                timeout=5,
+            )
+        except Exception:
+            pass
 
 
 class TestDockerHealth:

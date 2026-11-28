@@ -23,15 +23,15 @@ export default function StudentLoginModal({ onLoginSuccess }) {
       <div className="stu-center stu-login-bg">
         <div className="stu-card" style={{ width: '100%', maxWidth: 480, textAlign: 'center', borderColor: '#ef4444', borderWidth: 2 }}>
           <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
-            <ExamLogo size={46} showText isLight={true} />
+            <ExamLogo size={46} showText isLight={false} />
           </div>
           <div style={{ display: 'flex', justifyContent: 'center', margin: '14px 0' }}>
             <div style={{ width: 64, height: 64, borderRadius: '50%', background: '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#b91c1c' }}>
               <AlertTriangle size={34} />
             </div>
           </div>
-          <h2 style={{ color: '#b91c1c', fontSize: '1.35rem', marginBottom: 8, fontWeight: 800 }}>Mobile Access Prohibited</h2>
-          <p style={{ color: '#475569', fontSize: '0.9rem', lineHeight: 1.5, marginBottom: 16 }}>
+          <h2 style={{ color: '#f87171', fontSize: '1.35rem', marginBottom: 8, fontWeight: 800 }}>Mobile Access Prohibited</h2>
+          <p style={{ color: '#cbd5e1', fontSize: '0.9rem', lineHeight: 1.5, marginBottom: 16 }}>
             Smartphones, tablets, and unauthorized mobile devices are strictly barred from the examination portal.
           </p>
           <div style={{ padding: '14px 16px', background: '#fef2f2', border: '1.5px solid #fecaca', borderRadius: 10, color: '#991b1b', fontSize: '0.84rem', textAlign: 'left', lineHeight: 1.5 }}>
@@ -109,7 +109,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
     <div className="stu-center stu-login-bg">
       <div className="stu-card" style={{ width: '100%', maxWidth: 460 }}>
         <div style={{ textAlign: 'center', marginBottom: 22 }}>
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}><ExamLogo size={46} showText isLight={true} /></div>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}><ExamLogo size={46} showText isLight={false} /></div>
           <p className="stu-muted" style={{ fontSize: '.85rem' }}>Enter the credentials provided by your in-room invigilator to unlock your laboratory examination workstation.</p>
         </div>
         {error && <div className="stu-alert"><AlertCircle size={18} /><span>{error}</span></div>}
@@ -126,7 +126,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
           <span className="stu-muted">Exam concluded and need to restore your laptop? </span>
           <a
             href="/unlock"
-            style={{ color: '#2563eb', fontWeight: 600, textDecoration: 'none' }}
+            style={{ color: '#38bdf8', fontWeight: 600, textDecoration: 'none' }}
             onClick={(e) => {
               if (window.history && window.history.pushState) {
                 e.preventDefault();

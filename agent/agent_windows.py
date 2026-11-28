@@ -87,8 +87,8 @@ class WindowsWatchdog(pa.Watchdog):
 
     def count_monitors(self) -> int:
         """Returns the number of active display monitors on Windows."""
-        disp = self._check_displays()
-        return disp.get("count", 1)
+        disp = self._audit_displays()
+        return int(disp.get("attached_monitors", 1))
 
 
 def make_windows_watchdog(

@@ -72,7 +72,7 @@ export default function ExamLogo({ size = 32, showText = true, isLight = null, b
               fontWeight: 900,
               fontSize: size > 32 ? '1.25rem' : '1.05rem',
               letterSpacing: '-0.02em',
-              color: effectiveLight ? '#0f172a' : '#f8fafc'
+              color: effectiveLight ? '#0f172a' : '#ffffff'
             }}>
               {portalTitle}
             </span>
@@ -91,7 +91,7 @@ export default function ExamLogo({ size = 32, showText = true, isLight = null, b
           <span style={{
             fontSize: size > 32 ? '0.84rem' : '0.78rem',
             fontWeight: 800,
-            color: effectiveLight ? '#0284c7' : '#38bdf8',
+            color: effectiveLight ? '#0284c7' : '#7dd3fc',
             letterSpacing: '0.015em',
             textTransform: 'uppercase'
           }}>
