@@ -560,6 +560,7 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
         "full_name": user["full_name"],
         "role": user["role"],
         "department": user.get("department", ""),
+        "designation": user.get("designation") or "Assistant Professor",
     }
 
 
@@ -2909,6 +2910,7 @@ def faculty_login(req: FacultyLogin, request: Request):
             "full_name": user["full_name"],
             "role": user["role"],
             "department": user.get("department", ""),
+            "designation": user.get("designation") or "Assistant Professor",
         },
     }
 

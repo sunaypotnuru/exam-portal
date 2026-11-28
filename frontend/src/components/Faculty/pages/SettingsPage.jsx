@@ -95,6 +95,18 @@ function Profile({ user, setUser, onLogout }) {
   });
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (user) {
+      const p = parseNamePrefix(user.full_name || '');
+      setPrefix(user.title_prefix || p.prefix);
+      setForm({
+        full_name: p.clean,
+        designation: user.designation || 'Assistant Professor',
+        department: user.department || 'Computer Science & AI',
+      });
+    }
+  }, [user]);
+
   const handleUpdate = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -446,7 +458,7 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
       };
       await facultyApi.updateUser(targetUser.email, payload);
       toast(`Updated account details for ${formattedName}`, 'success');
-      onSaved();
+      onSaved?.(payload);
       onClose();
     } catch (err) {
       toast(err.message || 'Failed to update user', 'error');
@@ -701,7 +713,7 @@ function ResetPasswordModal({ targetUser, onClose, onSaved }) {
   );
 }
 
-function Access({ user }) {
+function Access({ user, setUser }) {
   const toast = useToast();
   const { data, setData } = useAsync(() => facultyApi.users(), []);
   const designations = getStoredDesignations();
@@ -887,9 +899,13 @@ function Access({ user }) {
           designations={designations}
           departments={departments}
           onClose={() => setEditUser(null)}
-          onSaved={async () => {
+          onSaved={async (updatedPayload) => {
             try {
-              setData(await facultyApi.users());
+              const res = await facultyApi.users();
+              setData(res);
+              if (user && editUser && editUser.email === user.email && setUser && updatedPayload) {
+                setUser((prev) => ({ ...prev, ...updatedPayload }));
+              }
             } catch (e) {
               toast(e.message || 'Failed to refresh users', 'error');
             }
@@ -1584,7 +1600,7 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
         {(activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (
           <AcademicStructureSection user={user} initialTab={activeSection === 'subjects' ? 'subjects' : 'cohorts'} />
         )}
-        {activeSection === 'access' && <Access user={user} />}
+        {activeSection === 'access' && <Access user={user} setUser={setUser} />}
         {activeSection === 'verify' && <Verify />}
         {activeSection === 'system' && <System />}
       </div>

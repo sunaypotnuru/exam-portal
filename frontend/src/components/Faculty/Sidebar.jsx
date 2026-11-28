@@ -100,7 +100,7 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
         </button>
         <div className="f-user">
           <div className="f-avatar">{initials}</div>
-          <div className="f-user-meta"><b title={fullName}>{fullName}</b><span>{(user?.role || 'FACULTY').replace('_', ' ')}</span></div>
+          <div className="f-user-meta"><b title={fullName}>{fullName}</b><span>{user?.designation ? `${user.designation} · ` : ''}{(user?.role || 'FACULTY').replace('_', ' ')}</span></div>
           <button className="f-icon-btn dark" title="Sign out" onClick={onLogout}><LogOut size={16} /></button>
         </div>
       </div>

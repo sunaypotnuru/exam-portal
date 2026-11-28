@@ -182,6 +182,38 @@ def test_invalid_role_rejected(client, auth_roles):
     assert res.status_code == 400
     assert "invalid role" in res.json()["detail"].lower()
 
+def test_me_and_login_return_updated_designation(client, auth_roles):
+    admin_hdr = auth_roles["admin_hdr"]
+    fac_email = auth_roles["fac_email"]
+    fac_pw = "FacultySecure#123"
+
+    # 1. Verify /api/faculty/me returns designation
+    rf = client.post("/api/faculty/login", json={"email": fac_email, "password": fac_pw})
+    assert rf.status_code == 200
+    assert rf.json()["faculty"]["designation"] == "Assistant Professor"
+    fac_token = rf.json()["token"]
+    fac_hdr = {"Authorization": f"Bearer {fac_token}"}
+
+    me_res = client.get("/api/faculty/me", headers=fac_hdr)
+    assert me_res.status_code == 200
+    assert me_res.json()["designation"] == "Assistant Professor"
+
+    # 2. Admin promotes faculty to "Professor"
+    upd_res = client.put(f"/api/faculty/users/{fac_email}", headers=admin_hdr, json={
+        "designation": "Professor"
+    })
+    assert upd_res.status_code == 200
+
+    # 3. Verify /api/faculty/me returns the newly updated designation immediately
+    me_res2 = client.get("/api/faculty/me", headers=fac_hdr)
+    assert me_res2.status_code == 200
+    assert me_res2.json()["designation"] == "Professor"
+
+    # 4. Verify new login also returns the newly updated designation
+    rf2 = client.post("/api/faculty/login", json={"email": fac_email, "password": fac_pw})
+    assert rf2.status_code == 200
+    assert rf2.json()["faculty"]["designation"] == "Professor"
+
 def test_cleanup_test_users(client, auth_roles):
     admin_hdr = auth_roles["admin_hdr"]
     client.delete(f"/api/faculty/users/{auth_roles['fac_email']}", headers=admin_hdr)
