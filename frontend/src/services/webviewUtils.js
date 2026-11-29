@@ -144,7 +144,7 @@ ${reactBundleText}
   <meta name="viewport" content="width=device-width, initial-scale=1">
   ${cspMeta}
   ${themeBaseStyle}
-  ${inlinedCss ? `<style data-source="workspace-css">${inlinedCss}</style>` : ''}
+  ${inlinedCss ? `<style data-source="workspace-css">${inlinedCss.replace(/<\/style/gi, '<\\/style')}</style>` : ''}
   ${reactRuntimeScript}
   ${iframeHardeningScript}
 </head>

@@ -5,7 +5,7 @@ color 0c
 cd /d "%~dp0"
 
 echo ===============================================================================
-echo     UAI LAB EXAMINATIONS - COMPLETE DATABASE PURGE & RESET
+echo     UAI LAB EXAMINATIONS - COMPLETE DATABASE PURGE ^& RESET
 echo ===============================================================================
 echo.
 echo   WARNING: This script will completely clear all exam data from the database!
@@ -15,7 +15,7 @@ echo   - All test candidates, telemetry logs, and submissions will be removed.
 echo   - All audit logs will be cleared.
 echo   - All non-admin accounts will be removed.
 echo.
-echo   [PRESERVED] Super Admin access (potnuru.sunay@universalai.in) is RETAINED.
+echo   [PRESERVED] Super Admin access (%SUPER_ADMIN_EMAIL%) is RETAINED.
 echo.
 echo ===============================================================================
 echo.

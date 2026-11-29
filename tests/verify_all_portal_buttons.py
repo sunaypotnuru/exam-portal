@@ -1,5 +1,7 @@
+import os
 import time
 import json
+from pathlib import Path
 import requests
 
 try:
@@ -27,13 +29,24 @@ def run_audit():
     log("=" * 75)
     log(f"Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S')}")
 
+    base_url = os.getenv("TEST_BASE_URL", "http://localhost:8080")
+    admin_email = os.getenv("TEST_ADMIN_EMAIL") or os.getenv("SUPER_ADMIN_EMAIL", "")
+    admin_pw = os.getenv("TEST_ADMIN_PASSWORD") or os.getenv("SUPER_ADMIN_PASSWORD", "")
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    if (not admin_email or not admin_pw) and env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("SUPER_ADMIN_EMAIL=") and not admin_email:
+                admin_email = line.split("=", 1)[1].strip()
+            elif line.startswith("SUPER_ADMIN_PASSWORD=") and not admin_pw:
+                admin_pw = line.split("=", 1)[1].strip()
+
     # 1. Fetch Super Admin Auth Token via API
     try:
         r = requests.post(
-            "http://localhost:8000/api/faculty/login",
+            f"{base_url}/api/faculty/login",
             json={
-                "email": "potnuru.sunay@universalai.in",
-                "password": "4kTSzWVd6M8AbJEr",
+                "email": admin_email,
+                "password": admin_pw,
             },
             timeout=5,
         )
@@ -108,9 +121,9 @@ def run_audit():
 
         # 1.0 Real UI Login
         log("\n--- [Admin 0/7] Signing in via Faculty Portal UI ---")
-        admin_page.goto("http://localhost:8000/faculty", wait_until="networkidle")
-        admin_page.locator('input[type="email"]').fill("potnuru.sunay@universalai.in")
-        admin_page.locator('input[type="password"]').fill("4kTSzWVd6M8AbJEr")
+        admin_page.goto(f"{base_url}/faculty", wait_until="networkidle")
+        admin_page.locator('input[type="email"]').fill(admin_email)
+        admin_page.locator('input[type="password"]').fill(admin_pw)
         admin_page.locator('button:has-text("Sign in")').click()
         admin_page.wait_for_selector(".f-sidebar", timeout=10000)
         log("  Admin successfully signed in through portal login form.")

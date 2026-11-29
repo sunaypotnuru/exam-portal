@@ -3,8 +3,8 @@
 DATABASE PURGE & RESET SCRIPT (PRESERVES SUPER_ADMIN)
 ===============================================================================
 Clears all testing slots, candidates, telemetry, audit logs, and test data
-from Supabase and local SQLite storage while strictly preserving the Super Admin
-account (potnuru.sunay@universalai.in).
+from Supabase and local SQLite storage while strictly preserving the configured
+Super Admin account (SUPER_ADMIN_EMAIL).
 ===============================================================================
 """
 

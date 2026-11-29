@@ -85,14 +85,17 @@ else
     command -v certutil >/dev/null 2>&1 && run_as_user certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
     if command -v gsettings >/dev/null 2>&1; then
         run_as_user gsettings set org.gnome.desktop.peripherals.touchpad send-events 'enabled' >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.desktop.peripherals.touchpad disable-while-typing false >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.shell.overrides dynamic-workspaces true >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.shell.extensions.dash-to-dock dock-fixed true >/dev/null 2>&1 || true
     fi
     if command -v xinput >/dev/null 2>&1; then
         run_as_user xinput list 2>/dev/null | grep -iE 'touchpad|synps/2|trackpad|alps|elan' | grep -o 'id=[0-9]*' | cut -d= -f2 | while read -r dev_id; do
             [ -n "$dev_id" ] || continue
             run_as_user xinput set-prop "$dev_id" "Device Enabled" 1 >/dev/null 2>&1 || true
             run_as_user xinput set-prop "$dev_id" "libinput Tapping Enabled" 1 >/dev/null 2>&1 || true
+            run_as_user xinput set-prop "$dev_id" "libinput Horizontal Scroll Enabled" 1 >/dev/null 2>&1 || true
             run_as_user xinput set-prop "$dev_id" "libinput Scroll Method Enabled" 1 0 0 >/dev/null 2>&1 || true
         done
     fi

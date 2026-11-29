@@ -83,7 +83,7 @@ echo [ELEVATION] Requesting Administrator rights for full machine-level restorat
 set "ELEV_SELF=%~f0"
 set "ELEV_ARGS=%*"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { $p = $env:ELEV_SELF; $a = $env:ELEV_ARGS; $c = if ($a) { \"\"\"$p\"\" $a --elevated\" } else { \"\"\"$p\"\" --elevated\" }; Start-Process -FilePath cmd.exe -ArgumentList @(\"/c\", $c) -Verb RunAs } catch { exit 1 }"
+    "try { $p = $env:ELEV_SELF; $a = ($env:ELEV_ARGS -replace '--elevated', '').Trim(); $c = if ($a) { '\"\"' + $p + '\" ' + $a + ' --elevated\"' } else { '\"\"' + $p + '\" --elevated\"' }; Start-Process -FilePath cmd.exe -ArgumentList @('/c', $c) -Verb RunAs } catch { exit 1 }"
 if !errorLevel! equ 0 exit /b 0
 :elevation_fallback
 echo [NOTICE] Running user-level restoration without Administrator privileges...
@@ -249,47 +249,55 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v AllowEdgeSwipe /t REG_DWORD /d 1 /f >nul 2>&1
 )
 for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture" "HKLM\Software\Elantech\SmartPad" "HKLM\Software\Elantech\Gesture") do (
-    reg add %%R /v ThreeFinger_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFinger_Tap_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFinger_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFinger_Tap_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v Edge_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v Mag_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v Rotation_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 3FingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 4FingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 3FingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 4FingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v SwitchWindow_Enable /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ShowDesktop_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg query %%R >nul 2>&1 && (
+        reg add %%R /v ThreeFinger_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v ThreeFinger_Tap_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v ThreeFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFinger_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFinger_Tap_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v Edge_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v Mag_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v Rotation_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 3FingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 4FingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 3FingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 4FingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v SwitchWindow_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v ShowDesktop_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    )
 )
 for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\SynTPEnh" "HKLM\Software\Synaptics\SynTP\Defaults" "HKLM\Software\Synaptics\SynTPEnh") do (
-    reg add %%R /v 3FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 4FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 3FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 4FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 3FingerTap /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v 4FingerTap /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v MultiFingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerSwipeAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerSwipeAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg query %%R >nul 2>&1 && (
+        reg add %%R /v 3FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 4FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 3FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 4FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 3FingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v 4FingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v MultiFingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v ThreeFingerAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFingerAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v ThreeFingerSwipeAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFingerSwipeAction /t REG_DWORD /d 1 /f >nul 2>&1
+    )
 )
 for %%R in ("HKCU\Software\Alps\Apoint\Gesture" "HKCU\Software\Alps\Apoint" "HKLM\Software\Alps\Apoint\Gesture" "HKLM\Software\Alps\Apoint") do (
-    reg add %%R /v ThreeFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v MultiFingerEnable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg query %%R >nul 2>&1 && (
+        reg add %%R /v ThreeFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v MultiFingerEnable /t REG_DWORD /d 1 /f >nul 2>&1
+    )
 )
 for %%R in ("HKCU\Software\ASUS\ASUS Smart Gesture" "HKLM\Software\ASUS\ASUS Smart Gesture") do (
-    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+    reg query %%R >nul 2>&1 && (
+        reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v ThreeFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add %%R /v FourFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+    )
 )
 
 if "%SILENT%"=="0" echo [7/8] Purging HKEY_USERS overrides across all user accounts...
@@ -342,6 +350,14 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v EnableEdgy /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v AllowEdgeSwipe /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1

@@ -9,9 +9,13 @@ import { useAsync, useToast, useDebounced, getStoredAcademicYears } from '../../
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
-export default function CandidatesTab({ slot, editor, user }) {
+export default function CandidatesTab({ slot, editor, owner, user }) {
   const toast = useToast();
-  const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
+  const isOwner = owner ?? (
+    user?.role === 'SUPER_ADMIN' || [slot?.created_by, slot?.faculty_email].some(
+      (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
+    ) || (owner === undefined && editor === true && !user)
+  );
   const { data, reload, loading } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
   const [view, setView] = useState('sets');
   const [q, setQ] = useState('');
@@ -296,7 +300,7 @@ export default function CandidatesTab({ slot, editor, user }) {
           <span className="f-muted">{data?.candidates?.length || 0} enrolled</span>
         </div>
         <div className="f-toolbar-right">
-          {isEditor && !locked && (
+          {isOwner && !locked && (
             <>
               <button className="f-btn sm" onClick={() => setDialog('enroll')} title="Enroll from existing student database">
                 <Users size={14} /> Enroll from directory
@@ -354,7 +358,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                       <b className="mono">{c.roll_number}</b>
                       <div className="f-sub">{c.full_name}</div>
                     </div>
-                    {isEditor && c.status === 'REGISTERED' && !locked ? (
+                    {isOwner && c.status === 'REGISTERED' && !locked ? (
                       <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
                         {codes.map((s) => <option key={s} value={s}>{s.split('_')[1]}</option>)}
                       </select>
@@ -388,7 +392,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                   <td>{c.full_name}</td>
                   <td className="mono" style={{ fontSize: '.82rem', color: c.last_ip ? 'inherit' : 'var(--l-muted)' }}>{c.last_ip || '—'}</td>
                   <td>
-                    {isEditor && c.status === 'REGISTERED' && !locked ? (
+                    {isOwner && c.status === 'REGISTERED' && !locked ? (
                       <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
                         {codes.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
                       </select>
@@ -417,7 +421,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                   <td>{c.total_draft_files}</td>
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'inline-flex', gap: '4px', justifyContent: 'flex-end' }}>
-                      {isEditor && (
+                      {isOwner && (
                         <button
                           className="f-icon-btn"
                           title="Reset Candidate Password"
@@ -444,7 +448,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                           </button>
                         </>
                       )}
-                      {isEditor && c.status === 'REGISTERED' && (
+                      {isOwner && c.status === 'REGISTERED' && (
                         <button className="f-icon-btn danger" title="Remove Candidate" onClick={() => remove(c)}>
                           <Trash2 size={14} />
                         </button>

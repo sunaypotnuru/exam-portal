@@ -115,7 +115,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
         </div>
         {error && <div className="stu-alert"><AlertCircle size={18} /><span>{error}</span></div>}
         <form onSubmit={handleSubmit} className="stu-form">
-          {field('1. Exam Lab ID', <Hash size={16} />, examLabId, setExamLabId, { placeholder: `e.g. ${(branding?.short_name || 'UAI').trim().toUpperCase()}-CS101`, className: 'mono' })}
+          {field('1. Exam Lab ID', <Hash size={16} />, examLabId, setExamLabId, { placeholder: `e.g. ${(branding?.short_name || 'EXAM').trim().toUpperCase()}-CS101`, className: 'mono' })}
           {pwField('2. Exam Entry Password', <Key size={16} />, entryPassword, setEntryPassword, showEntryPw, () => setShowEntryPw((v) => !v), 'Announced by the invigilator')}
           {field('3. Roll Number / Student ID', <User size={16} />, rollNumber, setRollNumber, { placeholder: 'e.g. 2026CS101 / Roll Number', className: 'mono' })}
           {pwField('4. Your Password', <Lock size={16} />, candidatePassword, setCandidatePassword, showCandidatePw, () => setShowCandidatePw((v) => !v), 'Candidate password')}

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { LayoutDashboard, CalendarClock, Radar, Users, ScrollText, Settings, LogOut, Wifi, WifiOff } from 'lucide-react';
-import examLogo from '../../assets/exam_logo.png';
 import { useLive } from '../../hooks/useFacultySocket';
 import { useBranding } from '../../hooks/useBranding';
 
@@ -73,9 +72,29 @@ export default function Sidebar({ page, go, user, connected, onLogout }) {
   return (
     <aside className="f-sidebar">
       <div className="f-brand" onClick={() => go('slots')}>
-        <img src={branding?.logo_url || examLogo} alt={branding?.short_name || "EXAM"} />
+        {branding?.logo_url ? (
+          <img src={branding.logo_url} alt={branding?.short_name || 'EXAM'} />
+        ) : (
+          <svg
+            viewBox="0 0 100 100"
+            width="38"
+            height="38"
+            aria-hidden="true"
+            style={{ width: 38, height: 38, borderRadius: 9, flexShrink: 0, display: 'block' }}
+          >
+            <defs>
+              <linearGradient id="sidebar-crest-bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#1d4ed8" />
+                <stop offset="100%" stopColor="#059669" />
+              </linearGradient>
+            </defs>
+            <rect width="100" height="100" rx="22" fill="url(#sidebar-crest-bg)" />
+            <path d="M50 18 L76 28 V49 C76 66 64.5 78.5 50 84 C35.5 78.5 24 66 24 49 V28 Z" fill="none" stroke="#ffffff" strokeWidth="6" strokeLinejoin="round" />
+            <path d="M39 50 L47 58 L63 41" fill="none" stroke="#ffffff" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        )}
         <div>
-          <b>{branding?.portal_title || "Lab Exams"}</b>
+          <b>{branding?.portal_title || "Online Examination System"}</b>
           <span>{branding?.institution_name ? `${branding.institution_name} • ` : ''}{user?.role === 'INVIGILATOR' ? 'Invigilator Portal' : 'Faculty Command Center'}</span>
         </div>
       </div>

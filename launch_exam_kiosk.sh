@@ -278,6 +278,15 @@ cleanup() {
             sudo bash "$HERE/restore_workstation.sh" >/dev/null 2>&1 || true
         fi
     fi
+    if [ "$PLATFORM" = "macos" ]; then
+        run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+    else
+        command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
+        command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
+        amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
+        amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
+        amixer -c 0 set Headphone unmute 100% >/dev/null 2>&1 || true
+    fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     rm -rf "$STATE_DIR" >/dev/null 2>&1
@@ -307,30 +316,6 @@ else
     amixer -c 0 set Headphone mute 0% >/dev/null 2>&1 || true
     amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
     amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
-fi
-
-echo "[AGENT] Initializing proctoring agent and keyboard lock..."
-CA_ARG=""
-case "$SERVER_URL" in
-    https://*) [ -n "$CA_FILE" ] && CA_ARG="--ca-cert $CA_FILE" ;;
-    *) CA_ARG="" ;;
-esac
-if [ "$PLATFORM" = "linux" ]; then
-    REAL_UID="$(id -u "$REAL_USER" 2>/dev/null || echo "")"
-    [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$REAL_UID" ] && [ -d "/run/user/$REAL_UID" ] && XDG_RUNTIME_DIR="/run/user/$REAL_UID"
-    [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$REAL_UID" ] && [ -S "/run/user/$REAL_UID/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$REAL_UID/bus"
-    sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
-        "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
-        "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
-        "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" $CA_ARG >"$STATE_DIR/agent.log" 2>&1 &
-else
-    PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" $CA_ARG >"$STATE_DIR/agent.log" 2>&1 &
-fi
-AGENT_PID=$!
-sleep 3
-if ! kill -0 "$AGENT_PID" 2>/dev/null; then
-    echo "[ERROR] The security agent exited immediately:"; tail -n 15 "$STATE_DIR/agent.log" 2>/dev/null
-    fail "The security agent could not start. Call the invigilator."
 fi
 
 if [ "$PLATFORM" = "macos" ]; then
@@ -366,6 +351,29 @@ except Exception:
         fi
     done
     echo "[SECURITY] Accessibility permission verified."
+fi
+
+echo "[AGENT] Initializing proctoring agent and keyboard lock..."
+CA_ARGS=()
+case "$SERVER_URL" in
+    https://*) [ -n "$CA_FILE" ] && CA_ARGS=(--ca-cert "$CA_FILE") ;;
+esac
+if [ "$PLATFORM" = "linux" ]; then
+    REAL_UID="$(id -u "$REAL_USER" 2>/dev/null || echo "")"
+    [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$REAL_UID" ] && [ -d "/run/user/$REAL_UID" ] && XDG_RUNTIME_DIR="/run/user/$REAL_UID"
+    [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$REAL_UID" ] && [ -S "/run/user/$REAL_UID/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$REAL_UID/bus"
+    sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
+        "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
+        "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
+        "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+else
+    PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+fi
+AGENT_PID=$!
+sleep 3
+if ! kill -0 "$AGENT_PID" 2>/dev/null; then
+    echo "[ERROR] The security agent exited immediately:"; tail -n 15 "$STATE_DIR/agent.log" 2>/dev/null
+    fail "The security agent could not start. Call the invigilator."
 fi
 
 # ---- 10. kiosk browser loop ----------------------------------------------------------------------------------------

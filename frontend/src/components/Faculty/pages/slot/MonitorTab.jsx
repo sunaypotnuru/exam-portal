@@ -35,6 +35,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const [now, setNow] = useState(() => Date.now());
   const [baseSnapTime, setBaseSnapTime] = useState(() => Date.now());
   const [snapTimes, setSnapTimes] = useState({});
+  const [snapErrors, setSnapErrors] = useState({});
   const [viewMode, setViewMode] = useState('webcam'); // 'webcam' | 'compact'
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('ALL');
@@ -448,21 +449,21 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                       </div>
                     ) : (
                       <>
-                        <img
-                          loading="lazy"
-                          key={`${c.roll_number}-${snapTimes[c.roll_number] || baseSnapTime}`}
-                          src={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTimes[c.roll_number] || baseSnapTime)}
-                          alt={c.roll_number}
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                            const fallback = e.currentTarget.parentElement?.querySelector('.thumb-fallback');
-                            if (fallback) fallback.style.display = 'flex';
-                          }}
-                        />
-                        <div className="thumb-fallback" style={{ display: 'none' }}>
-                          <Camera size={26} style={{ opacity: 0.5 }} />
-                          <span>Webcam feed waiting</span>
-                        </div>
+                        {snapErrors[c.roll_number] ? (
+                          <div className="thumb-fallback" style={{ display: 'flex' }}>
+                            <Camera size={26} style={{ opacity: 0.5 }} />
+                            <span>Webcam feed waiting</span>
+                          </div>
+                        ) : (
+                          <img
+                            loading="lazy"
+                            key={`${c.roll_number}-${snapTimes[c.roll_number] || baseSnapTime}`}
+                            src={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTimes[c.roll_number] || baseSnapTime)}
+                            alt={c.roll_number}
+                            onLoad={() => setSnapErrors((prev) => (prev[c.roll_number] ? { ...prev, [c.roll_number]: false } : prev))}
+                            onError={() => setSnapErrors((prev) => ({ ...prev, [c.roll_number]: true }))}
+                          />
+                        )}
                       </>
                     )}
                     <span className={`f-risk-badge ${riskInfo.className}`}>

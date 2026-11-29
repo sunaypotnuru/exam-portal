@@ -57,7 +57,7 @@ netsh advfirewall firewall add rule name="UAI Exam - Docker Backend" dir=in acti
 if %errorLevel% equ 0 (
     echo [SUCCESS] Docker backend - Allowed through firewall
 ) else (
-    echo [WARNING] Docker backend rule failed (might not be needed)
+    echo [WARNING] Docker backend rule failed ^(might not be needed^)
 )
 
 :: Allow Python (if running outside Docker)

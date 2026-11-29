@@ -18,10 +18,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Ensure client_agent is importable
+# Ensure client_agent is importable while keeping project root ahead so `agent` resolves to the package
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
-sys.path.insert(0, str(CLIENT_AGENT_DIR))
+if str(CLIENT_AGENT_DIR) not in sys.path:
+    sys.path.append(str(CLIENT_AGENT_DIR))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import proctor_agent  # noqa: E402
 from proctor_agent import (  # noqa: E402
@@ -1280,3 +1283,87 @@ def test_cmd_launcher_and_settings_whitelisted_in_foreground_watchdog(tmp_path):
                                             e["event_type"] == "FOREGROUND_APP_CHANGED"
                                             for e in agent.events
                                         )
+
+
+def test_phone_screen_sharing_and_continuous_respawn_killing():
+    """Verify phone screen sharing, wireless display, CRD, and mirroring apps are blacklisted
+    and repeatedly killed every watchdog scan if relaunched during the exam."""
+    phone_share_bins = [
+        "remoting_host.exe",
+        "remoting_desktop.exe",
+        "chrome_remote_desktop_host.exe",
+        "spacedesk.exe",
+        "spacedeskservice.exe",
+        "airdroidcast.exe",
+        "apowermirror.exe",
+        "letsview.exe",
+        "mirroring360.exe",
+        "scrcpy.exe",
+        "vysor.exe",
+        "deskreen.exe",
+        "duetdisplay.exe",
+        "superdisplay.exe",
+        "airserver.exe",
+        "reflector.exe",
+        "lonelyscreen.exe",
+        "connectapp.exe",
+        "miracastviewmodel.exe",
+        "phoneexperiencehost.exe",
+        "kdeconnectd.exe",
+        "rustdesk.exe",
+        "parsec.exe",
+        "todesk.exe",
+        "sunloginclient.exe",
+        "awesun.exe",
+    ]
+    for bin_name in phone_share_bins:
+        assert is_blacklisted_process(bin_name), f"Failed to blacklist {bin_name}"
+
+    for title in (
+        "Chrome Remote Desktop - My PC",
+        "AirDroid Cast",
+        "ApowerMirror",
+        "LetsView",
+        "spacedesk DISPLAY",
+        "Wireless Display",
+    ):
+        assert any(k in title.lower() for k in BLACKLIST_WINDOW_TITLES), (
+            f"Missing window title coverage for {title}"
+        )
+
+    # Simulate Chrome Remote Desktop and AirDroid Cast repeatedly respawning across 3 cycles
+    wd = Watchdog.__new__(Watchdog)
+    wd._is_sanitized = True
+    wd._svc_stop_times = {}
+    wd.events = []
+    wd.report = lambda *a, **kw: None
+
+    killed_pids = []
+    stopped_service_batches = []
+
+    def fake_snapshot():
+        return [
+            (101, 4, "remoting_host.exe"),
+            (202, 1, "airdroidcast.exe"),
+        ]
+
+    with patch.object(wd, "_process_snapshot", side_effect=fake_snapshot), patch.object(
+        wd,
+        "_kill_tree",
+        side_effect=lambda pid, procs, image_name="": killed_pids.append((pid, image_name)) or True,
+    ), patch.object(
+        wd,
+        "_stop_remote_services",
+        side_effect=lambda names=None: stopped_service_batches.append(set(names or ())),
+    ), patch.object(proctor_agent, "kill_task_manager"):
+        wd._scan_processes()
+        wd._scan_processes()
+        wd._scan_processes()
+
+    # Must kill both processes in EVERY single cycle (3 cycles x 2 PIDs = 6 kills)
+    assert len(killed_pids) == 6
+    assert stopped_service_batches == [
+        {"remoting_host.exe", "airdroidcast.exe"},
+        {"remoting_host.exe", "airdroidcast.exe"},
+        {"remoting_host.exe", "airdroidcast.exe"},
+    ]

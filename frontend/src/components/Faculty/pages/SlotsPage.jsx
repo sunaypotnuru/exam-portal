@@ -29,11 +29,12 @@ export default function SlotsPage({ go, user }) {
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const userEmail = (user?.email || '').toLowerCase();
 
-  const slots = data?.slots;
-  const rawList = slots || [];
-  const slotList = isInvigilator
-    ? rawList.filter((s) => (s.assigned_invigilators || []).map((x) => String(x).trim().toLowerCase()).includes(userEmail))
-    : rawList;
+  const slotList = useMemo(() => {
+    const rawList = data?.slots || [];
+    return isInvigilator
+      ? rawList.filter((s) => (s.assigned_invigilators || []).map((x) => String(x).trim().toLowerCase()).includes(userEmail))
+      : rawList;
+  }, [data?.slots, isInvigilator, userEmail]);
 
   const years = useMemo(() => Array.from(new Set(slotList.map((s) => s.target_year).filter(Boolean))).sort(), [slotList]);
   const shown = slotList.filter((s) => (filter === 'ALL' || s.status === filter) && (year === 'ALL' || s.target_year === year) && (!q || `${s.exam_lab_id} ${s.exam_title} ${s.subject_name} ${s.subject_code} ${s.faculty_in_charge} ${s.room}`.toLowerCase().includes(q.toLowerCase())));
@@ -149,7 +150,7 @@ export default function SlotsPage({ go, user }) {
                   >
                     Enter Slot <ArrowRight size={13} />
                   </button>
-                  {!isInvigilator && (
+                  {(isSuperAdmin || [s.created_by, s.faculty_email].some((em) => em && userEmail && em.trim().toLowerCase() === userEmail)) && (
                     <button
                       className="f-btn sm"
                       title="Clone this slot configuration"
@@ -158,7 +159,7 @@ export default function SlotsPage({ go, user }) {
                       <Copy size={13} /> Clone
                     </button>
                   )}
-                  {!isInvigilator && s.status !== 'LAUNCHED' && (
+                  {(isSuperAdmin || [s.created_by, s.faculty_email].some((em) => em && userEmail && em.trim().toLowerCase() === userEmail)) && s.status !== 'LAUNCHED' && (
                     <button
                       className="f-btn sm f-btn-ghost-danger"
                       title="Delete Slot"

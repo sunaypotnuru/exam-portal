@@ -23,6 +23,11 @@ const lang = (p) => ({
 
 export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor, user, initialTab }) {
   const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
+  const isOwner = user ? (
+    user.role === 'SUPER_ADMIN' || [slot?.created_by, slot?.faculty_email].some(
+      (e) => e && user.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
+    )
+  ) : isEditor;
   const toast = useToast();
   const [tab, setTab] = useState(initialTab || (slot?.exam_type === 'MCQ' ? 'mcq' : 'code'));
   const [info, setInfo] = useState(null);
@@ -31,6 +36,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [snaps, setSnaps] = useState([]);
   const [snapIdx, setSnapIdx] = useState(0);
   const [snapTime, setSnapTime] = useState(() => Date.now());
+  const [snapErrors, setSnapErrors] = useState({});
   const [dialog, setDialog] = useState(null);
   const [text, setText] = useState('');
   const [incidentRemarks, setIncidentRemarks] = useState('');
@@ -550,14 +556,14 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
         {(slot?.exam_type === 'MCQ' ? [
           ['mcq', CheckCircle, 'MCQ Responses'],
           ['identity', Camera, 'Webcam / Identity'],
-          ...(isEditor ? [['grading', Award, 'Grading']] : []),
+          ...(isOwner ? [['grading', Award, 'Grading']] : []),
           ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter(isAnomalyEvent).length})`],
           ['session', Info, 'Session & device'],
         ] : [
           ['code', Code2, 'Live code'],
           ['timeline', History, 'Code timeline'],
           ['identity', Camera, 'Webcam / Identity'],
-          ...(isEditor ? [['grading', Award, 'Grading & Viva']] : []),
+          ...(isOwner ? [['grading', Award, 'Grading & Viva']] : []),
           ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter(isAnomalyEvent).length})`],
           ['session', Info, 'Session & device'],
           ...(isEditor && evalRes ? [['eval', FlaskConical, 'Evaluation']] : []),
@@ -809,7 +815,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 </div>
               </div>
             )}
-            {isEditor && (
+            {isOwner && (
               <div className="f-grading-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', background: 'var(--d-panel-2, #f1f5f9)', borderTop: '1px solid var(--d-border, #e2e8f0)', color: 'var(--d-text, #0f172a)', fontSize: '.8rem', flexShrink: 0 }}>
                 <Award size={15} color="#0284c7" />
                 <span>Auto: <b style={{ color: '#0284c7' }}>{info?.submission?.score ?? (evalRes?.score ?? '—')}</b> / {info?.submission?.max_score ?? (evalRes?.max_score ?? '—')}</span>
@@ -1016,21 +1022,20 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <span className="f-tag" style={{ background: '#1e3a8a', color: '#bfdbfe' }}>Permanent Reference</span>
               </div>
               <div style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <img
-                  key={`first-${snapTime}`}
-                  src={facultyApi.candSnapshotUrl(slot.id, roll, 'first', snapTime)}
-                  alt={`Baseline snapshot for ${roll}`}
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                    const fallback = e.currentTarget.parentElement.querySelector('.snap-fallback-first');
-                    if (fallback) fallback.style.display = 'flex';
-                  }}
-                />
-                <div className="snap-fallback-first f-muted" style={{ display: 'none', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
-                  <Camera size={34} style={{ opacity: 0.6 }} />
-                  <span style={{ fontSize: '.85rem' }}>Baseline snapshot not recorded yet.<br />Appears once candidate opens exam IDE.</span>
-                </div>
+                {snapErrors[`first-${roll}-${snapTime}`] ? (
+                  <div className="snap-fallback-first f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
+                    <Camera size={34} style={{ opacity: 0.6 }} />
+                    <span style={{ fontSize: '.85rem' }}>Baseline snapshot not recorded yet.<br />Appears once candidate opens exam IDE.</span>
+                  </div>
+                ) : (
+                  <img
+                    key={`first-${snapTime}`}
+                    src={facultyApi.candSnapshotUrl(slot.id, roll, 'first', snapTime)}
+                    alt={`Baseline snapshot for ${roll}`}
+                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                    onError={() => setSnapErrors((prev) => ({ ...prev, [`first-${roll}-${snapTime}`]: true }))}
+                  />
+                )}
               </div>
               <div style={{ marginTop: 10, fontSize: '.8rem', color: '#94a3b8' }}>
                 Candidate: <b style={{ color: '#f8fafc' }}>{c?.full_name || roll}</b> ({roll})
@@ -1047,21 +1052,20 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <span className="f-tag" style={{ background: '#064e3b', color: '#a7f3d0' }}>Updated Every 60s</span>
               </div>
               <div style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <img
-                  key={`latest-${snapTime}`}
-                  src={facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime)}
-                  alt={`Live snapshot for ${roll}`}
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                    const fallback = e.currentTarget.parentElement.querySelector('.snap-fallback-latest');
-                    if (fallback) fallback.style.display = 'flex';
-                  }}
-                />
-                <div className="snap-fallback-latest f-muted" style={{ display: 'none', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
-                  <Camera size={34} style={{ opacity: 0.6 }} />
-                  <span style={{ fontSize: '.85rem' }}>Waiting for student webcam stream...<br />Frame uploads automatically.</span>
-                </div>
+                {snapErrors[`latest-${roll}-${snapTime}`] ? (
+                  <div className="snap-fallback-latest f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
+                    <Camera size={34} style={{ opacity: 0.6 }} />
+                    <span style={{ fontSize: '.85rem' }}>Waiting for student webcam stream...<br />Frame uploads automatically.</span>
+                  </div>
+                ) : (
+                  <img
+                    key={`latest-${snapTime}`}
+                    src={facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime)}
+                    alt={`Live snapshot for ${roll}`}
+                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                    onError={() => setSnapErrors((prev) => ({ ...prev, [`latest-${roll}-${snapTime}`]: true }))}
+                  />
+                )}
               </div>
               <div style={{ marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '.8rem', color: '#94a3b8' }}>
                 <span>Stream: <b style={{ color: presence.browser_online ? '#4ade80' : '#f87171' }}>{presence.browser_online ? 'Active' : 'Browser Offline'}</b></span>

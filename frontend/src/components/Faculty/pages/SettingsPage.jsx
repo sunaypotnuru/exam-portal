@@ -192,10 +192,19 @@ function Profile({ user, setUser, onLogout }) {
 function Security({ onLogout }) {
   const toast = useToast();
   const [f, setF] = useState({ current: '', next: '', confirm: '' });
+  const timerRef = useRef(null);
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
   const submit = async (e) => {
     e.preventDefault();
     if (f.next !== f.confirm) { toast('Passwords do not match', 'error'); return; }
-    try { await facultyApi.changePassword(f.current, f.next); toast('Password changed. Please sign in again.', 'success'); setTimeout(onLogout, 1200); } catch (ex) { toast(ex.message, 'error'); }
+    try {
+      await facultyApi.changePassword(f.current, f.next);
+      toast('Password changed. Please sign in again.', 'success');
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(onLogout, 1200);
+    } catch (ex) { toast(ex.message, 'error'); }
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -251,7 +260,7 @@ function BrandingSection({ user }) {
   const current = f || {
     institution_name: branding?.institution_name || '',
     portal_title: branding?.portal_title || 'Online Examination System',
-    short_name: branding?.short_name || 'UAI',
+    short_name: branding?.short_name || 'EXAM',
     logo_url: branding?.logo_url || '',
   };
 
@@ -276,7 +285,7 @@ function BrandingSection({ user }) {
     setF({
       institution_name: '',
       portal_title: 'Online Examination System',
-      short_name: 'UAI',
+      short_name: 'EXAM',
       logo_url: '',
     });
   };
@@ -328,14 +337,14 @@ function BrandingSection({ user }) {
           />
         </Field>
 
-        <Field label="Short Name / Badge" hint="Short 2-6 letter acronym displayed in pill badge and used for Exam Lab IDs (e.g. UAI)">
+        <Field label="Short Name / Badge" hint="Short 2-6 letter acronym displayed in pill badge and used for Exam Lab IDs (e.g. EXAM, MIT, IIT)">
           <input
             required
             disabled={!admin || saving}
             maxLength={10}
             value={current.short_name}
             onChange={(e) => setF({ ...current, short_name: e.target.value.toUpperCase() })}
-            placeholder="e.g. UAI, MIT, IIT"
+            placeholder="e.g. EXAM, MIT, IIT"
             style={{ maxWidth: 160 }}
           />
         </Field>
@@ -1667,6 +1676,8 @@ function System() {
   );
 }
 
+const ADMIN_ONLY_SECTIONS = new Set(['branding', 'academic_structure', 'access', 'system']);
+
 export default function SettingsPage({ section, go, user, setUser, onLogout }) {
   const isInvigilator = user?.role === 'INVIGILATOR';
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
@@ -1675,17 +1686,29 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
     ? SECTIONS
     : isInvigilator
     ? SECTIONS.filter(([k]) => k === 'profile' || k === 'security')
-    : SECTIONS.filter(([k]) => k !== 'access' && k !== 'branding');
+    : SECTIONS.filter(([k]) => !ADMIN_ONLY_SECTIONS.has(k));
 
   const validKeys = new Set(sections.map(([k]) => k));
   const activeSection = validKeys.has(section) ? section : 'profile';
+
+  useEffect(() => {
+    if (section && !validKeys.has(section)) {
+      go('settings', 'profile');
+    }
+  }, [section, user?.role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="f-page">
       <div className="f-page-head">
         <div>
           <h1>{isInvigilator ? 'Profile & Password' : 'Settings'}</h1>
-          <p>{isInvigilator ? 'Manage your invigilator account details and password.' : 'Your account, academic cohorts, alerts, faculty access and platform health.'}</p>
+          <p>
+            {isInvigilator
+              ? 'Manage your invigilator account details and password.'
+              : isSuperAdmin
+              ? 'Your account, academic cohorts, alerts, faculty access and platform health.'
+              : 'Manage your profile, password, alert preferences and sealed evidence checks.'}
+          </p>
         </div>
       </div>
       <div className="f-tabs">{sections.map(([k, Icon, l]) => <button key={k} className={activeSection === k ? 'on' : ''} onClick={() => go('settings', k)}><Icon size={15} /> {l}</button>)}</div>
@@ -1699,14 +1722,14 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
           />
         )}
         {activeSection === 'security' && <Security onLogout={onLogout} />}
-        {activeSection === 'branding' && <BrandingSection user={user} />}
-        {activeSection === 'notifications' && <Notifications />}
-        {(activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (
+        {isSuperAdmin && activeSection === 'branding' && <BrandingSection user={user} />}
+        {!isInvigilator && activeSection === 'notifications' && <Notifications />}
+        {isSuperAdmin && (activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (
           <AcademicStructureSection user={user} initialTab={activeSection === 'subjects' ? 'subjects' : 'cohorts'} />
         )}
-        {activeSection === 'access' && <Access user={user} setUser={setUser} />}
-        {activeSection === 'verify' && <Verify />}
-        {activeSection === 'system' && <System />}
+        {isSuperAdmin && activeSection === 'access' && <Access user={user} setUser={setUser} />}
+        {!isInvigilator && activeSection === 'verify' && <Verify />}
+        {isSuperAdmin && activeSection === 'system' && <System />}
       </div>
     </div>
   );

@@ -121,9 +121,9 @@ if errorlevel 1 (
 )
 echo [SUCCESS] Server is healthy!
 
-:: Get admin credentials from .env
-for /f "tokens=2 delims==" %%a in ('findstr /b "SUPER_ADMIN_EMAIL=" .env') do set "ADMIN_EMAIL=%%a"
-for /f "tokens=2 delims==" %%a in ('findstr /b "SUPER_ADMIN_PASSWORD=" .env') do set "ADMIN_PASSWORD=%%a"
+:: Get admin credentials from .env (preserve '=' characters inside password)
+for /f "tokens=1* delims==" %%a in ('findstr /b "SUPER_ADMIN_EMAIL=" .env') do set "ADMIN_EMAIL=%%b"
+for /f "tokens=1* delims==" %%a in ('findstr /b "SUPER_ADMIN_PASSWORD=" .env') do set "ADMIN_PASSWORD=%%b"
 
 echo.
 echo ===============================================================================

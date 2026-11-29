@@ -222,7 +222,9 @@ function Shell({ user, setUser, onLogout }) {
   } else if (page === 'students') {
     content = isInvigilator ? <SlotsPage go={go} user={user} /> : <StudentsPage user={user} />;
   } else if (page === 'subjects') {
-    content = <SettingsPage section="academic_structure" go={go} user={user} setUser={setUser} onLogout={onLogout} />;
+    content = isSuperAdmin
+      ? <SettingsPage section="academic_structure" go={go} user={user} setUser={setUser} onLogout={onLogout} />
+      : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'audit') {
     content = isSuperAdmin ? <AuditPage /> : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'settings') {

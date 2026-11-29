@@ -825,13 +825,15 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
   );
 }
 
-export default function PapersTab({ slot, editor, onSaved }) {
+export default function PapersTab({ slot, editor, onSaved, user }) {
   const { data, reload } = useAsync(() => facultyApi.papers(slot.id), [slot.id]);
   const [selectedSet, setSelectedSet] = useState(slot.set_codes?.[0] || 'SET_A');
   const [isDirty, setIsDirty] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null);
-  const frozen = slot.status === 'LAUNCHED' || !editor;
-  const testsOnly = slot.status === 'COMPLETED' && editor;
+  const isOwner = user ? (user.role === 'SUPER_ADMIN' || [slot?.created_by, slot?.faculty_email].some((e) => e && user.email && e.trim().toLowerCase() === user.email.trim().toLowerCase())) : !!editor;
+  const canEdit = !!editor && isOwner;
+  const frozen = slot.status === 'LAUNCHED' || !canEdit;
+  const testsOnly = slot.status === 'COMPLETED' && canEdit;
 
   const validSets = slot.set_codes?.length ? slot.set_codes : ['SET_A'];
   const active = validSets.includes(selectedSet) ? selectedSet : validSets[0];

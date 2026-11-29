@@ -23,6 +23,8 @@ if str(ROOT / "client_agent") not in sys.path:
 @pytest.fixture(autouse=True)
 def _clean_shields():
     from main import (
+        _override_lockout,
+        _unlock_verify_lockout,
         account_lockout,
         ip_limiter,
         login_limiter,
@@ -38,9 +40,17 @@ def _clean_shields():
     sandbox_limiter._hits.clear()
     account_lockout._failures.clear()
     account_lockout._lockout_until.clear()
+    _override_lockout._failures.clear()
+    _override_lockout._lockout_until.clear()
+    _unlock_verify_lockout._failures.clear()
+    _unlock_verify_lockout._lockout_until.clear()
     yield
     reset_flood_shield()
     sandbox_limiter._hits.clear()
+    _override_lockout._failures.clear()
+    _override_lockout._lockout_until.clear()
+    _unlock_verify_lockout._failures.clear()
+    _unlock_verify_lockout._lockout_until.clear()
 
 
 # =============================================================================
@@ -708,3 +718,149 @@ def test_restore_scripts_preserve_canonical_line_endings(client):
     assert r_sh.status_code == 200
     assert b"\r\n" not in r_sh.content
     assert b"\n" in r_sh.content
+
+
+def test_large_upload_hints_match_actual_endpoints():
+    from main import _LARGE_UPLOAD_HINTS
+
+    assert "/verify-evidence" in _LARGE_UPLOAD_HINTS
+    assert "/student/save" in _LARGE_UPLOAD_HINTS
+    assert "/student/files" in _LARGE_UPLOAD_HINTS
+    assert "/evidence/verify" not in _LARGE_UPLOAD_HINTS
+
+
+def test_wrong_entry_password_does_not_lock_candidate_roll(client, fac):
+    r_slot = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "UAIEXAM-ENTRY-LOCK",
+            "exam_title": "Entry Password Isolation",
+            "faculty_in_charge": "Dr. Proctor",
+            "target_year": "2nd Year",
+            "entry_password": "correct-entry-pw",
+            "viva_password": "viva-pw",
+            "finish_password": "finish-pw",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "require_agent": False,
+        },
+    )
+    assert r_slot.status_code == 200
+    slot = r_slot.json()["slot"]
+    assert (
+        client.post(
+            f"/api/faculty/slots/{slot['id']}/candidates",
+            headers=fac,
+            json={"roll_number": "UAIENT001", "full_name": "Entry Test", "password": "pw-entry-1"},
+        ).status_code
+        == 200
+    )
+    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
+
+    # 7 bad shared entry_password guesses from different IPs must NOT lock UAIENT001 out
+    for i in range(7):
+        res = client.post(
+            "/api/student/login",
+            headers={"X-Forwarded-For": f"10.10.0.{i + 10}"},
+            json={
+                "exam_lab_id": "UAIEXAM-ENTRY-LOCK",
+                "entry_password": "wrong-entry-password",
+                "roll_number": "UAIENT001",
+                "password": "pw-entry-1",
+            },
+        )
+        assert res.status_code == 401
+
+    ok = client.post(
+        "/api/student/login",
+        headers={"X-Forwarded-For": "10.10.0.99"},
+        json={
+            "exam_lab_id": "UAIEXAM-ENTRY-LOCK",
+            "entry_password": "correct-entry-pw",
+            "roll_number": "UAIENT001",
+            "password": "pw-entry-1",
+        },
+    )
+    assert ok.status_code == 200
+
+    # Wrong candidate password STILL locks after repeated failures
+    for i in range(6):
+        client.post(
+            "/api/student/login",
+            headers={"X-Forwarded-For": f"10.10.1.{i + 10}"},
+            json={
+                "exam_lab_id": "UAIEXAM-ENTRY-LOCK",
+                "entry_password": "correct-entry-pw",
+                "roll_number": "UAIENT001",
+                "password": f"wrong-pw-{i}",
+            },
+        )
+    locked = client.post(
+        "/api/student/login",
+        headers={"X-Forwarded-For": "10.10.1.99"},
+        json={
+            "exam_lab_id": "UAIEXAM-ENTRY-LOCK",
+            "entry_password": "correct-entry-pw",
+            "roll_number": "UAIENT001",
+            "password": "pw-entry-1",
+        },
+    )
+    assert locked.status_code == 429
+
+
+def test_override_lockout_throttles_brute_force(client, fac):
+    r_slot = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "UAIEXAM-OV-LIMIT",
+            "exam_title": "Override Rate Limit",
+            "faculty_in_charge": "Dr. Proctor",
+            "target_year": "2nd Year",
+            "entry_password": "ov-entry",
+            "viva_password": "ov-viva-secret",
+            "finish_password": "ov-finish-secret",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "require_agent": False,
+        },
+    )
+    assert r_slot.status_code == 200
+    slot = r_slot.json()["slot"]
+    assert (
+        client.post(
+            f"/api/faculty/slots/{slot['id']}/candidates",
+            headers=fac,
+            json={"roll_number": "UAIOV001", "full_name": "Override Test", "password": "pw-ov-1"},
+        ).status_code
+        == 200
+    )
+    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
+    login = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": "UAIEXAM-OV-LIMIT",
+            "entry_password": "ov-entry",
+            "roll_number": "UAIOV001",
+            "password": "pw-ov-1",
+        },
+    )
+    assert login.status_code == 200
+    hdr = {"Authorization": f"Bearer {login.json()['token']}"}
+    assert client.post("/api/student/start", headers=hdr).status_code == 200
+
+    for i in range(6):
+        bad = client.post(
+            "/api/student/submit",
+            headers=hdr,
+            json={"password": f"guess-{i}"},
+        )
+        assert bad.status_code == 401
+
+    throttled = client.post(
+        "/api/student/submit",
+        headers=hdr,
+        json={"password": "ov-finish-secret"},
+    )
+    assert throttled.status_code == 429

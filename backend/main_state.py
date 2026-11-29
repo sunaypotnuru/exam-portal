@@ -180,13 +180,19 @@ class Presence:
             "fullscreen": fullscreen,
         }
 
-    def online_count(self) -> int:
+    def ws_conns_count(self, slot_id: str, roll: str) -> int:
+        with self._lock:
+            return self._browser_conns.get(self._k(slot_id, roll), 0)
+
+    def online_count(self, slot_ids: Optional[Any] = None) -> int:
         now = time.time()
+        allowed = {str(s).strip() for s in slot_ids} if slot_ids is not None else None
         with self._lock:
             return sum(
                 1
                 for k, t in self._browser.items()
-                if self._browser_conns.get(k, 0) > 0
+                if (allowed is None or k[0] in allowed)
+                and self._browser_conns.get(k, 0) > 0
                 and now - t < HEARTBEAT_TIMEOUT_SECONDS
             )
 

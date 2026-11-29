@@ -54,6 +54,7 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -123,6 +124,10 @@ logging.basicConfig(
         logging.FileHandler(DATA_DIR / "exam_server.log", mode="a"),
     ],
 )
+try:
+    os.chmod(DATA_DIR / "exam_server.log", 0o600)
+except OSError:
+    pass
 
 # Set specific log levels for different modules
 logging.getLogger("polyglot_sandbox").setLevel(
@@ -166,6 +171,25 @@ app = FastAPI(
     description="Secure multi-slot examination platform with real-time proctoring and polyglot execution.",
     version=APP_VERSION,
 )
+
+
+class _SelectiveGZipMiddleware:
+    """Apply GZip compression only to API/text routes; never re-compress 80MB+ binary/zip downloads."""
+
+    def __init__(self, app, minimum_size: int = 1024):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = (scope.get("path") or "").lower()
+            if path.startswith("/api/kiosk/") or path.endswith((".zip", ".exe", ".png", ".jpg", ".webp", ".woff2")):
+                await self.app(scope, receive, send)
+                return
+        await self.gzip(scope, receive, send)
+
+
+app.add_middleware(_SelectiveGZipMiddleware, minimum_size=1024)
 
 if CORS_ORIGINS and "*" not in CORS_ORIGINS:
     app.add_middleware(
@@ -213,11 +237,10 @@ async def enforce_https(request: Request, call_next):
         if request.url.path == "/api/health":
             return await call_next(request)
 
-        # Allow HTTP for whitelisted hosts (local development)
-        req_host = (request.url.hostname or "").strip().lower()
+        # Allow HTTP for whitelisted peer IPs (local development)
         if (request.client and request.client.host in ("127.0.0.1", "::1")) or (
             request.client and request.client.host in ALLOW_HTTP_HOSTS
-        ) or req_host in ALLOW_HTTP_HOSTS:
+        ):
             return await call_next(request)
 
         # Force HTTPS redirect
@@ -314,6 +337,8 @@ SANDBOX_RATE_LIMIT = int(os.environ.get("SANDBOX_RATE_LIMIT", "60"))
 sandbox_limiter = RateLimiter(SANDBOX_RATE_LIMIT, 60)
 STUDENT_API_RATE_LIMIT = int(os.environ.get("STUDENT_API_RATE_LIMIT", "240"))
 student_api_limiter = RateLimiter(STUDENT_API_RATE_LIMIT, 10)
+_override_lockout = AccountLockout(max_failures=6, lockout_minutes=5)
+_unlock_verify_lockout = AccountLockout(max_failures=6, lockout_minutes=15)
 
 
 def _sanitize_log_message(msg: Any) -> str:
@@ -1060,7 +1085,7 @@ def student_login(req: StudentLogin, request: Request):
         raise HTTPException(409, "Another login is in progress. Please try again.")
     except ServiceError as e:
         # Authentication failed - record failure for lockout tracking
-        if e.status == 401:  # Unauthorized (wrong password/credentials)
+        if e.status == 401 and getattr(e, "lockout_count", True):  # Unauthorized (wrong candidate credentials)
             account_lockout.record_failure(roll)
             failure_count = account_lockout.get_failure_count(roll)
             remaining_attempts = account_lockout.max_failures - failure_count
@@ -1107,24 +1132,35 @@ def student_start(
 
 @app.get("/api/student/paper")
 def student_paper(ctx: StudentCtx = Depends(student_auth)):
-    if ctx.cand["status"] == "SUBMITTED":
+    fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+    fresh_cand = (
+        service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    if fresh_cand["status"] == "SUBMITTED":
         raise HTTPException(403, "Examination has already been submitted and sealed.")
-    if ctx.cand["status"] == "REGISTERED":
+    if fresh_cand["status"] == "REGISTERED":
         raise HTTPException(
             403, "The question paper is shown after you start the exam."
         )
-    return service.student_question_paper(ctx.slot, ctx.cand)
+    service.assert_can_work(fresh_slot, fresh_cand, "view paper")
+    return service.student_question_paper(fresh_slot, fresh_cand)
 
 
 @app.get("/api/student/files")
 def student_files(ctx: StudentCtx = Depends(student_auth)):
-    if ctx.cand["status"] == "SUBMITTED":
+    fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+    fresh_cand = (
+        service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    if fresh_cand["status"] == "SUBMITTED":
         raise HTTPException(403, "Examination has already been submitted and sealed.")
-    if ctx.cand["status"] == "ACTIVE":
-        service.ensure_starter_files(ctx.slot, ctx.cand)
-    elif ctx.cand["status"] == "REGISTERED":
+    if fresh_cand["status"] == "REGISTERED":
         return {"files": [], "read_only": []}
-    files = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
+    service.assert_can_work(fresh_slot, fresh_cand, "view workspace files")
+    service.ensure_starter_files(fresh_slot, fresh_cand)
+    files = service.get_drafts(fresh_slot["id"], fresh_cand["roll_number"])
     return {
         "files": [
             {
@@ -1135,7 +1171,7 @@ def student_files(ctx: StudentCtx = Depends(student_auth)):
             }
             for f in files
         ],
-        "read_only": sorted(service._read_only_paths(ctx.slot, ctx.cand)),
+        "read_only": sorted(service._read_only_paths(fresh_slot, fresh_cand)),
         "limits": {
             "max_files": MAX_FILES_PER_WORKSPACE,
             "max_file_kb": MAX_FILE_SIZE_KB,
@@ -1303,9 +1339,15 @@ async def student_tests(req: TestRunReq, request: Request):
 def student_telemetry(
     req: TelemetryReq, request: Request, ctx: StudentCtx = Depends(student_auth)
 ):
+    fresh_cand = (
+        service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED"):
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     return service.log_event(
         ctx.slot,
-        ctx.cand,
+        fresh_cand,
         req.event_type,
         req.details,
         source="BROWSER",
@@ -1362,9 +1404,16 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
             f"Invalid viva action '{action}'. Valid actions are: {', '.join(sorted(valid_actions))}",
         )
     pw = req.password.strip()
+    ov_key = f"ov|{ctx.slot['id']}|{ctx.cand['roll_number']}"
+    if _override_lockout.is_locked(ov_key):
+        raise HTTPException(
+            429,
+            "Too many incorrect authorization password attempts. Please wait 5 minutes.",
+        )
     configured = (ctx.slot.get("viva_password") or "").strip()
     is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
     if not is_override and (not configured or pw != configured):
+        _override_lockout.record_failure(ov_key)
         service.log_event(
             ctx.slot,
             ctx.cand,
@@ -1375,6 +1424,7 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
         raise HTTPException(
             401, "Invalid viva password. Ask your lab assistant or faculty."
         )
+    _override_lockout.clear_lockout(ov_key)
     if is_override:
         service.log_event(
             ctx.slot,
@@ -1421,8 +1471,15 @@ def student_submit(
     password_verified = False
     actor_desc = ""
     if configured and not is_time_over:
+        ov_key = f"ov|{ctx.slot['id']}|{ctx.cand['roll_number']}"
+        if _override_lockout.is_locked(ov_key):
+            raise HTTPException(
+                429,
+                "Too many incorrect finish password attempts. Please wait 5 minutes.",
+            )
         is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
         if not is_override and (not pw or pw != configured):
+            _override_lockout.record_failure(ov_key)
             service.log_event(
                 ctx.slot,
                 ctx.cand,
@@ -1434,6 +1491,7 @@ def student_submit(
                 401,
                 "Invalid finish password. The invigilator or faculty must authorise submission.",
             )
+        _override_lockout.clear_lockout(ov_key)
         password_verified = True
         if is_override:
             service.log_event(
@@ -1515,6 +1573,12 @@ def student_in_person_unlock(
         }
 
     pw = (req.password or "").strip()
+    ov_key = f"ov|{ctx.slot['id']}|{ctx.cand['roll_number']}"
+    if _override_lockout.is_locked(ov_key):
+        raise HTTPException(
+            429,
+            "Too many incorrect unlock password attempts. Please wait 5 minutes.",
+        )
     configured_finish = (ctx.slot.get("finish_password") or "").strip()
     configured_viva = (ctx.slot.get("viva_password") or "").strip()
     if configured_viva.startswith("NO_VIVA_"):
@@ -1530,6 +1594,7 @@ def student_in_person_unlock(
     )
 
     if not matched:
+        _override_lockout.record_failure(ov_key)
         service.log_event(
             ctx.slot,
             ctx.cand,
@@ -1541,6 +1606,7 @@ def student_in_person_unlock(
             401,
             "Invalid unlock password. Only faculty or invigilators can unlock this workstation.",
         )
+    _override_lockout.clear_lockout(ov_key)
 
     actor_info = {
         "role": "SUPER_ADMIN",
@@ -1623,8 +1689,15 @@ def student_mcq_submit(
     is_override = False
     actor_desc = ""
     if configured and not is_time_over:
+        ov_key = f"ov|{ctx.slot['id']}|{fresh_cand['roll_number']}"
+        if _override_lockout.is_locked(ov_key):
+            raise HTTPException(
+                429,
+                "Too many incorrect finish password attempts. Please wait 5 minutes.",
+            )
         is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
         if not is_override and (not pw or pw != configured):
+            _override_lockout.record_failure(ov_key)
             service.log_event(
                 ctx.slot,
                 fresh_cand,
@@ -1636,6 +1709,7 @@ def student_mcq_submit(
                 401,
                 "Invalid finish password. The invigilator or faculty must authorize submission.",
             )
+        _override_lockout.clear_lockout(ov_key)
         if is_override:
             service.log_event(
                 ctx.slot,
@@ -1669,10 +1743,16 @@ def student_messages(ctx: StudentCtx = Depends(student_auth)):
 
 @app.get("/api/student/sql-info")
 def student_sql_info(ctx: StudentCtx = Depends(student_auth)):
-    if ctx.cand["status"] != "ACTIVE":
-        raise HTTPException(403, "Start the exam first.")
+    fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+    fresh_cand = (
+        service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    service.assert_can_work(fresh_slot, fresh_cand, "view database credentials")
     return sql_engines.credentials_for_display(
-        ctx.slot.get("sql_dialect", "mysql"), ctx.slot["id"], ctx.cand["roll_number"]
+        fresh_slot.get("sql_dialect", "mysql"),
+        fresh_slot["id"],
+        fresh_cand["roll_number"],
     )
 
 
@@ -1714,6 +1794,12 @@ VISUAL_ARTIFACT_EXTS = {
 
 @app.get("/api/student/artifacts")
 def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
+    fresh_cand = (
+        service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED"):
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
     if not wdir.exists():
         # Materialize files if drafts exist
@@ -1763,6 +1849,12 @@ def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
 
 @app.get("/api/student/artifacts/{file_path:path}")
 def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth)):
+    fresh_cand = (
+        service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED"):
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     try:
         clean_path = sandbox.safe_rel_path(file_path)
     except ValueError as exc:
@@ -2192,6 +2284,12 @@ def student_kiosk(
     os_name: Optional[str] = Query(None, alias="os"),
     ctx: StudentCtx = Depends(student_auth),
 ):
+    fresh_cand = (
+        service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED"):
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     target = _kiosk_target(request, os_name)
     content = _kiosk_script(
         request,
@@ -2214,6 +2312,12 @@ def student_kiosk_zip(
     os_name: Optional[str] = Query(None, alias="os"),
     ctx: StudentCtx = Depends(student_auth),
 ):
+    fresh_cand = (
+        service.get_candidate(ctx.slot["id"], ctx.cand["roll_number"], fresh=True)
+        or ctx.cand
+    )
+    if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED"):
+        raise HTTPException(403, "Examination has already been submitted and sealed.")
     target = _kiosk_target(request, os_name)
     content = _kiosk_zip(
         request,
@@ -2323,11 +2427,28 @@ def kiosk_restore_sh():
 @app.post("/api/student/unlock-verify")
 def api_unlock_verify(req: UnlockVerifyReq, request: Request):
     ip = client_ip(request)
-    if not ip_limiter.hit(f"unlock_verify|{ip}"):
+    clean_uuid = (req.uuid or "").strip().upper()
+    unlock_key = f"unlock|{clean_uuid}"
+    if clean_uuid and _unlock_verify_lockout.is_locked(unlock_key):
+        raise HTTPException(
+            429, "Too many failed unlock verification attempts. Please wait 15 minutes."
+        )
+    if not ip_limiter.hit(f"unlock_verify|{ip}") or (
+        clean_uuid and not login_limiter.hit(f"unlock|{ip}|{clean_uuid}")
+    ):
         raise HTTPException(
             429, "Too many verification attempts from your IP. Please wait 2 minutes."
         )
-    return service.verify_student_credentials(req.uuid, req.email, req.password, ip=ip)
+    try:
+        res = service.verify_student_credentials(req.uuid, req.email, req.password, ip=ip)
+    except ServiceError as e:
+        if e.status == 401 and clean_uuid:
+            _unlock_verify_lockout.record_failure(unlock_key)
+        raise
+    if clean_uuid:
+        _unlock_verify_lockout.clear_lockout(unlock_key)
+        login_limiter.reset(f"unlock|{ip}|{clean_uuid}")
+    return res
 
 
 @app.get("/api/public/platforms")
@@ -2537,7 +2658,7 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     if not agent_limiter.hit(f"{req.slot_id}|{req.roll_number.strip().upper()}"):
         raise HTTPException(429, "Slow down.")
     slot, cand = _agent_ctx(req.slot_id, req.roll_number, req.agent_key)
-    fresh_slot = service.get_slot(slot["id"], use_cache=False) or slot
+    fresh_slot = slot
     is_slot_ended = bool(
         fresh_slot and fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED")
     )
@@ -2561,7 +2682,11 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         }
 
     info = {
-        k: (v if isinstance(v, (int, float, bool)) else str(v)[:200])
+        k: (
+            [str(x)[:80] for x in v[:10]]
+            if k == "mirroring_drivers" and isinstance(v, list)
+            else (v if isinstance(v, (int, float, bool)) else str(v)[:200])
+        )
         for k, v in list((req.info or {}).items())[:25]
     }
     info["ip"] = client_ip(request)
@@ -2878,6 +3003,18 @@ async def ws_student(websocket: WebSocket):
             pass
         return
     slot_id, roll, sid = ctx.slot["id"], ctx.cand["roll_number"], ctx.sid
+    if presence.ws_conns_count(slot_id, roll) >= 4:
+        try:
+            await websocket.send_json(
+                {
+                    "type": "session_revoked",
+                    "message": "Too many concurrent browser connections for this session.",
+                }
+            )
+        except Exception:
+            pass
+        await websocket.close(code=1008)
+        return
     sub = hub.subscribe_student(slot_id, roll)
     was_online = presence.get(slot_id, roll)["browser_online"]
     presence.browser_connected(slot_id, roll, +1)
@@ -3396,7 +3533,7 @@ def _detect_gpu() -> Dict[str, Any]:
 
 
 @app.get("/api/faculty/system")
-def faculty_system(user=Depends(faculty_auth)):
+def faculty_system(user=Depends(super_admin)):
     engines = {}
     for d in ("mysql", "postgresql", "sqlite"):
         ok, msg = sql_engines.status(d, force=True)
@@ -3470,9 +3607,7 @@ def faculty_get_academic_years(user=Depends(faculty_auth)):
 
 
 @app.put("/api/faculty/academic-years")
-def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(faculty_auth)):
-    if user.get("role") not in ("FACULTY", "SUPER_ADMIN"):
-        raise HTTPException(403, "Invigilators cannot modify academic years.")
+def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(super_admin)):
     try:
         updated = set_academic_years(req.years)
         service.audit(
@@ -3494,9 +3629,7 @@ def faculty_get_departments(user=Depends(faculty_auth)):
 
 
 @app.put("/api/faculty/departments")
-def faculty_set_departments(req: DepartmentsReq, user=Depends(faculty_auth)):
-    if user.get("role") not in ("FACULTY", "SUPER_ADMIN"):
-        raise HTTPException(403, "Invigilators cannot modify academic departments.")
+def faculty_set_departments(req: DepartmentsReq, user=Depends(super_admin)):
     try:
         updated = set_departments(req.departments)
         service.audit(
@@ -3709,19 +3842,7 @@ def _public_candidate(c: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(ai, dict):
         pub["is_evacuated"] = bool(ai.get("evacuated"))
     if not pub.get("password_plain"):
-        roll = str(c.get("roll_number") or "").strip()
-        h = c.get("password_hash")
-        if roll and h:
-            from security import verify_password
-            cand_pw = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
-            if verify_password(cand_pw, h):
-                pub["password_plain"] = cand_pw
-            elif verify_password("exam2026", h):
-                pub["password_plain"] = "exam2026"
-            else:
-                pub["password_plain"] = ""
-        else:
-            pub["password_plain"] = ""
+        pub["password_plain"] = ""
     return pub
 
 
@@ -4104,24 +4225,16 @@ def cand_reset_password(
     if not pw:
         raise HTTPException(400, "Password cannot be empty.")
     pw_hash = hash_password(pw, validate_strength=False)
-    now_ts = utcnow()
-    service._update_candidate(slot["id"], roll, {"password_hash": pw_hash, "password_plain": pw})
-    for c_row in repo.select("candidates", {"roll_number": roll.upper()}):
-        if c_row.get("slot_id") != slot["id"] and c_row.get("status") != "SUBMITTED":
-            service._update_candidate(
-                c_row["slot_id"],
-                roll.upper(),
-                {"password_hash": pw_hash, "password_plain": pw},
-            )
-    repo.update(
-        "academic_students",
-        {
-            "password_hash": pw_hash,
-            "password_plain": pw,
-            "password_changed_at": now_ts,
-            "updated_at": now_ts,
-        },
-        {"roll_number": roll.upper()},
+    service._update_candidate(
+        slot["id"],
+        roll,
+        {"password_hash": pw_hash, "password_plain": pw, "active_session_id": ""},
+    )
+    hub.send_student(
+        slot["id"],
+        roll.upper(),
+        "session_revoked",
+        message="Password reset by faculty.",
     )
     service.audit(
         user["email"],
@@ -4160,7 +4273,7 @@ def candidates_bulk_import(
     slot_id: str, req: BulkStudents, user=Depends(faculty_editor)
 ):
     slot = service.require_slot(slot_id)
-    _assert_slot_access(slot, user)
+    _assert_slot_access(slot, user, require_owner=True)
     imported = 0
     errors = []
     for item in req.students:
@@ -4278,8 +4391,11 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
         except Exception as exc:
             logger.warning(f"Could not build mcq_paper for cand {roll}: {exc}")
 
+    cand_pub = _public_candidate(cand)
+    if user.get("role") == "INVIGILATOR":
+        cand_pub.pop("password_plain", None)
     return {
-        "candidate": _public_candidate(cand),
+        "candidate": cand_pub,
         "timing": service.timing(slot, cand),
         "presence": p,
         "files": files,
@@ -4414,7 +4530,7 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
 @app.put("/api/faculty/slots/{slot_id}/candidates/{roll}/marks")
 def cand_marks(slot_id: str, roll: str, req: MarksReq, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
-    _assert_slot_access(slot, user)
+    _assert_slot_access(slot, user, require_owner=True)
     return {
         "submission": {
             k: v
@@ -4560,7 +4676,13 @@ def all_telemetry(
             403, "Invigilators do not have access to global system telemetry."
         )
     slots = {s["id"]: s for s in service.list_slots(user=user)}
-    rows = service.telemetry(None, since=since, min_severity=min_severity, limit=limit)
+    rows = service.telemetry(
+        None,
+        since=since,
+        min_severity=min_severity,
+        limit=limit,
+        filter_slot_ids=list(slots.keys()) if user.get("role") != "SUPER_ADMIN" else None,
+    )
     if user.get("role") != "SUPER_ADMIN":
         rows = [r for r in rows if r.get("slot_id") in slots]
     for r in rows:
@@ -4602,6 +4724,7 @@ async def slot_evaluate_all(
             _eval_jobs[job_id] = {
                 "job_id": job_id,
                 "slot_id": slot["id"],
+                "created_by": user.get("email", ""),
                 "status": "PROCESSING",
                 "done": 0,
                 "total": total,
@@ -4724,6 +4847,12 @@ def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
         job = _eval_jobs.get(job_id)
         if not job or job.get("slot_id") != canonical_id:
             raise HTTPException(404, "Evaluation job not found.")
+        if not slot:
+            owner_email = str(job.get("created_by") or "").strip().lower()
+            user_role = str(user.get("role") or "").strip().upper()
+            user_email = str(user.get("email") or "").strip().lower()
+            if owner_email and user_role != "SUPER_ADMIN" and user_email != owner_email:
+                raise HTTPException(403, "Access denied to evaluation job.")
         out = dict(job)
         out["results"] = dict(job.get("results", {}))
         return out
@@ -4750,11 +4879,7 @@ def slot_audit(slot_id: str, user=Depends(faculty_auth)):
 
 
 @app.get("/api/faculty/audit")
-def audit_log(limit: int = 300, user=Depends(faculty_auth)):
-    if user.get("role") == "INVIGILATOR":
-        raise HTTPException(
-            403, "Invigilators do not have access to global system audit logs."
-        )
+def audit_log(limit: int = 300, user=Depends(super_admin)):
     return {
         "audit": repo.select(
             "audit_log", order=[("created_at", True)], limit=min(limit, 3000)
@@ -5343,7 +5468,7 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
         raise HTTPException(413, "Uploaded evidence file exceeds the 32 MB limit.")
     raw = data.decode("utf-8", errors="replace")
     try:
-        ok, meta, count = verify_and_unpack(raw)
+        ok, meta, count = await run_in_threadpool(verify_and_unpack, raw)
         return {
             "valid": True,
             "files": count,
@@ -5379,7 +5504,7 @@ def subjects(user=Depends(faculty_auth)):
 
 
 @app.post("/api/faculty/subjects")
-def add_subject(req: SubjectIn, user=Depends(faculty_editor)):
+def add_subject(req: SubjectIn, user=Depends(super_admin)):
     code = req.subject_code.strip().upper()
     if not code or not req.subject_name.strip():
         raise HTTPException(400, "Code and name are required.")
@@ -5418,7 +5543,7 @@ def add_subject(req: SubjectIn, user=Depends(faculty_editor)):
 
 
 @app.delete("/api/faculty/subjects/{subject_id}")
-def delete_subject(subject_id: str, user=Depends(faculty_editor)):
+def delete_subject(subject_id: str, user=Depends(super_admin)):
     repo.delete("academic_subjects", {"id": subject_id})
     service.audit(user["email"], user["role"], "SUBJECT_DELETED", target=subject_id)
     return {
@@ -5429,19 +5554,7 @@ def delete_subject(subject_id: str, user=Depends(faculty_editor)):
 def _public_student(s):
     res = {k: v for k, v in s.items() if k != "password_hash"}
     if not res.get("password_plain"):
-        roll = str(s.get("roll_number") or "").strip()
-        h = s.get("password_hash")
-        if roll and h:
-            from security import verify_password
-            cand = f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026"
-            if verify_password(cand, h):
-                res["password_plain"] = cand
-            elif verify_password("exam2026", h):
-                res["password_plain"] = "exam2026"
-            else:
-                res["password_plain"] = ""
-        else:
-            res["password_plain"] = ""
+        res["password_plain"] = ""
     return res
 
 
@@ -5737,24 +5850,24 @@ def students_template(user=Depends(faculty_auth)):
         c.fill = PatternFill("solid", start_color="1E3A8A")
     ws.append(
         [
-            "UAI05BT12501",
+            "EX2026001",
             "Aarav Sharma",
             "2nd Year",
-            "Computer Science & AI",
+            "Computer Science & Engineering",
             "A",
-            "aarav@universalai.in",
-            "exam12501",
+            "aarav@institution.edu",
+            "exam2026a",
         ]
     )
     ws.append(
         [
-            "UAI05BT12502",
+            "EX2026002",
             "Diya Patel",
             "2nd Year",
-            "Computer Science & AI",
+            "Computer Science & Engineering",
             "A",
-            "diya@universalai.in",
-            "exam12502",
+            "diya@institution.edu",
+            "exam2026b",
         ]
     )
     for col in "ABCDEFG":
@@ -5765,7 +5878,7 @@ def students_template(user=Depends(faculty_auth)):
         content=buf.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": 'attachment; filename="UAI_Student_Directory_Template.xlsx"'
+            "Content-Disposition": 'attachment; filename="Student_Directory_Template.xlsx"'
         },
     )
 
@@ -5816,7 +5929,15 @@ def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
     for c in repo.select("candidates", {"roll_number": roll.upper()}):
         if c["status"] != "SUBMITTED":
             service._update_candidate(
-                c["slot_id"], c["roll_number"], {"password_hash": h, "password_plain": req.password}
+                c["slot_id"],
+                c["roll_number"],
+                {"password_hash": h, "password_plain": req.password, "active_session_id": ""},
+            )
+            hub.send_student(
+                c["slot_id"],
+                c["roll_number"],
+                "session_revoked",
+                message="Password reset by faculty.",
             )
     service.audit(
         user["email"], user["role"], "STUDENT_PASSWORD_RESET", target=roll.upper()
@@ -6046,8 +6167,8 @@ def get_branding_settings(user=Depends(super_admin)):
 def update_branding_settings(
     req: BrandingReq, request: Request, user=Depends(super_admin)
 ):
-    client_ip = request.client.host if request.client else ""
-    return service.update_branding(req.model_dump(exclude_unset=True), user, client_ip)
+    req_ip = client_ip(request)
+    return service.update_branding(req.model_dump(exclude_unset=True), user, req_ip)
 
 
 # =============================================================================
@@ -6355,7 +6476,8 @@ async def _startup():
         except ValueError:
             pass
 
-    anyio.to_thread.current_default_thread_limiter().total_tokens = 120
+    thread_pool_size = max(64, int(os.environ.get("ANYIO_THREAD_POOL_SIZE", "256")))
+    anyio.to_thread.current_default_thread_limiter().total_tokens = thread_pool_size
     hub.bind_loop(asyncio.get_running_loop())
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
@@ -6500,7 +6622,15 @@ _HEAVY_DOWNLOAD_PATHS = frozenset({
     "/api/kiosk/uai_proctor_agent.exe",
     "/api/student/kiosk-zip",
 })
-_LARGE_UPLOAD_HINTS = ("/snapshot", "/import", "/upload", "/evidence/verify", "/bulk")
+_LARGE_UPLOAD_HINTS = (
+    "/snapshot",
+    "/import",
+    "/upload",
+    "/verify-evidence",
+    "/bulk",
+    "/student/save",
+    "/student/files",
+)
 
 FLOOD_SHIELD_ENABLED = os.environ.get("FLOOD_SHIELD_ENABLED", "1").lower() not in ("0", "false", "no")
 MAX_IN_FLIGHT_HTTP = max(50, int(os.environ.get("MAX_IN_FLIGHT_HTTP", "1500")))
@@ -6537,8 +6667,8 @@ _shield_ws = TokenBucketShield(
     cooldown_seconds=10.0,
 )
 _ws_conn_guard = _WsConnectionGuard(
-    max_global=int(os.environ.get("MAX_GLOBAL_WS", "4000")),
-    max_per_ip=int(os.environ.get("MAX_WS_PER_IP", "800")),
+    max_global=int(os.environ.get("MAX_GLOBAL_WS", "6000")),
+    max_per_ip=int(os.environ.get("MAX_WS_PER_IP", "3000")),
 )
 
 

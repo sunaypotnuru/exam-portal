@@ -430,13 +430,19 @@ def test_invigilator_assigned_slot_permitted_and_restricted_actions(
     token = sign_token("faculty", {"email": inv_email, "tv": 1}, 3600)
     headers = {"Authorization": f"Bearer {token}"}
 
-    # Invigilator CAN access slot details & candidate list
+    # Invigilator CAN access slot details & candidate list, but must NOT see password_plain in cand_files
     res = client.get(f"/api/faculty/slots/{slot['id']}", headers=headers)
     assert res.status_code == 200
     res_cands = client.get(
         f"/api/faculty/slots/{slot['id']}/candidates", headers=headers
     )
     assert res_cands.status_code == 200
+    res_files = client.get(
+        f"/api/faculty/slots/{slot['id']}/candidates/{cand['roll_number']}/files",
+        headers=headers,
+    )
+    assert res_files.status_code == 200
+    assert "password_plain" not in (res_files.json().get("candidate") or {})
 
     # Start candidate so live actions (pause, evacuate) are valid
     service.start_exam(slot, cand)

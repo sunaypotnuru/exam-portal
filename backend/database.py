@@ -292,6 +292,10 @@ class SupabaseBackend:
                     json.dumps(payload, indent=2), encoding="utf-8"
                 )
                 os.replace(tmp_path, self._fallback_path)
+                try:
+                    os.chmod(self._fallback_path, 0o600)
+                except OSError:
+                    pass
                 self._fallback_dirty = False
                 self._fallback_last_save = now
         except Exception:
@@ -381,7 +385,11 @@ class SupabaseBackend:
             lookup_table = "candidates"
         else:
             lookup_table = table
-        cached_table = self._fallback_cache.get(lookup_table, {})
+        with self._lock:
+            cached_table = {
+                k: dict(v)
+                for k, v in self._fallback_cache.get(lookup_table, {}).items()
+            }
         for r in rows:
             matched_cache = None
             for cand_id in self._fallback_keys(lookup_table, r):
@@ -553,58 +561,78 @@ class SupabaseBackend:
                     ),
                 )
             )
-        if limit is not None:
-            base_params.append(("limit", str(int(limit))))
-        if offset:
-            base_params.append(("offset", str(int(offset))))
+        limit_rem = int(limit) if limit is not None else None
+        curr_offset = int(offset or 0)
+        page_size = 1000
+        all_rows: List[Dict[str, Any]] = []
 
-        resp = None
-        for _attempt in range(6):
-            safe_columns = "*" if not col_list else ",".join(col_list)
-            params = [("select", safe_columns)] + base_params
-            resp = self._request("GET", clean_table, params=params)
-            if resp.status_code == 404 and "PGRST205" in resp.text:
-                with self._lock:
-                    self._missing_tables.add(clean_table)
-                    self._fallback_dirty = True
-                    self._save_fallback(force=True)
-                    tbl_records = self._fallback_cache.get(clean_table, {})
-                    rows = [
-                        dict(v)
-                        for v in tbl_records.values()
-                        if self._matches_where(v, where)
-                    ]
-                    rows = self._sort_and_slice(rows, order=order, offset=offset, limit=limit)
-                    return self._enrich_rows(clean_table, rows)
-            if resp.status_code >= 400 and (
-                '"42703"' in resp.text or "PGRST204" in resp.text
-            ):
-                m = re.search(
-                    r"column\s+(?:[a-zA-Z_]\w*\.)?([a-zA-Z_]\w*)\s+does not exist",
-                    resp.text,
-                ) or re.search(
-                    r"Could not find the '([^']+)' column of '([^']+)'",
-                    resp.text,
-                )
-                if m:
-                    missing_col = m.group(1)
+        while True:
+            batch_limit = page_size if limit_rem is None else min(page_size, limit_rem)
+            if batch_limit <= 0:
+                break
+            page_params = list(base_params)
+            page_params.append(("limit", str(batch_limit)))
+            if curr_offset:
+                page_params.append(("offset", str(curr_offset)))
+
+            resp = None
+            for _attempt in range(6):
+                safe_columns = "*" if not col_list else ",".join(col_list)
+                params = [("select", safe_columns)] + page_params
+                resp = self._request("GET", clean_table, params=params)
+                if resp.status_code == 404 and "PGRST205" in resp.text:
                     with self._lock:
-                        self._missing_columns.setdefault(clean_table, set()).add(
-                            missing_col
-                        )
+                        self._missing_tables.add(clean_table)
                         self._fallback_dirty = True
                         self._save_fallback(force=True)
-                    if col_list is not None:
-                        col_list = [c for c in col_list if c != missing_col]
-                        continue
-            break
-        if resp is None or resp.status_code >= 400:
-            code = resp.status_code if resp is not None else 500
-            txt = resp.text[:400] if resp is not None else "no response"
-            raise DatabaseError(f"Supabase GET {clean_table} failed [{code}]: {txt}")
+                        tbl_records = self._fallback_cache.get(clean_table, {})
+                        rows = [
+                            dict(v)
+                            for v in tbl_records.values()
+                            if self._matches_where(v, where)
+                        ]
+                        rows = self._sort_and_slice(
+                            rows, order=order, offset=offset, limit=limit
+                        )
+                        return self._enrich_rows(clean_table, rows)
+                if resp.status_code >= 400 and (
+                    '"42703"' in resp.text or "PGRST204" in resp.text
+                ):
+                    m = re.search(
+                        r"column\s+(?:[a-zA-Z_]\w*\.)?([a-zA-Z_]\w*)\s+does not exist",
+                        resp.text,
+                    ) or re.search(
+                        r"Could not find the '([^']+)' column of '([^']+)'",
+                        resp.text,
+                    )
+                    if m:
+                        missing_col = m.group(1)
+                        with self._lock:
+                            self._missing_columns.setdefault(clean_table, set()).add(
+                                missing_col
+                            )
+                            self._fallback_dirty = True
+                            self._save_fallback(force=True)
+                        if col_list is not None:
+                            col_list = [c for c in col_list if c != missing_col]
+                            continue
+                break
+            if resp is None or resp.status_code >= 400:
+                code = resp.status_code if resp is not None else 500
+                txt = resp.text[:400] if resp is not None else "no response"
+                raise DatabaseError(f"Supabase GET {clean_table} failed [{code}]: {txt}")
 
-        rows = resp.json()
-        return self._enrich_rows(clean_table, rows)
+            batch = resp.json()
+            all_rows.extend(batch)
+            if len(batch) < batch_limit:
+                break
+            if limit_rem is not None:
+                limit_rem -= len(batch)
+                if limit_rem <= 0:
+                    break
+            curr_offset += len(batch)
+
+        return self._enrich_rows(clean_table, all_rows)
 
     def count(self, table: str, where: Where = None) -> int:
         clean_table = _check_ident(table)
@@ -834,12 +862,8 @@ class SupabaseBackend:
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
                     out = []
                     for r in data:
-                        rec_id = str(
-                            r.get(on_conflict)
-                            or r.get("id")
-                            or r.get("key")
-                            or len(tbl_records) + 1
-                        )
+                        keys = self._fallback_keys(clean_table, r, on_conflict=on_conflict)
+                        rec_id = keys[0] if keys else str(len(tbl_records) + 1)
                         tbl_records[rec_id] = dict(r)
                         out.append(dict(r))
                     self._fallback_dirty = True
@@ -914,19 +938,19 @@ class SupabaseBackend:
                 )
                 if m:
                     missing_col = m.group(1)
-                    self._missing_columns.setdefault(clean_table, set()).add(
-                        missing_col
-                    )
+                    with self._lock:
+                        self._missing_columns.setdefault(clean_table, set()).add(
+                            missing_col
+                        )
+                        self._fallback_dirty = True
+                        if missing_col in stripped_values and target_ids:
+                            tbl_cache = self._fallback_cache.setdefault(
+                                clean_table, {}
+                            )
+                            for rid in target_ids:
+                                tbl_cache.setdefault(rid, {})[missing_col] = stripped_values[missing_col]
+                        self._save_fallback(force=True)
                     if missing_col in stripped_values:
-                        if target_ids:
-                            with self._lock:
-                                tbl_cache = self._fallback_cache.setdefault(
-                                    clean_table, {}
-                                )
-                                for rid in target_ids:
-                                    tbl_cache.setdefault(rid, {})[missing_col] = stripped_values[missing_col]
-                                self._fallback_dirty = True
-                                self._save_fallback(force=True)
                         stripped_values.pop(missing_col, None)
                         if not stripped_values:
                             return self.select(clean_table, where=where)

@@ -253,6 +253,21 @@ BLACKLIST_PROCESSES = {
     "amazon-q.exe", "bito.exe", "augment.exe", "deepseek-coder.exe", "deepseek-chat.exe",
     # additional screen recorders / capture
     "action.exe", "ezvid.exe", "screencast.exe", "snip.exe", "icecream screen recorder.exe",
+    # laptop-to-smartphone screen sharing, wireless display, mirroring & persistent remote hosts
+    "remoting_desktop.exe", "remoting_native_messaging_host.exe", "remoting_assistant.exe", "remoting_user_session.exe",
+    "airdroidcast.exe", "airdroid cast.exe", "apowermirror.exe", "letsview.exe",
+    "mirroring360.exe", "mirroring360sender.exe", "airserver.exe", "reflector.exe", "reflector4.exe",
+    "lonelyscreen.exe", "anymiro.exe", "mirrorop.exe", "xdisplay.exe", "idisplay.exe", "idisplayhost.exe",
+    "twomon.exe", "twomonse.exe", "easycanvas.exe", "superdisplay.exe", "superdisplayservice.exe", "yamdisplay.exe",
+    "spacedeskservicetray.exe", "spacedeskconsole.exe", "duet.exe", "connectapp.exe", "miracastviewmodel.exe",
+    "shellcast.exe", "castsrv.exe", "wirelessdisplay.exe", "scrcpy-noconsole.exe", "qtscrcpy.exe", "guiscrcpy.exe",
+    "vysor.exe", "sndcpy.exe", "adb.exe", "crossdeviceresume.exe", "crossdeviceservice.exe", "unison.exe",
+    "samsungdex.exe", "readyfor.exe", "smartconnect.exe", "kdeconnectd.exe", "kdeconnect-indicator.exe",
+    "kdeconnect-app.exe", "rustdesk-tray.exe", "anydeskmsi.exe", "teamviewer_desktop.exe", "uvnc_service.exe",
+    "winvnc4.exe", "vncserverui.exe", "tightvncserver.exe", "splashtopstreamer.exe", "srservice.exe",
+    "srfeature.exe", "srmanager.exe", "parsecd.exe", "pservice.exe", "nomachine-service.exe", "nxsensor.exe",
+    "nxnode.exe", "nxserver.exe", "nxservice.exe", "todesk_service.exe", "sunloginservice.exe",
+    "awesunservice.exe", "deskin.exe", "deskin_service.exe", "meshservice.exe", "hopto.exe", "za_service.exe",
 }
 
 BLACKLIST_WINDOW_TITLES = (
@@ -282,10 +297,16 @@ BLACKLIST_WINDOW_TITLES = (
     "mail -", "gmail", "outlook", "yahoo mail",
     # browser hints
     "extensions", "developer tools", "devtools", "incognito", "inprivate",
-    # cheat tools / sniffers
+    # cheat tools / sniffers / remote screen-sharing & phone mirroring
     "cheat engine", "teamviewer", "anydesk", "obs studio", "obs 64", "streamlabs",
     "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
     "wireshark", "fiddler", "remote desktop", "quick assist", "proxyman", "charles proxy",
+    "chrome remote desktop", "remotedesktop.google.com", "airdroid cast", "apowermirror",
+    "letsview", "mirroring360", "spacedesk", "deskreen", "duet display", "superdisplay",
+    "scrcpy", "vysor", "parsec", "rustdesk", "splashtop", "sunshine", "moonlight",
+    "todesk", "sunlogin", "deskin", "awesun", "nomachine", "realvnc", "tigervnc",
+    "tightvnc", "ultravnc", "zoho assist", "gotomypc", "wireless display", "phone link",
+    "intel unison", "samsung flow", "kde connect", "airserver", "reflector", "lonelyscreen", "anymiro",
     "intel graphics", "intel® graphics", "intel(r) graphics", "graphics command center",
     "omen gaming hub", "omen command center", "hp system event utility",
     # other browsers
@@ -351,13 +372,99 @@ BLACKLIST_NAME_PATTERNS = [
     r"cpthost",
     r"bcastdvr",
     r"gamebar",
-    r"remoting[_-]me2me",
+    r"remoting[_-]?(?:host|desktop|assistant|me2me|user[_-]?session|native)",
+    r"chromoting",
+    r"airdroid",
+    r"apowermirror",
+    r"letsview",
+    r"mirroring360",
+    r"airserver",
+    r"lonelyscreen",
+    r"anymiro",
+    r"superdisplay",
+    r"splashtop",
+    r"deskreen",
+    r"duetdisplay",
+    r"scrcpy",
+    r"qtscrcpy",
+    r"guiscrcpy",
+    r"vysor",
+    r"kdeconnect",
+    r"phoneexperience",
+    r"yourphone",
+    r"samsungflow",
+    r"samsungdex",
+    r"intelunison",
+    r"miracast",
+    r"connectapp",
+    r"xdisplay",
+    r"idisplay",
+    r"rustdesk",
+    r"parsec",
+    r"sunshine",
+    r"moonlight",
+    r"todesk",
+    r"sunlogin",
+    r"deskin",
+    r"awesun",
+    r"hoptodesk",
+    r"nomachine",
+    r"screenconnect",
+    r"ultraviewer",
+    r"supremo",
+    r"ammyy",
+    r"zohoassist",
     r"tigervnc",
     r"ultravnc",
+    r"tightvnc",
+    r"realvnc",
     r"\bvncserver\b",
 ]
 
 _COMPILED_BLACKLIST_PATTERNS = [re.compile(p, re.IGNORECASE) for p in BLACKLIST_NAME_PATTERNS]
+
+# Service-managed screen-sharing/remote-access daemons: stopping the Windows service prevents
+# SCM from immediately restarting the daemon after process termination.
+REMOTE_SHARING_SERVICE_MAP: Dict[str, tuple] = {
+    "remoting_host": ("chromoting",),
+    "remoting_desktop": ("chromoting",),
+    "remoting-me2me-host": ("chromoting",),
+    "remoting_me2me_host": ("chromoting",),
+    "chrome_remote_desktop_host": ("chromoting",),
+    "chromoting": ("chromoting",),
+    "spacedesk": ("spacedeskService",),
+    "spacedeskservice": ("spacedeskService",),
+    "teamviewer": ("TeamViewer",),
+    "teamviewer_service": ("TeamViewer",),
+    "anydesk": ("AnyDesk",),
+    "anydesk.service": ("AnyDesk",),
+    "rustdesk": ("RustDesk",),
+    "splashtop": ("SplashtopRemoteService",),
+    "splashtopstreamer": ("SplashtopRemoteService",),
+    "srstreamer": ("SplashtopRemoteService",),
+    "srservice": ("SplashtopRemoteService",),
+    "sunlogin": ("SunloginService",),
+    "sunloginclient": ("SunloginService",),
+    "sunloginservice": ("SunloginService",),
+    "todesk": ("ToDesk_Service",),
+    "todesk_service": ("ToDesk_Service",),
+    "awesun": ("AweSunService",),
+    "awesunservice": ("AweSunService",),
+    "deskin": ("DeskInService",),
+    "deskin_service": ("DeskInService",),
+    "tvnserver": ("tvnserver",),
+    "uvnc_service": ("uvnc_service",),
+    "winvnc": ("winvnc4",),
+    "winvnc4": ("winvnc4",),
+    "nxservice": ("nxservice",),
+    "nomachine": ("nxservice",),
+    "superdisplayservice": ("superdisplay",),
+    "screenconnect.clientservice": ("ScreenConnect Client",),
+}
+
+ALL_REMOTE_SHARING_SERVICES = tuple(
+    dict.fromkeys(svc for svcs in REMOTE_SHARING_SERVICE_MAP.values() for svc in svcs)
+)
 
 
 SYSTEM_PROTECTED_PROCESSES = {
@@ -903,16 +1010,28 @@ def restore_touchpad_gestures() -> None:
 
 
 def _attach_interactive_desktop() -> None:
-    """Ensures current thread and process are attached to interactive desktop (winsta0\\default)."""
+    """Ensures current thread and process are attached to interactive desktop (winsta0\\default) without leaking Win32 handles."""
     if not IS_WINDOWS:
         return
     try:
+        cur_winsta = user32.GetProcessWindowStation()
+        cur_desk = user32.GetThreadDesktop(kernel32.GetCurrentThreadId())
         hwinsta = user32.OpenWindowStationW("winsta0", False, 0x037F)
         if hwinsta:
-            user32.SetProcessWindowStation(hwinsta)
-            hdesk = user32.OpenDesktopW("default", 0, False, 0x01FF)
-            if hdesk:
-                user32.SetThreadDesktop(hdesk)
+            try:
+                if hwinsta != cur_winsta:
+                    user32.SetProcessWindowStation(hwinsta)
+                hdesk = user32.OpenDesktopW("default", 0, False, 0x01FF)
+                if hdesk:
+                    try:
+                        if hdesk != cur_desk:
+                            user32.SetThreadDesktop(hdesk)
+                    finally:
+                        if hdesk != cur_desk:
+                            user32.CloseDesktop(hdesk)
+            finally:
+                if hwinsta != cur_winsta:
+                    user32.CloseWindowStation(hwinsta)
     except Exception:
         pass
 
@@ -3098,8 +3217,59 @@ class Watchdog:
                 pass
         return True
 
+    def _stop_remote_services(self, process_names: Optional[set] = None) -> None:
+        """Stop Windows services backing remote-desktop/screen-sharing tools (throttled per service)."""
+        if not IS_WINDOWS:
+            return
+        targets = []
+        if process_names is None:
+            targets = list(ALL_REMOTE_SHARING_SERVICES)
+        else:
+            seen = set()
+            for pname in process_names:
+                stem = pname.lower().strip()
+                if stem.endswith(".exe"):
+                    stem = stem[:-4]
+                for key, svcs in REMOTE_SHARING_SERVICE_MAP.items():
+                    if key in stem or stem in key:
+                        for svc in svcs:
+                            if svc not in seen:
+                                seen.add(svc)
+                                targets.append(svc)
+        if not targets:
+            return
+        now = time.monotonic()
+        due = []
+        svc_times = getattr(self, "_svc_stop_times", None)
+        if svc_times is None:
+            svc_times = {}
+            self._svc_stop_times = svc_times
+        for svc in targets:
+            last = svc_times.get(svc, 0.0)
+            if process_names is None or (now - last) >= 3.0:
+                svc_times[svc] = now
+                due.append(svc)
+        if not due:
+            return
+
+        def _stop_worker(service_list: list) -> None:
+            for svc in service_list:
+                try:
+                    subprocess.run(
+                        ["sc", "stop", svc],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=2,
+                        **_hidden_spawn_kwargs(),
+                    )
+                except Exception:
+                    pass
+
+        threading.Thread(target=_stop_worker, args=(due,), daemon=True).start()
+
     def _initial_cleanup(self) -> None:
         """Immediate pre-exam cleanup sweep to terminate all prohibited applications cleanly and suppress taskbar."""
+        self._stop_remote_services(None)
         kill_task_manager()
         hide_taskbar_global()
         self._scan_window_titles()
@@ -3152,6 +3322,8 @@ class Watchdog:
                 else:
                     prohibited_running.append(name)
                     self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=name)
+        if killed_names:
+            self._stop_remote_services(killed_names)
         self._is_sanitized = (len(prohibited_running) == 0)
 
     def watchdog_loop(self) -> None:
@@ -3195,10 +3367,12 @@ class Watchdog:
             hosts_path = os.path.expandvars(r"%SystemRoot%\System32\drivers\etc\hosts")
             if os.path.isfile(hosts_path):
                 content = open(hosts_path, "r", encoding="utf-8", errors="ignore").read()
+                server_host = (getattr(self, "_server_host", "") or "").split(":")[0].strip().lower()
+                watch_domains = [d for d in (server_host, "examproctor", "supabase") if d and d not in ("localhost", "127.0.0.1")]
                 suspicious = [
                     line for line in content.splitlines()
                     if line.strip() and not line.strip().startswith("#")
-                    and any(dom in line.lower() for dom in ("universalai", "examproctor", "supabase"))
+                    and any(dom in line.lower() for dom in watch_domains)
                 ]
                 if suspicious:
                     self.report("HOSTS_FILE_TAMPERED", f"Redirection entry in hosts file: {suspicious[0][:60]}", throttle_s=60)
@@ -3439,7 +3613,7 @@ class Watchdog:
             "EditBookmarksEnabled", "PromptForDownloadLocation", "DefaultWebBluetoothGuardSetting",
             "DefaultWebUsbGuardSetting", "ScreenCaptureAllowed", "TaskManagerEndProcessEnabled",
             "SmartScreenEnabled", "PreventSmartScreenPrompt", "EdgeEntraCopilotPageContext",
-            "ShowAIPromoBadge", "SearchContextEnabled", "WebWidgetAllowed",
+            "ShowAIPromoBadge", "SearchContextEnabled", "WebWidgetAllowed", "HardwareAccelerationModeEnabled",
         ]
 
         # Collect loaded HKU profile SIDs (excluding _Classes)
@@ -3544,6 +3718,10 @@ class Watchdog:
                         winreg.DeleteKey(root, f"{browser_key}\\{sub}")
                     except OSError:
                         pass
+                try:
+                    winreg.DeleteKey(root, browser_key)
+                except OSError:
+                    pass
             _delete_vals(root, f"{prefix}SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI", ["AllowEdgeSwipe", "TurnOffMultitaskingGestures"])
             try:
                 winreg.DeleteKey(root, f"{prefix}SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI")
@@ -3557,6 +3735,10 @@ class Watchdog:
                     winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, f"{browser_key}\\{sub}")
                 except OSError:
                     pass
+            try:
+                winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, browser_key)
+            except OSError:
+                pass
 
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE) as key:

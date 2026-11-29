@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions
 title UAI Pre-Exam Readiness Check
 cd /d "%~dp0"
 color 0b
@@ -87,8 +87,8 @@ if errorlevel 1 (
     echo   [FAIL] Health endpoint not responding at http://localhost:%EXAM_PORT%/api/health! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
-    echo   [PASS] ✅ HTTP health endpoint OK (Port %EXAM_PORT%)
-    echo   [PASS] HTTP health endpoint OK (Port %EXAM_PORT%) >> "%LOG_FILE%"
+    echo   [PASS] ✅ HTTP health endpoint OK ^(Port %EXAM_PORT%^)
+    echo   [PASS] HTTP health endpoint OK ^(Port %EXAM_PORT%^) >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 )
 

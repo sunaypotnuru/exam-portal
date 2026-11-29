@@ -67,12 +67,12 @@ if exist "backend\temp\evidence" (
     for /f %%A in ('dir /b /s /a-d "%ARCHIVE_DIR%" 2^>nul ^| find /c /v ""') do set "ARCHIVED_COUNT=%%A"
     echo   [SUCCESS] Archived !ARCHIVED_COUNT! old evidence files
 ) else (
-    echo   [INFO] No evidence directory found (normal for new installation)
+    echo   [INFO] No evidence directory found ^(normal for new installation^)
 )
 
 :: Step 2: Clean Docker system
 if "%DOCKER_AVAILABLE%"=="YES" (
-    echo [2/6] Cleaning Docker system (unused images, containers, networks)...
+    echo [2/6] Cleaning Docker system ^(unused images, containers, networks^)...
     set "RECLAIMED="
     for /f "tokens=3" %%s in ('docker system prune -f 2^>nul ^| findstr /C:"Total reclaimed"') do set "RECLAIMED=%%s"
     if defined RECLAIMED (
@@ -81,7 +81,7 @@ if "%DOCKER_AVAILABLE%"=="YES" (
         echo   [SUCCESS] Docker cleanup complete
     )
 ) else (
-    echo [2/6] Skipping Docker cleanup (Docker not running)
+    echo [2/6] Skipping Docker cleanup ^(Docker not running^)
 )
 
 :: Step 3: Rotate Docker logs
@@ -100,20 +100,20 @@ if "%DOCKER_AVAILABLE%"=="YES" (
     echo   [SUCCESS] Docker logs backed up to logs\ directory
     echo   [INFO] Old log files in logs\ can be manually deleted
 ) else (
-    echo [3/6] Skipping Docker log rotation (Docker not running)
+    echo [3/6] Skipping Docker log rotation ^(Docker not running^)
 )
 
 :: Step 4: Vacuum SQLite database
 if "%DOCKER_AVAILABLE%"=="YES" (
-    echo [4/6] Vacuuming SQLite database (optimize and reclaim space)...
+    echo [4/6] Vacuuming SQLite database ^(optimize and reclaim space^)...
     docker exec uai-exam-server sqlite3 /app/data/local_exam_store_v7.sqlite3 "VACUUM;" 2>nul
     if not errorlevel 1 (
         echo   [SUCCESS] Database vacuumed successfully
     ) else (
-        echo   [WARNING] Could not vacuum database (may not exist or container not running)
+        echo   [WARNING] Could not vacuum database ^(may not exist or container not running^)
     )
 ) else (
-    echo [4/6] Skipping database vacuum (Docker not running)
+    echo [4/6] Skipping database vacuum ^(Docker not running^)
 )
 
 :: Step 5: Clean temporary files
@@ -154,11 +154,11 @@ echo   CLEANUP COMPLETE!
 echo ===============================================================================
 echo   - Evidence files:   Archived to %ARCHIVE_DIR%
 if "%DOCKER_AVAILABLE%"=="YES" (
-    echo   - Docker system:    Pruned (images, containers, networks)
+    echo   - Docker system:    Pruned ^(images, containers, networks^)
     echo   - Docker logs:      Backed up to logs\ directory
     echo   - SQLite database:  Vacuumed and optimized
 ) else (
-    echo   - Docker cleanup:   Skipped (Docker not running)
+    echo   - Docker cleanup:   Skipped ^(Docker not running^)
 )
 echo   - Temporary files:  Cleaned (!CLEANED_FILES! files removed)
 echo ===============================================================================

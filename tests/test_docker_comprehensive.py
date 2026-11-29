@@ -2,21 +2,37 @@
 Comprehensive Docker Environment Tests
 Tests all 14 programming languages and system functionality in Docker
 
-These tests require a running Docker container at localhost:8000.
+These tests require a running Docker container at localhost:8080 (or TEST_BASE_URL).
 Run with: pytest test_docker_comprehensive.py -v
 """
 
+import os
 import pytest
 import requests
 import time
 from pathlib import Path
 
-# Test against live Docker container
-BASE_URL = "http://localhost:8000"
 
-# Admin credentials from .env
-ADMIN_EMAIL = "potnuru.sunay@universalai.in"
-ADMIN_PASSWORD = "4kTSzWVd6M8AbJEr"
+def _env_or_dotenv(env_keys, dotenv_key: str) -> str:
+    for key in env_keys:
+        val = os.getenv(key, "").strip().strip("'\"")
+        if val:
+            return val
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith(f"{dotenv_key}="):
+                return line.split("=", 1)[1].strip().strip("'\"")
+    val = os.getenv(dotenv_key, "").strip().strip("'\"")
+    return val
+
+
+# Test against live Docker container
+BASE_URL = os.getenv("TEST_BASE_URL", "http://localhost:8080")
+
+# Admin credentials from TEST_ADMIN_* or local .env (never overridden by conftest SUPER_ADMIN_*)
+ADMIN_EMAIL = _env_or_dotenv(["TEST_ADMIN_EMAIL"], "SUPER_ADMIN_EMAIL")
+ADMIN_PASSWORD = _env_or_dotenv(["TEST_ADMIN_PASSWORD"], "SUPER_ADMIN_PASSWORD")
 
 
 def is_docker_available():
@@ -29,9 +45,10 @@ def is_docker_available():
         return False
 
 
-# Skip all tests if Docker is not available
+# Skip all tests if Docker is not available or credentials missing
 pytestmark = pytest.mark.skipif(
-    not is_docker_available(), reason="Docker container not running at localhost:8000"
+    not is_docker_available() or not ADMIN_EMAIL or not ADMIN_PASSWORD,
+    reason="Docker container not running at TEST_BASE_URL or admin credentials not configured",
 )
 
 

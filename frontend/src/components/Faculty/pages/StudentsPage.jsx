@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Edit2, FileSpreadsheet, Eye, EyeOff, Copy, Check } from 'lucide-react';
 import { Empty, Modal, Field, FacultyConfirmModal } from '../common';
 import { executeWithConfirm } from '../confirmHelper';
-import { useAsync, useToast, getStoredAcademicYears, getStoredDepartments } from '../facultyUtils';
+import { useAsync, useToast, getStoredAcademicYears, getStoredDepartments, copyToClipboard } from '../facultyUtils';
 import { facultyApi, downloadUrl } from '../../../services/api';
 
 export default function StudentsPage({ user }) {
@@ -305,11 +305,15 @@ export default function StudentsPage({ user }) {
                               className="f-icon-btn"
                               style={{ padding: 2, height: 22, width: 22 }}
                               title="Copy password"
-                              onClick={() => {
-                                navigator.clipboard?.writeText?.(pw);
-                                setCopiedRoll(s.roll_number);
-                                setTimeout(() => setCopiedRoll(null), 1800);
-                                toast(`Password copied for ${s.roll_number}`, 'info', 2500);
+                              onClick={async () => {
+                                const ok = await copyToClipboard(pw);
+                                if (ok) {
+                                  setCopiedRoll(s.roll_number);
+                                  setTimeout(() => setCopiedRoll(null), 1800);
+                                  toast(`Password copied for ${s.roll_number}`, 'info', 2500);
+                                } else {
+                                  toast('Could not copy automatically — reveal and copy manually.', 'warning');
+                                }
                               }}
                             >
                               {copiedRoll === s.roll_number ? <Check size={13} color="#16a34a" /> : <Copy size={13} />}
@@ -407,7 +411,7 @@ export default function StudentsPage({ user }) {
               </select>
             </Field>
           </div>
-          <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'UAI05BT12501, Aarav Sharma, exam12501, A\nUAI05BT12502, Diya Patel, exam12502, A'} />
+          <textarea className="f-textarea mono" rows={12} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'EX2026001, Aarav Sharma, exam2026, A\nEX2026002, Diya Patel, exam2026, A'} />
         </Modal>
       )}
       {dialog === 'upload' && (

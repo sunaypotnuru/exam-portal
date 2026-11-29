@@ -155,7 +155,7 @@ APP_SECRET_KEY = _app_secret.encode("utf-8")
 FACULTY_TOKEN_HOURS = env_int("FACULTY_TOKEN_HOURS", 12)
 STUDENT_TOKEN_HOURS = env_int("STUDENT_TOKEN_HOURS", 30)
 
-SUPER_ADMIN_EMAIL = env_str("SUPER_ADMIN_EMAIL", "potnuru.sunay@universalai.in").lower()
+SUPER_ADMIN_EMAIL = env_str("SUPER_ADMIN_EMAIL", "admin@institution.edu").lower()
 SUPER_ADMIN_PASSWORD = env_str("SUPER_ADMIN_PASSWORD")
 if not SUPER_ADMIN_PASSWORD:
     # No hard-coded default: generate a one-off password and keep it beside the data directory.

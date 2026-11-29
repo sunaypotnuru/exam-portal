@@ -86,6 +86,7 @@ export default function WebcamCapture() {
     let baselineRetryTimerId = null;
     let pollReadyTimerId = null;
     let readyDelayTimerId = null;
+    let cleanupAudioUnlock = null;
     const captureBaselineSnapshot = () => {
       if (!alive || !videoRef.current || !canvasRef.current) return;
       const video = videoRef.current;
@@ -129,8 +130,11 @@ export default function WebcamCapture() {
       }
     }
 
+    let frameAnalyzing = false;
     const analyzeVideoFrame = async () => {
-      if (!alive || !videoRef.current || !canvasRef.current) return;
+      if (!alive || frameAnalyzing || !videoRef.current || !canvasRef.current) return;
+      frameAnalyzing = true;
+      try {
       const video = videoRef.current;
       const canvas = canvasRef.current;
       if (video.readyState < 2) return;
@@ -313,6 +317,9 @@ export default function WebcamCapture() {
           }
         }
       }
+      } finally {
+        frameAnalyzing = false;
+      }
     };
 
     /**
@@ -418,6 +425,20 @@ export default function WebcamCapture() {
             if (AudioContextClass) {
               const audioCtx = new AudioContextClass();
               audioCtxRef.current = audioCtx;
+              if (audioCtx.state === 'suspended') {
+                const unlockAudio = () => {
+                  audioCtx.resume().catch(() => {});
+                  document.removeEventListener('pointerdown', unlockAudio);
+                  document.removeEventListener('keydown', unlockAudio);
+                  cleanupAudioUnlock = null;
+                };
+                document.addEventListener('pointerdown', unlockAudio, { once: true });
+                document.addEventListener('keydown', unlockAudio, { once: true });
+                cleanupAudioUnlock = () => {
+                  document.removeEventListener('pointerdown', unlockAudio);
+                  document.removeEventListener('keydown', unlockAudio);
+                };
+              }
               const source = audioCtx.createMediaStreamSource(stream);
               const analyser = audioCtx.createAnalyser();
               analyser.fftSize = 512;
@@ -487,6 +508,7 @@ export default function WebcamCapture() {
 
     return () => {
       alive = false;
+      if (cleanupAudioUnlock) cleanupAudioUnlock();
       if (baselineRetryTimerId) clearTimeout(baselineRetryTimerId);
       if (pollReadyTimerId) clearTimeout(pollReadyTimerId);
       if (readyDelayTimerId) clearTimeout(readyDelayTimerId);

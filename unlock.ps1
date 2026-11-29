@@ -3,16 +3,27 @@ Write-Host "Unlocking workstation and restoring all Windows keys and gestures...
 
 # 1. Kill blocked processes
 Stop-Process -Name msedge,chrome,exam_proctor_agent,uai_proctor_agent -Force -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine -match 'proctor_agent(_posix)?\.py') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
-# 2. Wipe Edge & Chrome browser policies
+# 2. Wipe Edge & Chrome browser policies (native + WOW6432Node)
 Remove-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Edge' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKCU:\SOFTWARE\Policies\Google\Chrome' -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | ForEach-Object {
+Remove-Item -Path 'HKLM:\SOFTWARE\WOW6432Node\Policies\Microsoft\Edge' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path 'HKLM:\SOFTWARE\WOW6432Node\Policies\Google\Chrome' -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*_Classes' } | ForEach-Object {
     $sub = $_.Name
     Remove-Item -Path "Registry::$sub\SOFTWARE\Policies\Microsoft\Edge" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "Registry::$sub\SOFTWARE\Policies\Google\Chrome" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "Registry::$sub\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\Policies\System" -Name 'DisableTaskMgr', 'DisableLockWorkstation', 'DisableChangePassword', 'DisableRegistryTools' -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" -Name 'NoWinKeys', 'DisabledHotkeys', 'NoDesktop', 'NoTrayContextMenu', 'NoViewContextMenu', 'NoWindowsHotKey', 'DisableVirtualDesktopManager', 'ClassicShell' -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\Software\Policies\Microsoft\Windows\Explorer" -Name 'NoWinKeys', 'DisabledHotkeys', 'NoDesktop', 'NoTrayContextMenu', 'NoViewContextMenu', 'NoWindowsHotKey', 'DisableVirtualDesktopManager', 'ClassicShell' -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\SOFTWARE\Policies\Microsoft\Windows\System" -Name 'AllowClipboardHistory' -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\RunOnce" -Name 'UAIExamAutoRestore', 'UAIExamCrashRecovery' -Force -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name 'AutoRestartShell' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name 'Shell' -Force -ErrorAction SilentlyContinue
 }
 
 # 3. Restore Windows system policies & hotkey policies
@@ -210,6 +221,12 @@ foreach ($p in @('HKCU:\Software\ASUS\ASUS Smart Gesture', 'HKLM:\Software\ASUS\
             Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
         }
     }
+}
+
+# 7b. Import saved pre-exam snapshots if present before flushing Explorer
+foreach ($sd in @("$env:ProgramData\ExamProctor", "$env:ProgramData\UAIExam")) {
+    if (Test-Path "$sd\orig_accessibility.reg") { reg.exe import "$sd\orig_accessibility.reg" 2>$null | Out-Null }
+    if (Test-Path "$sd\orig_touchpad.reg") { reg.exe import "$sd\orig_touchpad.reg" 2>$null | Out-Null }
 }
 
 # 8. Restore Explorer and notify system

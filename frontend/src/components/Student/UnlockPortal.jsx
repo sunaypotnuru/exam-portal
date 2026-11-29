@@ -101,8 +101,9 @@ export default function UnlockPortal() {
     }
   };
 
-  const brandName = branding?.institution_name || 'Universal AI University';
-  const shortBrand = (branding?.short_name || 'UAI').trim().toUpperCase();
+  const portalTitle = (branding?.portal_title || 'Online Examination System').trim();
+  const brandName = (branding?.institution_name || '').trim();
+  const shortBrand = (branding?.short_name || 'EXAM').trim().toUpperCase();
 
   return (
     <div className="rec-root">
@@ -399,7 +400,7 @@ export default function UnlockPortal() {
             color: '#93c5fd',
           }}
         >
-          <span>{brandName} • Secure Online Examination System</span>
+          <span>{brandName ? `${brandName} • ${portalTitle}` : portalTitle}</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <ShieldCheck size={14} color="#34d399" /> Official Recovery Portal
           </span>
@@ -473,7 +474,7 @@ export default function UnlockPortal() {
                       autoFocus
                       value={uuid}
                       onChange={(e) => setUuid(e.target.value.toUpperCase())}
-                      placeholder={`e.g. ${shortBrand}05BT12501`}
+                      placeholder={`e.g. ${shortBrand}2026001`}
                       className="rec-input mono"
                     />
                   </div>
@@ -492,7 +493,7 @@ export default function UnlockPortal() {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. student@universalai.in"
+                      placeholder="e.g. student@institution.edu"
                       className="rec-input"
                     />
                   </div>

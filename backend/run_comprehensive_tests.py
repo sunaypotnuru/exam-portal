@@ -26,7 +26,7 @@ import httpx
 import websockets
 
 # Configuration
-BASE_URL = os.getenv("TEST_BASE_URL", "http://localhost:8000")
+BASE_URL = os.getenv("TEST_BASE_URL", "http://localhost:8080")
 TIMEOUT = 30.0
 WS_URL = BASE_URL.replace("http://", "ws://").replace("https://", "wss://")
 
@@ -97,9 +97,19 @@ async def test_health_check(client: httpx.AsyncClient):
 async def test_faculty_login(client: httpx.AsyncClient) -> Optional[str]:
     """Test 2: Faculty Login (Authentication)"""
     try:
+        admin_email = os.getenv("TEST_ADMIN_EMAIL") or os.getenv("SUPER_ADMIN_EMAIL", "")
+        admin_pw = os.getenv("TEST_ADMIN_PASSWORD") or os.getenv("SUPER_ADMIN_PASSWORD", "")
+        if not admin_pw:
+            env_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
+            if os.path.exists(env_path):
+                for line in open(env_path, encoding="utf-8"):
+                    if line.startswith("SUPER_ADMIN_EMAIL=") and not admin_email:
+                        admin_email = line.split("=", 1)[1].strip()
+                    elif line.startswith("SUPER_ADMIN_PASSWORD=") and not admin_pw:
+                        admin_pw = line.split("=", 1)[1].strip()
         payload = {
-            "email": "potnuru.sunay@universalai.in",
-            "password": "4kTSzWVd6M8AbJEr",
+            "email": admin_email,
+            "password": admin_pw,
         }
         resp = await client.post("/api/faculty/login", json=payload, timeout=TIMEOUT)
         if resp.status_code == 200:

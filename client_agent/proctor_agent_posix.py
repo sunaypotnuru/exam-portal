@@ -138,6 +138,16 @@ BLACKLIST_POSIX = {
     "sunshine", "moonlight", "deskflow", "deskflow-server",
     "barrier", "barriers", "barrierc", "synergy", "synergys", "synergyc", "input-leap",
     "anyviewer", "raylink", "screensharingagent", "applevncserver", "ardagent", "sidecarrelay",
+    # laptop-to-smartphone screen sharing, wireless display & casting/mirroring tools
+    "remoting_desktop", "remoting_native_messaging_host", "remoting_assistant", "remoting_user_session",
+    "remoting_me2me_host", "chrome-remote-desktop", "chromoting",
+    "airdroid", "airdroidcast", "airdroid cast", "apowermirror", "letsview",
+    "airserver", "reflector", "reflector 4", "lonelyscreen", "anymiro", "mirroring360",
+    "superdisplay", "xdisplay", "idisplay", "duet", "duetdisplay", "spacedesk", "uxplay", "rplay",
+    "scrcpy", "qtscrcpy", "guiscrcpy", "vysor", "sndcpy", "adb",
+    "kdeconnectd", "kdeconnect-cli", "kdeconnect-indicator", "kdeconnect-app", "gsconnect", "valent",
+    "deskin", "sunlogin", "todesk_service", "splashtop streamer", "splashtop-streamer",
+    "splashtop wired xdisplay", "rustdesk-tray", "sunshine-tray", "moonlight-qt",
     # ---------------------------------------------------------------------------
     # Recording / screen capture
     # ---------------------------------------------------------------------------
@@ -350,9 +360,11 @@ BLACKLIST_MAC_APPS = {
     # screen capture / recording
     "screenshot", "quicktime player", "kap", "loom", "screenflow",
     "cleanshot x", "snagit", "gyroflow toolbox",
-    # remote access
-    "screen sharing", "jump desktop", "splashtop business",
-    "anydesk", "teamviewer", "microsoft remote desktop",
+    # remote access & laptop-to-phone mirroring
+    "screen sharing", "jump desktop", "splashtop business", "splashtop streamer",
+    "anydesk", "teamviewer", "microsoft remote desktop", "rustdesk", "parsec", "nomachine",
+    "airdroid", "airdroid cast", "apowermirror", "letsview", "airserver", "reflector", "reflector 4",
+    "duet", "duet display", "deskreen", "scrcpy", "vysor", "kde connect", "chrome remote desktop",
     # macOS system tools that could aid cheating
     "activity monitor", "terminal-notifier",
     # notes / documents
@@ -421,10 +433,15 @@ BLACKLIST_WINDOW_TITLES = (
     "mail -", "gmail", "outlook", "yahoo mail",
     # browser hints
     "extensions", "developer tools", "devtools", "incognito", "inprivate",
-    # cheat tools / sniffers
+    # cheat tools / sniffers / remote screen-sharing & phone mirroring
     "cheat engine", "teamviewer", "anydesk", "obs studio", "obs 64", "streamlabs",
     "snipping tool", "snip & sketch", "screen capture", "screen recorder", "screen recording", "screen clip",
     "wireshark", "fiddler", "remote desktop", "quick assist", "proxyman", "charles proxy",
+    "chrome remote desktop", "remotedesktop.google.com", "airdroid cast", "apowermirror",
+    "letsview", "mirroring360", "spacedesk", "deskreen", "duet display", "superdisplay",
+    "scrcpy", "vysor", "parsec", "rustdesk", "splashtop", "sunshine", "moonlight",
+    "todesk", "sunlogin", "deskin", "awesun", "nomachine", "realvnc", "tigervnc",
+    "tightvnc", "ultravnc", "zoho assist", "gotomypc", "kde connect", "airserver", "reflector", "lonelyscreen", "anymiro",
     # other browsers
     "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser", "arc browser",
     "yandex browser",
@@ -486,9 +503,47 @@ BLACKLIST_NAME_PATTERNS = [
     r"cpthost",
     r"bcastdvr",
     r"gamebar",
-    r"remoting[_-]me2me",
+    r"remoting[_-]?(?:host|desktop|assistant|me2me|user[_-]?session|native)",
+    r"chromoting",
+    r"airdroid",
+    r"apowermirror",
+    r"letsview",
+    r"mirroring360",
+    r"airserver",
+    r"lonelyscreen",
+    r"anymiro",
+    r"superdisplay",
+    r"splashtop",
+    r"deskreen",
+    r"duetdisplay",
+    r"scrcpy",
+    r"qtscrcpy",
+    r"guiscrcpy",
+    r"vysor",
+    r"kdeconnect",
+    r"gsconnect",
+    r"uxplay",
+    r"rustdesk",
+    r"parsec",
+    r"sunshine",
+    r"moonlight",
+    r"todesk",
+    r"sunlogin",
+    r"deskin",
+    r"awesun",
+    r"hoptodesk",
+    r"nomachine",
+    r"screenconnect",
+    r"ultraviewer",
+    r"supremo",
+    r"ammyy",
+    r"zohoassist",
+    r"xdisplay",
+    r"idisplay",
     r"tigervnc",
     r"ultravnc",
+    r"tightvnc",
+    r"realvnc",
     r"\bvncserver\b",
     r"\bfreerdp\b",
     r"\bwlfreerdp\b",
@@ -723,7 +778,11 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "TaskManagerEndProcessEnabled": False,
         "ExtensionInstallBlocklist": ["*"],
         "URLBlocklist": ["*"],
-        "URLAllowlist": [origin] if origin else [],
+        "URLAllowlist": (
+            [origin, f"{origin}/*", "blob:*", "data:*", "chrome-error://*", "chrome://net-error"]
+            if origin
+            else []
+        ),
     }
 
 
@@ -2023,6 +2082,48 @@ def _make_watchdog_class():
                     pass
                 time.sleep(0.03)
 
+        def _stop_remote_services_posix(self, labels: set) -> None:
+            """Stop launchd/systemd remote-desktop or screen-sharing services so daemons do not respawn."""
+            now = time.monotonic()
+            times = getattr(self, "_posix_svc_stop_times", None)
+            if times is None:
+                times = {}
+                self._posix_svc_stop_times = times
+            joined = " ".join(x.lower() for x in labels)
+            svc_cmds = []
+            if IS_MAC and any(k in joined for k in ("remoting", "chrome", "chromoting")):
+                if now - times.get("crd-mac", 0.0) >= 3.0:
+                    times["crd-mac"] = now
+                    svc_cmds.append(["launchctl", "stop", "org.chromium.chromoting"])
+                    svc_cmds.append(["launchctl", "stop", "com.google.chrome_remote_desktop"])
+            elif IS_LINUX:
+                svc_map = (
+                    ("remoting", "chrome-remote-desktop"),
+                    ("chromoting", "chrome-remote-desktop"),
+                    ("teamviewer", "teamviewerd"),
+                    ("anydesk", "anydesk"),
+                    ("rustdesk", "rustdesk"),
+                    ("xrdp", "xrdp"),
+                    ("wayvnc", "wayvnc"),
+                    ("gnome-remote-desktop", "gnome-remote-desktop"),
+                )
+                for match_key, unit in svc_map:
+                    if match_key in joined and (now - times.get(unit, 0.0) >= 3.0):
+                        times[unit] = now
+                        svc_cmds.append(["systemctl", "stop", unit])
+                        svc_cmds.append(["systemctl", "--user", "stop", unit])
+            if not svc_cmds:
+                return
+
+            def _worker(cmds: list) -> None:
+                for cmd in cmds:
+                    try:
+                        _run(cmd, as_user=("--user" in cmd), timeout=2)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_worker, args=(svc_cmds,), daemon=True).start()
+
         # ---- main watchdog ----------------------------------------------------------------------
         def _scan_processes(self, procs) -> None:
             keep = protected_pids(procs)
@@ -2044,6 +2145,8 @@ def _make_watchdog_class():
                         prohibited_running.append(label)
                         self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{label}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=label)
                         self._speak(f"Please close {label} to continue.")
+            if killed_labels:
+                self._stop_remote_services_posix(killed_labels)
             self._is_sanitized = (len(prohibited_running) == 0)
 
         def watchdog_loop(self) -> None:
@@ -2341,6 +2444,10 @@ def _make_watchdog_class():
                 except Exception:
                     pass
                 self._pos_vol = None
+            if IS_LINUX:
+                _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
+                _run(["amixer", "-c", "0", "set", "Speaker", "unmute", "100%"])
+                _run(["amixer", "-c", "0", "set", "Master", "unmute", "100%"])
             self._dock_restore()
             super().stop()
 

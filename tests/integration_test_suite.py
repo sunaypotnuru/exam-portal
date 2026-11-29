@@ -131,16 +131,29 @@ def test_available_languages():
         test.fail_test(str(e))
 
 
+def _load_test_admin_creds():
+    email = os.environ.get("TEST_ADMIN_EMAIL") or os.environ.get("SUPER_ADMIN_EMAIL", "")
+    pw = os.environ.get("TEST_ADMIN_PASSWORD") or os.environ.get("SUPER_ADMIN_PASSWORD", "")
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    if (not email or not pw) and env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("SUPER_ADMIN_EMAIL=") and not email:
+                email = line.split("=", 1)[1].strip()
+            elif line.startswith("SUPER_ADMIN_PASSWORD=") and not pw:
+                pw = line.split("=", 1)[1].strip()
+    return email, pw
+
+
 def test_faculty_login():
     """Test faculty login"""
     test = TestResult("Faculty Portal", "Faculty login")
     try:
-        # Try with super admin credentials from .env
+        admin_email, admin_pw = _load_test_admin_creds()
         resp = requests.post(
             f"{API_BASE}/faculty/login",
             json={
-                "email": "potnuru.sunay@universalai.in",
-                "password": "4kTSzWVd6M8AbJEr",
+                "email": admin_email,
+                "password": admin_pw,
             },
             timeout=10,
         )
@@ -731,8 +744,8 @@ def test_websocket_connection():
 
 def generate_report():
     """Generate markdown test report"""
-    report_path = Path(
-        "c:/PROJECTS/Online_Exam_Deployment/.agents/tasks/integration-test-results.md"
+    report_path = (
+        Path(__file__).resolve().parent.parent / "logs" / "integration-test-results.md"
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
 

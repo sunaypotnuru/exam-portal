@@ -66,6 +66,7 @@ setup_firewall || echo "[FIREWALL] Warning: firewall setup returned non-zero"
 mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
 chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null || true
 chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3* \
+          "${EXAM_DATA_DIR:-/app/data}"/*.log* \
           "${EXAM_DATA_DIR:-/app/data}"/.*secret* \
           "${EXAM_DATA_DIR:-/app/data}"/sandbox_uids* \
           "${EXAM_DATA_DIR:-/app/data}"/.initial_admin_password 2>/dev/null || true

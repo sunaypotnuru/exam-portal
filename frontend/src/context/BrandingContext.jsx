@@ -61,6 +61,20 @@ export function BrandingProvider({ children }) {
     document.title = branding?.portal_title || DEFAULT_BRANDING.portal_title;
   }, [branding?.portal_title]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const iconEl = document.querySelector('link[rel="icon"]');
+    if (!iconEl) return;
+    const logo = (branding?.logo_url || '').trim();
+    if (logo) {
+      iconEl.setAttribute('href', logo);
+      iconEl.removeAttribute('type');
+    } else {
+      iconEl.setAttribute('href', '/favicon.svg');
+      iconEl.setAttribute('type', 'image/svg+xml');
+    }
+  }, [branding?.logo_url]);
+
   const setBrandingState = useCallback((newValues) => {
     genRef.current += 1;
     setBranding((prev) => {

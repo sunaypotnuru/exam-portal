@@ -3,6 +3,7 @@ import {
   CheckCircle2, XCircle, Bookmark,
   Check, Copy, ListChecks
 } from 'lucide-react';
+import { copyToClipboard } from './facultyUtils';
 
 function parseSelectedList(resp) {
   if (!resp) return [];
@@ -128,8 +129,8 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
     });
   }, [questions, responses, activeSection, filterStatus, isEvaluated]);
 
-  const copyCode = (id, code) => {
-    navigator.clipboard.writeText(code);
+  const copyCode = async (id, code) => {
+    await copyToClipboard(code);
     setCopiedCodeId(id);
     setTimeout(() => setCopiedCodeId(null), 2000);
   };

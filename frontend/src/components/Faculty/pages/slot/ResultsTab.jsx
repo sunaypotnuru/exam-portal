@@ -64,8 +64,27 @@ export default function ResultsTab({ slot, editor, user }) {
     setBusy(true);
     try {
       const r = await facultyApi.evaluateAll(slot.id, true);
-      const count = r?.results ? Object.keys(r.results).length : 0;
-      toast(`Evaluated ${count} submission(s).`, 'success');
+      if (r?.job_id || r?.status === 'PROCESSING') {
+        const jobId = r.job_id;
+        toast(`Evaluating ${r.total || submitted || ''} submission(s) in background…`, 'info', 4000);
+        let finalJob = r;
+        for (let i = 0; i < 120; i += 1) {
+          await new Promise((res) => setTimeout(res, 1500));
+          finalJob = await facultyApi.evaluateJob(slot.id, jobId);
+          if (finalJob?.status && !['PENDING', 'PROCESSING', 'RUNNING'].includes(finalJob.status)) break;
+        }
+        const count = finalJob?.results ? Object.keys(finalJob.results).length : (finalJob?.done ?? r.total ?? 0);
+        if (finalJob?.status === 'ERROR' || finalJob?.status === 'FAILED') {
+          toast(finalJob?.error || 'Batch evaluation failed.', 'error');
+        } else if (finalJob?.status && ['PENDING', 'PROCESSING', 'RUNNING'].includes(finalJob.status)) {
+          toast(`Evaluation still running (${finalJob.done ?? 0}/${finalJob.total ?? '?'}) — refresh in a few seconds.`, 'info', 5000);
+        } else {
+          toast(`Evaluated ${count} submission(s).`, 'success');
+        }
+      } else {
+        const count = r?.results ? Object.keys(r.results).length : 0;
+        toast(`Evaluated ${count} submission(s).`, 'success');
+      }
       reload();
       subs.reload();
     } catch (e) {

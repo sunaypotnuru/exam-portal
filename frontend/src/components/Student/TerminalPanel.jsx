@@ -151,7 +151,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       }
     }, 50);
 
-    term.writeln('\x1b[1;36mUAI Lab Examinations — Execution Terminal\x1b[0m');
+    term.writeln('\x1b[1;36mLab Examinations — Execution Terminal\x1b[0m');
     term.writeln('\x1b[90mPress \x1b[0mRun\x1b[90m (Ctrl+Enter) to compile & run the active file. Type program input directly here.\x1b[0m\r\n');
 
     term.onData((data) => {

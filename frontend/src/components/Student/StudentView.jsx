@@ -538,6 +538,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       } catch { /* ignore */ }
     });
     editor.addCommand(K | monaco.KeyCode.KeyX, () => {
+      if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
       const text = selText();
       clipRef.current = text;
       if (typeof window !== 'undefined') window.__uai_internal_clip = text;
@@ -552,6 +553,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       editor.executeEdits('uai-cut', [{ range, text: '' }]);
     });
     editor.addCommand(K | monaco.KeyCode.KeyV, async () => {
+      if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
       let text = clipRef.current || (typeof window !== 'undefined' ? window.__uai_internal_clip : '') || '';
       if (!text && navigator.clipboard && navigator.clipboard.readText) {
         try {
@@ -933,7 +935,16 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                       title="Delete folder"
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteFolder(childNode.path);
+                        setConfirmModal({
+                          title: 'Delete folder',
+                          message: `Delete folder "${childNode.path}" and all files inside it?`,
+                          confirmLabel: 'Delete folder',
+                          danger: true,
+                          onConfirm: () => {
+                            setConfirmModal(null);
+                            deleteFolder(childNode.path);
+                          },
+                        });
                       }}
                     >
                       <Trash2 size={12} />

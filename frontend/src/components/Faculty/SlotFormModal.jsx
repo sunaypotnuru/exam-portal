@@ -33,7 +33,7 @@ const randomPw = (prefix) => {
 
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const { branding } = useBranding();
-  const brandPrefix = ((branding?.short_name || 'UAI').trim().toUpperCase() || 'UAI');
+  const brandPrefix = ((branding?.short_name || 'EXAM').trim().toUpperCase() || 'EXAM');
   const defaultExamId = `${brandPrefix}-`;
 
   const editing = !!slot;

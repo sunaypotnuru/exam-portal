@@ -79,6 +79,9 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   }, [slotId]);
   const editor = user?.role !== 'INVIGILATOR';
   const isInvigilator = user?.role === 'INVIGILATOR';
+  const isOwner = user?.role === 'SUPER_ADMIN' || [slot?.created_by, slot?.faculty_email].some(
+    (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
+  );
 
   const accessibleTabs = isInvigilator
     ? [
@@ -181,25 +184,25 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
           </div>
         </div>
         <div className="f-slot-actions">
-          {editor && slot.status === 'DRAFT' && <button className="f-btn f-btn-success" disabled={busy} onClick={() => setConfirm('launch')}><Rocket size={15} /> Launch exam</button>}
+          {isOwner && slot.status === 'DRAFT' && <button className="f-btn f-btn-success" disabled={busy} onClick={() => setConfirm('launch')}><Rocket size={15} /> Launch exam</button>}
           {slot.status === 'LAUNCHED' && (
             <button className="f-btn f-btn-primary" onClick={() => setBroadcastOpen(true)} title="Send broadcast announcement to all candidates"><Radio size={14} /> Broadcast</button>
           )}
-          {editor && slot.status === 'LAUNCHED' && (
+          {isOwner && slot.status === 'LAUNCHED' && (
             <button className="f-btn f-btn-danger" disabled={busy} onClick={() => setConfirm('complete')}><Flag size={15} /> Conclude exam</button>
           )}
-          {editor && slot.status === 'COMPLETED' && <button className="f-btn" disabled={busy} onClick={doReopen}><RotateCcw size={15} /> Re-open</button>}
+          {isOwner && slot.status === 'COMPLETED' && <button className="f-btn" disabled={busy} onClick={doReopen}><RotateCcw size={15} /> Re-open</button>}
           <div className="f-btn-row">
-            {editor && slot.status !== 'COMPLETED' && <button className="f-btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>}
-            {editor && <button className="f-btn" onClick={doClone}><Copy size={14} /> Clone</button>}
+            {isOwner && slot.status !== 'COMPLETED' && <button className="f-btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>}
+            {isOwner && <button className="f-btn" onClick={doClone}><Copy size={14} /> Clone</button>}
             {editor && <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Archive ZIP</a>}
             {editor && <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Results</a>}
-            {editor && slot.status === 'COMPLETED' && (
+            {isOwner && slot.status === 'COMPLETED' && (
               <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')} title="Delete slot and free storage">
                 <Trash2 size={14} /> Delete slot
               </button>
             )}
-            {editor && slot.status === 'DRAFT' && (
+            {isOwner && slot.status === 'DRAFT' && (
               <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')} title="Delete draft slot">
                 <Trash2 size={14} />
               </button>
@@ -225,10 +228,10 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         ) : (
           <>
             {activeTab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} editor={editor} user={user} />}
-            {activeTab === 'candidates' && <CandidatesTab slot={slot} editor={editor} user={user} />}
-            {!isInvigilator && activeTab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} user={user} />}
+            {activeTab === 'candidates' && <CandidatesTab slot={slot} editor={editor} owner={isOwner} user={user} />}
+            {!isInvigilator && activeTab === 'papers' && <PapersTab slot={slot} editor={isOwner} onSaved={reload} user={user} />}
             {activeTab === 'anomalies' && <SlotAnomaliesTab slot={slot} go={go} />}
-            {!isInvigilator && activeTab === 'results' && <ResultsTab slot={slot} editor={editor} user={user} />}
+            {!isInvigilator && activeTab === 'results' && <ResultsTab slot={slot} editor={isOwner} user={user} />}
             {!isInvigilator && activeTab === 'similarity' && <SimilarityTab slot={slot} />}
             {!isInvigilator && activeTab === 'activity' && <ActivityTab slot={slot} />}
           </>

@@ -365,9 +365,10 @@ def test_server_origin():
 def test_browser_policy_contents():
     pol = px.build_browser_policy("http://10.0.0.5:8000/")
     assert pol["DeveloperToolsAvailability"] == 2
-    assert pol["URLBlocklist"] == ["*"] and pol["URLAllowlist"] == [
-        "http://10.0.0.5:8000"
-    ]
+    assert pol["URLBlocklist"] == ["*"]
+    assert pol["URLAllowlist"][0] == "http://10.0.0.5:8000"
+    assert "http://10.0.0.5:8000/*" in pol["URLAllowlist"]
+    assert "blob:*" in pol["URLAllowlist"]
     assert (
         pol["IncognitoModeAvailability"] == 1
         and pol["BrowserGuestModeEnabled"] is False
@@ -390,7 +391,8 @@ def test_linux_policy_apply_and_restore(tmp_path, monkeypatch):
         px.POLICY_FILE
     )  # chromium is not installed -> untouched
     data = json.loads(Path(written[0]).read_text())
-    assert data["URLAllowlist"] == ["http://10.0.0.5:8000"]
+    assert data["URLAllowlist"][0] == "http://10.0.0.5:8000"
+    assert "http://10.0.0.5:8000/*" in data["URLAllowlist"]
     assert json.loads((state / "policy_state.json").read_text())["written"] == written
     removed = px.policy_restore(str(state))
     assert removed == written and not Path(written[0]).exists()
@@ -408,7 +410,9 @@ def test_mac_policy_apply_and_restore(tmp_path, monkeypatch):
     written = px.policy_apply("https://exam.lab.local/", str(tmp_path / "state"))
     assert sorted(written) == sorted(plists)
     with open(plists[0], "rb") as fh:
-        assert plistlib.load(fh)["URLAllowlist"] == ["https://exam.lab.local"]
+        allow = plistlib.load(fh)["URLAllowlist"]
+        assert allow[0] == "https://exam.lab.local"
+        assert "https://exam.lab.local/*" in allow
     assert sorted(px.policy_restore(str(tmp_path / "state"))) == sorted(plists)
 
 
@@ -898,6 +902,13 @@ def test_zero_audio_disruption_posix():
 
 def test_agent_package_modules_and_factory():
     """Verify the agent package and cross_platform_agent module work correctly."""
+    # Ensure repo root takes precedence over client_agent/agent.py when resolving `agent`
+    if str(PROJECT_ROOT) in sys.path:
+        sys.path.remove(str(PROJECT_ROOT))
+    sys.path.insert(0, str(PROJECT_ROOT))
+    existing_agent = sys.modules.get("agent")
+    if existing_agent is not None and not hasattr(existing_agent, "__path__"):
+        sys.modules.pop("agent", None)
     import agent
     import agent.cross_platform_agent as cpa
     import agent.agent_windows as aw
@@ -1042,3 +1053,40 @@ def test_linux_trackpad_disabled_when_mouse_present():
         assert wd._dock_saved.get("xinput:11:Device Enabled") == "1"
         set_prop_calls = [c for c in calls if c[:2] == ["xinput", "set-prop"]]
         assert ["xinput", "set-prop", "11", "Device Enabled", "0"] in set_prop_calls
+
+
+def test_posix_phone_screen_sharing_and_repeated_respawn_killing():
+    """Verify phone screen sharing / mirroring tools are blacklisted and repeatedly killed on macOS/Linux."""
+    for name, path in [
+        ("remoting_host", "/opt/google/chrome-remote-desktop/remoting_host"),
+        ("remoting_desktop", "/opt/google/chrome-remote-desktop/remoting_desktop"),
+        ("airdroidcast", "/Applications/AirDroid Cast.app/Contents/MacOS/AirDroid Cast"),
+        ("apowermirror", "/Applications/ApowerMirror.app/Contents/MacOS/ApowerMirror"),
+        ("letsview", "/Applications/LetsView.app/Contents/MacOS/LetsView"),
+        ("scrcpy", "/usr/bin/scrcpy"),
+        ("vysor", "/usr/bin/vysor"),
+        ("deskreen", "/usr/bin/deskreen"),
+        ("kdeconnectd", "/usr/lib/x86_64-linux-gnu/libexec/kdeconnectd"),
+        ("airserver", "/Applications/AirServer.app/Contents/MacOS/AirServer"),
+        ("rustdesk", "/usr/bin/rustdesk"),
+    ]:
+        assert px.is_blacklisted_posix(name, path), f"Failed POSIX blacklist for {name}"
+
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+    wd.report = lambda *a, **kw: None
+    wd._speak = lambda *a, **kw: None
+
+    killed = []
+    procs = [
+        (5001, 1, "remoting-me2me-host", "/opt/google/chrome-remote-desktop/remoting-me2me-host"),
+        (5002, 1, "scrcpy", "/usr/bin/scrcpy"),
+    ]
+    with patch.object(px, "kill_tree", side_effect=lambda pid, p: killed.append(pid) or True), patch.object(
+        wd, "_stop_remote_services_posix"
+    ) as mock_svc:
+        wd._scan_processes(procs)
+        wd._scan_processes(procs)
+
+    assert killed == [5001, 5002, 5001, 5002]
+    assert mock_svc.call_count == 2

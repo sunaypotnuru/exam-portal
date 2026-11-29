@@ -164,10 +164,11 @@ def set_designations(designations: List[str]) -> List[str]:
 
 
 class ServiceError(Exception):
-    def __init__(self, status: int, detail: str):
+    def __init__(self, status: int, detail: str, lockout_count: bool = True):
         super().__init__(detail)
         self.status = status
         self.detail = detail
+        self.lockout_count = lockout_count
 
     @property
     def message(self) -> str:
@@ -386,6 +387,8 @@ class ExamService:
         self._cand_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
         self._slot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._summary_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+        self._branding_cache: Optional[Tuple[float, Dict[str, str]]] = None
+        self._branding_lock = threading.Lock()
         self._locks: Dict[Tuple[str, str], threading.RLock] = {}
         self._locks_guard = threading.Lock()
         self._eval_locks: Dict[Tuple[str, str], Any] = {}
@@ -1984,12 +1987,12 @@ class ExamService:
         selected_option: Optional[Any] = None,
         marked_review: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        self.assert_can_work(slot, cand, "save mcq response")
         qid = str(question_id).strip()
         with self.lock_for(slot["id"], cand["roll_number"]):
             cand_fresh = (
                 self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
             )
+            self.assert_can_work(slot, cand_fresh, "save mcq response")
             responses = dict(cand_fresh.get("mcq_responses") or {})
             entry = dict(responses.get(qid) or {})
             if selected_option is not None:
@@ -2932,7 +2935,9 @@ class ExamService:
                 ip,
             )
             raise ServiceError(
-                401, "Invalid Exam Lab ID, entry password, roll number or password."
+                401,
+                "Invalid Exam Lab ID, entry password, roll number or password.",
+                lockout_count=False,
             )
         if slot["status"] == "DRAFT":
             raise ServiceError(
@@ -3314,6 +3319,8 @@ class ExamService:
             )
             if fresh_cand["status"] == "SUBMITTED":
                 raise ServiceError(409, "Already submitted.")
+            if fresh_cand.get("is_locked"):
+                raise ServiceError(403, "Workstation is locked.")
             from main_state import presence
 
             pres = presence.get(slot["id"], fresh_cand["roll_number"])
@@ -3368,7 +3375,7 @@ class ExamService:
                 if not pres["agent_online"]:
                     raise ServiceError(
                         412,
-                        "The UAI security agent is not running on this workstation. Run the kiosk launcher first.",
+                        "The security agent is not running on this workstation. Run the kiosk launcher first.",
                     )
                 if agent_info.get("sanitized") is False:
                     raise ServiceError(
@@ -4067,10 +4074,16 @@ class ExamService:
         limit: int = 500,
         since: Optional[str] = None,
         min_severity: Optional[str] = None,
+        filter_slot_ids: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         where: List = []
         if slot_id:
             where.append(("slot_id", "eq", slot_id))
+        elif filter_slot_ids is not None:
+            clean_ids = [str(sid).strip() for sid in filter_slot_ids if str(sid).strip()]
+            if not clean_ids:
+                return []
+            where.append(("slot_id", "in", clean_ids))
         if roll:
             where.append(("roll_number", "eq", roll.upper()))
         if since:
@@ -4849,7 +4862,7 @@ class ExamService:
         actor: Dict[str, Any],
     ) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
-        self._assert_actor_slot_access(slot, actor)
+        self._assert_actor_slot_access(slot, actor, require_owner=True)
         if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
             raise ServiceError(
                 403, "Invigilators cannot enter or alter candidate marks."
@@ -4953,7 +4966,13 @@ class ExamService:
                 ]
                 entry = runnable[0] if runnable else files[0]["file_path"]
             if self._sql_enabled(slot) and sandbox.detect_language(entry or "") == "sql":
-                await _aio.to_thread(sql_engines.reset, dialect, slot["id"], cand["roll_number"])
+                await _aio.to_thread(
+                    sql_engines.reset,
+                    dialect,
+                    slot["id"],
+                    cand["roll_number"],
+                    sandbox.workspace_dir(slot["id"], cand["roll_number"]),
+                )
             res = await sandbox.execute(
                 slot["id"],
                 cand["roll_number"],
@@ -5250,16 +5269,23 @@ class ExamService:
         slots = self.list_slots(user=user)
         live = [s for s in slots if s["status"] == "LAUNCHED"]
         since = (_now() - timedelta(hours=1)).isoformat()
-        recent = repo.select(
-            "security_telemetry",
-            [("timestamp", "gt", since), ("points", "gt", 0)],
-            order=[("timestamp", True)],
-            limit=1000,
-            columns="id,slot_id,severity",
-        )
-        if user and user.get("role") == "INVIGILATOR":
-            slot_ids = {s["id"] for s in slots}
-            recent = [r for r in recent if r.get("slot_id") in slot_ids]
+        is_scoped = bool(user and user.get("role") != "SUPER_ADMIN")
+        slot_ids = {s["id"] for s in slots}
+        if is_scoped and not slot_ids:
+            recent = []
+        else:
+            where: List = [("timestamp", "gt", since), ("points", "gt", 0)]
+            if is_scoped:
+                where.append(("slot_id", "in", list(slot_ids)))
+            recent = repo.select(
+                "security_telemetry",
+                where,
+                order=[("timestamp", True)],
+                limit=1000,
+                columns="id,slot_id,severity",
+            )
+            if is_scoped:
+                recent = [r for r in recent if r.get("slot_id") in slot_ids]
         from main_state import presence
 
         return {
@@ -5268,7 +5294,9 @@ class ExamService:
             "slots_draft": sum(1 for s in slots if s["status"] == "DRAFT"),
             "slots_completed": sum(1 for s in slots if s["status"] == "COMPLETED"),
             "candidates_live": sum(int(s.get("active_candidates") or 0) for s in live),
-            "candidates_online": presence.online_count(),
+            "candidates_online": (
+                presence.online_count(slot_ids) if is_scoped else presence.online_count()
+            ),
             "submissions_live": sum(
                 int(s.get("submitted_candidates") or 0) for s in live
             ),
@@ -5280,10 +5308,14 @@ class ExamService:
 
     # ------------------------------------------------------------------ branding
     def get_branding(self) -> Dict[str, str]:
+        with self._branding_lock:
+            cached = self._branding_cache
+            if cached and (time.time() - cached[0]) < 5.0:
+                return dict(cached[1])
         defaults = {
             "institution_name": "",
             "portal_title": "Online Examination System",
-            "short_name": "UAI",
+            "short_name": "EXAM",
             "logo_url": "",
         }
         try:
@@ -5292,6 +5324,8 @@ class ExamService:
                 k = r.get("key")
                 if k in defaults:
                     defaults[k] = r.get("value", defaults[k])
+            with self._branding_lock:
+                self._branding_cache = (time.time(), dict(defaults))
         except Exception:
             pass
         return defaults
@@ -5330,7 +5364,7 @@ class ExamService:
         updates = {
             "institution_name": inst_name,
             "portal_title": portal_title or "Online Examination System",
-            "short_name": short_name or "UAI",
+            "short_name": short_name or "EXAM",
             "logo_url": logo_url,
         }
 
@@ -5340,6 +5374,9 @@ class ExamService:
                 {"key": k, "value": v, "updated_at": now},
                 on_conflict="key",
             )
+
+        with self._branding_lock:
+            self._branding_cache = (time.time(), dict(updates))
 
         self.audit(
             actor.get("email", "admin"),

@@ -665,7 +665,7 @@ export default function StudentApp() {
         </div>
       )}
 
-      {(state?.slot?.enable_camera_proctoring && (state.status === 'ACTIVE' || state.status === 'READY' || state.status === 'BRIEFING')) && <WebcamCapture />}
+      {(state?.slot?.enable_camera_proctoring !== false && (state.status === 'ACTIVE' || state.status === 'READY' || state.status === 'BRIEFING')) && <WebcamCapture />}
       {isMCQ ? (
         <StudentMCQView
           state={state}

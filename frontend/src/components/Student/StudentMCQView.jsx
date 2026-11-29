@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock, Bookmark, ArrowLeft, ArrowRight,
-  RotateCcw, Send, CheckCircle2,
+  RotateCcw, Send, CheckCircle2, AlertTriangle,
   Sun, Moon, Eye, EyeOff, Layers, Check
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
@@ -34,6 +34,7 @@ export default function StudentMCQView({
 }) {
   const { branding } = useBranding();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [paper, setPaper] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -113,6 +114,8 @@ export default function StudentMCQView({
   }, [state.timing, state.is_paused, now]);
   const timeOver = state.timing?.started && remaining <= 0 && !state.is_paused;
 
+  const [reloadSeq, setReloadSeq] = useState(0);
+
   // Load candidate paper with deterministic jumbling
   useEffect(() => {
     let alive = true;
@@ -127,6 +130,7 @@ export default function StudentMCQView({
         setResponses(initialResponses);
       } catch (err) {
         console.error('Failed to load MCQ paper:', err);
+        if (alive) setLoadError(err?.message || 'Unable to load the examination paper. Please retry.');
       } finally {
         if (alive) setLoading(false);
       }
@@ -134,7 +138,7 @@ export default function StudentMCQView({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reloadSeq]);
 
   // Fullscreen & Lockdown proctoring
   useProctoring({
@@ -267,13 +271,14 @@ export default function StudentMCQView({
     responsesRef.current = nextResponses;
     setResponses(nextResponses);
 
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 1800);
-
     try {
       await studentApi.mcqResponse(currentQ.id, nextSelected, isMarked);
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 1800);
     } catch (err) {
       console.error('Failed to auto-save MCQ response:', err);
+      responsesRef.current = prevResponses;
+      setResponses(prevResponses);
     }
   }, [currentQ, state.is_locked, timeOver]);
 
@@ -444,6 +449,27 @@ export default function StudentMCQView({
     );
   }
 
+  if (loadError && !paper) {
+    return (
+      <div className="stu-center" style={{ gap: 12, textAlign: 'center', padding: 24 }}>
+        <AlertTriangle size={34} color="#ef4444" />
+        <h3 style={{ margin: 0 }}>Could not load examination paper</h3>
+        <p style={{ margin: 0, color: 'var(--muted)', maxWidth: 420 }}>{loadError}</p>
+        <button
+          className="stu-btn"
+          onClick={() => {
+            setLoadError('');
+            setLoading(true);
+            setReloadSeq((n) => n + 1);
+          }}
+          style={{ marginTop: 6, background: '#2563eb', color: '#fff', border: 'none', padding: '8px 18px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="mcq-view-container" style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', background: mcqColors.bg, color: mcqColors.text, overflow: 'hidden' }}>
       {/* Top Navigation Bar */}
@@ -503,7 +529,11 @@ export default function StudentMCQView({
             <div className="mono" style={{ fontSize: '.75rem', color: mcqColors.muted }}>{state.roll_number}</div>
           </div>
           <button
-            onClick={() => setShowSubmitModal(true)}
+            onClick={() => {
+              setSubmitError('');
+              setFinishPw('');
+              setShowSubmitModal(true);
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -656,11 +686,11 @@ export default function StudentMCQView({
                       role={isMulti ? 'checkbox' : 'radio'}
                       aria-checked={isSelected}
                       tabIndex={0}
-                      onClick={() => handleSelectOption(opt.id)}
+                      onClick={() => handleSelectOption(optId)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          handleSelectOption(opt.id);
+                          handleSelectOption(optId);
                         }
                       }}
                       style={{
@@ -952,7 +982,11 @@ export default function StudentMCQView({
           {/* Bottom Summary Action */}
           <div style={{ marginTop: 16, borderTop: `1px solid ${mcqColors.border}`, paddingTop: 14 }}>
             <button
-              onClick={() => setShowSubmitModal(true)}
+              onClick={() => {
+                setSubmitError('');
+                setFinishPw('');
+                setShowSubmitModal(true);
+              }}
               style={{
                 width: '100%',
                 padding: '10px 0',
@@ -1053,7 +1087,7 @@ export default function StudentMCQView({
               </div>
             )}
 
-            <form onSubmit={handleSubmitConfirm}>
+            <form data-allow-paste="true" onSubmit={handleSubmitConfirm}>
               <div style={{ marginBottom: 18 }}>
                 <label style={{ display: 'block', fontSize: '.82rem', fontWeight: 600, color: mcqColors.muted, marginBottom: 6 }}>
                   Invigilator Finish Password (if required):

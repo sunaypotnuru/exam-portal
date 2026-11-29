@@ -418,7 +418,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       // Vector 2: Console inspection trap (reads element.id only when DevTools Console renders the element)
       if (consoleTrapElement) {
         try {
-          console.log('%s', consoleTrapElement);
+          console.log(consoleTrapElement);
         } catch { /* ignore */ }
       }
 

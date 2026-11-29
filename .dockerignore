@@ -22,3 +22,5 @@ _to_delete
 !client_agent/*.bat
 .agents/
 screenshots/
+release-assets/
+exam_proctor_agent.exe

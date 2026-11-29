@@ -33,6 +33,10 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) {
+          try { ws.close(); } catch { /* ignore */ }
+          return;
+        }
         retry = 0;
         setConnected(true);
         hbTimer = setInterval(() => {

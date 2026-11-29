@@ -14,7 +14,7 @@ export default function SubjectsPage({ user, embedded = false }) {
   const [editingId, setEditingId] = useState(null);
   const [q, setQ] = useState('');
   const [confirmModal, setConfirmModal] = useState(null);
-  const editor = user?.role !== 'INVIGILATOR';
+  const editor = user?.role === 'SUPER_ADMIN';
 
   useEffect(() => {
     facultyApi.departments?.()

@@ -32,7 +32,7 @@ echo [ELEVATION] Administrator rights are required to lock this workstation...
 set "ELEV_BATCH=%~f0"
 set "ELEV_ARGS=%*"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { $p = $env:ELEV_BATCH; $a = ($env:ELEV_ARGS -replace '--elevated', '').Trim(); $c = if ($a) { \"\"\"$p\"\" $a --elevated\" } else { \"\"\"$p\"\" --elevated\" }; Start-Process -FilePath cmd.exe -ArgumentList @(\"/c\", $c) -Verb RunAs } catch { exit 1 }"
+    "try { $p = $env:ELEV_BATCH; $a = ($env:ELEV_ARGS -replace '--elevated', '').Trim(); $c = if ($a) { '\"\"' + $p + '\" ' + $a + ' --elevated\"' } else { '\"\"' + $p + '\" --elevated\"' }; Start-Process -FilePath cmd.exe -ArgumentList @('/c', $c) -Verb RunAs } catch { exit 1 }"
 if !errorLevel! equ 0 exit /b 0
 :elevation_failed
 echo.
@@ -249,11 +249,14 @@ del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
 
 :: ---- 3. Close prohibited applications ---------------------------------------
 echo [SECURITY] Terminating unauthorized background applications...
-for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe opera_gx.exe vivaldi.exe zen.exe thorium.exe duckduckgo.exe discord.exe discordptb.exe telegram.exe whatsapp.exe whatsapp.root.exe whatsappdesktop.exe whatsapp.service.exe antigravity.exe antigravity-browser.exe agy.exe slack.exe teams.exe ms-teams.exe msteams.exe zoom.exe skype.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe obs.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe deepseek.exe grok.exe kimi.exe autohotkey.exe ahk.exe wireshark.exe fiddler.exe git-bash.exe mintty.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe cheatengine.exe cheatengine-x86_64.exe docker.exe dockerd.exe kiro.exe cherrystudio.exe warp.exe interviewcoder.exe finalroundai.exe fsquirt.exe ngrok.exe cloudflared.exe dnspy.exe ilspy.exe outlook.exe olk.exe hxoutlook.exe igcc.exe intelgraphicscommandcenter.exe cptoolhost.exe igfxtray.exe gcctranslator.exe OmenCommandCenter.exe OmenGamingHub.exe OmenCap.exe HPSystemEventUtilityHost.exe HPSystemEventUtility.exe ArmouryCrate.exe G-Helper.exe AWCC.exe AlienwareCommandCenter.exe LenovoVantage.exe LenovoLegionToolkit.exe LenovoHotkeys.exe NitroSense.exe PredatorSense.exe MSICenter.exe DragonCenter.exe RadeonSoftware.exe AMDSoftware.exe) do (
+for %%S in (chromoting spacedeskService TeamViewer AnyDesk RustDesk SplashtopRemoteService SunloginService ToDesk_Service AweSunService DeskInService uvnc_service tvnserver winvnc4 nxservice) do (
+    sc stop %%S >nul 2>&1
+)
+for %%P in (chrome.exe msedge.exe firefox.exe brave.exe opera.exe opera_gx.exe vivaldi.exe zen.exe thorium.exe duckduckgo.exe discord.exe discordptb.exe telegram.exe whatsapp.exe whatsapp.root.exe whatsappdesktop.exe whatsapp.service.exe antigravity.exe antigravity-browser.exe agy.exe slack.exe teams.exe ms-teams.exe msteams.exe zoom.exe skype.exe anydesk.exe teamviewer.exe rustdesk.exe obs64.exe obs.exe code.exe cursor.exe windsurf.exe chatgpt.exe claude.exe notepad++.exe pycharm64.exe idea64.exe taskmgr.exe cluely.exe ollama.exe lmstudio.exe copilot.exe gemini.exe perplexity.exe deepseek.exe grok.exe kimi.exe autohotkey.exe ahk.exe wireshark.exe fiddler.exe git-bash.exe mintty.exe comet.exe snippingtool.exe sharex.exe mstsc.exe todesk.exe wsl.exe vmware.exe virtualbox.exe cheatengine.exe cheatengine-x86_64.exe docker.exe dockerd.exe kiro.exe cherrystudio.exe warp.exe interviewcoder.exe finalroundai.exe fsquirt.exe ngrok.exe cloudflared.exe dnspy.exe ilspy.exe outlook.exe olk.exe hxoutlook.exe igcc.exe intelgraphicscommandcenter.exe cptoolhost.exe igfxtray.exe gcctranslator.exe OmenCommandCenter.exe OmenGamingHub.exe OmenCap.exe HPSystemEventUtilityHost.exe HPSystemEventUtility.exe ArmouryCrate.exe G-Helper.exe AWCC.exe AlienwareCommandCenter.exe LenovoVantage.exe LenovoLegionToolkit.exe LenovoHotkeys.exe NitroSense.exe PredatorSense.exe MSICenter.exe DragonCenter.exe RadeonSoftware.exe AMDSoftware.exe remoting_host.exe remoting_desktop.exe remoting_native_messaging_host.exe remoting_user_session.exe chrome_remote_desktop_host.exe spacedesk.exe spacedeskservice.exe spacedeskservicetray.exe duetdisplay.exe duet.exe deskreen.exe airdroid.exe airdroidcast.exe apowermirror.exe letsview.exe mirroring360.exe mirroring360sender.exe airserver.exe reflector.exe reflector4.exe lonelyscreen.exe anymiro.exe scrcpy.exe scrcpy-noconsole.exe qtscrcpy.exe guiscrcpy.exe vysor.exe superdisplay.exe superdisplayservice.exe xdisplay.exe idisplay.exe splashtopwiredxdisplay.exe connectapp.exe miracastviewmodel.exe phoneexperiencehost.exe yourphone.exe yourphoneserver.exe intelunison.exe samsungflow.exe glidex.exe kdeconnectd.exe kdeconnect-app.exe parsec.exe sunshine.exe moonlight.exe awesun.exe sunloginclient.exe deskin.exe splashtop.exe srstreamer.exe dwagent.exe jumpdesktop.exe hoptodesk.exe remotepc.exe zohoassist.exe ultraviewer.exe ultraviewer_desktop.exe supremo.exe ammyy.exe nomachine.exe nxplayer.exe tvnserver.exe winvnc.exe) do (
     taskkill /F /IM %%P >nul 2>&1
 )
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "Get-Process -Name '*antigravity*', '*whatsapp*', '*discord*', '*telegram*', '*slack*', '*teams*', '*skype*', '*zoom*', '*cursor*', '*windsurf*', '*cluely*', '*ollama*', '*lmstudio*', '*chatgpt*', '*claude*', '*omen*', '*armoury*', '*awcc*', '*alienware*', '*vantage*', '*nitrosense*', '*predatorsense*', '*msicenter*' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | Stop-Process -Force -ErrorAction SilentlyContinue" >nul 2>&1
+    "Get-Process -Name '*antigravity*', '*whatsapp*', '*discord*', '*telegram*', '*slack*', '*teams*', '*skype*', '*zoom*', '*cursor*', '*windsurf*', '*cluely*', '*ollama*', '*lmstudio*', '*chatgpt*', '*claude*', '*omen*', '*armoury*', '*awcc*', '*alienware*', '*vantage*', '*nitrosense*', '*predatorsense*', '*msicenter*', '*remoting*', '*chromoting*', '*spacedesk*', '*airdroid*', '*apowermirror*', '*letsview*', '*scrcpy*', '*vysor*', '*deskreen*', '*superdisplay*', '*mirroring360*', '*airserver*', '*kdeconnect*', '*duet*', '*splashtop*', '*rustdesk*', '*parsec*' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | Stop-Process -Force -ErrorAction SilentlyContinue" >nul 2>&1
 
 :: ---- 4. Workstation and Browser Lockdown Policies ---------------------------
 echo [SECURITY] Enforcing strict exam security policies...
@@ -374,11 +377,11 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
 :: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit (HKLM, HKCU, HKU)
 :: Set a fail-safe RunOnce key: if laptop crashes or powers off, Windows automatically restores upon next login
 if exist "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" (
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat\" --silent" /f >nul 2>&1
+    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"\"%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat\" --silent\"" /f >nul 2>&1
 ) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat\" --silent" /f >nul 2>&1
+    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"\"%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat\" --silent\"" /f >nul 2>&1
 ) else (
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --silent" /f >nul 2>&1
+    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"\"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --silent\"" /f >nul 2>&1
 )
 
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
@@ -605,25 +608,34 @@ echo [RESTORE] Examination concluded. Restoring workstation policies...
 echo ===============================================================================
 
 :: 1. If RESTORE_STUDENT_LAPTOP.bat exists, invoke it silently for 100% full restoration
+::    and skip duplicate fallback resets so restored pre-exam snapshots & Explorer aren't clobbered.
+set "FULL_RESTORED=0"
 if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Invoking full workstation restoration utility...
     call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent
+    set "FULL_RESTORED=1"
 ) else if exist "%CD%\RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Invoking full workstation restoration utility...
     call "%CD%\RESTORE_STUDENT_LAPTOP.bat" --silent
+    set "FULL_RESTORED=1"
 ) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Invoking full workstation restoration utility...
     call "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" --silent
+    set "FULL_RESTORED=1"
 ) else if exist "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Invoking full workstation restoration utility...
     call "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" --silent
+    set "FULL_RESTORED=1"
 ) else if exist "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Invoking full workstation restoration utility...
     call "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" --silent
+    set "FULL_RESTORED=1"
 )
 
 :: Restore Chrome Remote Desktop service if installed
 sc config chromoting start= demand >nul 2>&1
+
+if "!FULL_RESTORED!"=="1" goto :cleanup_after_restore
 
 :: Terminate Kiosk Browser Instances Holding Profile Locks
 powershell -NoProfile -Command ^
@@ -857,6 +869,7 @@ taskkill /F /IM explorer.exe >nul 2>&1
 start explorer.exe
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Invoke-WmiMethod -Class Win32_Process -Name Create -ArgumentList 'C:\Windows\explorer.exe' }" >nul 2>&1
 
+:cleanup_after_restore
 :: Terminate Security Agent Processes
 taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
 taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
