@@ -3389,6 +3389,19 @@ class Watchdog:
                         winreg.DeleteKey(root, f"{browser_key}\\{sub}")
                     except OSError:
                         pass
+            _delete_vals(root, f"{prefix}SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI", ["AllowEdgeSwipe", "TurnOffMultitaskingGestures"])
+            try:
+                winreg.DeleteKey(root, f"{prefix}SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI")
+            except OSError:
+                pass
+
+        for browser_key in (r"SOFTWARE\WOW6432Node\Policies\Google\Chrome", r"SOFTWARE\WOW6432Node\Policies\Microsoft\Edge"):
+            _delete_vals(winreg.HKEY_LOCAL_MACHINE, browser_key, browser_vals)
+            for sub in ("URLBlocklist", "URLAllowlist", "ExtensionInstallBlocklist"):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, f"{browser_key}\\{sub}")
+                except OSError:
+                    pass
 
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE) as key:
@@ -3520,8 +3533,14 @@ class Watchdog:
             # Re-enable Clipboard User Service, Bluetooth support service, Windows Audio service & endpoints
             subprocess.run(["sc", "config", "cbdhsvc", "start=", "auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             subprocess.run(["net", "start", "cbdhsvc"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+            subprocess.run(["sc", "config", "bthserv", "start=", "auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             subprocess.run(["net", "start", "bthserv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+            subprocess.run(["sc", "config", "Audiosrv", "start=", "auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             subprocess.run(["net", "start", "Audiosrv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+            if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+                chk = subprocess.run(["sc", "query", "chromoting"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+                if chk.returncode == 0:
+                    subprocess.run(["sc", "config", "chromoting", "start=", "demand"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             ps_audio_restore = (
                 "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | "
                 "Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}"
@@ -3532,10 +3551,20 @@ class Watchdog:
             pass
 
         try:
-            # Refresh Windows Explorer hotkey tables so Win+D, Win+X, Win+V work immediately without reboot
+            # Refresh Windows Explorer hotkey tables & kernel FilterKeys/StickyKeys/ToggleKeys immediately without reboot
             if not os.environ.get("PYTEST_CURRENT_TEST"):
                 res = wintypes.DWORD(0)
                 try:
+                    class _FILTERKEYS(ctypes.Structure):
+                        _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD), ("iWaitMSec", wintypes.DWORD), ("iDelayMSec", wintypes.DWORD), ("iRepeatMSec", wintypes.DWORD), ("iBounceMSec", wintypes.DWORD)]
+                    class _KEYSTATE(ctypes.Structure):
+                        _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD)]
+                    fk = _FILTERKEYS(ctypes.sizeof(_FILTERKEYS), 0, 0, 0, 0, 0)
+                    user32.SystemParametersInfoW(0x0033, ctypes.sizeof(_FILTERKEYS), ctypes.byref(fk), 3)
+                    sk = _KEYSTATE(ctypes.sizeof(_KEYSTATE), 506)
+                    user32.SystemParametersInfoW(0x003B, ctypes.sizeof(_KEYSTATE), ctypes.byref(sk), 3)
+                    tk = _KEYSTATE(ctypes.sizeof(_KEYSTATE), 58)
+                    user32.SystemParametersInfoW(0x0035, ctypes.sizeof(_KEYSTATE), ctypes.byref(tk), 3)
                     user32.SystemParametersInfoW(0x0057, 0, None, 3)
                     for p_name in ("Policy", "Environment", "PrecisionTouchPad", "TouchGestureSetting", "Keyboard", ""):
                         user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, p_name, 2, 500, ctypes.byref(res))

@@ -26,14 +26,22 @@ if not "%SERVER_URL:~-1%"=="/" set "SERVER_URL=%SERVER_URL%/"
 
 :: ---- 1. Administrator elevation ---------------------------------------------
 net session >nul 2>&1
-if %errorLevel% neq 0 (
-    echo [ELEVATION] Administrator rights are required to lock this workstation...
-    set "ELEV_BATCH=%~f0"
-    set "ELEV_ARGS=%*"
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "try { $p = $env:ELEV_BATCH; $a = $env:ELEV_ARGS; if ($a) { Start-Process -FilePath cmd.exe -ArgumentList ('/c \"\"' + $p + '\" ' + $a + '\"') -Verb RunAs } else { Start-Process -FilePath cmd.exe -ArgumentList ('/c \"\"' + $p + '\"\"') -Verb RunAs } } catch { exit 1 }"
-    exit /b
-)
+if %errorLevel% equ 0 goto :is_elevated
+for %%A in (%*) do if /i "%%A"=="--elevated" goto :elevation_failed
+echo [ELEVATION] Administrator rights are required to lock this workstation...
+set "ELEV_BATCH=%~f0"
+set "ELEV_ARGS=%*"
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "try { $p = $env:ELEV_BATCH; $a = ($env:ELEV_ARGS -replace '--elevated', '').Trim(); $c = if ($a) { \"\"\"$p\"\" $a --elevated\" } else { \"\"\"$p\"\" --elevated\" }; Start-Process -FilePath cmd.exe -ArgumentList @(\"/c\", $c) -Verb RunAs } catch { exit 1 }"
+if !errorLevel! equ 0 exit /b 0
+:elevation_failed
+echo.
+echo [ERROR] Administrator rights were not granted. Cannot start locked kiosk.
+echo Please right-click this launcher and choose "Run as administrator".
+echo.
+pause
+exit /b 1
+:is_elevated
 cd /d "%~dp0"
 
 :: ---- 1b. Suspend Chrome Remote Desktop background service during exam --------
@@ -635,9 +643,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "try { $w = Add-Type -MemberDefinition $code -Name Win32KillBlankers -PassThru; do { $h = $w::FindWindow($null, 'UAI Exam - Secondary Display Disabled'); if ($h -ne [IntPtr]::Zero) { [void]$w::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); [void]$w::DestroyWindow($h) } } while ($h -ne [IntPtr]::Zero) } catch {}" >nul 2>&1
 
 :: Restore disabled audio endpoints and Bluetooth hardware / service
+sc config bthserv start= auto >nul 2>&1
 net start bthserv >nul 2>&1
+sc config Audiosrv start= auto >nul 2>&1
+net start Audiosrv >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds' -or $_.Class -eq 'Bluetooth' -or $_.Class -eq 'AudioEndpoint' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Get-PnpDevice -Class Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
+    "try { Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' -or $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds' -or $_.Class -eq 'Bluetooth' -or $_.Class -eq 'AudioEndpoint' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Get-PnpDevice -Class Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
 
 :: Restore Windows Shell auto-restart and relaunch explorer.exe
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
@@ -692,12 +703,28 @@ for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture") 
     reg add %%R /v Mag_Enable /t REG_DWORD /d 1 /f >nul 2>&1
 )
 :: Restore Synaptics Touchpad Gestures
-for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\SynTPEnh") do (
+for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\SynTPEnh" "HKLM\Software\Synaptics\SynTP\Defaults" "HKLM\Software\Synaptics\SynTPEnh") do (
     reg add %%R /v 3FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v 4FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v 3FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v 4FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
 )
+:: Restore ALPS Touchpad Gestures
+for %%R in ("HKCU\Software\Alps\Apoint\Gesture" "HKCU\Software\Alps\Apoint" "HKLM\Software\Alps\Apoint\Gesture" "HKLM\Software\Alps\Apoint") do (
+    reg add %%R /v ThreeFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v MultiFingerEnable /t REG_DWORD /d 1 /f >nul 2>&1
+)
+:: Restore ASUS Smart Gesture
+for %%R in ("HKCU\Software\ASUS\ASUS Smart Gesture" "HKLM\Software\ASUS\ASUS Smart Gesture") do (
+    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+)
+if exist "%STATE_DIR%\orig_touchpad.reg" reg import "%STATE_DIR%\orig_touchpad.reg" >nul 2>&1
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /f >nul 2>&1
@@ -770,8 +797,8 @@ taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent.py*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 :: Allow OS File Handles to Dissipate Before Wiping Storage
-timeout /t 2 >nul
-powershell -NoProfile -Command "Remove-Item -LiteralPath \"$env:STATE_DIR\" -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
+ping -n 3 127.0.0.1 >nul
+powershell -NoProfile -Command "Remove-Item -LiteralPath $env:STATE_DIR -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
 if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
 
 :: Clean up extracted files and downloaded ZIP (safe guard: never touch development repository)
@@ -791,21 +818,23 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
 echo [DONE] Workstation unlocked and cleaned up successfully.
 echo        All exam files and agent binaries have been removed.
 echo        You may collect your belongings and exit the examination hall.
-timeout /t 5 >nul
+ping -n 5 127.0.0.1 >nul
 
 :: Self-destruct launcher batch file and remove empty extraction directory on exit (never rmdir /s /q on user folder)
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
+    set "SELF_BAT=%~f0"
     set "FOLDER=%~dp0"
     if "!FOLDER:~-1!"=="\" set "FOLDER=!FOLDER:~0,-1!"
+    set "SELF_FOLDER=!FOLDER!"
     set "IS_SPECIAL_DIR=0"
     if /i "!FOLDER!"=="%USERPROFILE%\Downloads" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%\Desktop" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%\Documents" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%" set "IS_SPECIAL_DIR=1"
     if "!IS_SPECIAL_DIR!"=="1" (
-        start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1"
+        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue"
     ) else (
-        start /b "" cmd /c "timeout /t 2 /nobreak >nul & del /f /q \"%~f0\" >nul 2>&1 & rmdir \"!FOLDER!\" >nul 2>&1"
+        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue; if ((Get-ChildItem -LiteralPath $env:SELF_FOLDER -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) { Remove-Item -LiteralPath $env:SELF_FOLDER -Force -ErrorAction SilentlyContinue }"
     )
 )
 exit /b

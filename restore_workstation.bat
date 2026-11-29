@@ -10,18 +10,19 @@ color 0a
 :: 1. Windows Key combinations (Win+D, Win+X, Win+V, Win+C, Win+E, Win+R, Win+L, Alt+Tab)
 :: 2. Clipboard History (Win+V) & Clipboard User Service (cbdhsvc)
 :: 3. Quick Link / Start Menu Context Menu (Win+X) & WinX shortcut integrity
-:: 4. Turns OFF FilterKeys, StickyKeys, and ToggleKeys that delay/block chords
-:: 5. Removes all Explorer policies (NoWinKeys, DisabledHotkeys, NoDesktop, NoTrayContextMenu)
-:: 6. Removes Google Chrome and Microsoft Edge URL and organization blocklists
-:: 7. Restores Trackpad multi-finger gestures (3-finger & 4-finger swipes & taps)
-:: 8. Restores Taskbar, Task Manager, Workstation Lock, and Registry Tools
-:: 9. Re-enables Bluetooth audio devices, headphones, and PnP trackpad/mouse devices
-:: 10. Flushes Windows Firewall rules and resets standard network connectivity
+:: 4. FilterKeys, StickyKeys, and ToggleKeys (Registry + Win32 Kernel SPI reset)
+:: 5. Explorer policies (NoWinKeys, DisabledHotkeys, NoDesktop, NoTrayContextMenu)
+:: 6. Google Chrome and Microsoft Edge URL and organization blocklists
+:: 7. Trackpad multi-finger gestures (PrecisionTouchPad, ELAN, Synaptics, ALPS, ASUS)
+:: 8. Taskbar, Start Menu, Task Manager, Workstation Lock, Registry Tools, Winlogon
+:: 9. Bluetooth radio/service, audio endpoints/service, headphones, PnP Mouse/HID
+:: 10. Windows Firewall rules, Network Adapters, Chrome Remote Desktop, DNS cache
 :: =============================================================================
 
 set "SILENT=0"
 set "RESTART_EXP=1"
 set "KILL_AGENT=1"
+set "IS_ELEV=0"
 for %%A in (%*) do (
     if /i "%%A"=="--silent" set "SILENT=1"
     if /i "%%A"=="/silent" set "SILENT=1"
@@ -30,6 +31,7 @@ for %%A in (%*) do (
     if /i "%%A"=="/restart-explorer" set "RESTART_EXP=1"
     if /i "%%A"=="--no-restart-explorer" set "RESTART_EXP=0"
     if /i "%%A"=="--no-kill-agent" set "KILL_AGENT=0"
+    if /i "%%A"=="--elevated" set "IS_ELEV=1"
 )
 
 if not "%SILENT%"=="1" cls
@@ -51,12 +53,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "Remove-Item -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\EdgeUI' -Recurse -Force -ErrorAction SilentlyContinue; " ^
     "Remove-Item -Path 'HKCU:\SOFTWARE\Policies\Google\Chrome' -Recurse -Force -ErrorAction SilentlyContinue; " ^
     "Remove-Item -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Edge' -Recurse -Force -ErrorAction SilentlyContinue; " ^
+    "Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue; " ^
+    "Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'Shell' -Force -ErrorAction SilentlyContinue; " ^
     "$accK = 'HKCU:\Control Panel\Accessibility\Keyboard Response'; " ^
     "if (Test-Path $accK) { Set-ItemProperty -Path $accK -Name 'Flags' -Value '122' -Type String -Force -ErrorAction SilentlyContinue; Set-ItemProperty -Path $accK -Name 'DelayBeforeAcceptance' -Value '0' -Type String -Force -ErrorAction SilentlyContinue; Set-ItemProperty -Path $accK -Name 'AutoRepeatDelay' -Value '0' -Type String -Force -ErrorAction SilentlyContinue; Set-ItemProperty -Path $accK -Name 'AutoRepeatRate' -Value '0' -Type String -Force -ErrorAction SilentlyContinue; Set-ItemProperty -Path $accK -Name 'BounceTime' -Value '0' -Type String -Force -ErrorAction SilentlyContinue }; " ^
     "Set-ItemProperty -Path 'HKCU:\Control Panel\Accessibility\StickyKeys' -Name 'Flags' -Value '506' -Type String -Force -ErrorAction SilentlyContinue; " ^
     "Set-ItemProperty -Path 'HKCU:\Control Panel\Accessibility\ToggleKeys' -Name 'Flags' -Value '58' -Type String -Force -ErrorAction SilentlyContinue; " ^
     "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'TouchGestureSetting' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue; " ^
     "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'ForegroundLockTimeout' -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue; " ^
+    "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'ScreenSaveActive' -Value '1' -Type String -Force -ErrorAction SilentlyContinue; " ^
     "Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'UAIExamAutoRestore', 'UAIExamCrashRecovery' -Force -ErrorAction SilentlyContinue" >nul 2>&1
 
 :: Verify and restore WinX shortcuts folder if missing or corrupted
@@ -65,41 +70,57 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$userWinX = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WinX'; " ^
     "if (Test-Path $defWinX) { if (-not (Test-Path (Join-Path $userWinX 'Group1'))) { Copy-Item -Path $defWinX -Destination (Split-Path $userWinX -Parent) -Recurse -Force -ErrorAction SilentlyContinue } }" >nul 2>&1
 
-:: Check elevation status
+:: Check elevation status (use labels instead of parenthesized if-blocks so paths with spaces/parens never break cmd.exe)
 net session >nul 2>&1
 set "IS_ADMIN=1"
 if %errorLevel% neq 0 set "IS_ADMIN=0"
 
-if "%IS_ADMIN%"=="0" if "%SILENT%"=="0" (
-    echo [ELEVATION] Requesting Administrator rights for full machine-level restoration...
-    set "ELEV_SELF=%~f0"
-    set "ELEV_ARGS=%*"
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "try { $p = $env:ELEV_SELF; $a = $env:ELEV_ARGS; Start-Process -FilePath cmd.exe -ArgumentList ('/c \"\"' + $p + '\" ' + $a + ' --elevated\"') -Verb RunAs } catch { exit 1 }"
-    if !errorLevel! equ 0 exit /b
-    echo [NOTICE] Running user-level restoration without Administrator privileges...
-)
+if "%IS_ADMIN%"=="1" goto :after_elevation
+if "%SILENT%"=="1" goto :after_elevation
+if "%IS_ELEV%"=="1" goto :elevation_fallback
+
+echo [ELEVATION] Requesting Administrator rights for full machine-level restoration...
+set "ELEV_SELF=%~f0"
+set "ELEV_ARGS=%*"
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "try { $p = $env:ELEV_SELF; $a = $env:ELEV_ARGS; $c = if ($a) { \"\"\"$p\"\" $a --elevated\" } else { \"\"\"$p\"\" --elevated\" }; Start-Process -FilePath cmd.exe -ArgumentList @(\"/c\", $c) -Verb RunAs } catch { exit 1 }"
+if !errorLevel! equ 0 exit /b 0
+:elevation_fallback
+echo [NOTICE] Running user-level restoration without Administrator privileges...
+:after_elevation
 
 if not defined ProgramData set "ProgramData=%SystemDrive%\ProgramData"
 set "STATE_DIR=%ProgramData%\ExamProctor"
+set "ALT_STATE_DIR=%ProgramData%\UAIExam"
 set "PROFILE_DIR=%STATE_DIR%\kiosk_profile"
 
 if "%SILENT%"=="0" echo [2/8] Terminating any remaining proctoring processes and browser instances...
 if "%KILL_AGENT%"=="1" (
     taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
     taskkill /F /T /IM uai_proctor_agent.exe >nul 2>&1
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent*' -or $_.CommandLine -like '*launch_exam_kiosk*' -or $_.CommandLine -like '*UAI_Exam_Kiosk*' -or $_.Name -match 'exam_proctor' -or $_.MainWindowTitle -like '*UAI Lab Examinations*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+        "$procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue; " ^
+        "$byId = @{}; foreach ($pr in $procs) { $byId[[int]$pr.ProcessId] = $pr }; " ^
+        "$anc = New-Object 'System.Collections.Generic.HashSet[int]'; " ^
+        "$cur = [int]$PID; while ($cur -gt 0 -and -not $anc.Contains($cur)) { [void]$anc.Add($cur); if ($byId.ContainsKey($cur)) { $cur = [int]$byId[$cur].ParentProcessId } else { $cur = 0 } }; " ^
+        "foreach ($pr in $procs) { " ^
+        "    if ($anc.Contains([int]$pr.ProcessId)) { continue }; " ^
+        "    $nm = [string]$pr.Name; $cl = [string]$pr.CommandLine; " ^
+        "    if ($nm -match '^(exam_proctor_agent|uai_proctor_agent)' -or $cl -match 'proctor_agent(_posix)?\.py' -or $cl -match 'launch_exam_kiosk\.(bat|cmd|ps1)' -or $cl -match 'UAI_Exam_Kiosk[^\\/]*\.(bat|cmd|ps1)') { " ^
+        "        Stop-Process -Id $pr.ProcessId -Force -ErrorAction SilentlyContinue " ^
+        "    } " ^
+        "}" >nul 2>&1
 )
 
-:: Close any orphaned browser instances running under the exam kiosk profile
-powershell -NoProfile -Command ^
+:: Close any orphaned browser instances running under the exam kiosk profile (never ancestors)
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$p = [regex]::Escape($env:PROFILE_DIR); " ^
-    "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -match $p -or $_.CommandLine -like '*ExamProctor\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+    "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.Name -match '^(chrome|msedge)(\.exe)?$') -and ($_.CommandLine -match $p -or $_.CommandLine -like '*ExamProctor\kiosk_profile*' -or $_.CommandLine -like '*--kiosk*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
-if "%SILENT%"=="0" echo [3/8] Restoring Windows Taskbar and unhiding display elements...
-powershell -NoProfile -Command ^
-    "$code = '[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool EnableWindow(IntPtr hWnd, bool bEnable); [DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);'; " ^
-    "try { $w = Add-Type -MemberDefinition $code -Name Win32Tray -PassThru; foreach ($c in @('Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman')) { $h = $w::FindWindow($c, $null); if ($h -ne [IntPtr]::Zero) { [void]$w::ShowWindow($h, 5); [void]$w::EnableWindow($h, $true) } } } catch {}" >nul 2>&1
+if "%SILENT%"=="0" echo [3/8] Restoring Windows Taskbar, Start Menu, and unhiding display elements...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$code = '[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool EnableWindow(IntPtr hWnd, bool bEnable); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName); [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags); [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex); [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam); public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(int uLockCode);'; " ^
+    "try { $w = Add-Type -MemberDefinition $code -Name Win32Tray -PassThru; foreach ($c in @('Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'StartMenuExperienceHost', 'XamlExplorerHostIslandWindow', 'MultitaskingViewFrame', 'TaskSwitcherWnd', 'Shell_Flyout', 'TopLevelWindowForOverflowXamlIsland')) { $h = $w::FindWindow($c, $null); if ($h -ne [IntPtr]::Zero) { [void]$w::ShowWindow($h, 5); [void]$w::EnableWindow($h, $true) } }; [void]$w::LockSetForegroundWindow(2); $w::EnumWindows({ param($h, $l) if ($w::IsWindowVisible($h) -and ($w::GetWindowLong($h, -20) -band 0x0008)) { [void]$w::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0013) }; return $true }, [IntPtr]::Zero) } catch {}" >nul 2>&1
 
 :: Close any orphaned secondary screen blanker windows
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -129,6 +150,8 @@ reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Google\Chrome" /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\WOW6432Node\Policies\Google\Chrome" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\WOW6432Node\Policies\Microsoft\Edge" /f >nul 2>&1
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | ForEach-Object { " ^
@@ -148,15 +171,19 @@ for %%H in (HKLM HKCU) do (
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoViewContextMenu /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWindowsHotKey /f >nul 2>&1
+    reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v ClassicShell /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v NoWinKeys /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v NoDesktop /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v NoTrayContextMenu /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v NoViewContextMenu /f >nul 2>&1
+    reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v NoWindowsHotKey /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v DisabledHotkeys /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v DisableVirtualDesktopManager /f >nul 2>&1
     reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v DisabledHotkeys /f >nul 2>&1
     reg add "%%H\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v TaskbarSd /t REG_DWORD /d 1 /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
+    reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
+    reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
 )
 
@@ -169,12 +196,10 @@ taskkill /F /IM igcc.exe /IM intelgraphicscommandcenter.exe /IM cptoolhost.exe /
 taskkill /F /IM OmenCommandCenter.exe /IM OmenGamingHub.exe /IM OmenCap.exe /IM HPSystemEventUtilityHost.exe /IM HPSystemEventUtility.exe >nul 2>&1
 
 :: Clean WOW6432Node on 64-bit Windows
-reg delete "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
-reg delete "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDesktop /f >nul 2>&1
-reg delete "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /f >nul 2>&1
-reg delete "HKLM\SOFTWARE\WOW6432Node\Policies\Microsoft\Windows\Explorer" /v NoWinKeys /f >nul 2>&1
-reg delete "HKLM\SOFTWARE\WOW6432Node\Policies\Microsoft\Windows\Explorer" /v NoDesktop /f >nul 2>&1
-reg delete "HKLM\SOFTWARE\WOW6432Node\Policies\Microsoft\Windows\Explorer" /v DisabledHotkeys /f >nul 2>&1
+for %%K in (NoWinKeys NoDesktop NoTrayContextMenu NoViewContextMenu NoWindowsHotKey DisabledHotkeys DisableVirtualDesktopManager ClassicShell) do (
+    reg delete "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v %%K /f >nul 2>&1
+    reg delete "HKLM\SOFTWARE\WOW6432Node\Policies\Microsoft\Windows\Explorer" /v %%K /f >nul 2>&1
+)
 
 :: Enable Clipboard History (Win+V) explicitly in Registry and start Clipboard service
 reg add "HKCU\Software\Microsoft\Clipboard" /v EnableClipboardHistory /t REG_DWORD /d 1 /f >nul 2>&1
@@ -182,7 +207,13 @@ reg add "HKCU\Software\Microsoft\Clipboard" /v ClipboardHistoryCloudEnabled /t R
 sc config cbdhsvc start= auto >nul 2>&1
 net start cbdhsvc >nul 2>&1
 
+:: Restore Chrome Remote Desktop service startup type if present
+sc query chromoting >nul 2>&1 && sc config chromoting start= demand >nul 2>&1
+
 reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layout" /v "Scancode Map" /f >nul 2>&1
+reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f >nul 2>&1
+reg add "HKCU\Control Panel\Desktop" /v ForegroundLockTimeout /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\Control Panel\Desktop" /v ForegroundLockTimeout /t REG_DWORD /d 0 /f >nul 2>&1
 
 if "%SILENT%"=="0" echo [6/8] Resetting FilterKeys, Accessibility, and Multi-Finger Trackpad Gestures...
 reg add "HKCU\Control Panel\Desktop" /v TouchGestureSetting /t REG_DWORD /d 1 /f >nul 2>&1
@@ -193,8 +224,6 @@ reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v AutoRepeatDelay 
 reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v AutoRepeatRate /t REG_SZ /d 0 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v BounceTime /t REG_SZ /d 0 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 58 /f >nul 2>&1
-
-rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True >nul 2>&1
 
 :: Multi-finger Trackpad Gestures (PrecisionTouchPad, ELAN, Synaptics, ALPS, ASUS)
 for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "HKLM\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad") do (
@@ -228,6 +257,11 @@ for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture" "
     reg add %%R /v FourFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v Edge_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v Mag_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v Rotation_Enable /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 3FingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 4FingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 3FingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 4FingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v SwitchWindow_Enable /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ShowDesktop_Enable /t REG_DWORD /d 1 /f >nul 2>&1
 )
@@ -236,14 +270,27 @@ for %%R in ("HKCU\Software\Synaptics\SynTP\Defaults" "HKCU\Software\Synaptics\Sy
     reg add %%R /v 4FingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v 3FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v 4FingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 3FingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v 4FingerTap /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v MultiFingerGestures /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSwipeAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSwipeAction /t REG_DWORD /d 1 /f >nul 2>&1
 )
-
-:: Re-enable any disabled PnP trackpad, mouse, audio endpoint or Bluetooth device
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { Get-PnpDevice -Class Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds' -or $_.Class -eq 'Bluetooth' -or $_.Class -eq 'AudioEndpoint' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
+for %%R in ("HKCU\Software\Alps\Apoint\Gesture" "HKCU\Software\Alps\Apoint" "HKLM\Software\Alps\Apoint\Gesture" "HKLM\Software\Alps\Apoint") do (
+    reg add %%R /v ThreeFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerGesture /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v MultiFingerEnable /t REG_DWORD /d 1 /f >nul 2>&1
+)
+for %%R in ("HKCU\Software\ASUS\ASUS Smart Gesture" "HKLM\Software\ASUS\ASUS Smart Gesture") do (
+    reg add %%R /v ThreeFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerTap /t REG_DWORD /d 1 /f >nul 2>&1
+)
 
 if "%SILENT%"=="0" echo [7/8] Purging HKEY_USERS overrides across all user accounts...
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
@@ -257,10 +304,12 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoViewContextMenu /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWindowsHotKey /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v ClassicShell /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoWinKeys /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoDesktop /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoTrayContextMenu /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoViewContextMenu /f >nul 2>&1
+        reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoWindowsHotKey /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v DisabledHotkeys /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v DisableVirtualDesktopManager /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v DisabledHotkeys /f >nul 2>&1
@@ -269,9 +318,13 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg add "%%S\Software\Microsoft\Clipboard" /v ClipboardHistoryCloudEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg delete "%%S\SOFTWARE\Policies\Google\Chrome" /f >nul 2>&1
         reg delete "%%S\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
+        reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
+        reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /f >nul 2>&1
         reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
         reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
         reg add "%%S\Control Panel\Desktop" /v TouchGestureSetting /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f >nul 2>&1
+        reg add "%%S\Control Panel\Desktop" /v ForegroundLockTimeout /t REG_DWORD /d 0 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 506 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 122 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v DelayBeforeAcceptance /t REG_SZ /d 0 /f >nul 2>&1
@@ -283,17 +336,22 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v EnableEdgy /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v AllowEdgeSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamAutoRestore /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /f >nul 2>&1
     )
 )
 
-if "%SILENT%"=="0" echo [8/8] Resetting Windows Firewall, Bluetooth, and Restarting Explorer...
+if "%SILENT%"=="0" echo [8/8] Resetting Windows Firewall, Bluetooth, Audio, Accessibility Kernel, and Explorer...
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8080)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
@@ -304,14 +362,20 @@ netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&
 netsh advfirewall firewall delete rule name="UAI Exam - Dev Port Outbound" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - Dev Port" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - WebSocket" >nul 2>&1
-powershell -NoProfile -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "Get-NetFirewallRule -DisplayName '*UAI Exam*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; " ^
     "Get-NetFirewallRule -DisplayName '*sandbox*block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; " ^
     "try { Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
 netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound >nul 2>&1
 ipconfig /flushdns >nul 2>&1
 
+:: Re-enable Windows Bluetooth & Audio services BEFORE re-enabling PnP hardware/audio endpoints
+sc config bthserv start= auto >nul 2>&1
 net start bthserv >nul 2>&1
+sc config Audiosrv start= auto >nul 2>&1
+net start Audiosrv >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "try { Get-PnpDevice -Class Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' -or $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds' -or $_.Class -eq 'Bluetooth' -or $_.Class -eq 'AudioEndpoint' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
 
 :: Restore Windows Shell auto-restart policy & verify Shell in Winlogon
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
@@ -319,8 +383,12 @@ reg add "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRest
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /t REG_SZ /d "explorer.exe" /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f >nul 2>&1
 
+:: Import user's exact pre-exam accessibility & touchpad snapshots BEFORE broadcasting SPI/WM_SETTINGCHANGE
 if exist "%ProgramData%\ExamProctor\orig_accessibility.reg" reg import "%ProgramData%\ExamProctor\orig_accessibility.reg" >nul 2>&1
+if exist "%ProgramData%\UAIExam\orig_accessibility.reg" reg import "%ProgramData%\UAIExam\orig_accessibility.reg" >nul 2>&1
 if exist "%ProgramData%\ExamProctor\orig_touchpad.reg" reg import "%ProgramData%\ExamProctor\orig_touchpad.reg" >nul 2>&1
+if exist "%ProgramData%\UAIExam\orig_touchpad.reg" reg import "%ProgramData%\UAIExam\orig_touchpad.reg" >nul 2>&1
+
 set "DEFER_PURGE_STATEDIR=0"
 if "%KILL_AGENT%"=="1" if exist "%ProgramData%\ExamProctor" (
     echo "%~dp0" | findstr /i "ExamProctor" >nul
@@ -331,7 +399,7 @@ if "%KILL_AGENT%"=="1" if exist "%ProgramData%\ExamProctor" (
     )
 )
 
-:: Purge student temp files & self-destruct unpacked agent files outside development repository
+:: Purge student temp files & unpacked agent binaries outside development repository
 if "%KILL_AGENT%"=="1" if not exist "%~dp0tests" if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" (
     del /f /q "%~dp0exam_proctor_agent.exe" >nul 2>&1
     del /f /q "%~dp0proctor_agent.py" >nul 2>&1
@@ -341,16 +409,17 @@ if "%KILL_AGENT%"=="1" if not exist "%~dp0tests" if not exist "%~dp0.git" if not
     if exist "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" >nul 2>&1
 )
 
-:: Refresh per-user shell parameters and broadcast WM_SETTINGCHANGE
+:: Flush Win32 kernel FilterKeys/StickyKeys/ToggleKeys + Gesture + ForegroundLock + WM_SETTINGCHANGE
+rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$code = '[DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool SystemParametersInfoW(int uAction, int uParam, IntPtr lpvParam, int fuWinIni);'; " ^
-    "try { $w = Add-Type -MemberDefinition $code -Name Win32Refresh -PassThru; [void]$w::SystemParametersInfoW(0x0057, 0, [IntPtr]::Zero, 3); $res = [IntPtr]::Zero; foreach ($p in @('Policy', 'Environment', 'PrecisionTouchPad', 'TouchGestureSetting', 'Keyboard', '')) { [void]$w::SendMessageTimeout([IntPtr]0xffff, 0x001a, [IntPtr]::Zero, $p, 2, 500, [ref]$res) } } catch {}" >nul 2>&1
+    "$cs = 'using System; using System.Runtime.InteropServices; public class UaiKernUnlock { [DllImport(\"user32.dll\", SetLastError=true)] public static extern bool SystemParametersInfoW(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni); [DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(uint uLockCode); [StructLayout(LayoutKind.Sequential)] public struct FILTERKEYS { public uint cbSize; public uint dwFlags; public uint iWaitMSec; public uint iDelayMSec; public uint iRepeatMSec; public uint iBounceMSec; } [StructLayout(LayoutKind.Sequential)] public struct STICKYKEYS { public uint cbSize; public uint dwFlags; } [StructLayout(LayoutKind.Sequential)] public struct TOGGLEKEYS { public uint cbSize; public uint dwFlags; } public static void Apply() { try { var fk = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf(typeof(FILTERKEYS)), dwFlags = 0 }; IntPtr pFk = Marshal.AllocHGlobal(Marshal.SizeOf(fk)); Marshal.StructureToPtr(fk, pFk, false); SystemParametersInfoW(0x0033, (uint)Marshal.SizeOf(fk), pFk, 3); Marshal.FreeHGlobal(pFk); var sk = new STICKYKEYS { cbSize = (uint)Marshal.SizeOf(typeof(STICKYKEYS)), dwFlags = 506 }; IntPtr pSk = Marshal.AllocHGlobal(Marshal.SizeOf(sk)); Marshal.StructureToPtr(sk, pSk, false); SystemParametersInfoW(0x003B, (uint)Marshal.SizeOf(sk), pSk, 3); Marshal.FreeHGlobal(pSk); var tk = new TOGGLEKEYS { cbSize = (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), dwFlags = 58 }; IntPtr pTk = Marshal.AllocHGlobal(Marshal.SizeOf(tk)); Marshal.StructureToPtr(tk, pTk, false); SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(tk), pTk, 3); Marshal.FreeHGlobal(pTk); SystemParametersInfoW(0x0057, 0, IntPtr.Zero, 3); SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3); LockSetForegroundWindow(2); IntPtr res = IntPtr.Zero; foreach (var p in new[] { \"Policy\", \"Environment\", \"PrecisionTouchPad\", \"TouchGestureSetting\", \"Keyboard\", \"\" }) { SendMessageTimeout((IntPtr)0xffff, 0x001a, IntPtr.Zero, p, 2, 500, out res); } } catch {} } }'; " ^
+    "try { Add-Type -TypeDefinition $cs -Language CSharp -ErrorAction SilentlyContinue; [UaiKernUnlock]::Apply() } catch {}" >nul 2>&1
 
 :: Restart Explorer cleanly if requested (default: enabled)
 if "!RESTART_EXP!"=="1" taskkill /F /IM explorer.exe >nul 2>&1
 if "!RESTART_EXP!"=="1" start explorer.exe
-if "!RESTART_EXP!"=="1" powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Invoke-WmiMethod -Class Win32_Process -Name Create -ArgumentList 'C:\Windows\explorer.exe' }" >nul 2>&1
-if "!DEFER_PURGE_STATEDIR!"=="1" start "" /b cmd.exe /c "ping -n 2 127.0.0.1 >nul & rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1"
+if "!RESTART_EXP!"=="1" powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process 'C:\Windows\explorer.exe' -ErrorAction SilentlyContinue }" >nul 2>&1
+if "!DEFER_PURGE_STATEDIR!"=="1" start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'ExamProctor') -Recurse -Force -ErrorAction SilentlyContinue"
 
 if "%SILENT%"=="1" exit /b 0
 

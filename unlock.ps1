@@ -81,13 +81,23 @@ if (Test-Path $accK) {
 Set-ItemProperty -Path 'HKCU:\Control Panel\Accessibility\StickyKeys' -Name 'Flags' -Value '506' -Type String -Force -ErrorAction SilentlyContinue
 Set-ItemProperty -Path 'HKCU:\Control Panel\Accessibility\ToggleKeys' -Name 'Flags' -Value '58' -Type String -Force -ErrorAction SilentlyContinue
 
-# 5. Call Win32 SystemParametersInfoW to deactivate FilterKeys in Windows Kernel
+# 5. Call Win32 SystemParametersInfoW to deactivate FilterKeys, unlock foreground & taskbar in Windows Kernel
 $code = @"
 using System;
 using System.Runtime.InteropServices;
 public class Win32Unlock {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SystemParametersInfoW(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
+    [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint uLockCode);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
     [StructLayout(LayoutKind.Sequential)]
     public struct FILTERKEYS { public uint cbSize; public uint dwFlags; public uint iWaitMSec; public uint iDelayMSec; public uint iRepeatMSec; public uint iBounceMSec; }
     [StructLayout(LayoutKind.Sequential)]
@@ -119,36 +129,90 @@ public class Win32Unlock {
             Marshal.StructureToPtr(tk, pTk, false);
             SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), pTk, 3);
             Marshal.FreeHGlobal(pTk);
+
+            SystemParametersInfoW(0x0057, 0, IntPtr.Zero, 3);
+            SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3);
+            LockSetForegroundWindow(2);
+            foreach (var cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "StartMenuExperienceHost", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskSwitcherWnd", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland" }) {
+                IntPtr h = FindWindow(cls, null);
+                if (h != IntPtr.Zero) { ShowWindow(h, 5); EnableWindow(h, true); }
+            }
+            EnumWindows((h, l) => {
+                if (IsWindowVisible(h) && ((GetWindowLong(h, -20) & 0x0008) != 0)) {
+                    SetWindowPos(h, (IntPtr)(-2), 0, 0, 0, 0, 0x0013);
+                }
+                return true;
+            }, IntPtr.Zero);
+            IntPtr res = IntPtr.Zero;
+            foreach (var p in new[] { "Policy", "Environment", "PrecisionTouchPad", "TouchGestureSetting", "Keyboard", "" }) {
+                SendMessageTimeout((IntPtr)0xffff, 0x001a, IntPtr.Zero, p, 2, 500, out res);
+            }
         } catch {}
     }
 }
 "@
 try { Add-Type -TypeDefinition $code -Language CSharp -ErrorAction SilentlyContinue; [Win32Unlock]::Reset() } catch {}
 
-# 6. Restore Winlogon AutoRestartShell, crash RunOnce, firewall rules, and audio/Bluetooth services
+# 6. Restore Winlogon AutoRestartShell, Shell, ScreenSaveActive, crash RunOnce, firewall rules, and audio/Bluetooth services
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'Shell' -Value 'explorer.exe' -Type String -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'Shell' -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'ScreenSaveActive' -Value '1' -Type String -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'ForegroundLockTimeout' -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'UAIExamCrashRecovery' -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'UAIExamAutoRestore', 'UAIExamCrashRecovery' -Force -ErrorAction SilentlyContinue
 Get-NetFirewallRule -DisplayName '*UAI Exam*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+Get-NetFirewallRule -DisplayName '*sandbox*block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound 2>$null | Out-Null
+Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue
+sc.exe config chromoting start= demand 2>$null | Out-Null
 sc.exe config cbdhsvc start= auto 2>$null | Out-Null
 net start cbdhsvc 2>$null | Out-Null
+sc.exe config bthserv start= auto 2>$null | Out-Null
 net start bthserv 2>$null | Out-Null
+sc.exe config Audiosrv start= auto 2>$null | Out-Null
 net start Audiosrv 2>$null | Out-Null
-Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue
+Get-PnpDevice -Class Bluetooth, AudioEndpoint, Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue
 
-# 7. Restore Precision Touchpad & Multi-finger gestures
+# 7. Restore Precision Touchpad & vendor multi-finger gestures (ELAN, Synaptics, ALPS, ASUS)
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'TouchGestureSetting' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
 foreach ($p in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad')) {
     if (-not (Test-Path $p)) { New-Item -Path $p -Force -ErrorAction SilentlyContinue | Out-Null }
-    Set-ItemProperty -Path $p -Name 'ThreeFingerSlideEnabled' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $p -Name 'FourFingerSlideEnabled' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $p -Name 'ThreeFingerTapEnabled' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $p -Name 'FourFingerTapEnabled' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $p -Name 'ThreeFingerSwipeEnabled' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $p -Name 'FourFingerSwipeEnabled' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+    foreach ($v in @('ThreeFingerSlideEnabled', 'FourFingerSlideEnabled', 'ThreeFingerTapEnabled', 'FourFingerTapEnabled', 'ThreeFingerSwipeEnabled', 'FourFingerSwipeEnabled', 'ThreeFingerSlideHorzAction', 'ThreeFingerSlideVertAction', 'FourFingerSlideHorzAction', 'FourFingerSlideVertAction', 'ThreeFingerHorzAction', 'ThreeFingerUpAction', 'ThreeFingerDownAction', 'ThreeFingerTapAction', 'FourFingerHorzAction', 'FourFingerUpAction', 'FourFingerDownAction', 'FourFingerTapAction', 'EnableEdgy', 'AllowEdgeSwipe')) {
+        Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+    }
+}
+foreach ($p in @('HKCU:\Software\Elantech\SmartPad', 'HKCU:\Software\Elantech\Gesture', 'HKLM:\Software\Elantech\SmartPad', 'HKLM:\Software\Elantech\Gesture')) {
+    if (Test-Path $p) {
+        foreach ($v in @('ThreeFinger_Swipe_Enable', 'ThreeFinger_Tap_Enable', 'ThreeFingerMove_Enable', 'FourFinger_Swipe_Enable', 'FourFinger_Tap_Enable', 'FourFingerMove_Enable', 'Edge_Swipe_Enable', 'Mag_Enable', 'Rotation_Enable', '3FingerSlideEnabled', '4FingerSlideEnabled', '3FingerTapEnabled', '4FingerTapEnabled', 'SwitchWindow_Enable', 'ShowDesktop_Enable')) {
+            Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+foreach ($p in @('HKCU:\Software\Synaptics\SynTP\Defaults', 'HKCU:\Software\Synaptics\SynTPEnh', 'HKLM:\Software\Synaptics\SynTP\Defaults', 'HKLM:\Software\Synaptics\SynTPEnh')) {
+    if (Test-Path $p) {
+        foreach ($v in @('3FingerGestures', '4FingerGestures', '3FingerSwipe', '4FingerSwipe', '3FingerTap', '4FingerTap', 'MultiFingerGestures', 'ThreeFingerAction', 'FourFingerAction', 'ThreeFingerSwipeAction', 'FourFingerSwipeAction')) {
+            Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+foreach ($p in @('HKCU:\Software\Alps\Apoint\Gesture', 'HKCU:\Software\Alps\Apoint', 'HKLM:\Software\Alps\Apoint\Gesture', 'HKLM:\Software\Alps\Apoint')) {
+    if (Test-Path $p) {
+        foreach ($v in @('ThreeFingerGesture', 'FourFingerGesture', 'ThreeFingerSwipe', 'FourFingerSwipe', 'MultiFingerEnable')) {
+            Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+foreach ($p in @('HKCU:\Software\ASUS\ASUS Smart Gesture', 'HKLM:\Software\ASUS\ASUS Smart Gesture')) {
+    if (Test-Path $p) {
+        foreach ($v in @('ThreeFingerSwipe', 'FourFingerSwipe', 'ThreeFingerTap', 'FourFingerTap')) {
+            Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
-# 7. Restore Explorer and notify system
+# 8. Restore Explorer and notify system
 rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True
 Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
