@@ -195,9 +195,8 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
               {AGENT_BLURB[os]}
             </div>
             {unsupportedDevice && (
-              <div className="stu-muted" style={{ fontSize: '.78rem', marginTop: 6, color: '#fbbf24' }}>
-                This looks like a phone, tablet or Chromebook. The security agent cannot run on it
-                {needAgent ? ', so this exam cannot be started here — please use a Windows, macOS or Linux computer or ask the invigilator.' : '; you may continue in browser-only mode if the invigilator allows it.'}
+              <div className="stu-muted" style={{ fontSize: '.78rem', marginTop: 6, color: '#f87171' }}>
+                Phones, tablets, and Chromebooks are strictly prohibited. Examinations must be taken on an authorized Windows, macOS, or Linux computer.
               </div>
             )}
           </div>

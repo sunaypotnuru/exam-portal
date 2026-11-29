@@ -127,6 +127,10 @@ for f in proctor_agent.py proctor_agent_posix.py; do
 done
 AGENT="$AGENT_DIR/proctor_agent.py"
 VM_HINT="$(PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --check-vm 2>/dev/null || true)"
+REMOTE_HINT="$(PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --check-remote 2>/dev/null || true)"
+if [ -n "$REMOTE_HINT" ]; then
+    fail "Remote desktop / SSH / VNC session detected ($REMOTE_HINT). Examinations must be taken directly on your physical console display."
+fi
 
 # ---- 4. trust the server's private CA (HTTPS deployments only) -------------------------------
 CA_TRUSTED=""

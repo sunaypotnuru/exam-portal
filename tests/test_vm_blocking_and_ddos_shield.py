@@ -538,3 +538,161 @@ def test_ws_run_per_student_concurrency_limit(client, sec_slot, monkeypatch):
                 msg3 = ws3.receive_json()
                 assert msg3["type"] == "error"
                 assert "too many active terminal sessions" in msg3["data"].lower()
+
+
+def test_mobile_tablet_and_client_hint_desktop_site_blocked(client, sec_slot):
+    # Standard mobile / tablet User-Agents and Chromebooks blocked on login
+    for hdrs in (
+        {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"},
+        {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)"},
+        {"User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)"},
+        # Android Chrome "Desktop site" spoofing X11 Linux UA but exposing Client Hint / custom header:
+        {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Sec-CH-UA-Mobile": "?1"},
+        {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Sec-CH-UA-Platform": '"Android"'},
+        # iPadOS spoofing Macintosh UA flagged via frontend X-Client-Device header
+        {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "X-Client-Device": "mobile"},
+    ):
+        res = client.post(
+            "/api/student/login",
+            headers=hdrs,
+            json={
+                "exam_lab_id": "UAIEXAM-SEC-01",
+                "entry_password": "sec-entry",
+                "roll_number": "UAISEC000",
+                "password": "sec-pw",
+            },
+        )
+        assert res.status_code == 403, f"Expected mobile block for {hdrs}, got {res.status_code}"
+
+    # Valid desktop login succeeds, and authenticated calls/WebSockets STILL enforce mobile block
+    ok = client.post(
+        "/api/student/login",
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0"},
+        json={
+            "exam_lab_id": "UAIEXAM-SEC-01",
+            "entry_password": "sec-entry",
+            "roll_number": "UAISEC000",
+            "password": "sec-pw",
+            "fingerprint": "fp-mob-check",
+        },
+    )
+    assert ok.status_code == 200
+    tok = ok.json()["token"]
+    blocked_state = client.get(
+        "/api/student/state",
+        headers={"Authorization": f"Bearer {tok}", "Sec-CH-UA-Platform": '"iOS"'},
+    )
+    assert blocked_state.status_code == 403
+
+    from starlette.websockets import WebSocketDisconnect as _WsDisc
+    with pytest.raises(_WsDisc):
+        with client.websocket_connect(
+            f"/ws/student?token={tok}",
+            headers={"Sec-CH-UA-Mobile": "?1"},
+        ):
+            pass
+
+
+def test_remote_desktop_and_mirroring_immediate_lock(client, fac):
+    client.post(
+        "/api/faculty/students",
+        headers=fac,
+        json={
+            "roll_number": "UAIREM001",
+            "full_name": "Remote Tester",
+            "year": "2nd Year",
+            "password": "rem-pw",
+        },
+    )
+    r_slot = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "UAIEXAM-REM-01",
+            "exam_title": "Remote Access Guard",
+            "subject_id": "sub-002",
+            "faculty_in_charge": "Dr. Remote",
+            "target_year": "2nd Year",
+            "entry_password": "rem-entry",
+            "viva_password": "rem-viva",
+            "finish_password": "rem-finish",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "require_agent": False,
+            "rolls": ["UAIREM001"],
+        },
+    )
+    assert r_slot.status_code == 200
+    slot = r_slot.json()["slot"]
+    assert client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code == 200
+
+    ak_res = client.post(
+        "/api/agent/register",
+        json={
+            "exam_lab_id": "UAIEXAM-REM-01",
+            "entry_password": "rem-entry",
+            "roll_number": "UAIREM001",
+        },
+    )
+    assert ak_res.status_code == 200
+    ak = ak_res.json()["agent_key"]
+
+    # Pre-start heartbeat reporting active remote desktop returns remote_blocked
+    hb_pre = client.post(
+        "/api/agent/heartbeat",
+        json={
+            "slot_id": slot["id"],
+            "roll_number": "UAIREM001",
+            "agent_key": ak,
+            "info": {"remote_session": "Windows Remote Desktop (RDP)"},
+            "events": [],
+        },
+    )
+    assert hb_pre.status_code == 200
+    assert hb_pre.json()["command"] == "remote_blocked"
+
+    # Clean heartbeat allows login & start
+    assert client.post(
+        "/api/agent/heartbeat",
+        json={
+            "slot_id": slot["id"],
+            "roll_number": "UAIREM001",
+            "agent_key": ak,
+            "info": {"remote_session": ""},
+            "events": [],
+        },
+    ).json()["command"] == "continue"
+
+    login = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": "UAIEXAM-REM-01",
+            "entry_password": "rem-entry",
+            "roll_number": "UAIREM001",
+            "password": "rem-pw",
+        },
+    )
+    assert login.status_code == 200
+    hdr = {"Authorization": f"Bearer {login.json()['token']}"}
+    assert client.post("/api/student/start", headers=hdr).status_code == 200
+
+    # Mid-exam phone screen mirroring driver (spacedesk/Duet) triggers immediate 10-pt auto-lock and blocks work
+    hb_mid = client.post(
+        "/api/agent/heartbeat",
+        json={
+            "slot_id": slot["id"],
+            "roll_number": "UAIREM001",
+            "agent_key": ak,
+            "info": {"mirroring_drivers": ["spacedesk Graphics Adapter"]},
+            "events": [],
+        },
+    )
+    assert hb_mid.status_code == 200
+    assert hb_mid.json()["command"] == "locked"
+
+    save_blocked = client.put(
+        "/api/student/files",
+        headers=hdr,
+        json={"files": [{"file_path": "main.py", "file_content": "print(1)"}]},
+    )
+    assert save_blocked.status_code in (403, 423)

@@ -270,6 +270,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "EXPLORER_ACCESS_BLOCKED": ("INFO", 0, "File Explorer window or dialog blocked"),
     "BROWSER_TAMPER_ATTEMPT": ("INFO", 0, "Secondary browser instance closed"),
     "TASKBAR_ACCESS_BLOCKED": ("INFO", 0, "Taskbar or Start menu access redirected"),
+    "VIRTUAL_DISPLAY_DETECTED": ("CRITICAL", 10, "Virtual mirroring driver detected"),
     "MULTIPLE_MONITORS_DETECTED": ("CRITICAL", 4, "Multiple displays detected (agent)"),
     "SCREENSHOT_ATTEMPT_BLOCKED": ("HIGH", 2, "Screenshot attempt blocked"),
     "FOREGROUND_APP_CHANGED": ("HIGH", 2, "Another application came to the foreground"),
@@ -279,7 +280,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
         "Exam window was minimised (restored by the agent)",
     ),
     "VOLUME_RESTORED": ("LOW", 0, "Volume was lowered or muted (restored to 100%)"),
-    "REMOTE_SESSION_DETECTED": ("CRITICAL", 5, "Remote desktop session detected"),
+    "REMOTE_SESSION_DETECTED": ("CRITICAL", 10, "Remote desktop / screen sharing session detected"),
     "VIRTUAL_MACHINE_DETECTED": ("CRITICAL", 5, "Virtual machine detected"),
     "VIRTUAL_MACHINE_BLOCKED": ("CRITICAL", 5, "Virtual machine access blocked"),
     "CLIENT_SPOOFED_EVENT": ("CRITICAL", 4, "Tampered telemetry event name rejected"),
@@ -3337,6 +3338,26 @@ class ExamService:
                         f"Virtual machines, emulators, and containers are strictly prohibited ({vm_detected}). "
                         "Close the virtual machine and restart the examination directly on your physical host OS.",
                     )
+            if pres.get("agent_online") and (
+                agent_info.get("remote_session") or agent_info.get("mirroring_drivers")
+            ):
+                remote_desc = str(
+                    agent_info.get("remote_session")
+                    or ", ".join(agent_info.get("mirroring_drivers") or [])
+                    or "Active remote desktop / screen mirroring session"
+                )[:200]
+                self.log_event(
+                    slot,
+                    fresh_cand,
+                    "REMOTE_SESSION_DETECTED",
+                    {"detail": f"Blocked start during active remote desktop / screen mirroring: {remote_desc}"},
+                    source="SERVER",
+                )
+                raise ServiceError(
+                    403,
+                    f"Remote desktop, screen sharing, or virtual display mirroring is active ({remote_desc}). "
+                    "Disconnect all remote access and phone mirroring tools before starting.",
+                )
             if fresh_cand["status"] == "ACTIVE" and fresh_cand.get("start_time"):
                 return fresh_cand
             if slot.get("scheduled_start"):
@@ -3449,9 +3470,10 @@ class ExamService:
             from main_state import presence
 
             pres = presence.get(slot["id"], fresh["roll_number"])
+            agent_info = pres.get("agent_info") or {}
             if slot.get("block_vm", True):
                 vm_detected = str(
-                    ((pres.get("agent_info") or {}).get("vm"))
+                    agent_info.get("vm")
                     or ((fresh.get("agent_info") or {}).get("vm"))
                     or ""
                 ).strip()
@@ -3460,6 +3482,13 @@ class ExamService:
                         403,
                         f"Virtual machine environment detected ({vm_detected}). Examinations cannot proceed inside a VM or container.",
                     )
+            if pres.get("agent_online") and (
+                agent_info.get("remote_session") or agent_info.get("mirroring_drivers")
+            ):
+                raise ServiceError(
+                    403,
+                    "Active remote desktop, screen sharing, or phone mirroring session detected. Disconnect remote access to continue.",
+                )
             if slot.get("require_agent") and not pres["agent_online"]:
                 raise ServiceError(
                     412,

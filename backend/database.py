@@ -260,9 +260,12 @@ class SupabaseBackend:
                 raw = json.loads(self._fallback_path.read_text(encoding="utf-8"))
                 self._fallback_cache = raw.get("records", {})
                 self._missing_tables = set(raw.get("missing_tables", []))
-                self._missing_columns = {
-                    k: set(v) for k, v in raw.get("missing_columns", {}).items()
-                }
+                # Do NOT preserve stale missing_columns across process restarts: when
+                # supabase_schema.sql adds columns, writes should target Postgres directly.
+                self._missing_columns = {}
+                if raw.get("missing_columns"):
+                    self._fallback_dirty = True
+                    self._save_fallback(force=True)
         except Exception:
             self._fallback_path = None
 

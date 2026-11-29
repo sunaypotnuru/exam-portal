@@ -590,15 +590,33 @@ _MOBILE_UA_PATTERN = re.compile(
 )
 
 
-def is_mobile_user_agent(user_agent: Optional[str]) -> bool:
+def is_mobile_user_agent(
+    user_agent: Optional[str], headers: Any = None
+) -> bool:
     """
-    Detect mobile, phone, and tablet browsers/devices from User-Agent string.
-    University examinations must only be conducted from authorized desktop
-    or laptop workstations.
+    Detect mobile, phone, tablet, and Chromebook browsers/devices from User-Agent
+    and Client Hint / custom headers (including Android/iOS "Desktop Site" mode).
+    University examinations must only be conducted from authorized Windows, macOS,
+    or Linux laptop/desktop workstations.
     """
-    if not user_agent or not isinstance(user_agent, str):
-        return False
-    return bool(_MOBILE_UA_PATTERN.search(user_agent.strip()))
+    if user_agent and isinstance(user_agent, str):
+        ua = user_agent.strip()
+        if _MOBILE_UA_PATTERN.search(ua) or "cros" in ua.lower():
+            return True
+    if headers is not None:
+        try:
+            ch_mob = str(headers.get("sec-ch-ua-mobile", "")).strip().lower()
+            if ch_mob in ("?1", "1", "true"):
+                return True
+            ch_plat = str(headers.get("sec-ch-ua-platform", "")).strip(' "\'').lower()
+            if ch_plat in ("android", "ios", "iphone", "ipad", "chrome os", "chromeos"):
+                return True
+            xdev = str(headers.get("x-client-device", "")).strip().lower()
+            if xdev in ("mobile", "tablet", "unsupported"):
+                return True
+        except Exception:
+            pass
+    return False
 
 
 class TokenBucketShield:

@@ -7,7 +7,7 @@ import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
-import { studentApi, tokens } from '../../services/api';
+import { studentApi, tokens, detectPlatform } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -494,6 +494,28 @@ export default function StudentApp() {
                 <LogOut size={16} /> Sign in again
               </button>
             )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (detectPlatform() === 'unsupported') {
+    return (
+      <div className="stu-center stu-login-bg">
+        <div className="stu-card" style={{ width: '100%', maxWidth: 480, textAlign: 'center', borderColor: '#ef4444', borderWidth: 2 }}>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+            <ExamLogo size={46} showText isLight={false} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '12px 0', color: '#ef4444' }}>
+            <ShieldAlert size={40} />
+          </div>
+          <h2 style={{ color: '#f87171', fontSize: '1.35rem', marginBottom: 8, fontWeight: 800 }}>Mobile & Tablet Access Prohibited</h2>
+          <p style={{ color: '#cbd5e1', fontSize: '0.9rem', lineHeight: 1.5, marginBottom: 14 }}>
+            Smartphones, iPads, Android tablets, and Chromebooks are strictly blocked from examinations — even in Desktop Site mode.
+          </p>
+          <div style={{ padding: '12px 14px', background: '#fef2f2', border: '1.5px solid #fecaca', borderRadius: 10, color: '#991b1b', fontSize: '0.84rem', textAlign: 'left', lineHeight: 1.5 }}>
+            <div>• Open this examination portal directly on an authorized <b>Windows, macOS, or Linux laptop/desktop</b>.</div>
           </div>
         </div>
       </div>

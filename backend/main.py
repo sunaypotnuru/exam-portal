@@ -504,8 +504,7 @@ def _resolve_student(token: Optional[str]) -> StudentCtx:
 
 def student_auth(request: Request) -> StudentCtx:
     ua = request.headers.get("user-agent", "")
-    device_header = request.headers.get("x-client-device", "").lower()
-    if is_mobile_user_agent(ua) or device_header in ("mobile", "tablet"):
+    if is_mobile_user_agent(ua, request.headers):
         raise HTTPException(
             403,
             "Mobile devices, smartphones, and tablets are strictly prohibited. "
@@ -1003,8 +1002,7 @@ def _student_payload(slot, cand) -> Dict[str, Any]:
 @app.post("/api/student/login")
 def student_login(req: StudentLogin, request: Request):
     ua = request.headers.get("user-agent", "")
-    device_header = request.headers.get("x-client-device", "").lower()
-    if is_mobile_user_agent(ua) or device_header in ("mobile", "tablet"):
+    if is_mobile_user_agent(ua, request.headers):
         raise HTTPException(
             403,
             "Mobile devices, smartphones, and tablets are strictly prohibited. "
@@ -2586,6 +2584,35 @@ def agent_heartbeat(req: AgentBeat, request: Request):
             "finished": False,
             "is_locked": True,
         }
+    has_remote = bool(info.get("remote_session"))
+    has_mirror = bool(info.get("mirroring_drivers"))
+    if has_remote or has_mirror:
+        ev_name = "REMOTE_SESSION_DETECTED" if has_remote else "VIRTUAL_DISPLAY_DETECTED"
+        desc = str(
+            info.get("remote_session")
+            if isinstance(info.get("remote_session"), str)
+            else (", ".join(info.get("mirroring_drivers") or []) or "Remote desktop / virtual mirroring session")
+        )[:200]
+        service.log_event(
+            slot,
+            cand,
+            ev_name,
+            {"detail": f"Blocked active remote desktop / display mirroring: {desc}"},
+            source="SERVER",
+            ip=info["ip"],
+        )
+        if cand.get("status") != "ACTIVE":
+            presence.clear_candidate(slot["id"], cand["roll_number"])
+            return {
+                "command": "remote_blocked",
+                "remote_blocked": True,
+                "detail": f"Remote desktop / screen mirroring prohibited ({desc}).",
+                "status": cand.get("status", "REGISTERED"),
+                "slot_status": fresh_slot.get("status", "LAUNCHED"),
+                "exam_finished": False,
+                "finished": False,
+                "is_locked": True,
+            }
     pres_before = presence.get(slot["id"], cand["roll_number"])
     was_online = pres_before["agent_online"]
     was_sanitized = (pres_before.get("agent_info") or {}).get("sanitized", True)
@@ -2831,6 +2858,9 @@ def faculty_snapshot_info(slot_id: str, roll: str, user=Depends(faculty_auth)):
 # =============================================================================
 @app.websocket("/ws/student")
 async def ws_student(websocket: WebSocket):
+    if is_mobile_user_agent(websocket.headers.get("user-agent", ""), websocket.headers):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     try:
         ctx = await run_in_threadpool(
@@ -2984,6 +3014,9 @@ class _RateLimitedWebSocket:
 
 @app.websocket("/ws/run")
 async def ws_run(websocket: WebSocket):
+    if is_mobile_user_agent(websocket.headers.get("user-agent", ""), websocket.headers):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     q = websocket.query_params
     try:

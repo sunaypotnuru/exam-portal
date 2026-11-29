@@ -134,6 +134,10 @@ BLACKLIST_POSIX = {
     "dwagent", "ultraviewer", "ammyy", "ammyy admin",
     "quickassist", "remotely",                          # Windows Quick Assist (macOS may install)
     "tightvnc", "realvnc", "tigervnc",
+    "gnome-remote-desktop", "gnome-remote-desktop-daemon", "wayvnc",
+    "sunshine", "moonlight", "deskflow", "deskflow-server",
+    "barrier", "barriers", "barrierc", "synergy", "synergys", "synergyc", "input-leap",
+    "anyviewer", "raylink", "screensharingagent", "applevncserver", "ardagent", "sidecarrelay",
     # ---------------------------------------------------------------------------
     # Recording / screen capture
     # ---------------------------------------------------------------------------
@@ -1685,6 +1689,7 @@ def _make_watchdog_class():
             self._pos_drives = removable_mounts()
             self._vm = detect_vm()
             self.vm_hint = self._vm
+            self._remote_active_reason = ""
             self._fg_name = ""
             self._fg_supported = IS_MAC and _have("lsappinfo") or (IS_LINUX and _have("xdotool") and bool(os.environ.get("DISPLAY")) and os.environ.get("XDG_SESSION_TYPE") != "wayland")
             self._kbd_ok = False
@@ -1771,9 +1776,9 @@ def _make_watchdog_class():
                                    "monitors": count_displays(), "keyboard_lock": self._kbd_ok,
                                    "foreground_enforcement": bool(self._fg_supported),
                                    "sanitized": getattr(self, "_is_sanitized", True)}
-            remote = detect_remote_session()
+            remote = detect_remote_session() or getattr(self, "_remote_active_reason", "")
             if remote:
-                out["remote_session"] = True
+                out["remote_session"] = remote
             return out
 
         # ---- keyboard ------------------------------------------------------------------
@@ -2055,8 +2060,14 @@ def _make_watchdog_class():
                         self.report("REMOTE_SESSION_DETECTED", f"Running inside a remote session: {remote}", throttle_s=60)
                     procs = process_snapshot()
                     self._scan_processes(procs)
-                    if IS_MAC and any(n.lower() in ("screensharingd", "screensharingagent", "ardagent") for _p, _pp, n, _x in procs):
-                        self.report("REMOTE_SESSION_DETECTED", "macOS Screen Sharing / Remote Management is active", throttle_s=60)
+                    if IS_MAC and any(n.lower() in ("screensharingd", "screensharingagent", "ardagent", "applevncserver") for _p, _pp, n, _x in procs):
+                        self._remote_active_reason = "macOS Screen Sharing / Remote Management is active"
+                        self.report("REMOTE_SESSION_DETECTED", self._remote_active_reason, throttle_s=60)
+                    elif IS_LINUX and any(n.lower() in ("xrdp", "xrdp-sesman", "x11vnc", "wayvnc", "gnome-remote-desktop-daemon") for _p, _pp, n, _x in procs):
+                        self._remote_active_reason = "Linux Remote Desktop / VNC server active"
+                        self.report("REMOTE_SESSION_DETECTED", self._remote_active_reason, throttle_s=60)
+                    else:
+                        self._remote_active_reason = ""
                     self._disambiguate_chrome(procs)
                     self._close_blacklisted_browser_windows()
                     self._check_foreground()

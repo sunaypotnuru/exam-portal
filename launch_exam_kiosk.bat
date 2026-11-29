@@ -149,6 +149,26 @@ if not defined AGENT_CMD (
 )
 :agent_ready
 
+set "REMOTE_HINT="
+if exist "%STATE_DIR%\remote_check.txt" del /q "%STATE_DIR%\remote_check.txt" >nul 2>&1
+cmd /c %AGENT_CMD% --check-remote > "%STATE_DIR%\remote_check.txt" 2>nul
+if exist "%STATE_DIR%\remote_check.txt" (
+    set /p REMOTE_HINT=<"%STATE_DIR%\remote_check.txt"
+    del /q "%STATE_DIR%\remote_check.txt" >nul 2>&1
+)
+if defined REMOTE_HINT (
+    color 0c
+    echo.
+    echo ===============================================================================
+    echo   [SECURITY BLOCK] REMOTE DESKTOP SESSION PROHIBITED
+    echo ===============================================================================
+    echo   Detected session: !REMOTE_HINT!
+    echo   Examinations must be taken directly on the physical console display.
+    echo ===============================================================================
+    pause
+    exit /b 1
+)
+
 set "VM_HINT="
 if exist "%STATE_DIR%\vm_check.txt" del /q "%STATE_DIR%\vm_check.txt" >nul 2>&1
 cmd /c %AGENT_CMD% --check-vm > "%STATE_DIR%\vm_check.txt" 2>nul

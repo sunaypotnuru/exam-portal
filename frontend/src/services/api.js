@@ -73,7 +73,21 @@ export function detectPlatform() {
   if (typeof navigator === 'undefined') return 'windows';
   const ua = (navigator.userAgent || '').toLowerCase();
   const plat = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
-  if (/android|iphone|ipad|ipod|cros/.test(ua) || (plat.includes('mac') && navigator.maxTouchPoints > 1)) return 'unsupported';
+  const uaMobile = navigator.userAgentData?.mobile === true
+    || /^(android|ios|chrome os|chromeos)$/i.test(navigator.userAgentData?.platform || '');
+  const isTouchOnlyNoMouse = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && (navigator.maxTouchPoints || 0) > 0
+    && window.matchMedia('(pointer: coarse)').matches
+    && !window.matchMedia('(any-pointer: fine)').matches;
+  const isLinuxArmTouch = plat.includes('linux') && /arm|aarch64/i.test(plat) && (navigator.maxTouchPoints || 0) > 1;
+  if (
+    /android|iphone|ipad|ipod|blackberry|bb10|iemobile|windows phone|opera mini|opera mobi|kindle|silk\/|cros|\bmobile\b|\btablet\b/.test(ua)
+    || (plat.includes('mac') && (navigator.maxTouchPoints || 0) > 1)
+    || uaMobile
+    || isTouchOnlyNoMouse
+    || isLinuxArmTouch
+  ) return 'unsupported';
   if (plat.includes('mac') || ua.includes('macintosh')) return 'macos';
   if (plat.includes('win') || ua.includes('windows')) return 'windows';
   if (plat.includes('linux') || ua.includes('linux') || ua.includes('x11')) return 'linux';

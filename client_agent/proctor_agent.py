@@ -202,10 +202,17 @@ BLACKLIST_PROCESSES = {
     "grok.exe", "perplexity.exe", "windsurf.exe", "trae.exe",
     "continue.exe", "aider.exe", "tabnine.exe", "codeium.exe",
     "github-copilot.exe", "copilot.exe",
-    # additional remote tools
+    # additional remote tools, phone link & virtual KVM input sharing
     "deskreen.exe", "awesun.exe", "getscreen.exe", "remotepc.exe",
     "zohoassist.exe", "zoho assist.exe", "supremo.exe",
     "ammyy_admin.exe", "ammyy.exe",
+    "phoneexperiencehost.exe", "yourphone.exe", "yourphoneserver.exe",
+    "intelunison.exe", "samsungflow.exe", "glidex.exe", "spacedeskservice.exe",
+    "sunshine.exe", "moonlight.exe", "msrdc.exe", "msrdcw.exe", "windowsapp.exe", "rdpclip.exe",
+    "deskflow.exe", "deskflow-server.exe", "barrier.exe", "barriers.exe", "barrierc.exe",
+    "synergy.exe", "synergys.exe", "synergyc.exe", "input-leap.exe",
+    "mousewithoutborders.exe", "powertoys.mousewithoutborders.exe",
+    "aeroadmin.exe", "anyviewer.exe", "raylink.exe",
     # additional debuggers / sniffers
     "proxyman.exe", "reqable.exe", "binaryninja.exe", "binary ninja.exe",
     "hopper.exe", "cheatengine.exe",
@@ -1948,6 +1955,15 @@ class Watchdog:
                     print("[AGENT] Virtual machine blocked by examination security policy — releasing workstation.")
                     speak("Virtual machines are not permitted for this examination.")
                     self.report("AGENT_STOPPED_CLEANLY", "Blocked due to virtual machine policy.")
+                    self._flush_final()
+                    self._write_flag()
+                    self._terminate_kiosk_browser()
+                    self.stop()
+                    return
+                elif cmd == "remote_blocked" or resp.get("remote_blocked") is True:
+                    print("[AGENT] Remote desktop / screen mirroring blocked by security policy — releasing workstation.")
+                    speak("Remote desktop and screen mirroring are prohibited.")
+                    self.report("AGENT_STOPPED_CLEANLY", "Blocked due to remote desktop policy.")
                     self._flush_final()
                     self._write_flag()
                     self._terminate_kiosk_browser()
@@ -3952,6 +3968,7 @@ def main() -> None:
                    help="macOS/Linux only: apply or remove the browser lockdown policies (run as root by the launcher)")
     p.add_argument("--isolated-desktop", action="store_true", help="Run exam on an isolated Win32 Desktop without Explorer")
     p.add_argument("--check-vm", action="store_true", help="Print detected virtual machine / hypervisor and exit 42 if detected")
+    p.add_argument("--check-remote", action="store_true", help="Print detected remote desktop session and exit 43 if detected")
     args = p.parse_args()
     server = args.server.strip().rstrip("/")
     if not server.startswith("http://") and not server.startswith("https://"):
@@ -3968,6 +3985,16 @@ def main() -> None:
         if vm:
             print(vm, flush=True)
             sys.exit(42)
+        sys.exit(0)
+    if args.check_remote:
+        if IS_WINDOWS:
+            rem = "Windows Remote Desktop (RDP)" if user32.GetSystemMetrics(0x1000) else ""
+        else:
+            import proctor_agent_posix
+            rem = proctor_agent_posix.detect_remote_session()
+        if rem:
+            print(rem, flush=True)
+            sys.exit(43)
         sys.exit(0)
     if args.policy:
         if IS_WINDOWS:
