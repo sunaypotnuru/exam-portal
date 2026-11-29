@@ -33,10 +33,10 @@ def _norm_lines(text: str) -> List[str]:
 def output_matches(actual: str, expected: str, mode: str = "exact") -> bool:
     mode = (mode or "exact").lower().replace("-", "_")
     if mode == "contains":
-        exp = (expected or "").strip()
+        exp = "\n".join(_norm_lines(expected)).strip()
         if not exp:
-            return (actual or "").strip() == ""
-        return exp in (actual or "")
+            return not _norm_lines(actual)
+        return exp in "\n".join(_norm_lines(actual))
     if mode == "regex":
         try:
             return re.search(expected or "", actual or "", re.M | re.S) is not None
@@ -56,8 +56,12 @@ def sanitize_test_cases(raw: Any) -> List[Dict[str, Any]]:
     for i, tc in enumerate(raw or []):
         if not isinstance(tc, dict):
             continue
+        import math
+
         try:
             marks = float(tc.get("marks", 1) or 0)
+            if math.isnan(marks) or math.isinf(marks):
+                marks = 1.0
         except (TypeError, ValueError):
             marks = 1.0
         out.append(
@@ -98,8 +102,10 @@ def public_view(test_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 # Similarity (winnowing)
 # -----------------------------------------------------------------------------
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+|==|!=|<=|>=|&&|\|\||[^\s\w]")
-_COMMENT = re.compile(r"(#[^\n]*|//[^\n]*|/\*.*?\*/|--[^\n]*)", re.S)
-_STRING = re.compile(r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')")
+_COMMENT_OR_STRING = re.compile(
+    r"(?P<str>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')|(?P<cmt>#[^\n]*|//[^\n]*|/\*.*?\*/|--[^\n]*)",
+    re.S,
+)
 _KEYWORDS = set(
     "if else elif for while do return def class int float double char void bool true false True False None "
     "public private static new import from include using namespace std print printf cout cin scanf select "
@@ -109,8 +115,10 @@ _KEYWORDS = set(
 
 
 def _tokens(code: str) -> List[str]:
-    code = _COMMENT.sub(" ", code or "")
-    code = _STRING.sub(" S ", code)
+    code = _COMMENT_OR_STRING.sub(
+        lambda m: " S " if m.group("str") is not None else " ",
+        code or "",
+    )
     toks = []
     for t in _TOKEN.findall(code):
         if t[0].isalpha() or t[0] == "_":

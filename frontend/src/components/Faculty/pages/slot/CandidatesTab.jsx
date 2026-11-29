@@ -45,8 +45,8 @@ export default function CandidatesTab({ slot, editor, user }) {
     return c.status === statusFilter;
   }).sort((a, b) => {
     // 1. Blocked/Locked/Evacuated candidates float to the very top for immediate invigilator intervention
-    const aLocked = !!(a.is_locked || a.status === 'LOCKED' || a.status === 'BLOCKED' || a.is_evacuated);
-    const bLocked = !!(b.is_locked || b.status === 'LOCKED' || b.status === 'BLOCKED' || b.is_evacuated);
+    const aLocked = !!(a.is_locked || a.status === 'LOCKED' || a.status === 'BLOCKED' || a.is_evacuated || a.agent_info?.evacuated);
+    const bLocked = !!(b.is_locked || b.status === 'LOCKED' || b.status === 'BLOCKED' || b.is_evacuated || b.agent_info?.evacuated);
     if (aLocked !== bLocked) return aLocked ? -1 : 1;
 
     // 2. Candidates with anomalies or violation points appear next
@@ -137,7 +137,14 @@ export default function CandidatesTab({ slot, editor, user }) {
       toast('Could not find any valid candidate rows in CSV', 'error');
       return;
     }
-    await act(() => facultyApi.bulkCandidates(slot.id, candidates), (r) => `${r.imported || candidates.length} candidates imported`);
+    await act(
+      () => facultyApi.bulkCandidates(slot.id, candidates),
+      (r) => {
+        const count = r.imported_count ?? r.imported ?? candidates.length;
+        const errSuffix = r.errors?.length ? ` (${r.errors.length} error(s): ${r.errors.slice(0, 2).join('; ')})` : '';
+        return `${count} candidate(s) imported${errSuffix}`;
+      }
+    );
   };
 
   const exportPasswords = (format = 'csv') => {
@@ -161,7 +168,7 @@ export default function CandidatesTab({ slot, editor, user }) {
           esc(c.password_plain || c.password || '******'),
           esc(c.assigned_set),
           esc(slot.subject_name || slot.exam_title),
-          esc(slot.start_time),
+          esc(slot.scheduled_start || slot.launched_at || slot.created_at || ''),
         ].join(','));
       });
       const blob = new Blob([rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
@@ -296,7 +303,7 @@ export default function CandidatesTab({ slot, editor, user }) {
               <button className="f-btn sm" onClick={() => setDialog('bulk')} title="Bulk import candidates via CSV text or file">
                 <Upload size={14} /> Import CSV
               </button>
-              <button className="f-btn sm" onClick={() => setDialog('add')} title="Add a single candidate">
+              <button className="f-btn sm" onClick={() => { setForm({ roll_number: '', full_name: '', password: '', assigned_set: '' }); setDialog('add'); }} title="Add a single candidate">
                 <UserPlus size={14} /> Add candidate
               </button>
               <button className="f-btn sm" onClick={() => act(() => facultyApi.shuffle(slot.id, 'random'), (r) => `Shuffled — ${r.changed} candidate(s) moved`)}>
@@ -316,7 +323,7 @@ export default function CandidatesTab({ slot, editor, user }) {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', background: 'var(--f-card-bg)', color: 'var(--f-text)', border: '1px solid var(--f-border)' }}
+            style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', background: '#ffffff', color: 'var(--l-text, #0f172a)', border: '1px solid var(--l-border, #d5dce6)' }}
           >
             <option value="ALL">All Statuses</option>
             <option value="PRESENT">Present only</option>
@@ -546,7 +553,7 @@ export default function CandidatesTab({ slot, editor, user }) {
                     slot.id,
                     enroll.rolls.trim()
                       ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) }
-                      : { year: enroll.year, ...(slot.department ? { department: slot.department } : {}) }
+                      : { year: enroll.year, ...(slot.department && slot.department !== 'ALL' ? { department: slot.department } : {}) }
                   ),
                   (r) => {
                     if (r.enrolled > 0) {

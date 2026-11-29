@@ -76,8 +76,8 @@ RUN ln -s /app/frontend /app/frontend-react
 #   - Sensitive credentials and keys have strict file modes (chmod 600)
 #   - Student code executes under isolated UIDs with strict RLIMIT_* constraints
 # -----------------------------------------------------------------------------
-RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
-    && chmod 755 /usr/local/bin/docker-entrypoint.sh \
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh /app/*.sh \
+    && chmod 755 /usr/local/bin/docker-entrypoint.sh /app/*.sh \
     && rm -f /app/backend/.env \
     && mkdir -p /app/data && chmod 711 /app/data \
     && chmod -R go-w /app

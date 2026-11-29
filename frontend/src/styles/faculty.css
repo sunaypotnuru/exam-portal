@@ -242,7 +242,9 @@ button:disabled, button[disabled], button.banned {
 .f-btn.sm { padding: 5px 10px; font-size: .77rem; border-radius: 6px; }
 .f-btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; } .f-btn-primary:hover:not(:disabled) { background: var(--primary-600); border-color: var(--primary-600); }
 .f-btn-success { background: #059669; border-color: #059669; color: #fff; } .f-btn-success:hover:not(:disabled) { background: #047857; }
+.f-btn-warning { background: #d97706; border-color: #d97706; color: #fff; } .f-btn-warning:hover:not(:disabled) { background: #b45309; border-color: #b45309; }
 .f-btn-danger { background: #dc2626; border-color: #dc2626; color: #fff; } .f-btn-danger:hover:not(:disabled) { background: #b91c1c; }
+.f-btn-ghost { background: #f8fafc; border-color: var(--l-border); color: #334155; } .f-btn-ghost:hover:not(:disabled) { background: #e2e8f0; color: #0f172a; }
 .f-btn-ghost-danger { color: #b91c1c; border-color: #fecaca; } .f-btn-ghost-danger:hover:not(:disabled) { background: #fef2f2 !important; }
 .f-btn-block { width: 100%; justify-content: center; padding: 11px; margin-top: 6px; }
 .f-btn-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
@@ -268,6 +270,7 @@ button:disabled, button[disabled], button.banned {
 .f-info { display: flex; gap: 8px; align-items: center; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; padding: 10px 12px; border-radius: 8px; font-size: .84rem; margin-bottom: 12px; }
 .f-info.ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
 .f-toggle { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--l-border); border-radius: 10px; cursor: pointer; background: #fff; }
+.f-toggle.disabled { opacity: 0.6; cursor: not-allowed; background: #f8fafc; }
 .f-toggle input { display: none; }
 .f-toggle i { width: 36px; height: 20px; border-radius: 999px; background: #cbd5e1; position: relative; flex-shrink: 0; margin-top: 2px; transition: background .15s; }
 .f-toggle i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 3px rgba(0,0,0,.2); }

@@ -306,20 +306,81 @@ class SupabaseBackend:
                 return False
             elif op == "is" and (v is not None if val is None else v is None):
                 return False
+            elif op in ("gt", "gte", "lt", "lte"):
+                if v is None or val is None:
+                    return False
+                try:
+                    if op == "gt" and not (v > val):
+                        return False
+                    if op == "gte" and not (v >= val):
+                        return False
+                    if op == "lt" and not (v < val):
+                        return False
+                    if op == "lte" and not (v <= val):
+                        return False
+                except TypeError:
+                    return False
+            elif op in ("like", "ilike"):
+                if v is None or val is None:
+                    return False
+                pat = str(val).replace("*", "%")
+                regex = "^" + "".join(
+                    ".*" if ch == "%" else ("." if ch == "_" else re.escape(ch))
+                    for ch in pat
+                ) + "$"
+                flags = re.DOTALL | (re.IGNORECASE if op == "ilike" else 0)
+                if not re.match(regex, str(v), flags):
+                    return False
         return True
+
+    @staticmethod
+    def _fallback_keys(
+        table: str, rec: Dict[str, Any], on_conflict: Optional[str] = None
+    ) -> List[str]:
+        keys: List[str] = []
+        slot_id = str(rec.get("slot_id") or "").strip()
+        roll_id = str(rec.get("roll_number") or "").strip()
+        file_path = str(rec.get("file_path") or "").strip()
+        if slot_id and roll_id:
+            if file_path and table == "code_drafts":
+                keys.append(f"{slot_id}:{roll_id}:{file_path}")
+            else:
+                keys.append(f"{slot_id}:{roll_id}")
+        if rec.get("id"):
+            keys.append(str(rec["id"]))
+        if rec.get("key"):
+            keys.append(str(rec["key"]))
+        if rec.get("email"):
+            keys.append(str(rec["email"]))
+        if on_conflict and "," not in on_conflict:
+            cv = rec.get(on_conflict.strip())
+            if cv:
+                keys.append(str(cv))
+        if roll_id and (table == "academic_students" or not slot_id):
+            keys.extend([roll_id, roll_id.upper(), roll_id.lower(), f"stu-{roll_id.lower()}"])
+        # Deduplicate preserving order
+        seen: Set[str] = set()
+        out: List[str] = []
+        for k in keys:
+            if k and k not in seen:
+                seen.add(k)
+                out.append(k)
+        return out
 
     def _enrich_rows(
         self, table: str, rows: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        lookup_table = "exam_slots" if table == "v_slot_overview" else table
+        if table == "v_slot_overview":
+            lookup_table = "exam_slots"
+        elif table == "v_candidate_summary":
+            lookup_table = "candidates"
+        else:
+            lookup_table = table
         cached_table = self._fallback_cache.get(lookup_table, {})
         for r in rows:
-            rec_id = str(r.get("id") or r.get("key") or r.get("email") or "")
-            roll_id = str(r.get("roll_number") or "").strip()
-            # check rec_id, roll_id, or composite
             matched_cache = None
-            for cand_id in (rec_id, roll_id, roll_id.upper(), roll_id.lower(), f"stu-{roll_id.lower()}"):
-                if cand_id and cand_id in cached_table:
+            for cand_id in self._fallback_keys(lookup_table, r):
+                if cand_id in cached_table:
                     matched_cache = cached_table[cand_id]
                     break
             if matched_cache:
@@ -425,6 +486,23 @@ class SupabaseBackend:
         raise DatabaseError(f"Supabase unreachable: {last_exc}")
 
     # ---- API ----------------------------------------------------------------
+    @staticmethod
+    def _sort_and_slice(
+        rows: List[Dict[str, Any]],
+        order: Optional[Sequence[Tuple[str, bool]]] = None,
+        offset: Optional[int] = None,
+        limit: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        out = list(rows)
+        if order:
+            for col, desc in reversed(list(order)):
+                out.sort(key=lambda r: (r.get(col) is None, str(r.get(col) or "")), reverse=bool(desc))
+        if offset:
+            out = out[int(offset) :]
+        if limit is not None:
+            out = out[: int(limit)]
+        return out
+
     def select(
         self,
         table: str,
@@ -443,6 +521,7 @@ class SupabaseBackend:
                     for v in tbl_records.values()
                     if self._matches_where(v, where)
                 ]
+                rows = self._sort_and_slice(rows, order=order, offset=offset, limit=limit)
                 return self._enrich_rows(clean_table, rows)
 
         known_missing = self._missing_columns.get(clean_table, set())
@@ -489,6 +568,7 @@ class SupabaseBackend:
                         for v in tbl_records.values()
                         if self._matches_where(v, where)
                     ]
+                    rows = self._sort_and_slice(rows, order=order, offset=offset, limit=limit)
                     return self._enrich_rows(clean_table, rows)
             if resp.status_code >= 400 and (
                 '"42703"' in resp.text or "PGRST204" in resp.text
@@ -701,19 +781,8 @@ class SupabaseBackend:
             if missing_vals:
                 with self._lock:
                     tbl_cache = self._fallback_cache.setdefault(clean_table, {})
-                    rec_ids = [
-                        str(r.get(c.strip()) or "")
-                        for c in on_conflict.split(",")
-                        if r.get(c.strip())
-                    ]
-                    if r.get("id"):
-                        rec_ids.append(str(r["id"]))
-                    if r.get("roll_number"):
-                        roll = str(r["roll_number"]).strip()
-                        rec_ids.extend([roll, roll.upper(), f"stu-{roll.lower()}"])
-                    for rid in rec_ids:
-                        if rid:
-                            tbl_cache.setdefault(rid, {}).update(missing_vals)
+                    for rid in self._fallback_keys(clean_table, r, on_conflict=on_conflict):
+                        tbl_cache.setdefault(rid, {}).update(missing_vals)
                     self._fallback_dirty = True
             item = {k: v for k, v in item.items() if k not in known_missing}
             curr_data.append(item)
@@ -746,19 +815,8 @@ class SupabaseBackend:
                         for r_orig in data:
                             if missing_col in r_orig:
                                 val = r_orig[missing_col]
-                                rec_ids = [
-                                    str(r_orig.get(c.strip()) or "")
-                                    for c in on_conflict.split(",")
-                                    if r_orig.get(c.strip())
-                                ]
-                                if r_orig.get("id"):
-                                    rec_ids.append(str(r_orig["id"]))
-                                if r_orig.get("roll_number"):
-                                    roll = str(r_orig["roll_number"]).strip()
-                                    rec_ids.extend([roll, roll.upper(), f"stu-{roll.lower()}"])
-                                for rid in rec_ids:
-                                    if rid:
-                                        tbl_cache.setdefault(rid, {})[missing_col] = val
+                                for rid in self._fallback_keys(clean_table, r_orig, on_conflict=on_conflict):
+                                    tbl_cache.setdefault(rid, {})[missing_col] = val
                         self._fallback_dirty = True
                         self._save_fallback(force=True)
                     for r in curr_data:
@@ -808,28 +866,19 @@ class SupabaseBackend:
 
         known_missing = self._missing_columns.get(clean_table, set())
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
-        target_id = None
+        target_ids: List[str] = []
         if isinstance(where, dict):
-            target_id = where.get("id")
-            if not target_id and "slot_id" in where and "roll_number" in where:
-                target_id = f"{where['slot_id']}:{where['roll_number']}"
-            elif not target_id and "email" in where:
-                target_id = where["email"]
-            elif not target_id and "roll_number" in where:
-                target_id = str(where["roll_number"]).strip()
+            target_ids = self._fallback_keys(clean_table, where)
         missing_vals = {
             k: v
             for k, v in values.items()
             if k in known_missing or (allowed and k not in allowed)
         }
-        if missing_vals and target_id:
+        if missing_vals and target_ids:
             with self._lock:
                 tbl_cache = self._fallback_cache.setdefault(clean_table, {})
-                tbl_cache.setdefault(str(target_id), {}).update(missing_vals)
-                if isinstance(where, dict) and "roll_number" in where:
-                    roll = str(where["roll_number"]).strip()
-                    tbl_cache.setdefault(roll.upper(), {}).update(missing_vals)
-                    tbl_cache.setdefault(f"stu-{roll.lower()}", {}).update(missing_vals)
+                for rid in target_ids:
+                    tbl_cache.setdefault(rid, {}).update(missing_vals)
                 self._fallback_dirty = True
                 self._save_fallback()
 
@@ -863,16 +912,13 @@ class SupabaseBackend:
                         missing_col
                     )
                     if missing_col in stripped_values:
-                        if target_id:
+                        if target_ids:
                             with self._lock:
                                 tbl_cache = self._fallback_cache.setdefault(
                                     clean_table, {}
                                 )
-                                tbl_cache.setdefault(str(target_id), {})[missing_col] = stripped_values[missing_col]
-                                if isinstance(where, dict) and "roll_number" in where:
-                                    roll = str(where["roll_number"]).strip()
-                                    tbl_cache.setdefault(roll.upper(), {})[missing_col] = stripped_values[missing_col]
-                                    tbl_cache.setdefault(f"stu-{roll.lower()}", {})[missing_col] = stripped_values[missing_col]
+                                for rid in target_ids:
+                                    tbl_cache.setdefault(rid, {})[missing_col] = stripped_values[missing_col]
                                 self._fallback_dirty = True
                                 self._save_fallback(force=True)
                         stripped_values.pop(missing_col, None)
@@ -890,18 +936,60 @@ class SupabaseBackend:
             )
         return self._enrich_rows(clean_table, [dict(values)])
 
+    def _evict_fallback_where(
+        self, clean_table: str, where: Where, deleted_rows: Optional[List[Dict[str, Any]]] = None
+    ) -> int:
+        with self._lock:
+            tbl_records = self._fallback_cache.get(clean_table)
+            if not tbl_records:
+                return 0
+            to_del = set()
+            if deleted_rows:
+                for row in deleted_rows:
+                    for rid in self._fallback_keys(clean_table, row):
+                        if rid in tbl_records:
+                            to_del.add(rid)
+            if isinstance(where, dict):
+                for rid in self._fallback_keys(clean_table, where):
+                    if rid in tbl_records:
+                        to_del.add(rid)
+            for rid, rec in tbl_records.items():
+                if self._matches_where(rec, where):
+                    to_del.add(rid)
+            for rid in to_del:
+                tbl_records.pop(rid, None)
+            if to_del:
+                self._fallback_dirty = True
+                self._save_fallback()
+            return len(to_del)
+
     def delete(self, table: str, where: Where) -> int:
         if not where:
             raise ValueError("delete() requires a filter")
+        clean_table = _check_ident(table)
+        if clean_table in self._missing_tables:
+            return self._evict_fallback_where(clean_table, where)
         resp = self._request(
             "DELETE",
-            _check_ident(table),
+            clean_table,
             params=self._params(where),
             headers={"Prefer": "return=representation"},
         )
+        if resp.status_code == 404 and "PGRST205" in resp.text:
+            with self._lock:
+                self._missing_tables.add(clean_table)
+                self._fallback_dirty = True
+                self._save_fallback(force=True)
+            return self._evict_fallback_where(clean_table, where)
         try:
-            return len(resp.json())
+            rows = resp.json()
+            if isinstance(rows, list):
+                self._evict_fallback_where(clean_table, where, deleted_rows=rows)
+                return len(rows)
+            self._evict_fallback_where(clean_table, where)
+            return 0
         except Exception:
+            self._evict_fallback_where(clean_table, where)
             return 0
 
     def ping(self) -> bool:
@@ -1028,6 +1116,7 @@ class SQLiteBackend:
         self._local = threading.local()
         self._read_conns: List[sqlite3.Connection] = []
         self._read_conns_lock = threading.Lock()
+        self._conn_epoch = 0
         self._use_thread_local = self.path != ":memory:" and not self.path.startswith("file:")
         self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
         self.conn.row_factory = sqlite3.Row
@@ -1046,7 +1135,8 @@ class SQLiteBackend:
 
     def _get_read_conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
-        if conn is not None:
+        epoch = getattr(self._local, "epoch", -1)
+        if conn is not None and epoch == self._conn_epoch:
             return conn
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
@@ -1055,18 +1145,21 @@ class SQLiteBackend:
         conn.execute("PRAGMA temp_store=MEMORY")
         conn.execute("PRAGMA query_only=ON")
         self._local.conn = conn
+        self._local.epoch = self._conn_epoch
         with self._read_conns_lock:
             self._read_conns.append(conn)
         return conn
 
     def close(self) -> None:
         with self._read_conns_lock:
+            self._conn_epoch += 1
             for c in self._read_conns:
                 try:
                     c.close()
                 except Exception:
                     pass
             self._read_conns.clear()
+        self._local.conn = None
         with self._lock:
             try:
                 self.conn.close()
@@ -1127,6 +1220,10 @@ class SQLiteBackend:
             if qs_cols and "questions" not in qs_cols:
                 cur.execute(
                     "ALTER TABLE question_sets ADD COLUMN questions TEXT DEFAULT '[]'"
+                )
+            if qs_cols and "total_marks" not in qs_cols:
+                cur.execute(
+                    "ALTER TABLE question_sets ADD COLUMN total_marks REAL DEFAULT 0.0"
                 )
 
             cur.execute("PRAGMA table_info(final_submissions)")

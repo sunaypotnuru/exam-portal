@@ -6,12 +6,15 @@
 
 const API = '/api';
 
-// Inside the kiosk launcher the browser profile is private to the exam and wiped before the
-// first launch, so the student session and unsaved-draft backup survive a kiosk relaunch.
+// Inside the kiosk launcher the browser profile is private to the exam, so store the kiosk
+// session flag in sessionStorage (window/tab scoped) rather than mutating localStorage forever.
 const IS_KIOSK = (() => {
   try {
-    if (new URLSearchParams(window.location.search).get('kiosk') === '1') localStorage.setItem('uai_kiosk', '1');
-    return localStorage.getItem('uai_kiosk') === '1';
+    if (new URLSearchParams(window.location.search).get('kiosk') === '1') {
+      sessionStorage.setItem('uai_kiosk', '1');
+    }
+    try { localStorage.removeItem('uai_kiosk'); } catch { /* ignore */ }
+    return sessionStorage.getItem('uai_kiosk') === '1';
   } catch { return false; }
 })();
 const area = () => (IS_KIOSK ? localStorage : sessionStorage);
@@ -185,6 +188,7 @@ export const studentApi = {
         const json = JSON.parse(text);
         if (json.detail) detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail);
       } catch { /* ignore */ }
+      if (res.status === 401) window.dispatchEvent(new CustomEvent('uai:student-unauthorized', { detail }));
       throw new ApiError(res.status, detail);
     }
 
@@ -221,7 +225,13 @@ export const studentApi = {
       throw new ApiError(0, 'Network error — cannot upload snapshot.');
     }
     if (!res.ok) {
-      throw new ApiError(res.status, 'Snapshot upload failed');
+      let detail = 'Snapshot upload failed';
+      try {
+        const json = await res.json();
+        if (json?.detail) detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail);
+      } catch { /* ignore */ }
+      if (res.status === 401) window.dispatchEvent(new CustomEvent('uai:student-unauthorized', { detail }));
+      throw new ApiError(res.status, detail);
     }
     return res.json();
   },

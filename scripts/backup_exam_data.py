@@ -8,15 +8,19 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-def run(cmd, check=True):
-    """Execute command and handle errors based on check flag"""
-    result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+def run(cmd, check=True, stdout_file=None):
+    """Execute command (argument list) safely and return (ok, stdout)."""
+    if stdout_file is not None:
+        with open(stdout_file, "w", encoding="utf-8") as fh:
+            result = subprocess.run(cmd, stdout=fh, stderr=subprocess.PIPE, text=True)
+    else:
+        result = subprocess.run(cmd, capture_output=True, text=True)
     if check and result.returncode != 0:
         print(f"ERROR: Command failed with code {result.returncode}")
         print(f"Command: {cmd}")
         print(f"Error: {result.stderr}")
-        sys.exit(1)  # Fail fast for critical errors
-    return result.stdout if result.returncode == 0 else None
+        sys.exit(1)
+    return (result.returncode == 0, result.stdout or "")
 
 def main():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -28,21 +32,28 @@ def main():
     
     # Backup SQLite
     print("[1/4] Backing up SQLite...")
-    if not run(f"docker cp uai-exam-server:/app/data/local_exam_store_v7.sqlite3 {backup_dir}/exam_data.sqlite3", check=False):
+    ok, _ = run(["docker", "cp", "uai-exam-server:/app/data/local_exam_store_v7.sqlite3", str(backup_dir / "exam_data.sqlite3")], check=False)
+    if not ok:
         print("WARNING: SQLite backup failed (container may not be running)")
         backup_success = False
     
     # Backup exam data
     print("[2/4] Backing up exam files...")
-    if not run(f"docker cp uai-exam-server:/app/data {backup_dir}/data", check=False):
+    ok, _ = run(["docker", "cp", "uai-exam-server:/app/data", str(backup_dir / "data")], check=False)
+    if not ok:
         print("WARNING: Exam data backup failed")
         backup_success = False
     
     # Backup MySQL
     print("[3/4] Backing up MySQL...")
-    mysql_pw = run("docker exec uai-exam-mysql printenv MYSQL_ROOT_PASSWORD", check=False)
-    if mysql_pw:
-        if not run(f'docker exec uai-exam-mysql mysqldump -u root -p{mysql_pw.strip()} --all-databases > {backup_dir}/mysql_backup.sql', check=False):
+    ok_pw, mysql_pw = run(["docker", "exec", "uai-exam-mysql", "printenv", "MYSQL_ROOT_PASSWORD"], check=False)
+    if ok_pw and mysql_pw.strip():
+        ok_ms, _ = run(
+            ["docker", "exec", "-e", f"MYSQL_PWD={mysql_pw.strip()}", "uai-exam-mysql", "mysqldump", "-u", "root", "--all-databases"],
+            check=False,
+            stdout_file=str(backup_dir / "mysql_backup.sql"),
+        )
+        if not ok_ms:
             print("WARNING: MySQL backup failed")
             backup_success = False
     else:
@@ -51,7 +62,12 @@ def main():
     
     # Backup PostgreSQL
     print("[4/4] Backing up PostgreSQL...")
-    if not run(f"docker exec uai-exam-postgres pg_dumpall -U examadmin > {backup_dir}/postgres_backup.sql", check=False):
+    ok_pg, _ = run(
+        ["docker", "exec", "uai-exam-postgres", "pg_dumpall", "-U", "examadmin"],
+        check=False,
+        stdout_file=str(backup_dir / "postgres_backup.sql"),
+    )
+    if not ok_pg:
         print("WARNING: PostgreSQL backup failed")
         backup_success = False
     

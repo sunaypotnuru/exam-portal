@@ -598,10 +598,42 @@ def _read_regular_text_nofollow(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+_workspace_locks: Dict[str, threading.Lock] = {}
+_workspace_locks_guard = threading.Lock()
+
+
+def _workspace_lock_for(slot_id: str, roll: str) -> threading.Lock:
+    k = f"{slot_id}:{roll.upper()}"
+    with _workspace_locks_guard:
+        if k not in _workspace_locks:
+            _workspace_locks[k] = threading.Lock()
+        return _workspace_locks[k]
+
+
+def _unlink_file_parents(wdir: Path, rel: str) -> None:
+    """Remove any regular non-symlink file that blocks creation of parent directories."""
+    parts = Path(rel).parts[:-1]
+    cur = wdir
+    for part in parts:
+        cur = cur / part
+        if cur.exists() and not cur.is_dir() and not cur.is_symlink():
+            try:
+                cur.unlink()
+            except OSError:
+                pass
+
+
 def prepare_workspace(
     slot_id: str, roll: str, files: List[Dict[str, Any]]
 ) -> Tuple[Path, Optional[int]]:
     """Write drafts to the candidate directory; remove files deleted since last run."""
+    with _workspace_lock_for(slot_id, roll):
+        return _prepare_workspace_locked(slot_id, roll, files)
+
+
+def _prepare_workspace_locked(
+    slot_id: str, roll: str, files: List[Dict[str, Any]]
+) -> Tuple[Path, Optional[int]]:
     wdir = workspace_dir(slot_id, roll)
     wdir.mkdir(parents=True, exist_ok=True)
     uid = _uids.uid_for(f"{slot_id}|{roll.upper()}") if CAN_DROP_PRIVS else None
@@ -651,6 +683,7 @@ def prepare_workspace(
             continue
         target = wdir / rel
         _unlink_symlink_parents(wdir, rel)
+        _unlink_file_parents(wdir, rel)
         if item.get("is_directory"):
             if target.is_file() or target.is_symlink():
                 try:
@@ -717,7 +750,9 @@ def prepare_workspace(
             except (OSError, ValueError):
                 pass
 
-    tmp_manifest = manifest_file.with_suffix(".tmp")
+    tmp_manifest = manifest_file.with_name(
+        f"{manifest_file.stem}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
     tmp_manifest.write_text(json.dumps(current), encoding="utf-8")
     if IS_POSIX and hasattr(os, "chmod"):
         try:
@@ -826,12 +861,7 @@ def _clean_extra_env(extra: Optional[Dict[str, str]]) -> Dict[str, str]:
 
 def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     hooks_dir = str(Path(__file__).resolve().parent / "sandbox_hooks")
-    curr_pythonpath = os.environ.get("PYTHONPATH", "")
-    pythonpath = (
-        f"{hooks_dir}{os.pathsep}{curr_pythonpath}".rstrip(os.pathsep)
-        if hooks_dir
-        else curr_pythonpath
-    )
+    pythonpath = hooks_dir if hooks_dir else ""
 
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -1589,12 +1619,17 @@ def build_plan(
         plan.run_cmd = [spec["bin"], f"--max-old-space-size={node_heap_mb}", entry]
         plan.limit_memory = False
     elif lang == "typescript":
-        out_dir = str(wdir / ".build" / "ts")
-        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        ts_safe_comp = _safe_component(os.path.splitext(entry_rel)[0] or "entry")
+        ts_out_path = wdir / ".build" / "ts" / ts_safe_comp
+        shutil.rmtree(ts_out_path, ignore_errors=True)
+        ts_out_path.mkdir(parents=True, exist_ok=True)
+        out_dir = str(ts_out_path)
         cmd = [
             spec["bin"],
             "--outDir",
             out_dir,
+            "--rootDir",
+            str(wdir),
             "--target",
             "es2020",
             "--module",
@@ -1609,10 +1644,6 @@ def build_plan(
         if not shutil.which("node"):
             raise RuntimeError("Node.js runtime not installed.")
         cand_js = os.path.join(out_dir, os.path.splitext(entry_rel)[0] + ".js")
-        if not os.path.isfile(cand_js):
-            cand_js = os.path.join(
-                out_dir, os.path.splitext(os.path.basename(entry_rel))[0] + ".js"
-            )
         plan.run_cmd = [
             shutil.which("node"),
             f"--max-old-space-size={node_heap_mb}",
@@ -1917,9 +1948,11 @@ async def execute(
             logger.info(f"[EXECUTE] {exec_id} - No compilation required for {lang}")
 
         # Execution phase
-        stdin_text = stdin_data or ""
+        stdin_text = normalize_stdin(stdin_data or "")
         if plan.stdin_file is not None:
-            stdin_text = plan.stdin_file.read_text(encoding="utf-8", errors="replace")
+            stdin_text = normalize_stdin(
+                plan.stdin_file.read_text(encoding="utf-8", errors="replace")
+            )
             logger.info(
                 f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes"
             )
@@ -2208,9 +2241,13 @@ async def _pipe_session(
             try:
                 proc.stdin.write(plan.stdin_file.read_bytes())
                 await proc.stdin.drain()
-                proc.stdin.close()
             except Exception:
                 pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
         while proc.returncode is None:
             try:
                 msg = await websocket.receive_json()
@@ -2395,6 +2432,13 @@ async def _pty_session(
 
     def on_readable():
         nonlocal reading_paused, total_read, last_activity
+        if out_q.full():
+            try:
+                loop.remove_reader(master)
+                reading_paused = True
+            except Exception:
+                pass
+            return
         try:
             data = os.read(master, 16384)
         except BlockingIOError:

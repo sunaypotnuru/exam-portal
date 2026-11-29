@@ -918,7 +918,7 @@ def test_agent_package_modules_and_factory():
     secret = b"test-secret-key-1234567890"
     key = cpa.compute_agent_key("slot-99", "ROLL-123", secret)
     assert isinstance(key, str)
-    assert len(key) == 32
+    assert len(key) == 43
     assert cpa.verify_agent_key("slot-99", "ROLL-123", key, secret)
     assert not cpa.verify_agent_key("slot-99", "ROLL-123", "wrong-key", secret)
     assert not cpa.verify_agent_key("slot-99", "OTHER-ROLL", key, secret)

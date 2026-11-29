@@ -34,7 +34,10 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'light' }) {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  const imgUrl = studentApi.artifactUrl(filePath);
+  const baseUrl = studentApi.artifactUrl(filePath);
+  const imgUrl = fileInfo?.updated_at
+    ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(fileInfo.updated_at)}`
+    : baseUrl;
 
   const zoomIn = () => setScale((s) => Math.min(s * 1.25, 5));
   const zoomOut = () => setScale((s) => Math.max(s / 1.25, 0.25));

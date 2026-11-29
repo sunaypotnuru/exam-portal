@@ -107,10 +107,10 @@ export function Field({ label, hint, children, span }) {
   );
 }
 
-export function Toggle({ checked, onChange, label, hint }) {
+export function Toggle({ checked, onChange, label, hint, disabled = false }) {
   return (
-    <label className="f-toggle">
-      <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
+    <label className={`f-toggle ${disabled ? 'disabled' : ''}`}>
+      <input type="checkbox" checked={!!checked} disabled={disabled} onChange={(e) => !disabled && onChange(e.target.checked)} />
       <i />
       <div><b>{label}</b>{hint && <small>{hint}</small>}</div>
     </label>

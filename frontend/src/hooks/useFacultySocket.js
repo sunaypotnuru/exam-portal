@@ -26,36 +26,44 @@ export default function useFacultySocket(enabled) {
     let ping = null;
     let timer = null;
     const connect = () => {
-      ws = new WebSocket(wsUrl('/ws/faculty', { token: tokens.faculty() || '' }));
-      ws.onopen = () => {
+      const sock = new WebSocket(wsUrl('/ws/faculty', { token: tokens.faculty() || '' }));
+      ws = sock;
+      sock.onopen = () => {
+        if (ws !== sock) return;
         retry = 0;
         setConnected(true);
-        ping = setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'ping' })), 20000);
+        ping = setInterval(() => {
+          if (sock.readyState === 1) {
+            try { sock.send(JSON.stringify({ type: 'ping' })); } catch { /* ignore */ }
+          }
+        }, 20000);
       };
-      ws.onmessage = (ev) => {
+      sock.onmessage = (ev) => {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         if (m.event === 'auth_error') {
           stop = true;
           clearInterval(ping);
-          try { ws.close(); } catch { /* ignore */ }
+          try { sock.close(); } catch { /* ignore */ }
           window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: m.detail }));
           return;
         }
         if (m.event === 'telemetry' && m.telemetry) setFeed((f) => [m.telemetry, ...f].slice(0, 2000));
         subs.current.forEach((fn) => { try { fn(m); } catch { /* ignore */ } });
       };
-      ws.onclose = () => {
+      sock.onclose = () => {
+        if (ws !== sock) return;
         setConnected(false);
         clearInterval(ping);
         if (stop) return;
         retry += 1;
         timer = setTimeout(connect, Math.min(10000, 1000 * retry));
       };
-      ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
+      sock.onerror = () => { try { sock.close(); } catch { /* ignore */ } };
     };
     connect();
     return () => {
       stop = true;
+      setConnected(false);
       clearInterval(ping);
       clearTimeout(timer);
       try {

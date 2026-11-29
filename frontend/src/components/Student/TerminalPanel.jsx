@@ -89,6 +89,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   const wsRef = useRef(null);
   const modeRef = useRef({ pty: true, line: '', sigintSent: false });
   const restRunningRef = useRef(false);
+  const runningRef = useRef(false);
   const [running, setRunning] = useState(false);
 
   // High-throughput output buffering
@@ -105,6 +106,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   }, [theme]);
 
   const setRun = (v) => {
+    runningRef.current = v;
     setRunning(v);
     if (onRunningChange) onRunningChange(v);
   };
@@ -265,7 +267,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
 
   const run = async () => {
     const term = termRef.current;
-    if (!term || !entryFile || running || disabled) return;
+    if (!term || !entryFile || runningRef.current || running || disabled) return;
     setRun(true);
     try {
       if (onBeforeRun) await onBeforeRun();
@@ -273,6 +275,11 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       term.writeln(`\r\n\x1b[31m[SAVE FAILED] ${e.message}\x1b[0m`);
       setRun(false);
       return;
+    }
+
+    if (wsRef.current) {
+      try { wsRef.current.close(); } catch { /* ignore */ }
+      wsRef.current = null;
     }
 
     term.writeln(`\r\n\x1b[33m▶ ${entryFile}\x1b[0m`);

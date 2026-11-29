@@ -19,6 +19,7 @@ export function lazyRetry(componentImport, maxRetries = 3, intervalMs = 1000) {
               error?.message &&
               (error.message.includes('dynamically imported module') ||
                 error.message.includes('Loading chunk') ||
+                error.message.includes('Importing a module script failed') ||
                 error.message.includes('Failed to fetch'));
 
             if (attempts < maxRetries) {
@@ -29,6 +30,7 @@ export function lazyRetry(componentImport, maxRetries = 3, intervalMs = 1000) {
               try {
                 sessionStorage.setItem('uai_chunk_reloaded', '1');
                 window.location.reload(true);
+                setTimeout(() => reject(error), 1500);
               } catch {
                 reject(error);
               }

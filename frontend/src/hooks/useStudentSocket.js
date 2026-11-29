@@ -37,12 +37,16 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
         setConnected(true);
         hbTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({
-              type: 'hb',
-              visible: !document.hidden,
-              focus: document.hasFocus(),
-              fs: !!document.fullscreenElement,
-            }));
+            try {
+              ws.send(JSON.stringify({
+                type: 'hb',
+                visible: !document.hidden,
+                focus: document.hasFocus(),
+                fs: !!document.fullscreenElement,
+              }));
+            } catch {
+              /* ignore */
+            }
           }
         }, 5000);
       };
@@ -60,6 +64,7 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
       };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
         setConnected(false);
         clearInterval(hbTimer);
         if (closedByUs) return;
@@ -80,6 +85,7 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
 
     return () => {
       closedByUs = true;
+      setConnected(false);
       clearInterval(hbTimer);
       clearTimeout(reconnectTimer);
       try {
@@ -93,8 +99,12 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
   const send = useCallback((data) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(typeof data === 'string' ? data : JSON.stringify(data));
-      return true;
+      try {
+        ws.send(typeof data === 'string' ? data : JSON.stringify(data));
+        return true;
+      } catch {
+        return false;
+      }
     }
     return false;
   }, []);

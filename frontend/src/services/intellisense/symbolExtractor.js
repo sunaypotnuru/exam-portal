@@ -7,9 +7,81 @@
 const cache = new Map(); // uri -> { versionId, data }
 const MAX_CACHE_ENTRIES = 40;
 
+function readBalancedDelimited(text, openIdx, openCh, closeCh) {
+  let depth = 0;
+  let inQ = null;
+  for (let i = openIdx; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === inQ) inQ = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { inQ = ch; continue; }
+    if (ch === openCh) depth += 1;
+    else if (ch === closeCh) {
+      depth -= 1;
+      if (depth === 0) return { inner: text.slice(openIdx + 1, i), endIdx: i };
+    }
+  }
+  return null;
+}
+
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let depthParen = 0;
+  let depthAngle = 0;
+  let depthBrace = 0;
+  let inQ = null;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === inQ) inQ = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { inQ = ch; continue; }
+    if (ch === '(') depthParen += 1;
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1);
+    else if (ch === '{') depthBrace += 1;
+    else if (ch === '}') depthBrace = Math.max(0, depthBrace - 1);
+    else if (ch === '<') depthAngle += 1;
+    else if (ch === '>' && depthAngle > 0) depthAngle -= 1;
+    else if (ch === ',' && depthParen === 0 && depthAngle === 0 && depthBrace === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function stripTopLevelClassBodies(code) {
+  let out = '';
+  let i = 0;
+  const classHdrRe = /\b(?:class|struct)\s+[a-zA-Z_]\w*(?:\s*:\s*[^{;]*)?\{/g;
+  let m;
+  while ((m = classHdrRe.exec(code)) !== null) {
+    out += code.slice(i, m.index);
+    const openBrace = m.index + m[0].length - 1;
+    const blk = readBalancedDelimited(code, openBrace, '{', '}');
+    if (!blk) {
+      i = openBrace + 1;
+      continue;
+    }
+    i = blk.endIdx + 1;
+    classHdrRe.lastIndex = i;
+  }
+  out += code.slice(i);
+  return out;
+}
+
 function getCached(model, builder) {
   if (!model) return null;
-  const key = model.uri ? model.uri.toString() : '__anon__';
+  const uri = model.uri ? model.uri.toString() : '__anon__';
+  const langId = typeof model.getLanguageId === 'function' ? model.getLanguageId() : '';
+  const key = `${uri}::${langId}`;
   const ver = typeof model.getVersionId === 'function' ? model.getVersionId() : 0;
   const entry = cache.get(key);
   if (entry && entry.versionId === ver) {
@@ -246,15 +318,15 @@ function parsePython(code) {
     const stripped = rawLine.trim();
     if (!stripped || stripped.startsWith('#')) continue;
 
-    // Detect triple-quote start (single line or multi-line)
-    const tqMatch = stripped.match(/^("""|''')/);
-    if (tqMatch) {
+    // Detect triple-quote start (single line or assignment like `x = """...`)
+    const tqMatch = stripped.match(/(?:^|[^\\])("""|''')/);
+    if (tqMatch && !/^[^"'#]*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/.test(stripped.slice(0, stripped.indexOf(tqMatch[1])))) {
       const q = tqMatch[1];
-      const rest = stripped.slice(3);
-      if (!rest.includes(q)) {
+      const afterOpen = stripped.slice(stripped.indexOf(q) + 3);
+      if (!afterOpen.includes(q)) {
         inTripleQuote = q;
+        continue;
       }
-      continue;
     }
 
     const indent = rawLine.length - rawLine.trimStart().length;
@@ -270,7 +342,20 @@ function parsePython(code) {
     }
 
     // Remove trailing inline comment outside strings for parsing
-    const codeLine = stripped.replace(/#.*$/, '').trim();
+    const codeLine = (() => {
+      let sq = null;
+      for (let i = 0; i < stripped.length; i++) {
+        const ch = stripped[i];
+        if (sq) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === sq) sq = null;
+        } else {
+          if (ch === '"' || ch === "'") sq = ch;
+          else if (ch === '#') return stripped.slice(0, i).trim();
+        }
+      }
+      return stripped;
+    })();
 
     // 1. import ...
     const impMatch = codeLine.match(/^import\s+(.+)$/);
@@ -328,8 +413,34 @@ function parsePython(code) {
       continue;
     }
 
-    // 4. [async] def func(params) -> ret:
-    const defMatch = codeLine.match(/^(?:async\s+)?def\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:->\s*([^:]+))?\s*:/);
+    // 4. [async] def func(params) -> ret: (handles balanced parens in default tuples/type hints)
+    let defMatch = null;
+    const defHeader = codeLine.match(/^(?:async\s+)?def\s+([a-zA-Z_]\w*)\s*\(/);
+    if (defHeader) {
+      let depth = 1;
+      const openParen = codeLine.indexOf('(', defHeader[0].length - 1);
+      let pIdx = openParen + 1;
+      let inQ = null;
+      for (; pIdx < codeLine.length && depth > 0; pIdx += 1) {
+        const ch = codeLine[pIdx];
+        if (inQ) {
+          if (ch === '\\') { pIdx += 1; continue; }
+          if (ch === inQ) inQ = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { inQ = ch; continue; }
+        if (ch === '(') depth += 1;
+        else if (ch === ')') depth -= 1;
+      }
+      if (depth === 0) {
+        const rawParamsStr = codeLine.slice(openParen + 1, pIdx - 1);
+        const afterParen = codeLine.slice(pIdx).trim();
+        const retM = afterParen.match(/^(?:->\s*([^:]+))?\s*:/);
+        if (retM) {
+          defMatch = [null, defHeader[1], rawParamsStr, retM[1] || ''];
+        }
+      }
+    }
     if (defMatch) {
       const fnName = defMatch[1];
       const rawParams = defMatch[2].trim();
@@ -423,8 +534,8 @@ function parsePython(code) {
       continue;
     }
 
-    // 9. Single variable assignment / type annotation: x[: Type] = expr
-    const assignMatch = codeLine.match(/^([a-zA-Z_]\w*)(?:\s*:\s*([a-zA-Z_][\w.[\]]*))?\s*=\s*(.+)$/);
+    // 9. Single variable assignment / type annotation: x[: Type] = expr (never `==`)
+    const assignMatch = codeLine.match(/^([a-zA-Z_]\w*)(?:\s*:\s*([a-zA-Z_][\w.[\]]*))?\s*(?<![=!<>])=(?!=)\s*(.+)$/);
     if (assignMatch && !codeLine.startsWith('return ')) {
       const vName = assignMatch[1];
       const ann = assignMatch[2] ? assignMatch[2].split('[')[0].trim() : null;
@@ -576,8 +687,8 @@ function parseC(code) {
     }
   }
 
-  // 6. Variable declarations (including struct Node *head;, Node n;, FILE *fp;)
-  const varRe = /(?:^|[;{}])\s*(?:const\s+|static\s+|extern\s+|unsigned\s+|signed\s+)*(?:(struct|union)\s+)?([a-zA-Z_]\w*)\s+([^;()={}]*?)(?=[=;])/g;
+  // 6. Variable declarations (including struct Node* head;, int* p;, Node n;, FILE *fp;)
+  const varRe = /(?:^|[;{}])\s*(?:const\s+|static\s+|extern\s+|unsigned\s+|signed\s+)*(?:(struct|union)\s+)?([a-zA-Z_]\w*)(?:\s+|\s*(?=\*))([^;()={}]*?)(?=[=;])/g;
   let vm;
   while ((vm = varRe.exec(clean)) !== null) {
     const kindPrefix = vm[1];
@@ -677,42 +788,61 @@ function parseCpp(code) {
     typedefs[um[1]] = um[2].trim();
   }
 
-  // `class Name { ... };` / `struct Name { ... };`
-  const classRe = /\b(class|struct)\s+([a-zA-Z_]\w*)(?:\s*:\s*[^{]+)?\s*\{([\s\S]*?)\}\s*;/g;
+  // `class Name { ... };` / `struct Name { ... };` (brace-balanced)
+  const classHdrRe = /\b(class|struct)\s+([a-zA-Z_]\w*)(?:\s*:\s*[^{;]*)?\{/g;
   let cm;
-  while ((cm = classRe.exec(clean)) !== null) {
+  while ((cm = classHdrRe.exec(clean)) !== null) {
     const clsName = cm[2];
-    const body = cm[3];
+    const openBrace = cm.index + cm[0].length - 1;
+    const blk = readBalancedDelimited(clean, openBrace, '{', '}');
+    if (!blk) continue;
+    classHdrRe.lastIndex = blk.endIdx + 1;
+    const body = blk.inner;
     const fields = [];
     const methods = [];
 
+    // Strip nested brace blocks inside methods so statements split cleanly on top-level semicolons
+    let topBody = '';
+    for (let bi = 0; bi < body.length; bi += 1) {
+      if (body[bi] === '{') {
+        const innerBlk = readBalancedDelimited(body, bi, '{', '}');
+        if (innerBlk) {
+          topBody += ';';
+          bi = innerBlk.endIdx;
+          continue;
+        }
+      }
+      topBody += body[bi];
+    }
+
     // Methods inside class
-    const mRe = /(?:virtual\s+|inline\s+|static\s+|explicit\s+)*([a-zA-Z_][\w:<>\s*&]*?)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:const\s*)?(?:override\s*)?(?:\{|;|=)/g;
+    const mRe = /(?:virtual\s+|inline\s+|static\s+|explicit\s+|constexpr\s+)*((?:const\s+|unsigned\s+|signed\s+|std::)*[a-zA-Z_]\w*(?:\s*<(?:[^<>]|<[^<>]*>)*>)?(?:\s*[*&]+)?)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:const\s*)?(?:override\s*|noexcept\s*)*(?:;|=)?/g;
     let mm;
-    while ((mm = mRe.exec(body)) !== null) {
+    while ((mm = mRe.exec(topBody)) !== null) {
       const mName = mm[2];
-      if (['if', 'for', 'while', 'switch', 'return'].includes(mName)) continue;
+      if (['if', 'for', 'while', 'switch', 'return', clsName].includes(mName)) continue;
       methods.push({ name: mName, returnType: mm[1].trim(), rawParams: mm[3].trim() });
     }
 
-    // Fields inside class (lines ending with ; without () )
-    for (const stmt of body.split(';')) {
+    // Fields inside class (top-level statements ending with ; without () )
+    for (const stmt of topBody.split(';')) {
       const s = stmt.replace(/\b(?:public|private|protected)\s*:/g, '').trim();
       if (!s || s.includes('(') || s.includes('{')) continue;
-      const fm = s.match(/^(?:const\s+|static\s+|mutable\s+)?([a-zA-Z_][\w:<>]*)\s*(\*+)?\s*([a-zA-Z_]\w*)(?:\s*=.*)?$/);
-      if (fm) {
-        fields.push({ name: fm[3], type: fm[1], isPtr: Boolean(fm[2]) });
+      const fm = s.match(/^(?:const\s+|static\s+|mutable\s+)?((?:std::)?[a-zA-Z_]\w*(?:\s*<(?:[^<>]|<[^<>]*>)*>)?)\s*([*&]+)?\s*([a-zA-Z_]\w*)(?:\s*(?:=|\{).*)?$/);
+      if (fm && !['return', 'using', 'typedef', 'friend'].includes(fm[1])) {
+        fields.push({ name: fm[3], type: fm[1].trim(), isPtr: Boolean(fm[2] && fm[2].includes('*')) });
       }
     }
 
     classes[clsName] = { name: clsName, fields, methods };
   }
 
-  // Top-level functions
-  const fnRe = /(?:^|\n)\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*((?:const\s+|unsigned\s+|signed\s+|std::)*[a-zA-Z_]\w*(?:<[^>]+>)?(?:\s*[*&]+)?)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:\{|;)/g;
+  // Top-level functions (scanned outside class/struct bodies)
+  const cleanTop = stripTopLevelClassBodies(clean);
+  const fnRe = /(?:^|\n)\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*((?:const\s+|unsigned\s+|signed\s+|std::)*[a-zA-Z_]\w*(?:<(?:[^<>]|<[^<>]*>)*>)?(?:\s*[*&]+)?)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:\{|;)/g;
   const CPP_CTL = new Set(['if', 'for', 'while', 'switch', 'return', 'catch', 'sizeof']);
   let fnm;
-  while ((fnm = fnRe.exec(clean)) !== null) {
+  while ((fnm = fnRe.exec(cleanTop)) !== null) {
     const fnName = fnm[2];
     if (CPP_CTL.has(fnName)) continue;
     const rawParams = fnm[3].trim();
@@ -738,8 +868,8 @@ function parseCpp(code) {
     }
   }
 
-  // STL & user class variable declarations: `vector<int> v;`, `std::unordered_map<string, int> mp(n);`, `MyClass *ptr = ...;`
-  const declRe = /(?:^|[;{}])\s*(?:const\s+|static\s+)?((?:std::)?[a-zA-Z_]\w*(?:\s*<[^;{}()]+?>)?)\s*([*&]+)?\s+([a-zA-Z_]\w*(?:\s*(?:\([^)]*\)|\{[^}]*\}))?(?:\s*,\s*[*&]?\s*[a-zA-Z_]\w*(?:\s*(?:\([^)]*\)|\{[^}]*\}))?)*)\s*(?=[=;])/g;
+  // STL & user class variable declarations: `vector<int> v;`, `std::unordered_map<string, vector<int>> mp(n);`, `MyClass *ptr = ...;`
+  const declRe = /(?:^|[;{}])\s*(?:const\s+|static\s+)?((?:std::)?[a-zA-Z_]\w*(?:\s*<(?:[^<>]|<[^<>]*>)*>)?)\s*([*&]+)?\s+([a-zA-Z_]\w*(?:\s*(?:\([^)]*\)|\{[^}]*\}))?(?:\s*,\s*[*&]?\s*[a-zA-Z_]\w*(?:\s*(?:\([^)]*\)|\{[^}]*\}))?)*)\s*(?=[=;])/g;
   const SKIP_TYPES = new Set(['return', 'using', 'typedef', 'namespace', 'class', 'struct', 'enum', 'if', 'else', 'for', 'while', 'switch', 'case', 'break', 'continue', 'throw', 'delete', 'new', 'auto']);
   let dm;
   while ((dm = declRe.exec(clean)) !== null) {
@@ -881,8 +1011,8 @@ function parseJava(code) {
     classes[cm[1]] = { name: cm[1] };
   }
 
-  // Variable declarations: `ArrayList<Integer> list = ...;` or `int[] arr = ...;`
-  const varRe = /(?:^|[;{}])\s*(?:final\s+)?([a-zA-Z_]\w*)(?:\s*<[^>]+>)?(\s*\[\s*\])?\s+([a-zA-Z_]\w*)\s*(?:=|;)/g;
+  // Variable declarations: `HashMap<String, List<Integer>> map = ...;` or `int[] arr = ...;`
+  const varRe = /(?:^|[;{}])\s*(?:final\s+)?([a-zA-Z_]\w*)(?:\s*<(?:[^<>]|<[^<>]*>)*>)?(\s*\[\s*\])?\s+([a-zA-Z_]\w*)\s*(?:=|;)/g;
   const SKIP = new Set(['return', 'import', 'package', 'class', 'interface', 'new', 'throw', 'case', 'else']);
   let vm;
   while ((vm = varRe.exec(clean)) !== null) {
@@ -911,13 +1041,20 @@ function parseSql(code) {
   const tables = {};  // lowerName -> { name, columns: [{ name, type }] }
   const aliases = {}; // alias -> lowerTableName
 
-  const createRe = /CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"[]?([a-zA-Z_]\w*)[`"\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+  const cleanSql = code
+    .replace(/--[^\n]*/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+
+  const createHdrRe = /CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"[]?([a-zA-Z_]\w*)[`"\]]?\s*\(/gi;
   let cm;
-  while ((cm = createRe.exec(code)) !== null) {
+  while ((cm = createHdrRe.exec(cleanSql)) !== null) {
     const tableName = cm[1];
-    const body = cm[2];
+    const openParen = cm.index + cm[0].length - 1;
+    const blk = readBalancedDelimited(cleanSql, openParen, '(', ')');
+    if (!blk) continue;
+    createHdrRe.lastIndex = blk.endIdx + 1;
     const columns = [];
-    for (const part of body.split(',')) {
+    for (const part of splitTopLevelCommas(blk.inner)) {
       const colStr = part.trim();
       if (!colStr || /^(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i.test(colStr)) continue;
       const colM = colStr.match(/^[`"[]?([a-zA-Z_]\w*)[`"\]]?\s+([a-zA-Z_]\w*(?:\([^)]*\))?)/i);

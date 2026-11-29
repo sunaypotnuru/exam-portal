@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
 import { GitCompare } from 'lucide-react';
 import { SetBadge, Empty, Modal } from '../../common';
@@ -16,7 +16,12 @@ const lang = (p) => ({
 export default function SimilarityTab({ slot }) {
   const toast = useToast();
   const [threshold, setThreshold] = useState(0.45);
-  const { data, loading, reload } = useAsync(() => facultyApi.similarity(slot.id, threshold), [slot.id, threshold]);
+  const [queryThreshold, setQueryThreshold] = useState(0.45);
+  useEffect(() => {
+    const t = setTimeout(() => setQueryThreshold(threshold), 300);
+    return () => clearTimeout(t);
+  }, [threshold]);
+  const { data, loading, reload } = useAsync(() => facultyApi.similarity(slot.id, queryThreshold), [slot.id, queryThreshold]);
   const [compare, setCompare] = useState(null);
 
   const open = async (p, file) => {

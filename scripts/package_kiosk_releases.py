@@ -39,8 +39,8 @@ QUICK START INSTRUCTIONS:
 2. Right-click on 'launch_exam_kiosk.bat' and select:
    'Run as administrator'
 3. If prompted with Server IP setup, verify the URL:
-   Default: http://localhost:8000/
-   For lab network: http://<server-ip>:8000/
+   Default: http://localhost:8080/
+   For lab network: http://<server-ip>:8080/
 4. Enter your Student Roll Number and Slot Password to begin.
 
 ANTIVIRUS / DEFENDER NOTICES:
@@ -69,7 +69,7 @@ QUICK START INSTRUCTIONS:
    chmod +x launch_exam_kiosk.sh restore_workstation.sh
 3. Run the launcher:
    ./launch_exam_kiosk.sh
-   (Or: bash launch_exam_kiosk.sh http://<server-ip>:8000/)
+   (Or: bash launch_exam_kiosk.sh http://<server-ip>:8080/)
 
 PREREQUISITES:
 - Python 3.8+ (standard in Ubuntu 20.04+, Debian 11+, Fedora 36+)
@@ -90,11 +90,11 @@ MACOS_README = """==========================================================
 
 QUICK START INSTRUCTIONS:
 1. Extract this entire zip archive in Downloads or Desktop.
-2. Run the launcher with administrator privileges:
+2. Run the launcher:
    Option A (Terminal): Open Terminal in the extracted folder and run:
-     sudo bash ./launch_exam_kiosk.sh
+     bash ./launch_exam_kiosk.sh
    Option B (Finder): Right-click 'launch_exam_kiosk.command' -> Open.
-3. Enter your Mac administrator (sudo) password when prompted.
+3. Enter your Mac administrator (sudo) password when prompted inside the script.
 
 FIRST-TIME ACCESSIBILITY PERMISSION:
 - macOS requires Accessibility permission for keyboard enforcement.

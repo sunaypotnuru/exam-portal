@@ -737,7 +737,7 @@ export default function UnlockPortal() {
                       </div>
                     </div>
                     <a
-                      href="/unlock.ps1"
+                      href={verifiedData.download_urls?.windows_ps1 || '/api/kiosk/unlock.ps1'}
                       download="unlock.ps1"
                       style={{
                         padding: '8px 14px',

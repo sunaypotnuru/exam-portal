@@ -80,40 +80,42 @@ function findEnclosingCall(model, position, langId) {
     return -1;
   };
 
+  function findUnquotedCommentIndex(linePrefix) {
+    let inQ = null;
+    for (let idx = 0; idx < linePrefix.length; idx += 1) {
+      const ch = linePrefix[idx];
+      if (inQ) {
+        if (langId === 'sql' && inQ === "'" && ch === "'" && linePrefix[idx + 1] === "'") {
+          idx += 1;
+          continue;
+        }
+        if (langId !== 'sql' && ch === '\\') {
+          idx += 1;
+          continue;
+        }
+        if (ch === inQ) inQ = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || (langId === 'javascript' && ch === '`')) {
+        inQ = ch;
+        continue;
+      }
+      if (['python', 'ruby', 'r', 'shell'].includes(langId) && ch === '#') return idx;
+      if (langId === 'sql' && ch === '-' && linePrefix[idx + 1] === '-') return idx;
+      if (!['python', 'ruby', 'r', 'shell', 'sql'].includes(langId) && ch === '/' && linePrefix[idx + 1] === '/') return idx;
+    }
+    return -1;
+  }
+
   while (i >= 0) {
     const ch = text[i];
 
-    // Check if current position is inside a line comment (# or // or --)
+    // Check if current position is inside a line comment (# or // or --) using string-aware scan
     const lineStart = text.lastIndexOf('\n', i) + 1;
     const linePrefix = text.slice(lineStart, i + 1);
-    if (['python', 'ruby', 'r', 'shell'].includes(langId)) {
-      const hashIdx = linePrefix.indexOf('#');
-      if (hashIdx !== -1) {
-        // Rough check: if not inside quotes before #
-        const beforeHash = linePrefix.slice(0, hashIdx);
-        const sq = (beforeHash.match(/'/g) || []).length;
-        const dq = (beforeHash.match(/"/g) || []).length;
-        if (sq % 2 === 0 && dq % 2 === 0) {
-          i = lineStart - 1;
-          continue;
-        }
-      }
-    } else if (langId === 'sql') {
-      const dashIdx = linePrefix.indexOf('--');
-      if (dashIdx !== -1) {
-        i = lineStart - 1;
-        continue;
-      }
-    } else {
-      const slIdx = linePrefix.indexOf('//');
-      if (slIdx !== -1) {
-        const beforeSl = linePrefix.slice(0, slIdx);
-        const dq = (beforeSl.match(/"/g) || []).length;
-        if (dq % 2 === 0) {
-          i = lineStart - 1;
-          continue;
-        }
-      }
+    if (findUnquotedCommentIndex(linePrefix) !== -1) {
+      i = lineStart - 1;
+      continue;
     }
 
     // Block comment end */
@@ -192,11 +194,29 @@ function splitParamsClean(paramStr) {
 }
 
 function parseSignatureMeta(sigStr, doc = '') {
-  const m = sigStr.match(/^([^(]+)\(([^)]*)\)(.*)$/);
-  if (!m) {
+  const openIdx = sigStr.indexOf('(');
+  if (openIdx === -1) {
     return { label: sigStr, documentation: doc ? { value: doc } : undefined, parameters: [] };
   }
-  const paramList = splitParamsClean(m[2]).filter((p) => p !== '/' && p !== '*');
+  let depth = 0;
+  let closeIdx = -1;
+  let inQ = null;
+  for (let i = openIdx; i < sigStr.length; i += 1) {
+    const ch = sigStr[i];
+    if (inQ) {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === inQ) inQ = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { inQ = ch; continue; }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) { closeIdx = i; break; }
+    }
+  }
+  const inner = closeIdx !== -1 ? sigStr.slice(openIdx + 1, closeIdx) : sigStr.slice(openIdx + 1);
+  const paramList = splitParamsClean(inner).filter((p) => p !== '/' && p !== '*');
   return {
     label: sigStr,
     documentation: doc ? { value: doc } : undefined,
@@ -435,6 +455,29 @@ function resolveHover(monaco, model, position, langId) {
 
   if (langId === 'cpp') {
     const syms = extractCppSymbols(monaco, model);
+    const recvM = beforeWord.match(/([a-zA-Z_]\w*)\s*(?:\.|->)\s*$/);
+    if (recvM) {
+      const recv = recvM[1];
+      const v = syms?.variables?.[recv];
+      if (v) {
+        if (v.containerType && CPP_CONTAINER_MEMBERS[v.containerType]) {
+          const mem = CPP_CONTAINER_MEMBERS[v.containerType].find((m) => m.label === word);
+          if (mem) return buildHoverMarkdown(mem.signature || `${v.containerType}::${mem.label}()`, 'cpp', mem.doc);
+        }
+        if (v.userClass && syms?.classes?.[v.userClass]) {
+          const uCls = syms.classes[v.userClass];
+          const um = uCls.methods.find((m) => m.name === word);
+          if (um) return buildHoverMarkdown(`${um.returnType} ${uCls.name}::${um.name}(${um.rawParams})`, 'cpp', `Method of \`${uCls.name}\``);
+          const uf = uCls.fields.find((f) => f.name === word);
+          if (uf) return buildHoverMarkdown(`${uf.type}${uf.isPtr ? ' *' : ' '}${uf.name}`, 'cpp', `Field of \`${uCls.name}\``);
+        }
+      }
+      if (syms?.classes?.[recv]) {
+        const uCls = syms.classes[recv];
+        const um = uCls.methods.find((m) => m.name === word);
+        if (um) return buildHoverMarkdown(`${um.returnType} ${uCls.name}::${um.name}(${um.rawParams})`, 'cpp', `Member of \`${uCls.name}\``);
+      }
+    }
     if (syms) {
       const fn = syms.functions.find((f) => f.name === word);
       if (fn) return buildHoverMarkdown(`${fn.returnType} ${fn.name}(${fn.rawParams})`, 'cpp', 'User-defined C++ function');
@@ -454,6 +497,15 @@ function resolveHover(monaco, model, position, langId) {
 
   if (langId === 'java') {
     const syms = extractJavaSymbols(model);
+    const recvM = beforeWord.match(/([a-zA-Z_]\w*)\.\s*$/);
+    if (recvM) {
+      const recv = recvM[1];
+      const recvType = syms?.variables?.[recv] || recv;
+      if (JAVA_CLASS_MEMBERS[recvType]) {
+        const mem = JAVA_CLASS_MEMBERS[recvType].find((m) => m.label === word);
+        if (mem) return buildHoverMarkdown(mem.signature || `${recvType}.${mem.label}`, 'java', mem.doc);
+      }
+    }
     if (syms) {
       const m = syms.methods.find((x) => x.name === word);
       if (m) return buildHoverMarkdown(`${m.returnType} ${m.name}(${m.rawParams})`, 'java', 'User-defined method');

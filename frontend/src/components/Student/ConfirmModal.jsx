@@ -21,6 +21,7 @@ export default function ConfirmModal({
       } else if (e.key === 'Enter') {
         e.preventDefault();
         onConfirm();
+        onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);

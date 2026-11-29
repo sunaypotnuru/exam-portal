@@ -41,7 +41,7 @@ export default function AnomalyTable({ rows, showSlot = false, onLock, onView, l
         <div className="f-toolbar-left">
           <select value={minSev} onChange={(e) => setMinSev(e.target.value)}>{SEVERITIES.map((s) => <option key={s} value={s}>{s === 'INFO' ? 'All severities' : `${s} and above`}</option>)}</select>
           <select value={type} onChange={(e) => setType(e.target.value)}><option value="ALL">All event types</option>{types.map((t) => <option key={t}>{t}</option>)}</select>
-          <select value={source} onChange={(e) => setSource(e.target.value)}><option value="ALL">All sources</option><option value="BROWSER">Browser</option><option value="AGENT">OS agent</option><option value="SERVER">Server</option></select>
+          <select value={source} onChange={(e) => setSource(e.target.value)}><option value="ALL">All sources</option><option value="BROWSER">Browser</option><option value="AGENT">OS agent</option><option value="SERVER">Server</option><option value="FACULTY">Faculty</option><option value="INVIGILATOR">Invigilator</option></select>
         </div>
         <div className="f-toolbar-right">
           {live && <span className="f-live-dot"><i className="dot dot-on pulse" /> real-time</span>}

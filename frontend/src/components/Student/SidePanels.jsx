@@ -104,10 +104,10 @@ export function DatabasePanel({ dialect }) {
   useEffect(() => {
     let active = true;
     studentApi.sqlInfo()
-      .then((data) => { if (active) setInfo(data); })
+      .then((data) => { if (active) { setError(''); setInfo(data); } })
       .catch((e) => { if (active) setError(e.message); });
     return () => { active = false; };
-  }, []);
+  }, [dialect]);
   const doReset = async () => {
     setBusy(true);
     try { await studentApi.sqlReset(); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); }

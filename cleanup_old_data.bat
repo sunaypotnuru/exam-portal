@@ -46,20 +46,25 @@ if errorlevel 1 (
     set "DOCKER_AVAILABLE=YES"
 )
 
+:: Locale-safe timestamp (YYYYMMDD_HHMMSS)
+set "STAMP="
+for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" 2^>nul`) do set "STAMP=%%T"
+if not defined STAMP set "STAMP=backup"
+
 :: Create archive directory
-set "ARCHIVE_DIR=backend\temp\archived_%DATE:~-4%%DATE:~-10,2%%DATE:~-7,2%"
+set "ARCHIVE_DIR=backend\temp\archived_%STAMP%"
 if not exist "backend\temp\archived" mkdir "backend\temp\archived"
 if not exist "%ARCHIVE_DIR%" mkdir "%ARCHIVE_DIR%"
 
-:: Step 1: Archive old evidence files
+:: Step 1: Archive old evidence files (preserving relative paths to prevent collisions)
 echo [1/6] Archiving exam evidence files older than 30 days...
 if exist "backend\temp\evidence" (
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "Get-ChildItem 'backend\temp\evidence' -Recurse -File | Where-Object {$_.LastWriteTime -lt (Get-Date).AddDays(-30)} | ForEach-Object { $dest = Join-Path '%ARCHIVE_DIR%' $_.Name; Move-Item -Path $_.FullName -Destination $dest -Force -ErrorAction SilentlyContinue }; Write-Host '  [INFO] Evidence files archived to %ARCHIVE_DIR%'"
+        "$root = (Resolve-Path 'backend\temp\evidence').Path; $arch = (Resolve-Path '%ARCHIVE_DIR%').Path; Get-ChildItem $root -Recurse -File | Where-Object {$_.LastWriteTime -lt (Get-Date).AddDays(-30)} | ForEach-Object { $rel = $_.FullName.Substring($root.Length).TrimStart('\','/'); $dest = Join-Path $arch $rel; $dDir = Split-Path $dest -Parent; if (-not (Test-Path $dDir)) { New-Item -ItemType Directory -Path $dDir -Force | Out-Null }; Move-Item -Path $_.FullName -Destination $dest -Force -ErrorAction SilentlyContinue }; Write-Host '  [INFO] Evidence files archived to %ARCHIVE_DIR%'"
     
     :: Count archived files
     set "ARCHIVED_COUNT=0"
-    for /f %%A in ('dir /b /a-d "%ARCHIVE_DIR%" 2^>nul ^| find /c /v ""') do set "ARCHIVED_COUNT=%%A"
+    for /f %%A in ('dir /b /s /a-d "%ARCHIVE_DIR%" 2^>nul ^| find /c /v ""') do set "ARCHIVED_COUNT=%%A"
     echo   [SUCCESS] Archived !ARCHIVED_COUNT! old evidence files
 ) else (
     echo   [INFO] No evidence directory found (normal for new installation)
@@ -68,11 +73,10 @@ if exist "backend\temp\evidence" (
 :: Step 2: Clean Docker system
 if "%DOCKER_AVAILABLE%"=="YES" (
     echo [2/6] Cleaning Docker system (unused images, containers, networks)...
-    docker system prune -f 2>&1 | findstr /C:"Total reclaimed" >nul
-    if not errorlevel 1 (
-        for /f "tokens=3" %%s in ('docker system prune -f 2^>nul ^| findstr /C:"Total reclaimed"') do (
-            echo   [SUCCESS] Docker cleanup complete: %%s reclaimed
-        )
+    set "RECLAIMED="
+    for /f "tokens=3" %%s in ('docker system prune -f 2^>nul ^| findstr /C:"Total reclaimed"') do set "RECLAIMED=%%s"
+    if defined RECLAIMED (
+        echo   [SUCCESS] Docker cleanup complete: !RECLAIMED! reclaimed
     ) else (
         echo   [SUCCESS] Docker cleanup complete
     )
@@ -87,8 +91,8 @@ if "%DOCKER_AVAILABLE%"=="YES" (
     
     :: Backup logs for main containers
     for %%C in (uai-exam-server uai-exam-postgres uai-exam-mysql) do (
-        docker logs %%C > "logs\%%C_%DATE:~-4%%DATE:~-10,2%%DATE:~-7,2%.log" 2>&1
-        if exist "logs\%%C_%DATE:~-4%%DATE:~-10,2%%DATE:~-7,2%.log" (
+        docker logs %%C > "logs\%%C_%STAMP%.log" 2>&1
+        if exist "logs\%%C_%STAMP%.log" (
             echo   [INFO] Backed up %%C logs
         )
     )
@@ -102,7 +106,7 @@ if "%DOCKER_AVAILABLE%"=="YES" (
 :: Step 4: Vacuum SQLite database
 if "%DOCKER_AVAILABLE%"=="YES" (
     echo [4/6] Vacuuming SQLite database (optimize and reclaim space)...
-    docker exec uai-exam-server sqlite3 /app/backend/temp/local_exam_store_v7.sqlite3 "VACUUM;" 2>nul
+    docker exec uai-exam-server sqlite3 /app/data/local_exam_store_v7.sqlite3 "VACUUM;" 2>nul
     if not errorlevel 1 (
         echo   [SUCCESS] Database vacuumed successfully
     ) else (

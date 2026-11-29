@@ -56,6 +56,7 @@ export class ManagedWebSocket {
       this.ws = ws;
 
       ws.onopen = (ev) => {
+        if (this.ws !== ws) return;
         this.retry = 0;
         this.startTimers();
         if (this.onOpen) this.onOpen(ev);
@@ -63,6 +64,7 @@ export class ManagedWebSocket {
       };
 
       ws.onmessage = (ev) => {
+        if (this.ws !== ws) return;
         let parsed = null;
         try {
           parsed = JSON.parse(ev.data);
@@ -74,6 +76,7 @@ export class ManagedWebSocket {
       };
 
       ws.onclose = (ev) => {
+        if (this.ws !== ws) return;
         this.cleanupTimers();
         if (this.onClose) this.onClose(ev);
         this.emit('close', ev);
@@ -86,6 +89,7 @@ export class ManagedWebSocket {
       };
 
       ws.onerror = (ev) => {
+        if (this.ws !== ws) return;
         if (this.onError) this.onError(ev);
         this.emit('error', ev);
         try {
@@ -96,9 +100,11 @@ export class ManagedWebSocket {
       };
     } catch (e) {
       if (this.onError) this.onError(e);
+      this.emit('error', e);
       if (!this.closedByUs) {
         this.retry += 1;
-        this.reconnectTimer = setTimeout(() => this.connect(), Math.min(this.maxReconnectDelay, this.baseReconnectDelay * this.retry));
+        const delay = Math.min(this.maxReconnectDelay, this.baseReconnectDelay * Math.pow(1.5, Math.min(this.retry, 6)));
+        this.reconnectTimer = setTimeout(() => this.connect(), delay);
       }
     }
   }

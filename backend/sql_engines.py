@@ -63,8 +63,11 @@ def split_sql(script):
     buf = []
     in_single = False
     in_double = False
+    in_backtick = False
+    in_bracket = False
     in_line_comment = False
     in_block_comment = False
+    begin_depth = 0
     i = 0
     n = len(script)
     while i < n:
@@ -105,6 +108,22 @@ def split_sql(script):
                 in_double = False
             i += 1
             continue
+        if in_backtick:
+            buf.append(c)
+            if c == '`':
+                if nxt == '`':
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                in_backtick = False
+            i += 1
+            continue
+        if in_bracket:
+            buf.append(c)
+            if c == ']':
+                in_bracket = False
+            i += 1
+            continue
         if c == '-' and nxt == '-':
             in_line_comment = True
             buf.append(c)
@@ -127,7 +146,29 @@ def split_sql(script):
             buf.append(c)
             i += 1
             continue
-        if c == ';':
+        if c == '`':
+            in_backtick = True
+            buf.append(c)
+            i += 1
+            continue
+        if c == '[':
+            in_bracket = True
+            buf.append(c)
+            i += 1
+            continue
+        if (c.isalpha() or c == '_') and (i == 0 or not (script[i-1].isalnum() or script[i-1] == '_')):
+            j = i
+            while j < n and (script[j].isalnum() or script[j] == '_'):
+                j += 1
+            word = script[i:j].upper()
+            if word == 'BEGIN':
+                begin_depth += 1
+            elif word == 'END' and begin_depth > 0:
+                begin_depth -= 1
+            buf.append(script[i:j])
+            i = j
+            continue
+        if c == ';' and begin_depth == 0:
             buf.append(c)
             stmt = ''.join(buf).strip()
             if stmt and stmt != ';':
@@ -145,8 +186,10 @@ def split_sql(script):
 db = sqlite3.connect('lab_workspace.sqlite')
 cur = db.cursor()
 script = sys.stdin.read()
+had_error = False
 
 def run_stmt(stmt):
+    global had_error
     print(stmt)
     try:
         cur.execute(stmt)
@@ -159,10 +202,13 @@ def run_stmt(stmt):
             for r in rows:
                 print('| ' + ' | '.join(str(v).ljust(w[i]) for i, v in enumerate(r)) + ' |')
             print(sep); print(f'{len(rows)} row(s)')
+            if db.in_transaction:
+                db.commit()
         else:
             db.commit()
             print(f'OK ({cur.rowcount if cur.rowcount >= 0 else 0} row(s) affected)')
     except Exception as e:
+        had_error = True
         print(f'Error: {e}', file=sys.stderr)
     print()
 
@@ -171,22 +217,28 @@ for stmt in split_sql(script):
 
 db.commit()
 db.close()
+if had_error:
+    sys.exit(1)
 """
 
 
-_ip_cache: Dict[str, str] = {}
+_ip_cache: Dict[str, Tuple[float, str]] = {}
 
 
 def _ip(host: str) -> str:
-    """Resolve once so sandboxed CLIs connect by IP (the sandbox has no DNS access)."""
-    if host not in _ip_cache:
-        try:
-            import socket
+    """Resolve with short TTL so sandboxed CLIs connect by IP without stale container IPs."""
+    now = time.monotonic()
+    cached = _ip_cache.get(host)
+    if cached and (now - cached[0]) < 45.0:
+        return cached[1]
+    try:
+        import socket
 
-            _ip_cache[host] = socket.gethostbyname(host)
-        except OSError:
-            return host
-    return _ip_cache[host]
+        ip = socket.gethostbyname(host)
+        _ip_cache[host] = (now, ip)
+        return ip
+    except OSError:
+        return host
 
 
 def _tool_env(extra: Dict[str, str]) -> Dict[str, str]:
@@ -466,36 +518,36 @@ class SqlEngines:
                 f"SQL identifier validation failed for slot={slot_id}, roll={roll}"
             )
 
-        if dialect == "mysql":
-            conn = self._mysql_admin()
-            try:
-                with conn.cursor() as cur:
-                    # CRITICAL-001 FIX: Validated identifier, backtick-quoted
-                    cur.execute(f"DROP DATABASE IF EXISTS `{db_name}`")
-            finally:
-                conn.close()
-        elif dialect == "postgresql":
-            conn = self._pg_admin()
-            try:
-                from psycopg2 import sql
-
-                cur = conn.cursor()
-                cur.execute(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s",
-                    (db_name,),
-                )
-                # CRITICAL-001 FIX: Use psycopg2's sql.Identifier
-                cur.execute(
-                    sql.SQL("DROP DATABASE IF EXISTS {}").format(
-                        sql.Identifier(db_name)
-                    )
-                )
-            finally:
-                conn.close()
-        elif wdir is not None:
-            for ext in ("", "-wal", "-shm"):
-                (wdir / f"lab_workspace.sqlite{ext}").unlink(missing_ok=True)
         with self._lock:
+            if dialect == "mysql":
+                conn = self._mysql_admin()
+                try:
+                    with conn.cursor() as cur:
+                        # CRITICAL-001 FIX: Validated identifier, backtick-quoted
+                        cur.execute(f"DROP DATABASE IF EXISTS `{db_name}`")
+                finally:
+                    conn.close()
+            elif dialect == "postgresql":
+                conn = self._pg_admin()
+                try:
+                    from psycopg2 import sql
+
+                    cur = conn.cursor()
+                    cur.execute(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s",
+                        (db_name,),
+                    )
+                    # CRITICAL-001 FIX: Use psycopg2's sql.Identifier
+                    cur.execute(
+                        sql.SQL("DROP DATABASE IF EXISTS {}").format(
+                            sql.Identifier(db_name)
+                        )
+                    )
+                finally:
+                    conn.close()
+            elif wdir is not None:
+                for ext in ("", "-wal", "-shm"):
+                    (wdir / f"lab_workspace.sqlite{ext}").unlink(missing_ok=True)
             self._provisioned.pop((dialect, slot_id, roll.upper()), None)
 
     def drop_candidate_everywhere(self, slot_id: str, roll: str) -> None:
@@ -589,7 +641,7 @@ class SqlEngines:
                 "-X",
                 "-e",
                 "-v",
-                "ON_ERROR_STOP=0",
+                "ON_ERROR_STOP=1",
                 "-P",
                 "pager=off",
                 "-f",

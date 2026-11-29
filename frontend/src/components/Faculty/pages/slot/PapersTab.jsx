@@ -70,6 +70,15 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
       const isBinary = ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'zip', 'gz', 'tar', 'xlsx', 'xls', 'parquet'].includes(ext);
       const isData = ['csv', 'tsv', 'json', 'txt', 'sql', 'dat', 'parquet', 'pdf', 'doc', 'docx', 'md'].includes(ext);
 
+      const finishOne = () => {
+        processed++;
+        if (processed === uploadedFiles.length) {
+          upd({ files: newFiles });
+          setFile(name);
+          toast(`Uploaded ${uploadedFiles.length} file(s) into paper set`, 'success');
+        }
+      };
+
       reader.onload = (event) => {
         const content = event.target?.result || '';
         const existingIdx = newFiles.findIndex((x) => x.file_path === name);
@@ -78,12 +87,11 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
         } else {
           newFiles.push({ file_path: name, file_content: content, read_only: isData });
         }
-        processed++;
-        if (processed === uploadedFiles.length) {
-          upd({ files: newFiles });
-          setFile(name);
-          toast(`Uploaded ${uploadedFiles.length} file(s) into paper set`, 'success');
-        }
+        finishOne();
+      };
+      reader.onerror = () => {
+        toast(`Failed to read file "${name}"`, 'error');
+        finishOne();
       };
 
       if (isBinary) {
@@ -110,10 +118,15 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   const dryRun = async () => {
     setBusy(true);
     try {
-      if (dirty && !frozen) await facultyApi.savePaper(slot.id, active, testsOnly ? { test_cases: draft.test_cases } : draft);
+      const wasDirty = dirty && !frozen;
+      if (wasDirty) await facultyApi.savePaper(slot.id, active, testsOnly ? { test_cases: draft.test_cases } : draft);
       setDirty(false);
       if (onDirtyChange) onDirtyChange(false);
       setDry(await facultyApi.testPaper(slot.id, active, draft.files));
+      if (wasDirty) {
+        onReload();
+        if (onSaved) onSaved();
+      }
     } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   };
 
@@ -173,6 +186,10 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
                         <iframe src={cur.file_content} style={{ width: '100%', height: 240, border: '1px solid #cbd5e1', borderRadius: 6 }} title="PDF Preview" />
                       )}
                     </div>
+                  ) : /\.(png|jpe?g|gif|webp|bmp)$/i.test(cur.file_path) && String(cur.file_content || '').startsWith('data:') ? (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#0f172a', padding: 16 }}>
+                      <img src={cur.file_content} alt={cur.file_path} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }} />
+                    </div>
                   ) : (
                     <Editor height="100%"
                       theme="vs"
@@ -195,7 +212,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
               <div key={t.id} className={`f-test-edit ${r ? (r.passed ? 'pass' : 'fail') : ''}`}>
                 <div className="f-grid4">
                   <Field label="Name"><input value={t.name} disabled={frozen} onChange={(e) => updTest(i, { name: e.target.value })} /></Field>
-                  <Field label="Entry file"><select value={t.entry_file} disabled={frozen} onChange={(e) => updTest(i, { entry_file: e.target.value })}>{draft.files.map((f) => <option key={f.file_path}>{f.file_path}</option>)}</select></Field>
+                  <Field label="Entry file"><select value={t.entry_file} disabled={frozen} onChange={(e) => updTest(i, { entry_file: e.target.value })}><option value="">Select entry file…</option>{draft.files.map((f) => <option key={f.file_path} value={f.file_path}>{f.file_path}</option>)}</select></Field>
                   <Field label="Comparison"><select value={t.match} disabled={frozen} onChange={(e) => updTest(i, { match: e.target.value })}>{MATCH.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
                   <div className="f-inline" style={{ alignItems: 'flex-end', gap: 10 }}>
                     <Field label="Marks"><input type="number" min={0} value={t.marks} disabled={frozen} onChange={(e) => updTest(i, { marks: Number(e.target.value) })} style={{ width: 80 }} /></Field>
@@ -343,6 +360,13 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
   const handlePropagate = async () => {
     setPropagating(true);
     try {
+      if (isMaster && dirty && !frozen) {
+        const ok = await save();
+        if (!ok) {
+          setPropagating(false);
+          return;
+        }
+      }
       await facultyApi.propagateMCQSets(slot.id, 'SET_A');
       toast('All derivative sets (B, C, D...) successfully derived from Set A with anti-cheat question and option swapping!', 'success', 6000);
       onReload();
@@ -355,6 +379,18 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
   };
 
   const save = async () => {
+    for (let i = 0; i < draft.questions.length; i += 1) {
+      const q = draft.questions[i];
+      if (!String(q.question || '').trim()) {
+        toast(`Question #${i + 1} is missing prompt text.`, 'error');
+        return false;
+      }
+      const emptyOpt = (q.options || []).find((o) => !String(o.text || '').trim());
+      if (!q.options?.length || emptyOpt) {
+        toast(`Question #${i + 1} has empty choice text.`, 'error');
+        return false;
+      }
+    }
     setBusy(true);
     try {
       await facultyApi.savePaper(slot.id, active, {
@@ -384,8 +420,10 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
       if (onDirtyChange) onDirtyChange(false);
       onReload();
       if (onSaved) onSaved();
+      return true;
     } catch (e) {
       toast(e.message, 'error', 7000);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -478,7 +516,7 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
           )}
 
           {!frozen && (
-            <button className="f-btn sm f-btn-primary" onClick={save} disabled={busy || (!dirty && !isMaster)}>
+            <button className="f-btn sm f-btn-primary" onClick={save} disabled={busy || !dirty}>
               <Save size={14} /> {dirty ? 'Save Questions' : 'Saved'}
             </button>
           )}
@@ -789,11 +827,14 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
 
 export default function PapersTab({ slot, editor, onSaved }) {
   const { data, reload } = useAsync(() => facultyApi.papers(slot.id), [slot.id]);
-  const [active, setActive] = useState(slot.set_codes?.[0] || 'SET_A');
+  const [selectedSet, setSelectedSet] = useState(slot.set_codes?.[0] || 'SET_A');
   const [isDirty, setIsDirty] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null);
   const frozen = slot.status === 'LAUNCHED' || !editor;
   const testsOnly = slot.status === 'COMPLETED' && editor;
+
+  const validSets = slot.set_codes?.length ? slot.set_codes : ['SET_A'];
+  const active = validSets.includes(selectedSet) ? selectedSet : validSets[0];
 
   if (!data) return <div className="f-center-pad"><div className="spinner" /></div>;
 
@@ -807,14 +848,15 @@ export default function PapersTab({ slot, editor, onSaved }) {
         message: 'You have unsaved changes in this question set. Discard changes and switch sets?',
         confirmText: 'Discard Changes',
         confirmStyle: 'warning',
+        storageKey: null,
         onConfirm: () => {
           setIsDirty(false);
-          setActive(s);
+          setSelectedSet(s);
         },
       });
       return;
     }
-    setActive(s);
+    setSelectedSet(s);
   };
 
   return (

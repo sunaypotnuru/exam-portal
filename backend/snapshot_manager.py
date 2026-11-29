@@ -48,7 +48,9 @@ class SnapshotManager:
             raise ValueError("Snapshot slot path escapes base directory")
         return slot_dir
 
-    def get_snapshot_dir(self, slot_id: str, roll_number: str) -> Path:
+    def get_snapshot_dir(
+        self, slot_id: str, roll_number: str, create: bool = True
+    ) -> Path:
         """Get the snapshot directory for a specific candidate"""
         base = self.snapshots_dir.resolve()
         safe_slot = self._sanitize_component(slot_id)
@@ -56,13 +58,16 @@ class SnapshotManager:
         candidate_dir = (base / safe_slot / safe_roll).resolve()
         if not candidate_dir.is_relative_to(base) or candidate_dir.parent == base:
             raise ValueError("Snapshot candidate path escapes base directory")
-        candidate_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            candidate_dir.mkdir(parents=True, exist_ok=True)
         return candidate_dir
 
-    def get_first_snapshot_path(self, slot_id: str, roll_number: str) -> Path:
+    def get_first_snapshot_path(
+        self, slot_id: str, roll_number: str, create: bool = True
+    ) -> Path:
         """Get the path for the permanent first snapshot"""
         roll = self._sanitize_component(roll_number, uppercase=True)
-        return self.get_snapshot_dir(slot_id, roll) / f"{roll}.jpg"
+        return self.get_snapshot_dir(slot_id, roll, create=create) / f"{roll}.jpg"
 
     def save_snapshot(
         self,
@@ -84,11 +89,11 @@ class SnapshotManager:
             Dictionary with save result and paths
         """
         roll = self._sanitize_component(roll_number, uppercase=True)
-        candidate_dir = self.get_snapshot_dir(slot_id, roll)
+        candidate_dir = self.get_snapshot_dir(slot_id, roll, create=True)
 
-        # Generate timestamp if not provided
+        # Generate millisecond timestamp if not provided to avoid 1-second collisions
         if timestamp is None:
-            safe_ts = str(int(time.time()))
+            safe_ts = str(time.time_ns() // 1_000_000)
         else:
             safe_ts = self._sanitize_component(str(timestamp))
 
@@ -123,8 +128,9 @@ class SnapshotManager:
                 logger.info(f"First snapshot saved for {roll} in slot {slot_id}")
 
             # Cleanup old snapshots (keep only latest N)
-            self._cleanup_old_snapshots(candidate_dir, first_snapshot)
-            result["cleaned"] = self._get_cleanup_count(candidate_dir)
+            result["cleaned"] = self._cleanup_old_snapshots(
+                candidate_dir, first_snapshot
+            )
 
             return result
 
@@ -133,7 +139,7 @@ class SnapshotManager:
             result["error"] = str(e)
             return result
 
-    def _cleanup_old_snapshots(self, candidate_dir: Path, first_snapshot: Path):
+    def _cleanup_old_snapshots(self, candidate_dir: Path, first_snapshot: Path) -> int:
         """
         Keep only the latest N snapshots, delete older ones.
         Never delete the first snapshot (permanent reference image).
@@ -165,9 +171,11 @@ class SnapshotManager:
                 logger.debug(
                     f"Cleaned up {deleted} old snapshots from {candidate_dir.name}"
                 )
+            return deleted
 
         except Exception as e:
             logger.error(f"Snapshot cleanup failed for {candidate_dir}: {e}")
+            return 0
 
     def _get_cleanup_count(self, candidate_dir: Path) -> int:
         """Get count of current snapshot files (excluding first snapshot)"""
@@ -181,7 +189,11 @@ class SnapshotManager:
 
     def get_latest_snapshot(self, slot_id: str, roll_number: str) -> Optional[bytes]:
         """Get the most recent snapshot for a candidate"""
-        candidate_dir = self.get_snapshot_dir(slot_id, roll_number.upper())
+        candidate_dir = self.get_snapshot_dir(
+            slot_id, roll_number.upper(), create=False
+        )
+        if not candidate_dir.is_dir():
+            return None
 
         try:
             # Get all snapshots (excluding first snapshot)
@@ -192,7 +204,7 @@ class SnapshotManager:
 
             if not snapshots:
                 # Return first snapshot if no current snapshots exist
-                first = self.get_first_snapshot_path(slot_id, roll_number)
+                first = self.get_first_snapshot_path(slot_id, roll_number, create=False)
                 if first.exists() and not first.is_symlink():
                     return first.read_bytes()
                 return None
@@ -208,10 +220,12 @@ class SnapshotManager:
 
     def get_first_snapshot(self, slot_id: str, roll_number: str) -> Optional[bytes]:
         """Get the permanent first snapshot for a candidate (for faculty display)"""
-        first_snapshot = self.get_first_snapshot_path(slot_id, roll_number)
+        first_snapshot = self.get_first_snapshot_path(
+            slot_id, roll_number, create=False
+        )
 
         try:
-            if first_snapshot.exists():
+            if first_snapshot.exists() and not first_snapshot.is_symlink():
                 return first_snapshot.read_bytes()
             return None
         except Exception as e:
@@ -222,28 +236,33 @@ class SnapshotManager:
         """Get information about snapshots for a candidate"""
         roll = self._sanitize_component(roll_number, uppercase=True)
         safe_slot = self._sanitize_component(slot_id)
-        candidate_dir = self.get_snapshot_dir(safe_slot, roll)
-        first_snapshot = self.get_first_snapshot_path(safe_slot, roll)
+        candidate_dir = self.get_snapshot_dir(safe_slot, roll, create=False)
+        first_snapshot = self.get_first_snapshot_path(safe_slot, roll, create=False)
 
         info = {
             "roll_number": roll,
             "slot_id": safe_slot,
-            "first_snapshot_exists": first_snapshot.exists(),
+            "first_snapshot_exists": first_snapshot.exists() and not first_snapshot.is_symlink(),
             "first_snapshot_path": (
-                str(first_snapshot) if first_snapshot.exists() else None
+                str(first_snapshot)
+                if first_snapshot.exists() and not first_snapshot.is_symlink()
+                else None
             ),
             "current_snapshots": 0,
             "total_size_kb": 0,
         }
 
+        if not candidate_dir.is_dir():
+            return info
+
         try:
             # Count current snapshots
-            snapshots = list(candidate_dir.glob("snapshot_*.jpg"))
+            snapshots = [s for s in candidate_dir.glob("snapshot_*.jpg") if not s.is_symlink()]
             info["current_snapshots"] = len(snapshots)
 
             # Calculate total size
             total_size = 0
-            if first_snapshot.exists():
+            if first_snapshot.exists() and not first_snapshot.is_symlink():
                 total_size += first_snapshot.stat().st_size
             for snapshot in snapshots:
                 total_size += snapshot.stat().st_size
@@ -272,15 +291,13 @@ class SnapshotManager:
 
             # For each candidate in the slot
             for candidate_dir in slot_dir.iterdir():
-                if candidate_dir.is_dir():
-                    # Count files and size before deletion
+                if candidate_dir.is_dir() and not candidate_dir.is_symlink():
+                    # Count and delete all snapshots for this candidate
                     for file in candidate_dir.glob("*.jpg"):
-                        total_size += file.stat().st_size
-                        deleted_files += 1
-
-                    # Delete all snapshots for this candidate
-                    for file in candidate_dir.glob("*.jpg"):
-                        file.unlink()
+                        if not file.is_symlink():
+                            total_size += file.stat().st_size
+                            deleted_files += 1
+                        file.unlink(missing_ok=True)
 
                     # Remove candidate directory if empty
                     try:
@@ -288,6 +305,11 @@ class SnapshotManager:
                         deleted_candidates += 1
                     except Exception:
                         pass  # Directory not empty, that's okay
+
+            try:
+                slot_dir.rmdir()
+            except Exception:
+                pass
 
             logger.info(
                 f"Cleaned up {deleted_files} snapshots ({total_size // 1024} KB) for slot {slot_id}"

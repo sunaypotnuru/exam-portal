@@ -31,14 +31,14 @@ if %errorLevel% neq 0 (
     set "ELEV_BATCH=%~f0"
     set "ELEV_ARGS=%*"
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "try { $p = $env:ELEV_BATCH; $a = $env:ELEV_ARGS; if ($a) { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"' + $p + '`\" ' + $a) -Verb RunAs } else { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"' + $p + '`\"') -Verb RunAs } } catch { exit 1 }"
+        "try { $p = $env:ELEV_BATCH; $a = $env:ELEV_ARGS; if ($a) { Start-Process -FilePath cmd.exe -ArgumentList ('/c \"\"' + $p + '\" ' + $a + '\"') -Verb RunAs } else { Start-Process -FilePath cmd.exe -ArgumentList ('/c \"\"' + $p + '\"\"') -Verb RunAs } } catch { exit 1 }"
     exit /b
 )
 cd /d "%~dp0"
 
 :: ---- 1b. Suspend Chrome Remote Desktop background service during exam --------
 sc stop chromoting >nul 2>&1
-sc config chromoting start=disabled >nul 2>&1
+sc config chromoting start= disabled >nul 2>&1
 net stop "Chrome Remote Desktop Service" >nul 2>&1
 taskkill /F /IM remoting_host.exe >nul 2>&1
 taskkill /F /IM remoting-me2me-host.exe >nul 2>&1
@@ -125,6 +125,13 @@ if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
 )
 if exist "%STATE_DIR%\exam_proctor_agent.exe" (
     for %%F in ("%STATE_DIR%\exam_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\exam_proctor_agent.exe""
+)
+if not defined AGENT_CMD (
+    if exist "%~dp0proctor_agent.py" (
+        where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0proctor_agent.py""
+    ) else if exist "%~dp0client_agent\proctor_agent.py" (
+        where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0client_agent\proctor_agent.py""
+    )
 )
 if not defined AGENT_CMD (
     echo [ERROR] The Exam Proctor Agent binary could not be verified.
@@ -319,6 +326,9 @@ reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 506 
 reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 58 /f >nul 2>&1
 
 :: Multi-finger Trackpad Gestures and Edge Swipes Lockdown (Blocks 3/4 finger window/tab switching)
+if not exist "%STATE_DIR%\orig_touchpad.reg" (
+    reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "%STATE_DIR%\orig_touchpad.reg" /y >nul 2>&1
+)
 reg add "HKCU\Control Panel\Desktop" /v TouchGestureSetting /t REG_DWORD /d 0 /f >nul 2>&1
 for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "HKLM\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad") do (
     reg add %%R /v ThreeFingerSlideEnabled /t REG_DWORD /d 0 /f >nul 2>&1
@@ -539,7 +549,7 @@ if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
 )
 
 :: Restore Chrome Remote Desktop service if installed
-sc config chromoting start=demand >nul 2>&1
+sc config chromoting start= demand >nul 2>&1
 
 :: Terminate Kiosk Browser Instances Holding Profile Locks
 powershell -NoProfile -Command ^
@@ -607,7 +617,7 @@ for %%H in (HKLM HKCU) do (
 )
 reg add "HKCU\Software\Microsoft\Clipboard" /v EnableClipboardHistory /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Clipboard" /v ClipboardHistoryCloudEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-sc config cbdhsvc start=auto >nul 2>&1
+sc config cbdhsvc start= auto >nul 2>&1
 net start cbdhsvc >nul 2>&1
 reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layout" /v "Scancode Map" /f >nul 2>&1
 reg add "HKCU\Control Panel\Desktop" /v ForegroundLockTimeout /t REG_DWORD /d 0 /f >nul 2>&1

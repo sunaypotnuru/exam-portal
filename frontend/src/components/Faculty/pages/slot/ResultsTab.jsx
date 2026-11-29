@@ -11,9 +11,10 @@ export default function ResultsTab({ slot, editor, user }) {
   const toast = useToast();
   const { data, reload } = useAsync(() => (isRestricted ? Promise.resolve({ candidates: [] }) : facultyApi.candidates(slot.id)), [slot.id, isRestricted]);
   const subs = useAsync(() => (isRestricted ? Promise.resolve({ submissions: [] }) : facultyApi.submissions(slot.id)), [slot.id, isRestricted]);
+  const defaultTab = slot?.exam_type === 'MCQ' ? 'mcq' : 'code';
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(null);
-  const [openTab, setOpenTab] = useState('code');
+  const [openTab, setOpenTab] = useState(defaultTab);
   const [marks, setMarks] = useState({});
   const [verify, setVerify] = useState(null);
   const [q, setQ] = useState('');
@@ -48,7 +49,7 @@ export default function ResultsTab({ slot, editor, user }) {
   const regradeSingle = async (roll) => {
     setEvaluatingRoll(roll);
     try {
-      const r = await facultyApi.evaluate(slot.id, roll);
+      const r = await facultyApi.evaluate(slot.id, roll, true);
       toast(`Re-graded ${roll}: score ${r.score}/${r.max_score}`, 'success');
       reload();
       subs.reload();
@@ -62,7 +63,7 @@ export default function ResultsTab({ slot, editor, user }) {
   const evaluateAll = async () => {
     setBusy(true);
     try {
-      const r = await facultyApi.evaluateAll(slot.id);
+      const r = await facultyApi.evaluateAll(slot.id, true);
       const count = r?.results ? Object.keys(r.results).length : 0;
       toast(`Evaluated ${count} submission(s).`, 'success');
       reload();
@@ -75,7 +76,8 @@ export default function ResultsTab({ slot, editor, user }) {
   };
   const saveMarks = async (c) => {
     const m = marks[c.roll_number];
-    const parsedMarks = (m?.marks === '' || m?.marks == null || isNaN(Number(m.marks))) ? null : Number(m.marks);
+    const rawMarks = m?.marks !== undefined ? m.marks : c.faculty_marks;
+    const parsedMarks = (rawMarks === '' || rawMarks == null || isNaN(Number(rawMarks))) ? null : Number(rawMarks);
     try {
       await facultyApi.marks(slot.id, c.roll_number, parsedMarks, m?.remarks ?? subMap[c.roll_number]?.faculty_remarks ?? '');
       toast(`Marks saved for ${c.roll_number}`, 'success');
@@ -192,10 +194,10 @@ export default function ResultsTab({ slot, editor, user }) {
                           disabled={evaluatingRoll === c.roll_number}
                           onClick={() => regradeSingle(c.roll_number)}
                         >
-                          {evaluatingRoll === c.roll_number ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
+                          {evaluatingRoll === c.roll_number ? <Loader2 size={14} className="f-spin" /> : <RotateCcw size={14} />}
                         </button>
                       )}
-                      {c.status !== 'REGISTERED' && <button className="f-icon-btn" title="Open" onClick={() => setOpen(c.roll_number)}><Eye size={15} /></button>}
+                      {c.status !== 'REGISTERED' && <button className="f-icon-btn" title="Open" onClick={() => { setOpenTab(defaultTab); setOpen(c.roll_number); }}><Eye size={15} /></button>}
                       {s && <a className="f-icon-btn" title="Download sealed evidence" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${c.roll_number}/evidence`)}><Download size={15} /></a>}
                     </td>
                   </tr>
@@ -205,7 +207,7 @@ export default function ResultsTab({ slot, editor, user }) {
           </table>
         </div>
       )}
-      {open && <CandidateDrawer slot={slot} roll={open} initialTab={openTab} onClose={() => { setOpen(null); setOpenTab('code'); }} onChanged={() => { reload(); subs.reload(); }} editor={editor} user={user} />}
+      {open && <CandidateDrawer slot={slot} roll={open} initialTab={openTab} onClose={() => { setOpen(null); setOpenTab(defaultTab); }} onChanged={() => { reload(); subs.reload(); }} editor={editor} user={user} />}
       {verify && (
         <Modal title={verify.valid ? 'Evidence container is authentic' : 'Evidence verification FAILED'} onClose={() => setVerify(null)} width={560}>
           {verify.valid ? (

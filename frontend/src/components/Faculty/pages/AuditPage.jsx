@@ -14,13 +14,13 @@ export default function AuditPage() {
   const rows = (data?.audit || []).filter((a) => {
     if (q && !`${a.actor} ${a.action} ${a.target} ${a.slot_id} ${a.ip}`.toLowerCase().includes(q.toLowerCase())) return false;
     if (startDate) {
-      const itemDate = new Date(a.created_at).setHours(0, 0, 0, 0);
-      const filterStart = new Date(startDate).setHours(0, 0, 0, 0);
+      const itemDate = new Date(a.created_at).getTime();
+      const filterStart = new Date(`${startDate}T00:00:00`).getTime();
       if (itemDate < filterStart) return false;
     }
     if (endDate) {
-      const itemDate = new Date(a.created_at).setHours(23, 59, 59, 999);
-      const filterEnd = new Date(endDate).setHours(23, 59, 59, 999);
+      const itemDate = new Date(a.created_at).getTime();
+      const filterEnd = new Date(`${endDate}T23:59:59.999`).getTime();
       if (itemDate > filterEnd) return false;
     }
     return true;
@@ -57,7 +57,7 @@ export default function AuditPage() {
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     document.body.removeChild(downloadAnchor);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
     toast('Audit logs exported to CSV', 'success');
   };
 

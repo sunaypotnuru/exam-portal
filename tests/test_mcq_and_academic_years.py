@@ -145,9 +145,11 @@ def test_mcq_slot_creation_and_jumbling():
     # 3. Anti-cheating: Candidate B sitting next to Candidate A gets a different question order or option order
     paper_b = service.get_student_mcq_paper(slot, cand_b)
     q_ids_b = [q["id"] for q in paper_b["questions"]]
+    opts_a = [[o["id"] for o in q.get("options", [])] for q in sorted(paper_a1["questions"], key=lambda x: x["id"])]
+    opts_b = [[o["id"] for o in q.get("options", [])] for q in sorted(paper_b["questions"], key=lambda x: x["id"])]
     assert (
-        q_ids_a1 != q_ids_b
-    ), f"Candidate A order {q_ids_a1} should differ from Candidate B {q_ids_b} to prevent adjacent cheating!"
+        q_ids_a1 != q_ids_b or opts_a != opts_b
+    ), f"Candidate A order/options should differ from Candidate B to prevent adjacent cheating! A={q_ids_a1} B={q_ids_b}"
 
 
 def test_mcq_auto_grading_and_negative_marking():

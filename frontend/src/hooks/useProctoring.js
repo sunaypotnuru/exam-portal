@@ -26,15 +26,20 @@ import { voiceAnnouncer } from '../services/voice';
  */
 export default function useProctoring({ enabled, onFullscreenChange, onServerResult, onBlocked, onThresholdExceeded }) {
   const cb = useRef({ onFullscreenChange, onServerResult, onBlocked, onThresholdExceeded });
+  const enabledRef = useRef(enabled);
   useEffect(() => {
     cb.current = { onFullscreenChange, onServerResult, onBlocked, onThresholdExceeded };
+    enabledRef.current = enabled;
   });
 
-  // Always keep fullscreen state synchronized even when proctoring traps are paused (e.g. locked)
+  // Keep fullscreen state synchronized when proctoring traps are inactive;
+  // when active, onFs enforces a 1200ms recovery debounce before raising the overlay.
   useEffect(() => {
     const syncFs = () => {
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
+      if (!enabledRef.current || fs) {
+        if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(fs);
+      }
     };
     syncFs();
     document.addEventListener('fullscreenchange', syncFs);
@@ -56,13 +61,14 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const report = (type, detail, extra = {}) => {
       const now = Date.now();
       const minInterval = (type === 'WINDOW_BLUR' || type === 'TAB_SWITCH') ? 4000 : 1400;
-      if (now - (last[type] || 0) < minInterval) return;
+      if (now - (last[type] || 0) < minInterval) return false;
       last[type] = now;
       studentApi.telemetry(type, { detail, ...extra, url: window.location.pathname })
         .then((r) => {
           if (cb.current.onServerResult) cb.current.onServerResult(r);
         })
         .catch(() => {});
+      return true;
     };
 
     const blocked = (msg) => {
@@ -124,8 +130,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       if (document.hidden) {
         tabHiddenAt = Date.now();
         voiceAnnouncer.speak("Warning: Please don't try to switch any tab.", true);
-        report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)');
-        checkStrikes('Tab switched away');
+        if (report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)')) {
+          checkStrikes('Tab switched away');
+        }
       } else if (tabHiddenAt > 0) {
         const awaySecs = Math.max(1, Math.round((Date.now() - tabHiddenAt) / 1000));
         tabHiddenAt = 0;
@@ -138,10 +145,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       clearTimeout(blurTimer);
       blurStartedAt = Date.now();
       blurTimer = setTimeout(() => {
-        if (document.hasFocus()) return;
+        if (document.hasFocus() || document.hidden) return;
         voiceAnnouncer.speak("Warning: Please don't try to switch tabs or leave the exam window.", true);
-        report('WINDOW_BLUR', 'Exam window lost focus to another application');
-        checkStrikes('Window lost focus');
+        if (report('WINDOW_BLUR', 'Exam window lost focus to another application')) {
+          checkStrikes('Window lost focus');
+        }
       }, 500);
     };
 
@@ -286,9 +294,15 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onCopy = (e) => {
       const isAllowed = !!e.target?.closest?.('.monaco-editor, input, textarea, [data-allow-copy="true"], .term');
       if (isAllowed) {
-        // Record copied code into internal editor clipboard to allow internal code duplication
+        // Record copied code/text into internal clipboard (including <input>/<textarea> selection ranges)
         try {
-          const sel = window.getSelection()?.toString() || '';
+          let sel = '';
+          const el = e.target;
+          if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
+            sel = String(el.value || '').slice(el.selectionStart, el.selectionEnd);
+          } else {
+            sel = window.getSelection()?.toString() || '';
+          }
           if (sel) {
             window.__uai_internal_clip = sel;
           }
@@ -372,7 +386,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     // Multi-Vector DevTools & Multi-Monitor Periodic Watchdog
     let devOpen = false;
     let multiMon = false;
-    let debuggerHighSamples = 0;
 
     // Console getter trap for DevTools detection
     const consoleTrapElement = typeof document !== 'undefined' ? document.createElement('div') : null;
@@ -380,8 +393,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       try {
         Object.defineProperty(consoleTrapElement, 'id', {
           get: () => {
-            report('DEVTOOLS_OPENED', 'DevTools console inspection triggered');
-            checkStrikes('Opened DevTools console');
+            if (report('DEVTOOLS_OPENED', 'DevTools console inspection triggered')) {
+              checkStrikes('Opened DevTools console');
+            }
             return '';
           },
         });
@@ -389,43 +403,22 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     }
 
     const poll = setInterval(() => {
-      // Vector 1: Viewport dimension shrinking delta (accounting for devicePixelRatio / zoom)
-      const dpr = window.devicePixelRatio || 1;
-      const wDiffRaw = window.outerWidth - window.innerWidth;
-      const hDiffRaw = window.outerHeight - window.innerHeight;
-      const wDiffScaled = window.outerWidth - window.innerWidth * dpr;
-      const hDiffScaled = window.outerHeight - window.innerHeight * dpr;
-      const w = dpr > 1 && wDiffScaled >= 0 ? Math.min(wDiffRaw, wDiffScaled) : wDiffRaw;
-      const h = dpr > 1 && hDiffScaled >= 0 ? Math.min(hDiffRaw, hDiffScaled) : hDiffRaw;
-      const open = w > 170 * dpr || h > 170 * dpr;
+      // Vector 1: Viewport dimension shrinking delta in CSS pixels when fullscreen (docked inspector)
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      const wDiff = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
+      const hDiff = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
+      const open = isFs && (wDiff > 170 || hDiff > 170);
       if (open && !devOpen) {
-        report('DEVTOOLS_OPENED', `Viewport shrunk by ${Math.round(w)}x${Math.round(h)}px — docked developer tools detected`);
-        checkStrikes('Docked DevTools detected');
+        if (report('DEVTOOLS_OPENED', `Viewport shrunk by ${Math.round(wDiff)}x${Math.round(hDiff)}px — docked developer tools detected`)) {
+          checkStrikes('Docked DevTools detected');
+        }
       }
       devOpen = open;
 
-      // Vector 2: Debugger timing statement trap (require >=3 consecutive high-delta samples)
-      try {
-        const t0 = performance.now();
-        // eslint-disable-next-line no-debugger
-        (function() { debugger; })();
-        const dt = performance.now() - t0;
-        if (dt > 120) {
-          debuggerHighSamples += 1;
-          if (debuggerHighSamples >= 3) {
-            debuggerHighSamples = 0;
-            report('DEVTOOLS_OPENED', `DevTools debugger timing trap triggered (${Math.round(dt)}ms latency)`);
-            checkStrikes('DevTools debugger trap');
-          }
-        } else {
-          debuggerHighSamples = 0;
-        }
-      } catch { /* ignore */ }
-
-      // Vector 3: Console inspection trap
+      // Vector 2: Console inspection trap (reads element.id only when DevTools Console renders the element)
       if (consoleTrapElement) {
         try {
-          console.log('%c', consoleTrapElement);
+          console.log('%s', consoleTrapElement);
         } catch { /* ignore */ }
       }
 

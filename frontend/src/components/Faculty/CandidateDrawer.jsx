@@ -40,7 +40,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [busy, setBusy] = useState(false);
   const [marks, setMarks] = useState('');
   const [remarks, setRemarks] = useState('');
-  const [marksLoaded, setMarksLoaded] = useState(false);
+  const marksLoadedRef = React.useRef(false);
   const [runningCode, setRunningCode] = useState(false);
   const [execResult, setExecResult] = useState(null);
   const [now, setNow] = useState(() => Date.now());
@@ -52,11 +52,19 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   }, []);
 
   useEffect(() => {
-    setMarksLoaded(false);
+    marksLoadedRef.current = false;
+    setTab(initialTab || (slot?.exam_type === 'MCQ' ? 'mcq' : 'code'));
+    setInfo(null);
+    setFile(null);
+    setTelemetry([]);
+    setSnaps([]);
+    setSnapIdx(0);
+    setEvalRes(null);
     setMarks('');
     setRemarks('');
     setExecResult(null);
-  }, [roll]);
+    setShowConsole(false);
+  }, [roll, slot?.id, slot?.exam_type, initialTab]);
   const [customStdin, setCustomStdin] = useState('');
   const [showStdinBox, setShowStdinBox] = useState(false);
   const [showConsole, setShowConsole] = useState(false);
@@ -97,29 +105,49 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     }
   };
 
-  const copyConsoleOutput = () => {
+  const copyConsoleOutput = async () => {
     const textToCopy = [
       execResult?.stdout ? `--- STDOUT ---\n${execResult.stdout}` : '',
       execResult?.stderr ? `--- STDERR ---\n${execResult.stderr}` : '',
     ].filter(Boolean).join('\n\n') || '(no output)';
-    navigator.clipboard.writeText(textToCopy);
-    setCopiedStdout(true);
-    setTimeout(() => setCopiedStdout(false), 2000);
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(textToCopy);
+        copied = true;
+      }
+    } catch { /* fallback */ }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = textToCopy;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch { /* ignore */ }
+    }
+    if (copied) {
+      setCopiedStdout(true);
+      setTimeout(() => setCopiedStdout(false), 2000);
+    }
   };
 
   const syncMarks = React.useCallback((sub, cand) => {
-    if (!marksLoaded) {
+    if (!marksLoadedRef.current) {
       if (sub && sub.faculty_marks !== null && sub.faculty_marks !== undefined) {
         setMarks(String(sub.faculty_marks));
         setRemarks(sub.faculty_remarks || '');
-        setMarksLoaded(true);
+        marksLoadedRef.current = true;
       } else if (cand?.evaluation?.score !== null && cand?.evaluation?.score !== undefined) {
         setMarks(String(cand.evaluation.score));
         setRemarks(cand.evaluation.percentage !== undefined ? `Auto-evaluated: ${cand.evaluation.percentage}%` : '');
-        setMarksLoaded(true);
+        marksLoadedRef.current = true;
       }
     }
-  }, [marksLoaded]);
+  }, []);
 
   const load = async () => {
     try {
@@ -187,8 +215,9 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   }, [tab, file, slot.id, roll]);
 
   useLiveEvent((m) => {
-    if (m.slot_id === slot.id && m.roll_number === roll) {
-      if (['draft_saved', 'candidate_changed', 'submission', 'submission_removed'].includes(m.event)) load();
+    const evRoll = m.roll_number || m.telemetry?.roll_number;
+    if (m.slot_id === slot.id && evRoll === roll) {
+      if (['draft_saved', 'candidate_changed', 'submission', 'submission_removed', 'evaluation'].includes(m.event)) load();
       if (m.event === 'telemetry') loadTelemetry();
       if (m.event === 'candidate_snapshot_updated') setSnapTime(Date.now());
     }
@@ -233,8 +262,9 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     try {
       const r = await facultyApi.evaluate(slot.id, roll);
       setEvalRes(r);
-      setTab('eval');
+      setTab(slot?.exam_type === 'MCQ' ? 'mcq' : 'eval');
       toast(`Score ${r.score}/${r.max_score}`, 'success');
+      await load();
       if (onChanged) onChanged();
     } catch (e) {
       toast(e.message, 'error');
@@ -300,7 +330,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
           <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <CandidateStatus c={c} />
             <SetBadge set={c.assigned_set} />
-            {presence?.focus === false ? (
+            {c.status === 'ACTIVE' && presence?.browser_online && presence?.focus === false ? (
               <span className="focus-pill lost" style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid #f87171', padding: '2px 8px', borderRadius: '4px', fontSize: '.75rem', fontWeight: 700 }}>
                 <AlertTriangle size={12} /> Focus Lost
               </span>
@@ -376,7 +406,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </button>
             )}
 
-            {c.is_paused ? (
+            {slot?.exam_type !== 'MCQ' && slot?.allow_viva_pause !== false && (c.is_paused ? (
               <button
                 className={`f-btn sm f-btn-success ${isExamConcluded ? 'banned' : ''}`}
                 disabled={busy || isExamConcluded}
@@ -396,7 +426,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               >
                 <PauseCircle size={14} /> Pause Viva
               </button>
-            )}
+            ))}
 
             <button
               className={`f-btn sm f-btn-ghost-danger ${isExamConcluded ? 'banned' : ''}`}
@@ -482,7 +512,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </button>
             )}
 
-            {isEditor && c.status === 'SUBMITTED' && (
+            {isEditor && c.status === 'SUBMITTED' && slot?.exam_type !== 'MCQ' && (
               <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}>
                 <Download size={14} /> Evidence
               </a>
@@ -670,15 +700,23 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                   style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
                   title={file}
                 />
-              ) : file && /\.(png|jpe?g|gif|webp|ico|svg)$/i.test(file) ? (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#0f172a', padding: 16 }}>
-                  <img
-                    src={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
-                    alt={file}
-                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }}
-                  />
-                </div>
-              ) : (
+              ) : file && /\.(png|jpe?g|gif|webp|ico|svg)$/i.test(file) ? (() => {
+                const rawImg = tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '');
+                const imgSrc = rawImg.startsWith('data:')
+                  ? rawImg
+                  : file.toLowerCase().endsWith('.svg')
+                    ? `data:image/svg+xml;utf8,${encodeURIComponent(rawImg)}`
+                    : rawImg;
+                return (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#0f172a', padding: 16 }}>
+                    <img
+                      src={imgSrc}
+                      alt={file}
+                      style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }}
+                    />
+                  </div>
+                );
+              })() : (
                 <Editor height="100%"
                   theme="vs"
                   path={`review/${roll}/${tab}/${file || 'none'}`} language={lang(file)}
@@ -786,7 +824,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <input
                   type="text"
                   className="f-input sm"
-                  style={{ flex: 1, background: '#111827', color: '#fff', borderColor: '#334155' }}
+                  style={{ flex: 1, background: '#ffffff', color: '#0f172a', borderColor: '#cbd5e1' }}
                   placeholder={info?.submission ? 'Viva / evaluation remarks...' : 'Candidate not submitted yet (use Force Submit or wait for completion)'}
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
@@ -861,12 +899,14 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <div className="f-stat-icon"><FlaskConical size={20} /></div>
                 <div>
                   <div className="f-stat-val">
-                    {info?.submission?.test_results
-                      ? (typeof info.submission.test_results === 'string'
-                          ? JSON.parse(info.submission.test_results || '[]')
-                          : (info.submission.test_results || [])
-                        ).filter((x) => x.passed).length
-                      : (evalRes?.results?.filter((x) => x.passed).length ?? '—')}
+                    {(() => {
+                      const rawResults = info?.submission?.evaluation?.results ?? info?.submission?.test_results;
+                      if (rawResults) {
+                        const parsed = typeof rawResults === 'string' ? (() => { try { return JSON.parse(rawResults || '[]'); } catch { return []; } })() : rawResults;
+                        if (Array.isArray(parsed)) return parsed.filter((x) => x.passed).length;
+                      }
+                      return evalRes?.results?.filter((x) => x.passed).length ?? '—';
+                    })()}
                   </div>
                   <div className="f-stat-label">Passed Test Cases</div>
                 </div>

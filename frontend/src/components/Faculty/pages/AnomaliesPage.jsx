@@ -39,6 +39,11 @@ export default function AnomaliesPage({ go }) {
   }, [data, liveEvents]);
 
   const lock = async (t) => {
+    const s = slotMap[t.slot_id];
+    if (s && s.status !== 'LAUNCHED') {
+      toast('Cannot lock candidate: slot is not currently LIVE.', 'warn');
+      return;
+    }
     const reason = window.prompt(`Lock ${t.roll_number}? Reason (shown to the student):`, `Locked for ${t.details?.label || t.event_type}`);
     if (reason === null) return;
     try { await facultyApi.cand(t.slot_id, t.roll_number, 'lock', { reason }); toast(`${t.roll_number} locked.`, 'success'); } catch (e) { toast(e.message, 'error'); }

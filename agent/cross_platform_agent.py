@@ -81,22 +81,40 @@ def terminate_unauthorized_process(pid: int, name: str = "", path: str = "") -> 
     """Universal unauthorized process termination across Windows, Linux, and macOS."""
     os_name = get_current_os()
     if os_name == "windows":
-        # Windows: taskkill and TerminateProcess
+        try:
+            procs = agent_windows.pa._process_snapshot() if hasattr(agent_windows.pa, "_process_snapshot") else None
+            hidden_kw = agent_windows.pa._hidden_spawn_kwargs() if hasattr(agent_windows.pa, "_hidden_spawn_kwargs") else {}
+        except Exception:
+            procs = None
+            hidden_kw = {}
         killed = False
         if name:
             try:
                 img = name if name.lower().endswith(".exe") else f"{name}.exe"
-                res = subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+                res = subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, **hidden_kw)
                 if res.returncode == 0:
                     killed = True
             except Exception:
                 pass
         try:
-            res = subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            res = subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, **hidden_kw)
             if res.returncode == 0:
                 killed = True
         except Exception:
             pass
+        if not killed and pid:
+            try:
+                import ctypes
+                k32 = ctypes.windll.kernel32
+                h = k32.OpenProcess(0x0001, False, int(pid))
+                if h:
+                    try:
+                        if k32.TerminateProcess(h, 1):
+                            killed = True
+                    finally:
+                        k32.CloseHandle(h)
+            except Exception:
+                pass
         return killed
     elif os_name == "macos":
         # macOS: kill_tree (SIGKILL) + pkill -9 -P
@@ -125,11 +143,11 @@ def count_connected_monitors() -> int:
 
 
 def compute_agent_key(slot_id: str, roll_number: str, secret_key: bytes) -> str:
-    """Computes the HMAC-SHA256 signature for agent heartbeat authentication."""
+    """Computes the HMAC-SHA256 signature matching backend/security.py agent_key()."""
     import base64
-    msg = f"agent|{slot_id}|{roll_number.upper()}".encode("utf-8")
+    msg = f"agent|{slot_id.strip()}|{roll_number.strip().upper()}".encode("utf-8")
     sig = hmac.new(secret_key, msg, hashlib.sha256).digest()
-    return base64.b64encode(sig).decode("ascii").rstrip("=")[:32]
+    return base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
 
 
 def verify_agent_key(slot_id: str, roll_number: str, key: str, secret_key: bytes) -> bool:

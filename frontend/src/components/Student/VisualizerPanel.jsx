@@ -65,7 +65,7 @@ export default function VisualizerPanel({
   }, [selectedHtml, htmlFiles]);
 
   const doc = useMemo(() => {
-    if (!activeHtmlPath || !contents[activeHtmlPath]) {
+    if (!activeHtmlPath || contents[activeHtmlPath] === undefined) {
       return `<p style="font-family:sans-serif;color:${theme === 'dark' ? '#94a3b8' : '#64748b'};padding:20px;text-align:center;">Loading preview...</p>`;
     }
     return bundle(contents[activeHtmlPath], contents, theme);

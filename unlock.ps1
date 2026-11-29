@@ -117,7 +117,7 @@ public class Win32Unlock {
             tk.dwFlags = 58;
             IntPtr pTk = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TOGGLEKEYS)));
             Marshal.StructureToPtr(tk, pTk, false);
-            SystemParametersInfoW(0x0034, (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), pTk, 3);
+            SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), pTk, 3);
             Marshal.FreeHGlobal(pTk);
         } catch {}
     }
@@ -125,7 +125,18 @@ public class Win32Unlock {
 "@
 try { Add-Type -TypeDefinition $code -Language CSharp -ErrorAction SilentlyContinue; [Win32Unlock]::Reset() } catch {}
 
-# 6. Restore Precision Touchpad & Multi-finger gestures
+# 6. Restore Winlogon AutoRestartShell, crash RunOnce, firewall rules, and audio/Bluetooth services
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'UAIExamCrashRecovery' -ErrorAction SilentlyContinue
+Get-NetFirewallRule -DisplayName '*UAI Exam*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound 2>$null | Out-Null
+sc.exe config cbdhsvc start= auto 2>$null | Out-Null
+net start cbdhsvc 2>$null | Out-Null
+net start bthserv 2>$null | Out-Null
+net start Audiosrv 2>$null | Out-Null
+Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue
+
+# 7. Restore Precision Touchpad & Multi-finger gestures
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'TouchGestureSetting' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
 foreach ($p in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad')) {
     if (-not (Test-Path $p)) { New-Item -Path $p -Force -ErrorAction SilentlyContinue | Out-Null }

@@ -133,6 +133,15 @@ declare namespace JSX {
   }
 }
 
+try {
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    sessionStorage.removeItem('uai_chunk_reloaded');
+    sessionStorage.removeItem('uai_chunk_err_reloaded');
+  }
+} catch {
+  /* ignore */
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary>

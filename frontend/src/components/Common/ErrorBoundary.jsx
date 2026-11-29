@@ -30,6 +30,7 @@ export default class ErrorBoundary extends React.Component {
       error?.message &&
       (error.message.includes('dynamically imported module') ||
         error.message.includes('Loading chunk') ||
+        error.message.includes('Importing a module script failed') ||
         error.message.includes('Failed to fetch'));
 
     if (isChunkError && typeof window !== 'undefined') {
@@ -48,6 +49,12 @@ export default class ErrorBoundary extends React.Component {
     this.startCountdown();
   }
 
+  componentDidUpdate(_prevProps, prevState) {
+    if (prevState.countdown > 0 && this.state.countdown === 0 && !this.state.paused && this.state.hasError) {
+      this.handleReload();
+    }
+  }
+
   componentWillUnmount() {
     if (this.timer) clearInterval(this.timer);
   }
@@ -59,7 +66,6 @@ export default class ErrorBoundary extends React.Component {
         if (prev.paused) return prev;
         if (prev.countdown <= 1) {
           clearInterval(this.timer);
-          this.handleReload();
           return { ...prev, countdown: 0 };
         }
         return { ...prev, countdown: prev.countdown - 1 };
@@ -80,7 +86,14 @@ export default class ErrorBoundary extends React.Component {
       localStorage.removeItem('uai_student_token');
       localStorage.removeItem('uai_faculty_token');
       sessionStorage.clear();
-      window.location.href = '/';
+      const path = window.location.pathname.toLowerCase();
+      if (path.startsWith('/faculty')) {
+        window.location.href = '/faculty';
+      } else if (path.startsWith('/unlock')) {
+        window.location.href = '/unlock';
+      } else {
+        window.location.href = '/';
+      }
     } catch {
       window.location.reload();
     }

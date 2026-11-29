@@ -131,7 +131,11 @@ export default function StudentsPage({ user }) {
   const addBulk = () => {
     const targetCohort = bulkCohort || currentDefaultYear;
     const targetDept = bulkDept || currentDefaultDept;
-    const students = bulk.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const rawLines = bulk.split('\n').map((l) => l.trim()).filter(Boolean);
+    const dataLines = rawLines.length && /^(?:roll(?:[_\s]?no|number)?|student[_\s]?id)\b/i.test(rawLines[0].split(/[,\t]/)[0].trim())
+      ? rawLines.slice(1)
+      : rawLines;
+    const students = dataLines.map((l) => {
       const [roll_number, full_name, password, section, dept, yr] = l.split(/[,\t]/).map((x) => (x || '').trim());
       const cleanRoll = (roll_number || '').toUpperCase();
       const autoPw = cleanRoll.length >= 5 ? `exam${cleanRoll.slice(-5)}` : 'exam2026';
@@ -224,7 +228,7 @@ export default function StudentsPage({ user }) {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
     toast('Student directory exported to CSV with passwords', 'success');
   };
 

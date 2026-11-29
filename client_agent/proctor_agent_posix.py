@@ -1253,6 +1253,8 @@ class MacEventTap:
         cf.CFMachPortCreateRunLoopSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
         cf.CFRunLoopGetCurrent.restype = ctypes.c_void_p
         cf.CFRunLoopAddSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFRunLoopStop.argtypes = [ctypes.c_void_p]
+        cf.CFRunLoopStop.restype = None
         cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
         cf.CFRunLoopRunInMode.restype = ctypes.c_int32
         modes = ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes")
@@ -1729,15 +1731,27 @@ def _make_watchdog_class():
         def _close_blacklisted_browser_windows(self) -> None:
             """Close extra Chrome windows outside the designated exam kiosk window."""
             if IS_MAC:
-                script = '''
+                srv_host = (self._server_host or "").split(":")[0].replace('"', "")
+                script = f'''
                 tell application "System Events"
                     if exists (processes where name is "Google Chrome") then
                         tell application "Google Chrome"
                             set winList to every window
                             repeat with w in winList
-                                set wt to (title of w) as text
+                                set wt to ""
+                                set wu to ""
+                                try
+                                    set wt to (title of w) as text
+                                end try
+                                try
+                                    set wu to (URL of active tab of w) as text
+                                end try
                                 set isExam to false
-                                if wt contains "UAI Lab" or wt contains "Exam" or wt contains "Lockdown" or wt contains "Examination" then
+                                if wt is "" or wt is "Untitled" or wt contains "Loading" then
+                                    set isExam to true
+                                else if wt contains "UAI Lab" or wt contains "Exam" or wt contains "Lockdown" or wt contains "Examination" then
+                                    set isExam to true
+                                else if "{srv_host}" is not "" and wu contains "{srv_host}" then
                                     set isExam to true
                                 end if
                                 if not isExam then
@@ -2033,16 +2047,26 @@ def _make_watchdog_class():
                             else:
                                 # Internal trackpad: enable 2-finger vertical scroll for code editing,
                                 # while strictly blocking horizontal swiping & multi-touch gesture navigation
-                                self._dock_saved[f"xinput:{dev_id}:libinput Horizontal Scroll Enabled"] = "1"
+                                rc_h, cur_h = _run(["xinput", "list-props", dev_id], as_user=True)
+                                orig_horiz = "1"
+                                orig_scroll = "1, 0, 0"
+                                if rc_h == 0 and cur_h:
+                                    for pline in cur_h.splitlines():
+                                        if "libinput Horizontal Scroll Enabled (" in pline and ":" in pline:
+                                            orig_horiz = pline.split(":", 1)[1].strip().split()[0] or "1"
+                                        elif "libinput Scroll Method Enabled (" in pline and ":" in pline:
+                                            orig_scroll = pline.split(":", 1)[1].strip() or "1, 0, 0"
+                                self._dock_saved[f"xinput:{dev_id}:libinput Horizontal Scroll Enabled"] = orig_horiz
                                 _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "0"], as_user=True)
-                                self._dock_saved[f"xinput:{dev_id}:libinput Scroll Method Enabled"] = "1, 0, 0"
+                                self._dock_saved[f"xinput:{dev_id}:libinput Scroll Method Enabled"] = orig_scroll
                                 _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "1", "0", "0"], as_user=True)
             else:
                 return
 
+            state_dir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
             try:
-                os.makedirs(self.state_dir, exist_ok=True)
-                with open(os.path.join(self.state_dir, "dock_state.json"), "w") as fh:
+                os.makedirs(state_dir, exist_ok=True)
+                with open(os.path.join(state_dir, "dock_state.json"), "w") as fh:
                     json.dump(self._dock_saved, fh)
             except OSError:
                 pass
@@ -2050,9 +2074,10 @@ def _make_watchdog_class():
         def _dock_restore(self) -> None:
             if not IS_MAC and not IS_LINUX:
                 return
+            state_dir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
             saved = self._dock_saved
             if not saved:
-                path = os.path.join(self.state_dir, "dock_state.json")
+                path = os.path.join(state_dir, "dock_state.json")
                 try:
                     with open(path) as fh:
                         saved = json.load(fh)
@@ -2101,9 +2126,13 @@ def _make_watchdog_class():
                         if prop == "Device Enabled":
                             _run(["xinput", "set-prop", dev_id, "Device Enabled", "1"], as_user=True)
                         elif prop == "libinput Horizontal Scroll Enabled":
-                            _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", "1"], as_user=True)
+                            val = str(v).strip() if v is not None else "1"
+                            _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", val or "1"], as_user=True)
                         elif prop == "libinput Scroll Method Enabled":
-                            _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled", "1", "0", "0"], as_user=True)
+                            parts = [p.strip() for p in str(v or "1, 0, 0").split(",") if p.strip()]
+                            if len(parts) < 3:
+                                parts = ["1", "0", "0"]
+                            _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled"] + parts[:3], as_user=True)
                         elif prop == "libinput Tapping Enabled":
                             _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "1"], as_user=True)
                 unmapped = saved.get("x11:unmapped_panels")
@@ -2114,7 +2143,7 @@ def _make_watchdog_class():
 
             self._dock_saved = {}
             try:
-                os.unlink(os.path.join(self.state_dir, "dock_state.json"))
+                os.unlink(os.path.join(state_dir, "dock_state.json"))
             except OSError:
                 pass
 

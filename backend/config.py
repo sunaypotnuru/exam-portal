@@ -69,8 +69,8 @@ def env_str(name: str, default: str = "") -> str:
             except Exception as exc:
                 logger.warning(f"Could not read secret file {p} for {name}: {exc}")
 
-    if val is not None:
-        return val.strip()
+    if val is not None and not val.strip():
+        return default
     return default
 
 

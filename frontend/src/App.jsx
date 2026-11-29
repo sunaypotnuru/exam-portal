@@ -9,8 +9,10 @@ const UnlockPortal = lazyRetry(() => import('./components/Student/UnlockPortal')
 const getRoute = () => {
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase();
-  if (path.startsWith('/unlock') || hash.includes('unlock')) return 'unlock';
-  if (path.startsWith('/faculty') || hash.includes('faculty')) return 'faculty';
+  if (path.startsWith('/unlock')) return 'unlock';
+  if (path.startsWith('/faculty')) return 'faculty';
+  if (hash === '#unlock' || hash.startsWith('#/unlock')) return 'unlock';
+  if (hash === '#faculty' || hash.startsWith('#/faculty')) return 'faculty';
   return 'student';
 };
 

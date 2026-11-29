@@ -114,9 +114,9 @@ def package_draft_files(
     key_bytes = (
         secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
     )
-    file_entries: List[Tuple[str, bytes]] = []
+    deduped_entries: Dict[str, bytes] = {}
 
-    # 1. Filter and prepare entries
+    # 1. Filter and prepare entries (deduplicating rel_path, latest wins)
     for item in draft_files:
         if not isinstance(item, dict) or item.get("is_directory"):
             continue
@@ -152,10 +152,12 @@ def package_draft_files(
                 content_bytes = raw_content.encode("utf-8")
         else:
             content_bytes = raw_content or b""
-        file_entries.append((rel_path, content_bytes))
+        deduped_entries[rel_path] = content_bytes
 
     # Sort files deterministically
-    file_entries.sort(key=lambda x: x[0])
+    file_entries: List[Tuple[str, bytes]] = sorted(
+        deduped_entries.items(), key=lambda x: x[0]
+    )
     total_files = len(file_entries)
 
     # 2. Build Layer 2: In-Memory ZIP Buffer

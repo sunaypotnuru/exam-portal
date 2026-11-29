@@ -83,12 +83,16 @@ export default function WebcamCapture() {
      * Periodic baseline snapshot upload (immediate upon start and every 60 seconds).
      */
     let hasCapturedBaseline = false;
+    let baselineRetryTimerId = null;
+    let pollReadyTimerId = null;
+    let readyDelayTimerId = null;
     const captureBaselineSnapshot = () => {
       if (!alive || !videoRef.current || !canvasRef.current) return;
       const video = videoRef.current;
       const canvas = canvasRef.current;
       if (video.readyState < 2) {
-        setTimeout(captureBaselineSnapshot, 500);
+        if (baselineRetryTimerId) clearTimeout(baselineRetryTimerId);
+        baselineRetryTimerId = setTimeout(captureBaselineSnapshot, 500);
         return;
       }
 
@@ -380,16 +384,19 @@ export default function WebcamCapture() {
         if (videoRef.current) {
           const video = videoRef.current;
           video.srcObject = stream;
+          const scheduleBaseline = () => {
+            if (!alive || hasCapturedBaseline) return;
+            if (readyDelayTimerId) clearTimeout(readyDelayTimerId);
+            readyDelayTimerId = setTimeout(captureBaselineSnapshot, 600);
+          };
           const onReady = () => {
             if (!alive) return;
             video.play().catch(() => {});
-            setTimeout(captureBaselineSnapshot, 600);
+            scheduleBaseline();
           };
           video.onloadedmetadata = onReady;
           video.oncanplay = onReady;
-          video.play().then(() => {
-            setTimeout(captureBaselineSnapshot, 600);
-          }).catch(() => {});
+          video.play().catch(() => {});
 
           // Fallback poll in case onloadedmetadata or canplay was already fired
           let attempts = 0;
@@ -398,10 +405,10 @@ export default function WebcamCapture() {
             if (video.readyState >= 2) {
               captureBaselineSnapshot();
             } else if (attempts++ < 15) {
-              setTimeout(pollReady, 500);
+              pollReadyTimerId = setTimeout(pollReady, 500);
             }
           };
-          setTimeout(pollReady, 800);
+          pollReadyTimerId = setTimeout(pollReady, 800);
         }
 
         // Web Audio API Voice Activity Detector
@@ -480,6 +487,9 @@ export default function WebcamCapture() {
 
     return () => {
       alive = false;
+      if (baselineRetryTimerId) clearTimeout(baselineRetryTimerId);
+      if (pollReadyTimerId) clearTimeout(pollReadyTimerId);
+      if (readyDelayTimerId) clearTimeout(readyDelayTimerId);
       if (baselineTimerId) clearInterval(baselineTimerId);
       if (analysisTimerId) clearInterval(analysisTimerId);
       if (audioTimerId) clearInterval(audioTimerId);

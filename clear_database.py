@@ -40,12 +40,14 @@ def purge_database(dry_run: bool = False):
     
     # 2. Audit current counts
     tables_to_clear = [
-        "submission_files",
-        "submissions",
-        "telemetry",
+        "final_submissions",
+        "code_drafts",
+        "code_snapshots",
+        "security_telemetry",
+        "broadcast_messages",
+        "question_sets",
         "candidates",
         "exam_slots",
-        "evaluation_jobs",
         "audit_log",
     ]
     
@@ -71,7 +73,7 @@ def purge_database(dry_run: bool = False):
     logger.info("Purging records...")
     
     # Delete child tables first (foreign keys)
-    for t in ["submission_files", "submissions", "telemetry", "candidates", "evaluation_jobs"]:
+    for t in ["final_submissions", "code_drafts", "code_snapshots", "security_telemetry", "broadcast_messages", "question_sets", "candidates"]:
         try:
             # PostgREST delete with neq null / gte '' matches all rows
             deleted = repo.delete(t, [("id", "neq", "_never_match_id_")])

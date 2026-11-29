@@ -11,19 +11,20 @@ export default function SlotAnomaliesTab({ slot, go }) {
 
   useLiveEvent((m) => {
     if (m.event === 'telemetry' && m.slot_id === slot.id && m.telemetry) {
-      setLiveEvents((r) => [m.telemetry, ...r]);
+      setLiveEvents((r) => [{ ...m.telemetry, _slot_id: m.slot_id }, ...r]);
     }
   }, [slot.id]);
 
   const rows = useMemo(() => {
     const initial = data?.telemetry || [];
-    if (!liveEvents.length) return initial;
+    const scopedLive = liveEvents.filter((e) => (e._slot_id || e.slot_id) === slot.id);
+    if (!scopedLive.length) return initial;
     const seen = new Set();
-    return [...liveEvents, ...initial].filter((t) => {
+    return [...scopedLive, ...initial].filter((t) => {
       const id = t.id || `${t.timestamp}-${t.roll_number}-${t.event_type}`;
       return seen.has(id) ? false : seen.add(id);
     });
-  }, [data, liveEvents]);
+  }, [data, liveEvents, slot.id]);
 
   const lock = async (t) => {
     const reason = window.prompt(`Lock ${t.roll_number}? Reason shown to the student:`, `Locked for ${t.details?.label || t.event_type}`);

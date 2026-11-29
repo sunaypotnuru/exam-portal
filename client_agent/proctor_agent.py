@@ -77,6 +77,27 @@ if IS_WINDOWS:
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    try:
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.EnableWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+        user32.EnableWindow.restype = wintypes.BOOL
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        user32.GetSystemMenu.argtypes = [wintypes.HWND, wintypes.BOOL]
+        user32.GetSystemMenu.restype = wintypes.HMENU
+        user32.EnableMenuItem.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.UINT]
+        user32.EnableMenuItem.restype = wintypes.BOOL
+        user32.DeleteMenu.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.UINT]
+        user32.DeleteMenu.restype = wintypes.BOOL
+        user32.LockSetForegroundWindow.argtypes = [wintypes.UINT]
+        user32.LockSetForegroundWindow.restype = wintypes.BOOL
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.DestroyWindow.restype = wintypes.BOOL
+        kernel32.GetConsoleWindow.argtypes = []
+        kernel32.GetConsoleWindow.restype = wintypes.HWND
+    except Exception:
+        pass
 else:
     class _DummyWinDLL:
         def __getattr__(self, name):
@@ -1630,7 +1651,7 @@ def _keyboard_proc(n_code, w_param, l_param):
                 desc = "Alt+PrintScreen blocked" if alt else "PrintScreen blocked"
                 blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", desc, "Screenshots are prohibited.")
             # 3. Browser DevTools & Inspection shortcuts
-            elif vk == VK["F12"] or (ctrl and shift and vk in (ord("I"), ord("J"), ord("C"), ord("M"), ord("K"), ord("E"), ord("P"))) or (ctrl and not alt and vk == ord("U")):
+            elif vk == VK["F12"] or (ctrl and shift and not alt and vk in (ord("I"), ord("J"), ord("C"), ord("M"), ord("K"), ord("E"), ord("P"))) or (ctrl and not alt and vk == ord("U")):
                 blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
             # 4. Function keys (F1 - F12) & browser navigation bypasses
             elif vk == VK["F1"]:
@@ -1667,7 +1688,7 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif shift and vk == VK["INSERT"]:
                 blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
             elif vk in (ord("V"), ord("X")):
-                is_rmenu = _down(VK["RMENU"]) or bool((flags & LLKHF_EXTENDED) and vk == VK["RMENU"])
+                is_rmenu = _down(VK["RMENU"])
                 is_lmenu = _down(VK["LMENU"])
                 if ctrl:
                     if is_rmenu:
@@ -1791,7 +1812,7 @@ class DesktopIsolationManager:
 # Watchdog
 # -----------------------------------------------------------------------------
 class Watchdog:
-    def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: str, ca_cert: Optional[str] = None, isolated_desktop: bool = False):
+    def __init__(self, server: str, slot_id: str, roll: str, key: str, state_dir: Optional[str] = None, ca_cert: Optional[str] = None, isolated_desktop: bool = False):
         server_str = server.strip().rstrip("/")
         if not server_str.startswith("http://") and not server_str.startswith("https://"):
             server_str = f"http://{server_str}"
@@ -1800,7 +1821,17 @@ class Watchdog:
         self.slot_id = slot_id
         self.roll = roll.upper()
         self.key = key
+        if not state_dir:
+            if IS_WINDOWS:
+                state_dir = os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "UAIExam")
+            else:
+                state_dir = os.path.join(os.path.expanduser("~"), ".uai_exam")
         self.state_dir = state_dir
+        self._stopped = False
+        self._blanker_rects: Optional[List[Tuple[int, int, int, int]]] = None
+        self._blanker_lock = threading.Lock()
+        self._blanker_thread: Optional[threading.Thread] = None
+        self._blanker_stop_ev = threading.Event()
         self.ca_cert = ca_cert
         self.isolated_desktop = isolated_desktop
         self._desktop_isolation = DesktopIsolationManager() if (isolated_desktop and IS_WINDOWS) else None
@@ -2084,7 +2115,7 @@ class Watchdog:
                 pass
 
     def _write_flag(self) -> None:
-        target_dirs = [self.state_dir]
+        target_dirs = [self.state_dir] if self.state_dir else []
         if IS_WINDOWS:
             prog_data = os.environ.get("ProgramData", "C:\\ProgramData")
             target_dirs.extend([
@@ -2650,19 +2681,64 @@ class Watchdog:
                         force_window_foreground(hwnd)
                         break
 
+    def _blanker_thread_loop(self) -> None:
+        """Runs on a single dedicated thread so CreateWindowExW and DestroyWindow never cross threads."""
+        _attach_interactive_desktop()
+        last_rects: List[Tuple[int, int, int, int]] = []
+        msg = wintypes.MSG()
+        while not self._blanker_stop_ev.is_set() and self.running:
+            with self._blanker_lock:
+                desired = list(self._blanker_rects) if self._blanker_rects is not None else []
+            if desired != last_rects:
+                if len(desired) == len(self._secondary_blankers) and desired:
+                    for hwnd, (bx, by, bw, bh) in zip(self._secondary_blankers, desired):
+                        if user32.IsWindow(hwnd):
+                            user32.SetWindowPos(hwnd, wintypes.HWND(-1), bx, by, bw, bh, 0x0040)
+                else:
+                    for hwnd in self._secondary_blankers:
+                        try:
+                            user32.DestroyWindow(hwnd)
+                        except Exception:
+                            pass
+                    self._secondary_blankers.clear()
+                    for left, top, width, height in desired:
+                        hwnd = user32.CreateWindowExW(
+                            0x00000008 | 0x00000080,  # WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+                            "STATIC",
+                            "UAI Exam - Secondary Display Disabled",
+                            0x90000000 | 0x00000004,  # WS_VISIBLE | WS_POPUP | SS_BLACKRECT
+                            left, top, width, height,
+                            None, None, None, None
+                        )
+                        if hwnd:
+                            user32.SetWindowPos(hwnd, wintypes.HWND(-1), left, top, width, height, 0x0040)
+                            self._secondary_blankers.append(hwnd)
+                last_rects = desired
+            elif self._secondary_blankers and desired:
+                for hwnd, (bx, by, bw, bh) in zip(self._secondary_blankers, desired):
+                    if user32.IsWindow(hwnd):
+                        user32.SetWindowPos(hwnd, wintypes.HWND(-1), bx, by, bw, bh, 0x0040)
+            try:
+                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+            except Exception:
+                pass
+            time.sleep(0.2)
+        for hwnd in self._secondary_blankers:
+            try:
+                user32.DestroyWindow(hwnd)
+            except Exception:
+                pass
+        self._secondary_blankers.clear()
+
     def _ensure_secondary_blankers(self, c_monitors: int) -> None:
-        """Covers all secondary monitors with a topmost solid black window to prevent viewing cheat materials."""
+        """Covers all secondary monitors with a topmost solid black window on a dedicated message-loop thread."""
         if not IS_WINDOWS:
             return
         if c_monitors <= 1:
-            if self._secondary_blankers:
-                for hwnd in self._secondary_blankers:
-                    try:
-                        user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
-                        user32.DestroyWindow(hwnd)
-                    except Exception:
-                        pass
-                self._secondary_blankers.clear()
+            with self._blanker_lock:
+                self._blanker_rects = []
             return
 
         non_primary_rects: List[Tuple[int, int, int, int]] = []
@@ -2684,43 +2760,14 @@ class Watchdog:
         MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
         user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(_enum_cb), 0)
 
-        if not non_primary_rects:
-            if self._secondary_blankers:
-                for hwnd in self._secondary_blankers:
-                    try:
-                        user32.PostMessageW(hwnd, 0x0010, 0, 0)
-                        user32.DestroyWindow(hwnd)
-                    except Exception:
-                        pass
-                self._secondary_blankers.clear()
-            return
-
-        if len(self._secondary_blankers) == len(non_primary_rects) and self._secondary_blankers:
-            for hwnd, (bx, by, bw, bh) in zip(self._secondary_blankers, non_primary_rects):
-                if user32.IsWindow(hwnd):
-                    user32.SetWindowPos(hwnd, wintypes.HWND(-1), bx, by, bw, bh, 0x0040)
-            return
-
-        for hwnd in self._secondary_blankers:
-            try:
-                user32.PostMessageW(hwnd, 0x0010, 0, 0)
-                user32.DestroyWindow(hwnd)
-            except Exception:
-                pass
-        self._secondary_blankers.clear()
-
-        for left, top, width, height in non_primary_rects:
-            hwnd = user32.CreateWindowExW(
-                0x00000008 | 0x00000080,  # WS_EX_TOPMOST | WS_EX_TOOLWINDOW
-                "STATIC",
-                "UAI Exam - Secondary Display Disabled",
-                0x90000000 | 0x00000004,  # WS_VISIBLE | WS_POPUP | SS_BLACKRECT
-                left, top, width, height,
-                None, None, None, None
-            )
-            if hwnd:
-                user32.SetWindowPos(hwnd, wintypes.HWND(-1), left, top, width, height, 0x0040)
-                self._secondary_blankers.append(hwnd)
+        with self._blanker_lock:
+            self._blanker_rects = non_primary_rects
+            if non_primary_rects and (self._blanker_thread is None or not self._blanker_thread.is_alive()):
+                self._blanker_stop_ev.clear()
+                t = threading.Thread(target=self._blanker_thread_loop, daemon=True, name="blanker")
+                t.start()
+                self._blanker_thread = t
+                self._worker_threads.append(t)
 
     def _close_blacklisted_browser_windows(self) -> None:
         """Close extra Chrome/Edge windows outside the designated exam kiosk window."""
@@ -3046,7 +3093,7 @@ class Watchdog:
                 "if ($devices) { "
                 "    foreach ($d in $devices) { Write-Output $d.FriendlyName }; "
                 "    $devices | Disable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; "
-                "    net stop bthserv /y >nul 2>&1 "
+                "    net stop bthserv /y *> $null "
                 "}"
             )
             proc = subprocess.run(
@@ -3383,15 +3430,24 @@ class Watchdog:
                         winreg.SetValueEx(key, val_name, 0, val_type, val)
                 except OSError:
                     pass
-                for sid in hku_sids:
-                    try:
-                        with winreg.OpenKey(winreg.HKEY_USERS, f"{sid}\\{subkey}", 0, winreg.KEY_SET_VALUE) as key:
-                            winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
-                    except OSError:
-                        pass
+        for subkey, val_name, default_val in acc_defaults:
+            for sid in hku_sids:
+                try:
+                    with winreg.OpenKey(winreg.HKEY_USERS, f"{sid}\\{subkey}", 0, winreg.KEY_SET_VALUE) as key:
+                        winreg.SetValueEx(key, val_name, 0, winreg.REG_SZ, default_val)
+                except OSError:
+                    pass
 
         try:
             restore_touchpad_gestures()
+            if state_dir and not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+                tp_reg = os.path.join(state_dir, "orig_touchpad.reg")
+                if os.path.isfile(tp_reg):
+                    subprocess.run(
+                        ["reg", "import", tp_reg],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+                        **_hidden_spawn_kwargs(),
+                    )
         except Exception:
             pass
 
@@ -3462,7 +3518,7 @@ class Watchdog:
 
         try:
             # Re-enable Clipboard User Service, Bluetooth support service, Windows Audio service & endpoints
-            subprocess.run(["sc", "config", "cbdhsvc", "start=auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
+            subprocess.run(["sc", "config", "cbdhsvc", "start=", "auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             subprocess.run(["net", "start", "cbdhsvc"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             subprocess.run(["net", "start", "bthserv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
             subprocess.run(["net", "start", "Audiosrv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
@@ -3589,6 +3645,9 @@ class Watchdog:
 
     def stop(self) -> None:
         global _hook_handle, _mouse_hook_handle, _hook_thread_id, _winevent_hook
+        if getattr(self, "_stopped", False):
+            return
+        self._stopped = True
         if not self.running and not self.enforcing:
             if IS_WINDOWS and _winevent_hook:
                 try:
@@ -3608,11 +3667,6 @@ class Watchdog:
                 except Exception:
                     pass
                 _mouse_hook_handle = None
-            self._restore_system_policies(self.state_dir)
-            if IS_WINDOWS:
-                restore_taskbar_global()
-                restore_topmost_windows()
-                restore_touchpad_gestures()
             return
         
         # Restore taskbar, windows, and touchpad gestures before stopping
@@ -3669,14 +3723,13 @@ class Watchdog:
             except Exception:
                 pass
 
-        # 3. Destroy secondary display blankers
-        if IS_WINDOWS and self._secondary_blankers:
-            for hwnd in self._secondary_blankers:
-                try:
-                    user32.PostMessageW(hwnd, 0x0010, 0, 0)
-                    user32.DestroyWindow(hwnd)
-                except Exception:
-                    pass
+        # 3. Signal secondary display blanker owner thread to destroy blanker HWNDs safely
+        if IS_WINDOWS:
+            with self._blanker_lock:
+                self._blanker_rects = []
+            self._blanker_stop_ev.set()
+            if self._blanker_thread and self._blanker_thread.is_alive() and self._blanker_thread != threading.current_thread():
+                self._blanker_thread.join(timeout=1.0)
             self._secondary_blankers.clear()
 
         # 4. Restore Task Manager & System Registry Policies

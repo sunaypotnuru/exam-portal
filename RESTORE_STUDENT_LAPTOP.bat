@@ -72,8 +72,10 @@ if %errorLevel% neq 0 set "IS_ADMIN=0"
 
 if "%IS_ADMIN%"=="0" if "%SILENT%"=="0" (
     echo [ELEVATION] Requesting Administrator rights for full machine-level restoration...
+    set "ELEV_SELF=%~f0"
+    set "ELEV_ARGS=%*"
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "try { Start-Process -FilePath cmd.exe -ArgumentList ('/c `\"%~f0`\" %* --elevated') -Verb RunAs } catch { exit 1 }"
+        "try { $p = $env:ELEV_SELF; $a = $env:ELEV_ARGS; Start-Process -FilePath cmd.exe -ArgumentList ('/c \"\"' + $p + '\" ' + $a + ' --elevated\"') -Verb RunAs } catch { exit 1 }"
     if !errorLevel! equ 0 exit /b
     echo [NOTICE] Running user-level restoration without Administrator privileges...
 )
@@ -177,7 +179,7 @@ reg delete "HKLM\SOFTWARE\WOW6432Node\Policies\Microsoft\Windows\Explorer" /v Di
 :: Enable Clipboard History (Win+V) explicitly in Registry and start Clipboard service
 reg add "HKCU\Software\Microsoft\Clipboard" /v EnableClipboardHistory /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Clipboard" /v ClipboardHistoryCloudEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-sc config cbdhsvc start=auto >nul 2>&1
+sc config cbdhsvc start= auto >nul 2>&1
 net start cbdhsvc >nul 2>&1
 
 reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layout" /v "Scancode Map" /f >nul 2>&1
@@ -318,8 +320,15 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /t
 reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f >nul 2>&1
 
 if exist "%ProgramData%\ExamProctor\orig_accessibility.reg" reg import "%ProgramData%\ExamProctor\orig_accessibility.reg" >nul 2>&1
-if "%KILL_AGENT%"=="1" (
-    if exist "%ProgramData%\ExamProctor" rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1
+if exist "%ProgramData%\ExamProctor\orig_touchpad.reg" reg import "%ProgramData%\ExamProctor\orig_touchpad.reg" >nul 2>&1
+set "DEFER_PURGE_STATEDIR=0"
+if "%KILL_AGENT%"=="1" if exist "%ProgramData%\ExamProctor" (
+    echo "%~dp0" | findstr /i "ExamProctor" >nul
+    if errorlevel 1 (
+        rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1
+    ) else (
+        set "DEFER_PURGE_STATEDIR=1"
+    )
 )
 
 :: Purge student temp files & self-destruct unpacked agent files outside development repository
@@ -341,6 +350,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 if "!RESTART_EXP!"=="1" taskkill /F /IM explorer.exe >nul 2>&1
 if "!RESTART_EXP!"=="1" start explorer.exe
 if "!RESTART_EXP!"=="1" powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Invoke-WmiMethod -Class Win32_Process -Name Create -ArgumentList 'C:\Windows\explorer.exe' }" >nul 2>&1
+if "!DEFER_PURGE_STATEDIR!"=="1" start "" /b cmd.exe /c "ping -n 2 127.0.0.1 >nul & rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1"
 
 if "%SILENT%"=="1" exit /b 0
 

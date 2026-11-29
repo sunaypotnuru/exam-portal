@@ -218,15 +218,17 @@ function Shell({ user, setUser, onLogout }) {
   } else if (page === 'slots') {
     content = <SlotsPage go={go} user={user} />;
   } else if (page === 'anomalies') {
-    content = <AnomaliesPage go={go} />;
+    content = isInvigilator ? <SlotsPage go={go} user={user} /> : <AnomaliesPage go={go} />;
   } else if (page === 'students') {
     content = isInvigilator ? <SlotsPage go={go} user={user} /> : <StudentsPage user={user} />;
   } else if (page === 'subjects') {
-    content = <SettingsPage section="subjects" go={go} user={user} setUser={setUser} onLogout={onLogout} />;
+    content = <SettingsPage section="academic_structure" go={go} user={user} setUser={setUser} onLogout={onLogout} />;
   } else if (page === 'audit') {
     content = isSuperAdmin ? <AuditPage /> : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'settings') {
-    content = <SettingsPage section={rest[0] || 'profile'} go={go} user={user} setUser={setUser} onLogout={onLogout} />;
+    const rawSec = rest[0] || 'profile';
+    const mappedSec = ['subjects', 'academic_years', 'departments'].includes(rawSec) ? 'academic_structure' : rawSec;
+    content = <SettingsPage section={mappedSec} go={go} user={user} setUser={setUser} onLogout={onLogout} />;
   } else {
     content = <SlotsPage go={go} user={user} />;
   }

@@ -33,7 +33,9 @@ setup_firewall() {
     fi
     iptables -N UAI_SANDBOX 2>/dev/null || true
     iptables -F UAI_SANDBOX
-    iptables -A UAI_SANDBOX -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    iptables -A UAI_SANDBOX -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null \
+        || iptables -A UAI_SANDBOX -m state --state ESTABLISHED,RELATED -j ACCEPT 2>/dev/null \
+        || echo "[FIREWALL] conntrack/state match unavailable; continuing without established rule"
     for spec in "${MYSQL_HOST:-exam-mysql}:${MYSQL_PORT:-3306}" "${POSTGRES_HOST:-exam-postgres}:${POSTGRES_PORT:-5432}"; do
         host="${spec%:*}"; port="${spec##*:}"
         i=0

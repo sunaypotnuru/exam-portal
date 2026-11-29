@@ -157,6 +157,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const clipRef = useRef('');
   const internalEditRef = useRef(false);
   const savePromiseRef = useRef(null);
+  const saveAllRef = useRef(null);
   const announcedRef = useRef({});
   const knownPlotsRef = useRef(new Set());
   const boilerplatesRef = useRef({});
@@ -239,10 +240,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       setIsDraggingH(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onMouseUp);
     };
 
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onMouseUp);
   }, [terminalHeight]);
 
   const startDragQ = useCallback((e) => {
@@ -263,10 +266,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       setIsDraggingQ(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onMouseUp);
     };
 
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onMouseUp);
   }, [questionHeight, questionCollapsed]);
 
   const startDragSide = useCallback((e) => {
@@ -285,10 +290,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       setIsDraggingSide(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onMouseUp);
     };
 
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onMouseUp);
   }, [sidebarWidth]);
 
   const workable = state.status === 'ACTIVE' && !state.is_locked && !state.is_paused && state.slot?.status === 'LAUNCHED';
@@ -302,7 +309,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const anchor = state.timing?.localAnchor || now;
   const remaining = state.is_paused
     ? Math.max(0, state.timing?.remaining_seconds ?? 0)
-    : Math.max(0, (state.timing?.remaining_seconds ?? 0) - (now - anchor) / 1000);
+    : Math.max(0, (state.timing?.remaining_seconds ?? 0) - Math.max(0, now - anchor) / 1000);
   const timeOver = state.timing?.started && remaining <= 0 && !state.is_paused;
 
   const lastRemainingRef = useRef(remaining);
@@ -417,6 +424,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           await studentApi.save(payload, ks);
           keystrokesRef.current = Math.max(0, keystrokesRef.current - ks);
         }
+        let stillDirty = false;
         setDirty((d) => {
           const n = { ...d };
           paths.forEach((p) => {
@@ -425,6 +433,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             }
           });
           const remainingDirty = Object.keys(n).filter((k) => n[k]);
+          stillDirty = remainingDirty.length > 0;
           if (!remainingDirty.length) {
             draftStore.remove(backupKey);
           } else {
@@ -434,7 +443,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           }
           return n;
         });
-        setSaveStatus('saved');
+        setSaveStatus(stillDirty ? 'dirty' : 'saved');
         setLastSaved(new Date());
         return true;
       } catch (e) {
@@ -449,6 +458,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     savePromiseRef.current = runSave();
     return savePromiseRef.current;
   }, [backupKey, readOnly, toast]);
+
+  useEffect(() => {
+    saveAllRef.current = saveAll;
+  }, [saveAll]);
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -557,7 +570,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         if (typeof window !== 'undefined') window.__uai_pasting_internal = false;
       }, 50);
     });
-    editor.addCommand(K | monaco.KeyCode.KeyS, () => { saveAll().catch(() => {}); });
+    editor.addCommand(K | monaco.KeyCode.KeyS, () => { saveAllRef.current?.().catch(() => {}); });
     editor.addCommand(K | monaco.KeyCode.Enter, () => termRef.current && termRef.current.run());
     editor.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () => formatCode());
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Space, () => {}, '!allowCodeCompletion');
@@ -619,12 +632,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   }, [activeFile, files]);
   const togglePreview = useCallback(() => {
     if (activeFile === PREVIEW_TAB) {
-      const lastCodeTab = tabs.find((t) => t !== PREVIEW_TAB) || previewSourceFile;
+      const lastCodeTab = tabs.find((t) => t !== PREVIEW_TAB) || (contents[previewSourceFile] !== undefined ? previewSourceFile : null);
       setActiveFile(lastCodeTab);
     } else {
       openPreview(isPreviewable(activeFile) ? activeFile : previewSourceFile);
     }
-  }, [activeFile, openPreview, previewSourceFile, tabs]);
+  }, [activeFile, contents, openPreview, previewSourceFile, tabs]);
   const validName = (name) => {
     const n = (name || '').trim().replace(/\\/g, '/');
     if (!n || n.startsWith('/') || n.includes('..') || n.split('/').some((s) => s.startsWith('.') || !s)) return 'Invalid file name.';
@@ -652,6 +665,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         return n;
       });
     } catch (e) {
+      setFiles((f) => f.filter((x) => x.file_path !== p));
+      setContents((c) => { const n = { ...c }; delete n[p]; return n; });
+      setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
+      setTabs((t) => {
+        const n = t.filter((x) => x !== p);
+        setActiveFile((curr) => (curr === p ? (n[n.length - 1] || null) : curr));
+        return n;
+      });
       toast(e.message, 'error');
     }
   };
@@ -689,12 +710,13 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
   const renameFile = async () => {
     const { from, to } = renaming;
-    const err = to === from ? null : validName(to);
+    const cleanTo = (to || '').trim().replace(/\\/g, '/');
+    const err = cleanTo === from ? null : validName(cleanTo);
     if (err) { toast(err, 'error'); return; }
-    if (to === from) { setRenaming(null); return; }
+    if (cleanTo === from) { setRenaming(null); return; }
     try {
       await saveAll();
-      await studentApi.rename(from, to.trim());
+      await studentApi.rename(from, cleanTo);
       const monaco = monacoRef.current;
       if (monaco) {
         const oldModel = monaco.editor.getModels().find((m) => {
@@ -703,11 +725,23 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         });
         if (oldModel) oldModel.dispose();
       }
-      setContents((c) => { const n = { ...c, [to.trim()]: c[from] }; delete n[from]; return n; });
-      setDirty((d) => { const n = { ...d }; if (n[from]) { n[to.trim()] = true; delete n[from]; } return n; });
-      setFiles((f) => f.map((x) => (x.file_path === from ? { file_path: to.trim() } : x)).sort((a, b) => a.file_path.localeCompare(b.file_path)));
-      setTabs((t) => t.map((x) => (x === from ? to.trim() : x)));
-      if (activeFile === from) setActiveFile(to.trim());
+      if (boilerplatesRef.current[from] !== undefined) {
+        boilerplatesRef.current[cleanTo] = boilerplatesRef.current[from];
+        delete boilerplatesRef.current[from];
+      }
+      try {
+        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
+        if (backup[from] !== undefined) {
+          backup[cleanTo] = backup[from];
+          delete backup[from];
+          draftStore.set(backupKey, JSON.stringify(backup));
+        }
+      } catch { /* ignore */ }
+      setContents((c) => { const n = { ...c, [cleanTo]: c[from] }; delete n[from]; return n; });
+      setDirty((d) => { const n = { ...d }; if (n[from]) { n[cleanTo] = true; delete n[from]; } return n; });
+      setFiles((f) => f.map((x) => (x.file_path === from ? { file_path: cleanTo } : x)).sort((a, b) => a.file_path.localeCompare(b.file_path)));
+      setTabs((t) => t.map((x) => (x === from ? cleanTo : x)));
+      if (activeFile === from) setActiveFile(cleanTo);
       setRenaming(null);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -729,14 +763,42 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       await studentApi.save([{ file_path: target, file_content: '', is_directory: true }]);
       toast(`Folder "${target}" created`, 'success');
     } catch (e) {
+      setCustomFolders((prev) => {
+        const next = new Set(prev);
+        next.delete(target);
+        return next;
+      });
       toast(e.message, 'error');
     }
   };
 
   const deleteFolder = async (folderPath) => {
     try {
+      while (savePromiseRef.current) {
+        try { await savePromiseRef.current; } catch { /* ignore */ }
+      }
       await studentApi.remove(folderPath);
-      const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
+      const prefix = folderPath.endsWith('/') ? folderPath : `${folderPath}/`;
+      const monaco = monacoRef.current;
+      if (monaco) {
+        monaco.editor.getModels().forEach((m) => {
+          const p = (m?.uri?.path || '').replace(/^\//, '');
+          if (p === folderPath || p.startsWith(prefix)) {
+            m.dispose();
+          }
+        });
+      }
+      try {
+        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
+        let changed = false;
+        Object.keys(backup).forEach((k) => {
+          if (k === folderPath || k.startsWith(prefix)) {
+            delete backup[k];
+            changed = true;
+          }
+        });
+        if (changed) draftStore.set(backupKey, JSON.stringify(backup));
+      } catch { /* ignore */ }
       setFiles((prev) => prev.filter((f) => !f.file_path.startsWith(prefix) && f.file_path !== folderPath));
       setContents((prev) => {
         const next = { ...prev };
@@ -752,7 +814,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         });
         return next;
       });
-      setTabs((prev) => prev.filter((p) => !p.startsWith(prefix) && p !== folderPath));
+      setTabs((prev) => {
+        const remainingTabs = prev.filter((p) => !p.startsWith(prefix) && p !== folderPath);
+        setActiveFile((curr) => (curr && (curr === folderPath || curr.startsWith(prefix)) ? (remainingTabs[remainingTabs.length - 1] || null) : curr));
+        return remainingTabs;
+      });
       setCustomFolders((prev) => {
         const next = new Set(prev);
         next.delete(folderPath);
@@ -1026,10 +1092,15 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const currentActiveLang = runLang(activeFile) || inferMonacoLang(activeFile);
 
   const handleLanguageChange = (langId) => {
+    if (!langId) return;
     const targetFile = LANG_MAIN_FILES[langId] || `solution.${langId}`;
     if (contents[targetFile] !== undefined) {
       openFile(targetFile);
     } else {
+      if (state.slot?.allow_file_create === false) {
+        toast('Creating new files is disabled by exam policy.', 'error');
+        return;
+      }
       const tpl = LANG_TEMPLATES[langId] || '';
       setContents((c) => ({ ...c, [targetFile]: tpl }));
       boilerplatesRef.current[targetFile] = tpl;
@@ -1149,11 +1220,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         <div className="ide-top-right">
           <select
             className="stu-select sm"
-            value={currentActiveLang}
+            value={availableLanguages.some((l) => l.id === currentActiveLang) ? currentActiveLang : ''}
             onChange={(e) => handleLanguageChange(e.target.value)}
             disabled={!workable || isBinary(activeFile)}
             title="Select Language / Starter Template"
           >
+            {!availableLanguages.some((l) => l.id === currentActiveLang) && (
+              <option value="">{currentActiveLang ? `${currentActiveLang.toUpperCase()} (current)` : 'Select language...'}</option>
+            )}
             {availableLanguages.map((l) => (
               <option key={l.id} value={l.id}>{l.label}</option>
             ))}
@@ -1436,10 +1510,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                             <div className="sample-card-head">
                               <b>Case #{idx + 1}</b> {tc.marks ? <span>({tc.marks} pts)</span> : null}
                             </div>
-                            {tc.input && (
+                            {(tc.stdin || tc.input) && (
                               <div className="sample-card-sec">
                                 <small>Input:</small>
-                                <pre>{tc.input}</pre>
+                                <pre>{tc.stdin || tc.input}</pre>
                               </div>
                             )}
                             {tc.expected_output && (
@@ -1517,9 +1591,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
               <div className="ide-editor" style={{ width: '100%' }}>
                 {activeFile ? (
                   isImage(activeFile) ? (
-                    <ImageViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
+                    <ImageViewer key={`${activeFile}:${files.find((f) => f.file_path === activeFile)?.updated_at || ''}`} filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
                   ) : isPdf(activeFile) ? (
-                    <PdfViewer filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
+                    <PdfViewer key={activeFile} filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
                   ) : (
                     <Editor
                       path={activeFile}

@@ -16,7 +16,6 @@ name: Publish Docker Image
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+*'
       - 'v*'
   workflow_dispatch:
     inputs:
@@ -117,7 +116,7 @@ jobs:
             PRIMARY_TAG="latest"
           fi
 
-          FULL_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$PRIMARY_TAG"
+          FULL_IMAGE="$(echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]'):$PRIMARY_TAG"
 
           echo "# 🚀 Docker Image Successfully Published" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

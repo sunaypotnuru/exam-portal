@@ -77,8 +77,11 @@ class Presence:
     def browser_connected(self, slot_id: str, roll: str, delta: int) -> None:
         with self._lock:
             key = self._k(slot_id, roll)
+            if delta < 0 and key not in self._browser_conns and key not in self._browser:
+                return
             self._browser_conns[key] = max(0, self._browser_conns.get(key, 0) + delta)
-            self._browser[key] = time.time()
+            if delta > 0 or key in self._browser:
+                self._browser[key] = time.time()
 
     def init_offline(self, slot_id: str, roll: str) -> None:
         with self._lock:

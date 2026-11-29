@@ -50,6 +50,13 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const [deltas, setDeltas] = useState({});
   const [lockAllModal, setLockAllModal] = useState(false);
   const [lockAllReason, setLockAllReason] = useState('Protocol freeze ordered by invigilator');
+  const serverMapRef = React.useRef({});
+
+  useEffect(() => {
+    const map = {};
+    (data?.candidates || []).forEach((c) => { map[c.roll_number] = c; });
+    serverMapRef.current = map;
+  }, [data]);
 
   // Quick action modals
   const [warnCand, setWarnCand] = useState(null);
@@ -101,14 +108,18 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       const isUnlockEvt = m.telemetry.event_type === 'FACULTY_UNLOCK';
       setDeltas((prev) => {
         const cur = prev[r] || {};
-        const nextLocked = isLockEvt ? true : isUnlockEvt ? false : (m.telemetry.locked !== undefined ? m.telemetry.locked : cur.is_locked);
+        const base = serverMapRef.current[r] || {};
+        const basePts = cur.violation_points !== undefined ? cur.violation_points : Number(base.violation_points || 0);
+        const baseCrit = cur.critical_violations !== undefined ? cur.critical_violations : Number(base.critical_violations || 0);
+        const baseTot = cur.total_violations !== undefined ? cur.total_violations : Number(base.total_violations || 0);
+        const nextLocked = isLockEvt ? true : isUnlockEvt ? false : (m.telemetry.locked !== undefined ? m.telemetry.locked : (cur.is_locked !== undefined ? cur.is_locked : base.is_locked));
         return {
           ...prev,
           [r]: {
             ...cur,
-            violation_points: isUnlockEvt ? 0 : (cur.violation_points !== undefined ? cur.violation_points : 0) + pts,
-            critical_violations: (cur.critical_violations !== undefined ? cur.critical_violations : 0) + (isCrit ? 1 : 0),
-            total_violations: (cur.total_violations !== undefined ? cur.total_violations : 0) + 1,
+            violation_points: isUnlockEvt ? 0 : basePts + pts,
+            critical_violations: baseCrit + (isCrit ? 1 : 0),
+            total_violations: baseTot + 1,
             is_locked: nextLocked,
             last_event_at: m.telemetry.timestamp || new Date().toISOString(),
           },
@@ -285,9 +296,14 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   };
 
   const doExtendAll = async () => {
+    const parsed = Number(mins);
+    if (!Number.isFinite(parsed) || parsed === 0) {
+      toast('Enter a non-zero number of minutes.', 'error');
+      return;
+    }
     try {
-      const r = await facultyApi.extendAll(slot.id, Number(mins));
-      toast(`Time changed by ${mins} min for ${r.updated} candidate(s).`, 'success');
+      const r = await facultyApi.extendAll(slot.id, parsed);
+      toast(`Time changed by ${parsed} min for ${r.updated} candidate(s).`, 'success');
       setExtendAll(false);
       reload();
     } catch (e) {
@@ -456,7 +472,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
                 <div className="f-cand-mid" style={{ justifyContent: 'space-between' }}>
                   <CandidateStatus c={c} />
-                  {c.focus === false ? (
+                  {c.status === 'ACTIVE' && c.online && c.focus === false ? (
                     <span className="focus-pill lost" title="Candidate browser window lost focus">
                       <AlertTriangle size={11} /> Lost Focus
                     </span>

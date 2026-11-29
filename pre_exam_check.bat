@@ -6,8 +6,10 @@ color 0b
 
 :: Create logs directory if it doesn't exist
 if not exist "logs" mkdir "logs"
-set "LOG_FILE=logs\pre_exam_check_%DATE:~-4%%DATE:~-10,2%%DATE:~-7,2%_%TIME:~0,2%%TIME:~3,2%%TIME:~6,2%.log"
-set "LOG_FILE=%LOG_FILE: =0%"
+set "LOG_STAMP="
+for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" 2^>nul`) do set "LOG_STAMP=%%T"
+if not defined LOG_STAMP set "LOG_STAMP=check"
+set "LOG_FILE=logs\pre_exam_check_%LOG_STAMP%.log"
 
 echo ===============================================================================
 echo   UAI LAB EXAMINATIONS - PRE-EXAM READINESS CHECK

@@ -157,9 +157,11 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
             <span>{slot.launched_at ? `Launched ${fmtDateTime(slot.launched_at)}` : `Created ${fmtDateTime(slot.created_at)}`}</span>
           </div>
           <div className="f-secrets">
-            <Secret label="Entry" value={passwords?.entry_password} onReveal={doReveal} revealing={revealing} />
-            <Secret label="Viva" value={passwords?.viva_password} onReveal={doReveal} revealing={revealing} />
-            <Secret label="Finish" value={passwords?.finish_password} onReveal={doReveal} revealing={revealing} />
+            <Secret key={`${slotId}-entry`} label="Entry" value={passwords?.entry_password} onReveal={doReveal} revealing={revealing} />
+            {slot.exam_type !== 'MCQ' && slot.allow_viva_pause !== false && (
+              <Secret key={`${slotId}-viva`} label="Viva" value={passwords?.viva_password} onReveal={doReveal} revealing={revealing} />
+            )}
+            <Secret key={`${slotId}-finish`} label="Finish" value={passwords?.finish_password} onReveal={doReveal} revealing={revealing} />
           </div>
         </div>
         <div className="f-slot-actions">
@@ -233,7 +235,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
               value={broadcastMsg}
               onChange={(e) => setBroadcastMsg(e.target.value)}
               placeholder="e.g. Please note: for Question 2, assume inputs are positive integers only. 15 minutes remaining."
-              style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid var(--f-border)', background: 'var(--f-card-bg)', color: 'var(--f-text)' }}
+              style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)', background: '#ffffff', color: 'var(--l-text, #0f172a)' }}
             />
           </div>
         </Modal>

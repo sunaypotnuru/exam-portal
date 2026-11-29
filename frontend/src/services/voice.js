@@ -52,7 +52,6 @@ class VoiceAnnouncer {
         this.synth.resume();
       }
       this.isUnlocked = true;
-      this.playChime(660, 0.1);
     } catch (e) {
       console.warn('Audio unlock warning:', e);
     }
@@ -111,19 +110,22 @@ class VoiceAnnouncer {
     const isAllowedSpeech = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen') || lower.includes('lock') || lower.includes('attention') || lower.includes('announcement') || lower.includes('warning') || lower.includes('broadcast') || lower.includes('tab');
     if (!isAllowedSpeech) return;
 
-    // 1. Play immediate attention chime
-    this.playChime(chimeFreq, 0.22, 'triangle');
-
-    if (!this.synth) return;
     const now = Date.now();
     if (!priority && now - this.lastSpokenAt < this.minIntervalMs) {
       return;
     }
 
+    // Play attention chime only when announcement passes throttle check
+    this.playChime(chimeFreq, 0.22, 'triangle');
+
+    if (!this.synth) return;
+
     try {
-      // Resume if browser suspended speech synthesis
       this.synth.resume();
-      this.synth.cancel();
+      const wasBusy = Boolean(this.synth.speaking || this.synth.pending);
+      if (wasBusy) {
+        this.synth.cancel();
+      }
 
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = 1.0;
@@ -146,8 +148,16 @@ class VoiceAnnouncer {
         utterance.voice = engVoice;
       }
 
-      this.synth.speak(utterance);
       this.lastSpokenAt = now;
+      if (wasBusy) {
+        setTimeout(() => {
+          try {
+            if (this.currentUtterance === utterance) this.synth.speak(utterance);
+          } catch { /* ignore */ }
+        }, 50);
+      } else {
+        this.synth.speak(utterance);
+      }
     } catch (e) {
       console.warn('Voice announcement error:', e);
     }

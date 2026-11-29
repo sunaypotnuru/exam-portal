@@ -12,18 +12,7 @@ export default function PdfViewer({ filePath, _fileInfo, theme = 'light' }) {
   const fileName = filePath ? filePath.split('/').pop() : 'document.pdf';
 
   const toggleFullscreen = () => {
-    if (!containerRef.current) return;
-    if (!isFullscreen) {
-      if (containerRef.current.requestFullscreen) {
-        containerRef.current.requestFullscreen().catch(() => {});
-      }
-      setIsFullscreen(true);
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-      }
-      setIsFullscreen(false);
-    }
+    setIsFullscreen((v) => !v);
   };
 
   const handleDownload = () => {
@@ -51,7 +40,9 @@ export default function PdfViewer({ filePath, _fileInfo, theme = 'light' }) {
         backgroundColor: isDark ? '#131421' : '#f8fafc',
         color: isDark ? '#e2e8f0' : '#0f172a',
         overflow: 'hidden',
-        position: 'relative',
+        ...(isFullscreen
+          ? { position: 'fixed', inset: 0, zIndex: 8000 }
+          : { position: 'relative' }),
       }}
     >
       {/* Top Toolbar */}

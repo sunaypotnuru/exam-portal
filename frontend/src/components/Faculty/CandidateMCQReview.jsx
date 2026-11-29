@@ -4,7 +4,23 @@ import {
   Check, Copy, ListChecks
 } from 'lucide-react';
 
-export default function CandidateMCQReview({ candidate, mcqPaper, submission, evaluation: evaluationProp, slot: _slot, timing: _timing }) {
+function parseSelectedList(resp) {
+  if (!resp) return [];
+  const sel = (Array.isArray(resp.selected) && resp.selected.length > 0)
+    ? resp.selected
+    : (typeof resp.selected === 'string' && resp.selected.trim() !== '')
+      ? resp.selected
+      : resp.selected_options;
+  if (Array.isArray(sel)) {
+    return sel.map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+  }
+  if (typeof sel === 'string' && sel.trim()) {
+    return sel.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+  }
+  return [];
+}
+
+export default function CandidateMCQReview({ candidate, mcqPaper, submission, evaluation: evaluationProp, slot, timing: _timing }) {
   const [activeSection, setActiveSection] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL'); // ALL, CORRECT, INCORRECT, UNANSWERED, REVIEW
   const [copiedCodeId, setCopiedCodeId] = useState(null);
@@ -44,6 +60,12 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
   }, [evaluationProp, submission, parsedPreview, candidate?.evaluation]);
   const paperQuestions = mcqPaper?.questions;
   const questions = useMemo(() => paperQuestions || [], [paperQuestions]);
+  const origIdxMap = useMemo(() => new Map(questions.map((q, i) => [q.id, i])), [questions]);
+  const evalItemMap = useMemo(() => {
+    const items = evaluation?.items;
+    if (!Array.isArray(items)) return {};
+    return Object.fromEntries(items.filter((it) => it && it.question_id).map((it) => [it.question_id, it]));
+  }, [evaluation?.items]);
   const sections = mcqPaper?.sections || [];
 
   const isEvaluated = Boolean(evaluation && evaluation.score !== undefined && evaluation.score !== null);
@@ -58,11 +80,7 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
 
   questions.forEach((q) => {
     const resp = responses[q.id];
-    const hasSelection = resp && (
-      (Array.isArray(resp.selected) && resp.selected.length > 0) ||
-      (Array.isArray(resp.selected_options) && resp.selected_options.length > 0) ||
-      (typeof resp.selected === 'string' && resp.selected.trim() !== '')
-    );
+    const hasSelection = parseSelectedList(resp).length > 0;
     if (hasSelection) attemptedCount++;
     if (resp?.marked_review) reviewCount++;
   });
@@ -80,11 +98,8 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
 
       // Status filter
       const resp = responses[q.id];
-      const hasSelection = resp && (
-        (Array.isArray(resp.selected) && resp.selected.length > 0) ||
-        (Array.isArray(resp.selected_options) && resp.selected_options.length > 0) ||
-        (typeof resp.selected === 'string' && resp.selected.trim() !== '')
-      );
+      const candList = parseSelectedList(resp);
+      const hasSelection = candList.length > 0;
 
       if (filterStatus === 'REVIEW') {
         return Boolean(resp?.marked_review);
@@ -94,27 +109,14 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
       }
 
       if (isEvaluated) {
-        // Find evaluated item if present
-        let isCorrect = false;
         const correctSet = new Set(
           Array.isArray(q.correct_options) && q.correct_options.length
             ? q.correct_options.map((x) => String(x).trim().toUpperCase())
             : (q.correct_option ? String(q.correct_option).split(',').map((x) => x.trim().toUpperCase()) : ['A'])
         );
 
-        let candSet = new Set();
-        if (resp) {
-          const sel = resp.selected || resp.selected_options;
-          if (Array.isArray(sel)) {
-            sel.forEach((x) => candSet.add(String(x).trim().toUpperCase()));
-          } else if (typeof sel === 'string' && sel.trim()) {
-            sel.split(',').forEach((x) => candSet.add(x.trim().toUpperCase()));
-          }
-        }
-
-        if (candSet.size > 0 && Array.from(candSet).every((x) => correctSet.has(x)) && candSet.size === correctSet.size) {
-          isCorrect = true;
-        }
+        const candSet = new Set(candList);
+        const isCorrect = candSet.size > 0 && Array.from(candSet).every((x) => correctSet.has(x)) && candSet.size === correctSet.size;
 
         if (filterStatus === 'CORRECT') return isCorrect;
         if (filterStatus === 'INCORRECT') return hasSelection && !isCorrect;
@@ -152,7 +154,7 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
   }
 
   return (
-    <div className="candidate-mcq-review" style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: '#f8fafc' }}>
+    <div className="candidate-mcq-review" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
       {/* Top Scorecard & Stats Banner */}
       <div style={{ padding: '14px 18px', background: '#ffffff', borderBottom: '1px solid #e2e8f0', flexShrink: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
@@ -312,20 +314,17 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
       </div>
 
       {/* Main Content Area: Palette Sidebar + Question List */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      <div style={{ display: 'flex', flex: 1, minHeight: 0, alignItems: 'flex-start' }}>
         {/* Question Palette Sidebar */}
-        <div style={{ width: 140, borderRight: '1px solid #e2e8f0', background: '#ffffff', overflowY: 'auto', padding: 12, flexShrink: 0 }}>
+        <div style={{ width: 140, borderRight: '1px solid #e2e8f0', background: '#ffffff', padding: 12, flexShrink: 0, position: 'sticky', top: 0 }}>
           <div style={{ fontSize: '.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 8 }}>
             Palette
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
             {questions.map((q, idx) => {
               const resp = responses[q.id];
-              const hasSelection = resp && (
-                (Array.isArray(resp.selected) && resp.selected.length > 0) ||
-                (Array.isArray(resp.selected_options) && resp.selected_options.length > 0) ||
-                (typeof resp.selected === 'string' && resp.selected.trim() !== '')
-              );
+              const candList = parseSelectedList(resp);
+              const hasSelection = candList.length > 0;
               const isReview = Boolean(resp?.marked_review);
 
               let bg = '#f1f5f9';
@@ -339,21 +338,18 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
                     : (q.correct_option ? String(q.correct_option).split(',').map((x) => x.trim().toUpperCase()) : ['A'])
                 );
 
-                let candSet = new Set();
-                if (resp) {
-                  const sel = resp.selected || resp.selected_options;
-                  if (Array.isArray(sel)) {
-                    sel.forEach((x) => candSet.add(String(x).trim().toUpperCase()));
-                  } else if (typeof sel === 'string' && sel.trim()) {
-                    sel.split(',').forEach((x) => candSet.add(x.trim().toUpperCase()));
-                  }
-                }
+                const candSet = new Set(candList);
+                const hasWrong = candList.some((x) => !correctSet.has(x));
 
                 if (candSet.size > 0) {
                   if (Array.from(candSet).every((x) => correctSet.has(x)) && candSet.size === correctSet.size) {
                     bg = '#dcfce7';
                     textCol = '#15803d';
                     border = '#86efac';
+                  } else if (!hasWrong && candList.length > 0) {
+                    bg = '#fef3c7';
+                    textCol = '#b45309';
+                    border = '#fcd34d';
                   } else {
                     bg = '#fee2e2';
                     textCol = '#b91c1c';
@@ -410,7 +406,7 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
         </div>
 
         {/* Questions Detail List */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
+        <div style={{ flex: 1, padding: '16px 20px', minWidth: 0 }}>
           {filteredQuestions.length === 0 ? (
             <div style={{ textAlign: 'center', padding: 40, color: '#94a3b8' }}>
               No questions match the selected filter.
@@ -419,17 +415,8 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
             filteredQuestions.map((q, idx) => {
               const resp = responses[q.id];
               const isReview = Boolean(resp?.marked_review);
-
-              // Parse candidate selection
-              let candSelected = [];
-              if (resp) {
-                const sel = resp.selected || resp.selected_options;
-                if (Array.isArray(sel)) {
-                  candSelected = sel.map((x) => String(x).trim().toUpperCase());
-                } else if (typeof sel === 'string' && sel.trim()) {
-                  candSelected = sel.split(',').map((x) => x.trim().toUpperCase());
-                }
-              }
+              const origNum = (origIdxMap.get(q.id) ?? idx) + 1;
+              const candSelected = parseSelectedList(resp);
 
               // Parse correct keys
               const correctList = Array.isArray(q.correct_options) && q.correct_options.length
@@ -437,12 +424,23 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
                 : (q.correct_option ? String(q.correct_option).split(',').map((x) => x.trim().toUpperCase()) : ['A']);
 
               const isMulti = Boolean(q.multiple_choice) || correctList.length > 1;
+              const evalItem = evalItemMap[q.id];
 
-              // Check if candidate answered correctly
+              // Check if candidate answered correctly or partially (MSQ)
               const candSet = new Set(candSelected);
               const corrSet = new Set(correctList);
               const hasSelection = candSelected.length > 0;
-              const isCorrect = isEvaluated && hasSelection && candSet.size === corrSet.size && Array.from(candSet).every((x) => corrSet.has(x));
+              const hasWrong = candSelected.some((x) => !corrSet.has(x));
+              const matchedCount = candSelected.filter((x) => corrSet.has(x)).length;
+              const isCorrect = isEvaluated && hasSelection && candSet.size === corrSet.size && !hasWrong;
+              const isPartial = isEvaluated && hasSelection && isMulti && !isCorrect && !hasWrong && matchedCount > 0;
+              const qPoints = Number(q.points ?? q.marks ?? 1);
+              const effNeg = Number(q.negative_points || 0) > 0
+                ? Number(q.negative_points)
+                : (slot?.negative_marking ? qPoints * Number(slot?.negative_factor ?? 0.25) : 0);
+              const partialPts = evalItem?.earned !== undefined
+                ? Number(evalItem.earned)
+                : Math.round((qPoints * (matchedCount / Math.max(1, corrSet.size))) * 100) / 100;
 
               return (
                 <div
@@ -461,7 +459,7 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: '.88rem', fontWeight: 800, color: '#0f172a' }}>
-                        Q{idx + 1}.
+                        Q{origNum}.
                       </span>
                       <span style={{ fontSize: '.72rem', background: '#f1f5f9', color: '#475569', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
                         {q.section || q.section_name || 'Section A'}
@@ -480,11 +478,11 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontSize: '.75rem', fontWeight: 700, color: '#0284c7' }}>
-                        +{Number(q.points || 1).toFixed(1)} pts
+                        +{qPoints.toFixed(1)} pts
                       </span>
-                      {Number(q.negative_points || 0) > 0 && (
+                      {effNeg > 0 && (
                         <span style={{ fontSize: '.75rem', fontWeight: 700, color: '#ef4444' }}>
-                          -{Number(q.negative_points).toFixed(2)}
+                          -{effNeg.toFixed(2)}
                         </span>
                       )}
                       {isReview && (
@@ -496,11 +494,15 @@ export default function CandidateMCQReview({ candidate, mcqPaper, submission, ev
                         hasSelection ? (
                           isCorrect ? (
                             <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '.72rem', background: '#dcfce7', color: '#15803d', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
-                              <CheckCircle2 size={13} /> Correct (+{q.points || 1})
+                              <CheckCircle2 size={13} /> Correct (+{evalItem?.earned ?? qPoints})
+                            </span>
+                          ) : isPartial ? (
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '.72rem', background: '#fef3c7', color: '#b45309', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
+                              <CheckCircle2 size={13} /> Partial (+{partialPts})
                             </span>
                           ) : (
                             <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '.72rem', background: '#fee2e2', color: '#b91c1c', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
-                              <XCircle size={13} /> Incorrect {Number(q.negative_points || 0) > 0 ? `(-${q.negative_points})` : '(0)'}
+                              <XCircle size={13} /> Incorrect {effNeg > 0 ? `(-${effNeg.toFixed(2).replace(/\.00$/, '')})` : '(0)'}
                             </span>
                           )
                         ) : (

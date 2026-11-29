@@ -41,6 +41,7 @@ function lintBracketsAndQuotes(code, langId, monaco) {
   const lines = code.split(/\r?\n/);
   let inBlockComment = false;
   let inTripleQuote = null; // '"""' or "'''" (Python)
+  let inMultilineRaw = null; // { delim: '`' | '"#...' | "'" | '"' }
 
   for (let row = 0; row < lines.length; row++) {
     const lineNum = row + 1;
@@ -73,6 +74,41 @@ function lintBracketsAndQuotes(code, langId, monaco) {
         continue;
       }
 
+      // Multi-line raw/quoted strings (Go `` `...` ``, Rust `r#"..."#`, SQL/PHP `'...'`/`"..."`)
+      if (inMultilineRaw) {
+        if (inMultilineRaw.mode === 'backtick') {
+          if (ch === '`') {
+            inMultilineRaw = null;
+          }
+          i++;
+          continue;
+        }
+        if (inMultilineRaw.mode === 'rust_raw') {
+          if (line.startsWith(inMultilineRaw.endDelim, i)) {
+            i += inMultilineRaw.endDelim.length;
+            inMultilineRaw = null;
+          } else {
+            i++;
+          }
+          continue;
+        }
+        if (inMultilineRaw.mode === 'quote') {
+          if (langId === 'sql' && inMultilineRaw.quote === "'" && ch === "'" && next === "'") {
+            i += 2;
+            continue;
+          }
+          if (langId !== 'sql' && ch === '\\') {
+            i += 2;
+            continue;
+          }
+          if (ch === inMultilineRaw.quote) {
+            inMultilineRaw = null;
+          }
+          i++;
+          continue;
+        }
+      }
+
       // Line comments
       if (['python', 'ruby', 'r', 'shell'].includes(langId) && ch === '#') {
         break;
@@ -96,6 +132,23 @@ function lintBracketsAndQuotes(code, langId, monaco) {
         continue;
       }
 
+      // Go raw backtick string (multiline)
+      if (langId === 'go' && ch === '`') {
+        inMultilineRaw = { mode: 'backtick' };
+        i++;
+        continue;
+      }
+
+      // Rust raw string r"..." / r#"..."# (multiline)
+      if (langId === 'rust' && (ch === 'r' || ch === 'b')) {
+        const rawM = line.slice(i).match(/^(?:b?r)(#*)"/);
+        if (rawM) {
+          inMultilineRaw = { mode: 'rust_raw', endDelim: `"${rawM[1]}` };
+          i += rawM[0].length;
+          continue;
+        }
+      }
+
       // Rust lifetimes ('a, 'static) — skip if not a valid char literal
       if (langId === 'rust' && ch === "'") {
         const charLit = line.slice(i).match(/^'(?:\\.|[^'\\])'/);
@@ -110,9 +163,8 @@ function lintBracketsAndQuotes(code, langId, monaco) {
         }
       }
 
-      // String / char literals (single-line)
+      // String / char literals (multiline allowed in SQL/PHP single quotes; single-line in others)
       if (ch === '"' || ch === "'") {
-        // Ignore #include <...> angle brackets below; here handle "..." / '...'
         const quote = ch;
         const startCol = i + 1;
         i++;
@@ -122,7 +174,7 @@ function lintBracketsAndQuotes(code, langId, monaco) {
             i += 2;
             continue;
           }
-          if (line[i] === '\\') {
+          if (langId !== 'sql' && line[i] === '\\') {
             i += 2;
             continue;
           }
@@ -134,14 +186,18 @@ function lintBracketsAndQuotes(code, langId, monaco) {
           i++;
         }
         if (!closed) {
-          markers.push({
-            startLineNumber: lineNum,
-            startColumn: startCol,
-            endLineNumber: lineNum,
-            endColumn: line.length + 1,
-            message: `Unclosed string literal (${quote})`,
-            severity: monaco.MarkerSeverity.Error
-          });
+          if (['sql', 'php', 'ruby'].includes(langId)) {
+            inMultilineRaw = { mode: 'quote', quote };
+          } else {
+            markers.push({
+              startLineNumber: lineNum,
+              startColumn: startCol,
+              endLineNumber: lineNum,
+              endColumn: line.length + 1,
+              message: `Unclosed string literal (${quote})`,
+              severity: monaco.MarkerSeverity.Error
+            });
+          }
         }
         continue;
       }
@@ -211,12 +267,57 @@ function lintPython(model, monaco) {
   let hasSpaces = false;
   let hasTabs = false;
   let parenDepth = 0;
+  let tripleQuote = null;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const lineNum = idx + 1;
     const raw = lines[idx];
     const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (!trimmed) continue;
+
+    // Strip/track multiline Python triple-quoted strings (ignoring single-line quotes before triple quotes)
+    let scanPos = 0;
+    let codeNoStr = '';
+    if (tripleQuote) {
+      const endIdx = trimmed.indexOf(tripleQuote);
+      if (endIdx === -1) continue;
+      tripleQuote = null;
+      scanPos = endIdx + 3;
+      codeNoStr += '""';
+    }
+    while (scanPos < trimmed.length) {
+      const rest = trimmed.slice(scanPos);
+      if (rest.startsWith('#')) break;
+      if (rest.startsWith('"""') || rest.startsWith("'''")) {
+        const delim = rest.slice(0, 3);
+        const closeIdx = trimmed.indexOf(delim, scanPos + 3);
+        if (closeIdx === -1) {
+          tripleQuote = delim;
+          codeNoStr += '""';
+          scanPos = trimmed.length;
+          break;
+        }
+        codeNoStr += '""';
+        scanPos = closeIdx + 3;
+        continue;
+      }
+      const ch = trimmed[scanPos];
+      if (ch === '"' || ch === "'") {
+        let j = scanPos + 1;
+        while (j < trimmed.length) {
+          if (trimmed[j] === '\\') { j += 2; continue; }
+          if (trimmed[j] === ch) { j += 1; break; }
+          j += 1;
+        }
+        codeNoStr += '""';
+        scanPos = j;
+        continue;
+      }
+      codeNoStr += ch;
+      scanPos += 1;
+    }
+    codeNoStr = codeNoStr.trim();
+    if (!codeNoStr) continue;
 
     // 1. Mixed tabs & spaces
     const leading = raw.match(/^([ \t]+)/);
@@ -235,14 +336,8 @@ function lintPython(model, monaco) {
       }
     }
 
-    // Track multiline parens so `def foo(\n  x\n):` isn't flagged on line 1
-    const codeNoStr = trimmed
-      .replace(/("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g, '""')
-      .replace(/#.*$/, '')
-      .trim();
-
     if (parenDepth === 0) {
-      // 2. Missing trailing `:` on Python block headers
+      // 2. Missing trailing `:` on Python block headers (allow single-line suites like `if x: return 1`)
       const blockHeader = codeNoStr.match(/^(?:async\s+)?(def|class|if|elif|else|for|while|try|except|finally|with)\b(.*)$/);
       if (blockHeader) {
         const kw = blockHeader[1];
@@ -251,8 +346,14 @@ function lintPython(model, monaco) {
         const closes = (codeNoStr.match(/[)\]}]/g) || []).length;
         const netParens = opens - closes;
         const isOneLinerLambdaOrTernary = kw === 'if' && !trimmed.startsWith('if') && !trimmed.startsWith('elif');
-        if (!isOneLinerLambdaOrTernary && netParens === 0 && !codeNoStr.endsWith(':') && !codeNoStr.endsWith('\\')) {
-          // Ensure `else` / `try` / `finally` or `def f()` isn't an expression like `x = a if b else c`
+        let hasUnbracketedColon = false;
+        let bDepth = 0;
+        for (const ch of rest) {
+          if (ch === '(' || ch === '[' || ch === '{') bDepth += 1;
+          else if ((ch === ')' || ch === ']' || ch === '}') && bDepth > 0) bDepth -= 1;
+          else if (ch === ':' && bDepth === 0) { hasUnbracketedColon = true; break; }
+        }
+        if (!isOneLinerLambdaOrTernary && netParens === 0 && !hasUnbracketedColon && !codeNoStr.endsWith('\\')) {
           const startsWithHeader = /^(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with)\b/.test(trimmed);
           if (startsWithHeader && (['else', 'try', 'finally'].includes(kw) ? rest === '' : rest.length > 0)) {
             markers.push({
@@ -287,23 +388,25 @@ function lintPython(model, monaco) {
       else if ((ch === ')' || ch === ']' || ch === '}') && parenDepth > 0) parenDepth--;
     }
 
-    // 4. Common alias used without import (np., pd., plt., math., etc.)
-    const aliasRe = /\b(np|pd|plt|sns|math|re|json|torch|nn|sqlite3|cv2)\./g;
-    let am;
-    while ((am = aliasRe.exec(codeNoStr)) !== null) {
-      const alias = am[1];
-      const isImported = Boolean(syms?.imports?.[alias] || syms?.fromImports?.[alias]);
-      const isLocalVar = Boolean(syms?.localVars?.includes(alias));
-      if (!isImported && !isLocalVar) {
-        markers.push({
-          startLineNumber: lineNum,
-          startColumn: am.index + 1,
-          endLineNumber: lineNum,
-          endColumn: am.index + alias.length + 1,
-          message: `'${alias}' is used without an import (${COMMON_PY_IMPORT_SNIPPETS[alias]})`,
-          severity: monaco.MarkerSeverity.Warning,
-          code: `missing-py-import:${alias}`
-        });
+    // 4. Common alias used without import (skip import/from statement lines themselves, e.g. `import torch.nn as nn`)
+    if (!/^(?:import|from)\b/.test(codeNoStr)) {
+      const aliasRe = /\b(np|pd|plt|sns|math|re|json|torch|nn|sqlite3|cv2)\./g;
+      let am;
+      while ((am = aliasRe.exec(codeNoStr)) !== null) {
+        const alias = am[1];
+        const isImported = Boolean(syms?.imports?.[alias] || syms?.fromImports?.[alias]);
+        const isLocalVar = Boolean(syms?.localVars?.includes(alias));
+        if (!isImported && !isLocalVar) {
+          markers.push({
+            startLineNumber: lineNum,
+            startColumn: am.index + 1,
+            endLineNumber: lineNum,
+            endColumn: am.index + alias.length + 1,
+            message: `'${alias}' is used without an import (${COMMON_PY_IMPORT_SNIPPETS[alias]})`,
+            severity: monaco.MarkerSeverity.Warning,
+            code: `missing-py-import:${alias}`
+          });
+        }
       }
     }
   }
@@ -390,25 +493,34 @@ function lintCOrCpp(model, langId, monaco) {
       });
     }
 
-    // 2. Assignment '=' inside `if (...)` condition (excluding ==, !=, <=, >=, and C++17 init-stmt `;`)
-    const ifMatch = cleanLine.match(/\bif\s*\(([^;{}]+)\)/);
-    if (ifMatch) {
-      const cond = ifMatch[1];
-      // Look for single '=' not preceded/followed by =, !, <, >
-      const singleEq = cond.match(/(^|[^=!<>])=([^=]|$)/);
-      if (singleEq) {
-        // Ignore C++17 type declarations inside `if (int x = ...)` or `if (auto ... = ...)`
-        const isDeclInit = /^\s*(?:const\s+)?(?:auto|int|long|char|bool|size_t)\s+[a-zA-Z_]\w*\s*=/.test(cond);
-        if (!isDeclInit) {
-          const col = raw.indexOf(cond) + singleEq.index + 2;
-          markers.push({
-            startLineNumber: lineNum,
-            startColumn: Math.max(1, col),
-            endLineNumber: lineNum,
-            endColumn: Math.max(2, col + 1),
-            message: "Assignment '=' inside 'if' condition (did you mean '=='?)",
-            severity: monaco.MarkerSeverity.Warning
-          });
+    // 2. Assignment '=' inside `if (...)` condition (balanced parens, excluding ==, !=, <=, >=, and C++17 init-stmt `;`)
+    const ifOpenMatch = cleanLine.match(/\bif\s*\(/);
+    if (ifOpenMatch) {
+      const openIdx = ifOpenMatch.index + ifOpenMatch[0].length - 1;
+      let pDepth = 1;
+      let j = openIdx + 1;
+      for (; j < cleanLine.length && pDepth > 0; j++) {
+        if (cleanLine[j] === '(') pDepth++;
+        else if (cleanLine[j] === ')') pDepth--;
+      }
+      if (pDepth === 0) {
+        const cond = cleanLine.slice(openIdx + 1, j - 1);
+        if (!cond.includes(';')) {
+          const singleEq = cond.match(/(^|[^=!<>])=([^=]|$)/);
+          if (singleEq) {
+            const isDeclInit = /^\s*(?:const\s+)?(?:auto|int|long|char|bool|size_t)\s+[a-zA-Z_]\w*\s*=/.test(cond);
+            if (!isDeclInit) {
+              const col = openIdx + 1 + singleEq.index + (singleEq[1] ? singleEq[1].length : 0) + 1;
+              markers.push({
+                startLineNumber: lineNum,
+                startColumn: Math.max(1, col),
+                endLineNumber: lineNum,
+                endColumn: Math.max(2, col + 1),
+                message: "Assignment '=' inside 'if' condition (did you mean '=='?)",
+                severity: monaco.MarkerSeverity.Warning
+              });
+            }
+          }
         }
       }
     }
@@ -425,8 +537,16 @@ function lintCOrCpp(model, langId, monaco) {
         // Avoid false positive if symbol is after `.` or `->` (e.g. `s.substr` or `v.size` or `v.sort`)
         const beforeSym = cleanLine.slice(0, sm.index);
         if (/(?:\.|->)\s*$/.test(beforeSym)) continue;
-        // Avoid false positive if declared as user function/struct
-        if (syms?.functions?.some((f) => f.name === sym)) continue;
+        // Avoid false positive if declared as user function, variable, class, struct, or typedef
+        if (
+          syms?.functions?.some((f) => f.name === sym)
+          || syms?.variables?.[sym]
+          || syms?.classes?.[sym]
+          || syms?.structs?.[sym]
+          || syms?.typedefs?.[sym]
+        ) {
+          continue;
+        }
         // Check if header (or C equivalent in C++) is included
         const cEquiv = reqHeader.startsWith('c') ? `${reqHeader.slice(1)}.h` : null;
         if (!includes.has(reqHeader) && !(cEquiv && includes.has(cEquiv))) {
@@ -468,11 +588,12 @@ function formatCStyleCode(code, indentStr) {
       continue;
     }
 
-    // Strip strings/comments for brace counting
+    // Strip strings/comments for brace counting (trimStart after stripping /*...*/ comments)
     const stripped = trimmed
       .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""')
       .replace(/\/\/.*$/, '')
-      .replace(/\/\*[\s\S]*?\*\//g, '');
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .trimStart();
 
     let leadingCloses = 0;
     for (const c of stripped) {
@@ -666,7 +787,23 @@ export function registerDiagnosticsAndFixes(monaco, getOptions) {
                 });
               }
             } else if (code === 'missing-colon') {
-              const lineLen = model.getLineMaxColumn(marker.startLineNumber);
+              const lineContent = model.getLineContent(marker.startLineNumber);
+              let inQ = null;
+              let commentIdx = lineContent.length;
+              for (let k = 0; k < lineContent.length; k++) {
+                const ch = lineContent[k];
+                if (inQ) {
+                  if (ch === '\\') { k++; continue; }
+                  if (ch === inQ) inQ = null;
+                } else if (ch === '"' || ch === "'") {
+                  inQ = ch;
+                } else if (ch === '#') {
+                  commentIdx = k;
+                  break;
+                }
+              }
+              const trimmedEnd = lineContent.slice(0, commentIdx).trimEnd().length;
+              const insertCol = Math.max(1, trimmedEnd + 1);
               actions.push({
                 title: "Insert missing ':'",
                 kind: 'quickfix',
@@ -678,7 +815,7 @@ export function registerDiagnosticsAndFixes(monaco, getOptions) {
                       resource: model.uri,
                       versionId: model.getVersionId(),
                       textEdit: {
-                        range: new monaco.Range(marker.startLineNumber, lineLen, marker.startLineNumber, lineLen),
+                        range: new monaco.Range(marker.startLineNumber, insertCol, marker.startLineNumber, insertCol),
                         text: ':'
                       }
                     }

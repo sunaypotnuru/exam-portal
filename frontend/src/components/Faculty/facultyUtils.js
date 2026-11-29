@@ -32,23 +32,25 @@ export function useAsync(fn, deps = [], { interval } = {}) {
   const [fetchedAt, setFetchedAt] = useState(() => Date.now());
   const fnRef = useRef(fn);
   const activeRef = useRef(true);
+  const seqRef = useRef(0);
 
   useEffect(() => {
     fnRef.current = fn;
   });
 
   const reload = useCallback(async () => {
+    const seq = ++seqRef.current;
     try {
       const d = await fnRef.current();
-      if (!activeRef.current) return;
+      if (!activeRef.current || seq !== seqRef.current) return;
       setData(d);
       setFetchedAt(Date.now());
       setError('');
     } catch (e) {
-      if (!activeRef.current) return;
+      if (!activeRef.current || seq !== seqRef.current) return;
       setError(e.message);
     } finally {
-      if (activeRef.current) setLoading(false);
+      if (activeRef.current && seq === seqRef.current) setLoading(false);
     }
   }, []);
 
@@ -99,7 +101,6 @@ export function getStoredAcademicYears() {
 }
 export const LANGUAGE_OPTIONS = [
   ['python', 'Python'], ['c', 'C'], ['cpp', 'C++'], ['java', 'Java'], ['javascript', 'JavaScript'], ['typescript', 'TypeScript'],
-  ['react', 'React / Web JSX'], ['html', 'HTML / CSS / Web'],
   ['go', 'Go'], ['rust', 'Rust'], ['php', 'PHP'], ['ruby', 'Ruby'], ['r', 'R'], ['bash', 'Bash'], ['sql', 'SQL'],
 ];
 

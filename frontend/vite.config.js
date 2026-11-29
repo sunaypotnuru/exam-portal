@@ -7,7 +7,7 @@ const apiPort = process.env.VITE_API_PORT || '8080'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
-  base: './',
+  base: '/',
   server: {
     port: 5173,
     proxy: {

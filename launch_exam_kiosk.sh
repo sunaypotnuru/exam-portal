@@ -236,11 +236,16 @@ cleanup() {
     echo "==============================================================================="
     [ -n "${BROWSER_PID:-}" ] && kill "$BROWSER_PID" >/dev/null 2>&1
     pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
-    # stop the agent: SIGTERM lets it release the keyboard, volume and Dock settings itself
+    # stop the agent: SIGTERM lets it release the keyboard, volume, and Dock/trackpad settings itself
     if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT" >/dev/null 2>&1; else pkill -TERM -f "$AGENT" >/dev/null 2>&1; fi
-    sleep 2
+    sleep 4
     if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT" >/dev/null 2>&1; else pkill -KILL -f "$AGENT" >/dev/null 2>&1; fi
     sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
+    if [ -f "$STATE_DIR/dock_state.json" ]; then
+        if [ -f "$HERE/restore_workstation.sh" ]; then
+            sudo bash "$HERE/restore_workstation.sh" >/dev/null 2>&1 || true
+        fi
+    fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     rm -rf "$STATE_DIR" >/dev/null 2>&1
@@ -262,52 +267,14 @@ trust_ca
 sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
 
 # Audio Jack & Speaker Output Enforcement (Forces internal speakers at 100% volume)
+# Note: Dock, Mission Control, gsettings workspaces & xinput trackpad gestures are snapshotted & locked inside PosixWatchdog._dock_lock() so pre-exam values are preserved cleanly without poisoning dock_state.json.
 if [ "$PLATFORM" = "macos" ]; then
     run_as_user osascript -e 'set volume output volume 100 without output muted' >/dev/null 2>&1 || true
-
-    # Trackpad & Gesture Lockdown (Disable Mission Control, App Expose, and 3/4-finger swipe gestures)
-    run_as_user defaults write com.apple.dock mcx-expose-disabled -bool true >/dev/null 2>&1 || true
-    run_as_user defaults write com.apple.dock showMissionControlGestureEnabled -bool false >/dev/null 2>&1 || true
-    run_as_user defaults write -g AppleEnableSwipeNavigateWithScrolls -bool false >/dev/null 2>&1 || true
-    for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
-        for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
-                   TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
-                   TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
-                   TrackpadTwoFingerFromRightEdgeSwipeGesture; do
-            run_as_user defaults write "$dom" "$key" -int 0 >/dev/null 2>&1 || true
-        done
-    done
-    run_as_user killall Dock >/dev/null 2>&1 || true
-    run_as_user killall cfprefsd >/dev/null 2>&1 || true
 else
     run_as_user pactl set-sink-port @DEFAULT_SINK@ analog-output-speaker >/dev/null 2>&1 || true
     amixer -c 0 set Headphone mute 0% >/dev/null 2>&1 || true
     amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
     amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
-
-    # Linux Touchpad & Multi-Finger Gesture Lockdown
-    if command -v gsettings >/dev/null 2>&1; then
-        run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 1 >/dev/null 2>&1 || true
-        run_as_user gsettings set org.gnome.shell.overrides dynamic-workspaces false >/dev/null 2>&1 || true
-        run_as_user gsettings set org.gnome.desktop.peripherals.touchpad disable-while-typing true >/dev/null 2>&1 || true
-    fi
-    if command -v xinput >/dev/null 2>&1; then
-        HAS_EXT_MOUSE=""
-        if xinput list 2>/dev/null | grep -i 'mouse' | grep -ivE 'touchpad|trackpad|synps|xtest' >/dev/null 2>&1; then
-            HAS_EXT_MOUSE=1
-        fi
-        xinput list 2>/dev/null | grep -iE 'touchpad|synps/2|trackpad|alps|elan' | grep -o 'id=[0-9]*' | cut -d= -f2 | while read -r dev_id; do
-            [ -n "$dev_id" ] || continue
-            if [ -n "$HAS_EXT_MOUSE" ]; then
-                # External mouse connected: disable laptop trackpad completely
-                xinput set-prop "$dev_id" "Device Enabled" 0 >/dev/null 2>&1 || true
-            else
-                # Laptop trackpad only: enable 2-finger vertical scroll for code editing, disable horizontal swipe
-                xinput set-prop "$dev_id" "libinput Horizontal Scroll Enabled" 0 >/dev/null 2>&1 || true
-                xinput set-prop "$dev_id" "libinput Scroll Method Enabled" 1 0 0 >/dev/null 2>&1 || true
-            fi
-        done
-    fi
 fi
 
 echo "[AGENT] Initializing proctoring agent and keyboard lock..."
@@ -317,6 +284,9 @@ case "$SERVER_URL" in
     *) CA_ARG="" ;;
 esac
 if [ "$PLATFORM" = "linux" ]; then
+    REAL_UID="$(id -u "$REAL_USER" 2>/dev/null || echo "")"
+    [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$REAL_UID" ] && [ -d "/run/user/$REAL_UID" ] && XDG_RUNTIME_DIR="/run/user/$REAL_UID"
+    [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$REAL_UID" ] && [ -S "/run/user/$REAL_UID/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$REAL_UID/bus"
     sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
         "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
         "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \

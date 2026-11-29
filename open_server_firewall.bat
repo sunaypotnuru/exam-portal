@@ -62,7 +62,11 @@ if %errorLevel% equ 0 (
 
 :: Allow Python (if running outside Docker)
 netsh advfirewall firewall delete rule name="UAI Exam - Python" >nul 2>&1
-netsh advfirewall firewall add rule name="UAI Exam - Python" dir=in action=allow program="C:\Program Files\Python*\python.exe" >nul 2>&1
+for /f "usebackq delims=" %%P in (`where python 2^>nul`) do (
+    netsh advfirewall firewall add rule name="UAI Exam - Python" dir=in action=allow program="%%P" >nul 2>&1
+    goto :py_fw_done
+)
+:py_fw_done
 
 :: Detect server LAN IP
 set "SERVER_IP="

@@ -14,7 +14,30 @@ REAL_USER="${SUDO_USER:-$(whoami)}"
 REAL_HOME="$(eval echo "~$REAL_USER")"
 run_as_user() {
     if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-        sudo -u "$SUDO_USER" "$@"
+        if [ "$OS_NAME" = "Darwin" ]; then
+            local uid
+            uid="$(id -u "$REAL_USER" 2>/dev/null)"
+            if [ -n "$uid" ] && command -v launchctl >/dev/null 2>&1; then
+                launchctl asuser "$uid" sudo -u "$SUDO_USER" "$@"
+            else
+                sudo -u "$SUDO_USER" "$@"
+            fi
+        else
+            local env_args=""
+            [ -n "${DISPLAY:-}" ] && env_args="$env_args DISPLAY=$DISPLAY"
+            [ -n "${WAYLAND_DISPLAY:-}" ] && env_args="$env_args WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
+            [ -n "${XAUTHORITY:-}" ] && env_args="$env_args XAUTHORITY=$XAUTHORITY"
+            local uid
+            uid="$(id -u "$REAL_USER" 2>/dev/null)"
+            [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$uid" ] && [ -d "/run/user/$uid" ] && XDG_RUNTIME_DIR="/run/user/$uid"
+            [ -n "${XDG_RUNTIME_DIR:-}" ] && env_args="$env_args XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+            if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$uid" ] && [ -S "/run/user/$uid/bus" ]; then
+                DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+            fi
+            [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && env_args="$env_args DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+            # shellcheck disable=SC2086
+            sudo -u "$SUDO_USER" env $env_args "$@"
+        fi
     else
         "$@"
     fi
@@ -59,7 +82,7 @@ else
     if [ -f /usr/local/share/ca-certificates/uai-exam-ca.crt ]; then
         sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
     fi
-    command -v certutil >/dev/null 2>&1 && certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
+    command -v certutil >/dev/null 2>&1 && run_as_user certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
     if command -v gsettings >/dev/null 2>&1; then
         run_as_user gsettings set org.gnome.desktop.peripherals.touchpad send-events 'enabled' >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 >/dev/null 2>&1 || true

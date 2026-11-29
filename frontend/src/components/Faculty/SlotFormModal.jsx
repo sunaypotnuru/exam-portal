@@ -5,6 +5,20 @@ import { getStoredAcademicYears, getStoredDepartments, LANGUAGE_OPTIONS, useToas
 import { facultyApi } from '../../services/api';
 import { useBranding } from '../../hooks/useBranding';
 
+const toLocalDatetimeValue = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+const buildAutoTitle = (subjectName, examType) => (
+  subjectName
+    ? `${subjectName} — ${examType === 'MCQ' ? 'Multiple Choice Examination' : 'Laboratory Examination'}`
+    : ''
+);
+
 // Secure password generation with fallback for insecure/non-crypto environments
 const randomPw = (prefix) => {
   try {
@@ -49,9 +63,9 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     department: slot?.department || user?.department || (getStoredDepartments()[0] || 'Computer Science & Engineering'),
     room: slot?.room || '',
     instructions: slot?.instructions || '',
-    entry_password: slot?.entry_password || randomPw('entry-'),
-    viva_password: slot?.viva_password || randomPw('viva-'),
-    finish_password: slot?.finish_password || randomPw('finish-'),
+    entry_password: editing ? '' : randomPw('entry-'),
+    viva_password: editing ? '' : randomPw('viva-'),
+    finish_password: editing ? '' : randomPw('finish-'),
     duration_mins: slot?.duration_mins || (slot?.exam_type === 'MCQ' ? 60 : 180),
     num_sets: slot?.num_sets || 4,
     allowed_languages: slot?.allowed_languages || [],
@@ -63,7 +77,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     allow_code_completion: slot?.allow_code_completion ?? true,
     assigned_invigilators: slot?.assigned_invigilators || [],
     late_entry_mins: slot?.late_entry_mins || 0,
-    scheduled_start: slot?.scheduled_start ? slot.scheduled_start.slice(0, 16) : '',
+    scheduled_start: toLocalDatetimeValue(slot?.scheduled_start),
     auto_enroll: false,
   }));
   const set = (k) => (v) => {
@@ -136,23 +150,32 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
 
   const setExamType = (type) => {
     if (live) return;
-    setF((x) => ({
-      ...x,
-      exam_type: type,
-      duration_mins: type === 'MCQ' ? 60 : 180,
-      exam_title: x.subject_name
-        ? `${x.subject_name} — ${type === 'MCQ' ? 'Multiple Choice Examination' : 'Laboratory Examination'}`
-        : x.exam_title,
-    }));
+    setF((x) => {
+      const prevAuto = buildAutoTitle(x.subject_name, x.exam_type);
+      const nextAuto = buildAutoTitle(x.subject_name, type);
+      const shouldUpdateTitle = !x.exam_title.trim() || x.exam_title === prevAuto;
+      return {
+        ...x,
+        exam_type: type,
+        duration_mins: type === 'MCQ' ? 60 : 180,
+        exam_title: shouldUpdateTitle ? (nextAuto || x.exam_title) : x.exam_title,
+      };
+    });
   };
 
   const pickSubject = (id) => {
     const s = subjects.find((x) => x.id === id);
     setF((x) => {
       const curId = x.exam_lab_id !== null ? x.exam_lab_id : defaultExamId;
+      const prevAuto = buildAutoTitle(x.subject_name, x.exam_type);
+      const nextAuto = buildAutoTitle(s?.subject_name || '', x.exam_type);
+      const shouldUpdateTitle = !x.exam_title.trim() || x.exam_title === prevAuto;
       return {
-        ...x, subject_id: id, subject_code: s?.subject_code || '', subject_name: s?.subject_name || '',
-        exam_title: x.exam_title || (s ? `${s.subject_name} — ${x.exam_type === 'MCQ' ? 'Multiple Choice Examination' : 'Laboratory Examination'}` : ''),
+        ...x,
+        subject_id: id,
+        subject_code: s?.subject_code || '',
+        subject_name: s?.subject_name || '',
+        exam_title: shouldUpdateTitle ? nextAuto : x.exam_title,
         exam_lab_id: curId.endsWith('-') && s ? `${curId}${s.subject_code}` : x.exam_lab_id,
         allowed_languages: s && /dbms|database/i.test(s.subject_name) && !x.allowed_languages.length ? ['sql', 'python'] : x.allowed_languages,
       };
@@ -184,8 +207,17 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
       let res;
       if (editing) {
         delete body.exam_lab_id; delete body.auto_enroll;
+        for (const pwKey of ['entry_password', 'viva_password', 'finish_password']) {
+          if (!String(body[pwKey] || '').trim()) {
+            delete body[pwKey];
+          } else if (String(body[pwKey]).trim().length < 4) {
+            setError(`${pwKey.replace('_', ' ')} must be at least 4 characters.`);
+            setBusy(false);
+            return;
+          }
+        }
         const payload = live
-          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
+          ? Object.fromEntries(['faculty_in_charge', 'faculty_email', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');
@@ -323,22 +355,22 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <>
             <div className="f-section-title">MCQ Anti-Cheating & Scoring Rules</div>
             <div className="f-grid2" style={{ marginBottom: 12 }}>
-              <Toggle checked={f.shuffle_questions} onChange={set('shuffle_questions')} label="Jumble Question Order per Candidate" hint="Questions are randomly re-ordered per candidate so students sitting side-by-side get different sequences." />
-              <Toggle checked={f.shuffle_options} onChange={set('shuffle_options')} label="Jumble Option Choices per Candidate" hint="Options A/B/C/D are randomized per student to defeat adjacent visual cheating." />
-              <Toggle checked={f.negative_marking} onChange={set('negative_marking')} label="Enable Negative Marking" hint="Penalize incorrect attempts according to the deduction factor." />
+              <Toggle checked={f.shuffle_questions} onChange={set('shuffle_questions')} disabled={live} label="Jumble Question Order per Candidate" hint="Questions are randomly re-ordered per candidate so students sitting side-by-side get different sequences." />
+              <Toggle checked={f.shuffle_options} onChange={set('shuffle_options')} disabled={live} label="Jumble Option Choices per Candidate" hint="Options A/B/C/D are randomized per student to defeat adjacent visual cheating." />
+              <Toggle checked={f.negative_marking} onChange={set('negative_marking')} disabled={live} label="Enable Negative Marking" hint="Penalize incorrect attempts according to the deduction factor." />
               {f.negative_marking && (
                 <Field label="Negative Deduction Factor" hint="e.g. 0.25 = deduct 1/4 of question points for wrong answers">
-                  <input type="number" step="0.05" min={0} max={1} value={f.negative_factor} onChange={set('negative_factor')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('negative_factor', 0.25, 0, 1)} />
+                  <input type="number" step="0.05" min={0} max={1} value={f.negative_factor} onChange={set('negative_factor')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('negative_factor', 0.25, 0, 1)} disabled={live} />
                 </Field>
               )}
             </div>
             <div className="f-section-title">Passwords</div>
             <div className="f-grid2">
-              <Field label="Entry password" hint="Announced in the room to unlock login">
-                <div className="f-input-btn"><input required minLength={4} value={f.entry_password} onChange={set('entry_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('entry_password')(randomPw('entry-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
+              <Field label="Entry password" hint={editing ? 'Leave blank to keep current password' : 'Announced in the room to unlock login'}>
+                <div className="f-input-btn"><input required={!editing} minLength={editing ? undefined : 4} placeholder={editing ? 'Leave blank to keep current' : ''} value={f.entry_password} onChange={set('entry_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('entry_password')(randomPw('entry-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
               </Field>
-              <Field label="Finish password" hint="Invigilator: authorise final submission">
-                <div className="f-input-btn"><input required minLength={4} value={f.finish_password} onChange={set('finish_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('finish_password')(randomPw('finish-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
+              <Field label="Finish password" hint={editing ? 'Leave blank to keep current password' : 'Invigilator: authorise final submission'}>
+                <div className="f-input-btn"><input required={!editing} minLength={editing ? undefined : 4} placeholder={editing ? 'Leave blank to keep current' : ''} value={f.finish_password} onChange={set('finish_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('finish_password')(randomPw('finish-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
               </Field>
             </div>
           </>
@@ -349,22 +381,23 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
               <Toggle
                 checked={f.allow_viva_pause}
                 onChange={set('allow_viva_pause')}
+                disabled={live}
                 label="Allow Pause for Viva Voce"
                 hint="When disabled, Viva Voce pause is completely removed: students cannot pause the examination and can only submit."
               />
             </div>
             <div className="f-section-title">Passwords</div>
             <div className={f.allow_viva_pause ? 'f-grid3' : 'f-grid2'}>
-              <Field label="Entry password" hint="Announced in the room to unlock login">
-                <div className="f-input-btn"><input required minLength={4} value={f.entry_password} onChange={set('entry_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('entry_password')(randomPw('entry-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
+              <Field label="Entry password" hint={editing ? 'Leave blank to keep current password' : 'Announced in the room to unlock login'}>
+                <div className="f-input-btn"><input required={!editing} minLength={editing ? undefined : 4} placeholder={editing ? 'Leave blank to keep current' : ''} value={f.entry_password} onChange={set('entry_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('entry_password')(randomPw('entry-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
               </Field>
               {f.allow_viva_pause && (
-                <Field label="Viva password" hint="Lab assistant: pause / resume for viva">
-                  <div className="f-input-btn"><input required minLength={4} value={f.viva_password} onChange={set('viva_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('viva_password')(randomPw('viva-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
+                <Field label="Viva password" hint={editing ? 'Leave blank to keep current password' : 'Lab assistant: pause / resume for viva'}>
+                  <div className="f-input-btn"><input required={!editing} minLength={editing ? undefined : 4} placeholder={editing ? 'Leave blank to keep current' : ''} value={f.viva_password} onChange={set('viva_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('viva_password')(randomPw('viva-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
                 </Field>
               )}
-              <Field label="Finish password" hint="Invigilator: authorise final submission">
-                <div className="f-input-btn"><input required minLength={4} value={f.finish_password} onChange={set('finish_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('finish_password')(randomPw('finish-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
+              <Field label="Finish password" hint={editing ? 'Leave blank to keep current password' : 'Invigilator: authorise final submission'}>
+                <div className="f-input-btn"><input required={!editing} minLength={editing ? undefined : 4} placeholder={editing ? 'Leave blank to keep current' : ''} value={f.finish_password} onChange={set('finish_password')} className="mono" disabled={live} />{!live && <button type="button" onClick={() => set('finish_password')(randomPw('finish-'))} title="Generate"><RefreshCw size={13} /></button>}</div>
               </Field>
             </div>
 
@@ -375,13 +408,12 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
               ))}
               <span className="f-muted" style={{ fontSize: '.75rem' }}>{f.allowed_languages.length ? `${f.allowed_languages.length} selected` : 'None selected = all languages allowed'}</span>
             </div>
-            <div className="f-grid3" style={{ marginTop: 10 }}>
+            <div className="f-grid2" style={{ marginTop: 10 }}>
               <Field label="SQL engine for .sql files" hint="Each student gets a private database">
                 <select value={f.sql_dialect} onChange={set('sql_dialect')} disabled={live}>
                   <option value="mysql">MySQL (MariaDB 11 LTS)</option><option value="postgresql">PostgreSQL 16</option><option value="sqlite">SQLite 3</option>
                 </select>
               </Field>
-              <Field label="Auto-lock threshold (violation points)"><input type="number" min={1} max={1000} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} /></Field>
             </div>
           </>
         )}
@@ -390,10 +422,11 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
         <div className="f-grid2">
           <Toggle checked={f.require_agent} onChange={set('require_agent')} label="Require security agent (Windows / macOS / Linux)" hint="Students cannot start (and are blocked mid-exam) unless the kiosk agent is running." />
           <Toggle checked={f.auto_lock} onChange={set('auto_lock')} label="Auto-lock on threshold" hint="Lock a workstation automatically when its violation points reach the threshold." />
+          <Field label="Auto-lock threshold (violation points)"><input type="number" min={1} max={1000} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} /></Field>
           {f.exam_type === 'LAB' && (
             <>
               <Toggle checked={f.allow_code_completion} onChange={set('allow_code_completion')} label="Enable IDE Autocomplete & IntelliSense" hint="Enables VS Code-style suggestions, standard library autocomplete, and parameter hints. Turn OFF for a plain unassisted exam." />
-              <Toggle checked={f.allow_file_create} onChange={set('allow_file_create')} label="Students may create files" hint="Disable to restrict students to the provided starter files." />
+              <Toggle checked={f.allow_file_create} onChange={set('allow_file_create')} disabled={live} label="Students may create files" hint="Disable to restrict students to the provided starter files." />
             </>
           )}
           {!editing && <Toggle checked={f.auto_enroll} onChange={set('auto_enroll')} label="Auto-enroll target year" hint="Enroll every directory student of the target year and distribute them round-robin across sets." />}

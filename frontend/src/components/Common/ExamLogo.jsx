@@ -2,14 +2,15 @@ import React from 'react';
 import examLogoImg from '../../assets/exam_logo.png';
 import examBannerImg from '../../assets/exam_banner.webp';
 import { useBranding } from '../../hooks/useBranding';
+import { DEFAULT_BRANDING } from '../../context/brandingConstants';
 
 export default function ExamLogo({ size = 32, showText = true, isLight = null, banner = false, customBranding = null }) {
   const { branding: contextBranding } = useBranding();
   const branding = customBranding || contextBranding || {};
   const logoSrc = branding.logo_url || (banner ? examBannerImg : examLogoImg);
-  const portalTitle = branding.portal_title || 'Online Lab Examinations';
-  const shortName = (branding.short_name || 'EXAM').trim().toUpperCase();
-  const institutionName = branding.institution_name || 'Universal AI University';
+  const portalTitle = branding.portal_title || DEFAULT_BRANDING.portal_title;
+  const shortName = (branding.short_name || DEFAULT_BRANDING.short_name || 'UAI').trim().toUpperCase();
+  const institutionName = (branding.institution_name ?? DEFAULT_BRANDING.institution_name) || '';
 
   // Automatically adapt to dark mode if isLight is not explicitly set
   const isDarkMode = isLight !== null ? !isLight : (

@@ -63,9 +63,9 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
     };
   }, [state?.is_locked]);
 
-  // When not in fullscreen, request on user interaction (click/touch/key)
+  // When not in fullscreen (and not currently blocked by lock/pause modal), request on user interaction
   useEffect(() => {
-    if (isFullscreen) return undefined;
+    if (isFullscreen || state?.is_locked || state?.is_paused) return undefined;
     const tryFs = (e) => {
       if (e?.type === 'keydown' && e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) {
         return;
@@ -80,7 +80,7 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
       window.removeEventListener('pointerdown', tryFs, { capture: true });
       window.removeEventListener('keydown', tryFs, { capture: true });
     };
-  }, [isFullscreen, onReenterFullscreen]);
+  }, [isFullscreen, onReenterFullscreen, state?.is_locked, state?.is_paused]);
 
   if (state.is_locked) {
     return (

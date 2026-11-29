@@ -973,6 +973,7 @@ function Verify() {
 
 function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   const toast = useToast();
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const [subTab, setSubTab] = useState(initialTab); // 'cohorts' | 'subjects' | 'designations' | 'departments'
   const [confirmModal, setConfirmModal] = useState(null);
 
@@ -1095,6 +1096,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       message: 'Reset cohorts to university default (1st Year, 2nd Year, 3rd Year, 4th Year)?',
       confirmText: 'Reset Cohorts',
       confirmStyle: 'warning',
+      storageKey: null,
       onConfirm: () => saveYears(['1st Year', '2nd Year', '3rd Year', '4th Year']),
     });
   };
@@ -1165,6 +1167,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       message: 'Reset faculty designations to the standard university default list?',
       confirmText: 'Reset Designations',
       confirmStyle: 'warning',
+      storageKey: null,
       onConfirm: async () => {
         try {
           await saveDesignations(DEFAULT_DESIGNATIONS);
@@ -1235,6 +1238,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       message: 'Reset departments to the standard university default list?',
       confirmText: 'Reset Departments',
       confirmStyle: 'warning',
+      storageKey: null,
       onConfirm: async () => {
         try {
           await saveDepartments(DEFAULT_DEPARTMENTS);
@@ -1304,8 +1308,8 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     padding: '10px 14px',
-                    background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
-                    border: '1px solid var(--border, #374151)',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
                     borderRadius: 8,
                   }}
                 >
@@ -1376,9 +1380,11 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
                   Designations selectable when granting access or updating faculty/invigilator profiles.
                 </p>
               </div>
-              <button className="f-btn sm f-btn-ghost" onClick={handleResetDesignations}>
-                <RotateCcw size={13} /> Reset Defaults
-              </button>
+              {isSuperAdmin && (
+                <button className="f-btn sm f-btn-ghost" onClick={handleResetDesignations}>
+                  <RotateCcw size={13} /> Reset Defaults
+                </button>
+              )}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
@@ -1390,8 +1396,8 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     padding: '10px 14px',
-                    background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
-                    border: '1px solid var(--border, #374151)',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
                     borderRadius: 8,
                   }}
                 >
@@ -1399,38 +1405,44 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
                     <Briefcase size={14} color="#60a5fa" />
                     <span style={{ fontWeight: 600, fontSize: '.92rem' }}>{d}</span>
                   </div>
-                  <button
-                    className="f-icon-btn danger"
-                    onClick={() => handleDeleteDesignation(idx)}
-                    disabled={designations.length <= 1}
-                    title="Remove designation"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {isSuperAdmin && (
+                    <button
+                      className="f-icon-btn danger"
+                      onClick={() => handleDeleteDesignation(idx)}
+                      disabled={designations.length <= 1}
+                      title="Remove designation"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
           </section>
 
-          <form className="f-card" onSubmit={handleAddDesignation}>
-            <div className="f-card-head">
-              <h3><Plus size={16} /> Add Designation</h3>
-            </div>
-            <p className="f-muted" style={{ fontSize: '.8rem' }}>
-              Add academic titles such as "Associate Dean", "Senior Lecturer", or "Adjunct Professor".
-            </p>
-            <Field label="Designation Title">
-              <input
-                required
-                placeholder="e.g. Associate Dean"
-                value={newDesignation}
-                onChange={(e) => setNewDesignation(e.target.value)}
-              />
-            </Field>
-            <button className="f-btn f-btn-primary f-btn-block" disabled={!newDesignation.trim()}>
-              Add Designation
-            </button>
-          </form>
+          {isSuperAdmin ? (
+            <form className="f-card" onSubmit={handleAddDesignation}>
+              <div className="f-card-head">
+                <h3><Plus size={16} /> Add Designation</h3>
+              </div>
+              <p className="f-muted" style={{ fontSize: '.8rem' }}>
+                Add academic titles such as "Associate Dean", "Senior Lecturer", or "Adjunct Professor".
+              </p>
+              <Field label="Designation Title">
+                <input
+                  required
+                  placeholder="e.g. Associate Dean"
+                  value={newDesignation}
+                  onChange={(e) => setNewDesignation(e.target.value)}
+                />
+              </Field>
+              <button className="f-btn f-btn-primary f-btn-block" disabled={!newDesignation.trim()}>
+                Add Designation
+              </button>
+            </form>
+          ) : (
+            <section className="f-card"><p className="f-muted">Only the Super Administrator can add or remove faculty designations.</p></section>
+          )}
         </div>
       )}
 
@@ -1458,8 +1470,8 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     padding: '10px 14px',
-                    background: 'var(--surface-sunken, rgba(255,255,255,0.03))',
-                    border: '1px solid var(--border, #374151)',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
                     borderRadius: 8,
                   }}
                 >
@@ -1529,7 +1541,7 @@ function System() {
             </span>
             <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>{m.cpu_percent != null ? `${m.cpu_percent}%` : 'N/A'}</span>
           </div>
-          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+          <div style={{ background: '#e2e8f0', borderRadius: 4, height: 8, overflow: 'hidden' }}>
             <div
               style={{
                 width: `${Math.min(100, Math.max(0, m.cpu_percent || 0))}%`,
@@ -1551,7 +1563,7 @@ function System() {
             </span>
             <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>{mem.percent != null ? `${mem.percent}%` : 'N/A'}</span>
           </div>
-          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+          <div style={{ background: '#e2e8f0', borderRadius: 4, height: 8, overflow: 'hidden' }}>
             <div
               style={{
                 width: `${Math.min(100, Math.max(0, mem.percent || 0))}%`,
@@ -1573,7 +1585,7 @@ function System() {
             </span>
             <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>{disk.percent != null ? `${disk.percent}%` : 'N/A'}</span>
           </div>
-          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+          <div style={{ background: '#e2e8f0', borderRadius: 4, height: 8, overflow: 'hidden' }}>
             <div
               style={{
                 width: `${Math.min(100, Math.max(0, disk.percent || 0))}%`,
@@ -1600,7 +1612,7 @@ function System() {
               {m.gpu?.available ? 'ACTIVE' : 'CPU ONLY'}
             </span>
           </div>
-          <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+          <div style={{ background: '#e2e8f0', borderRadius: 4, height: 8, overflow: 'hidden' }}>
             <div
               style={{
                 width: m.gpu?.available ? '100%' : '15%',

@@ -137,20 +137,19 @@ export default function StudentMCQView({
   }, []);
 
   // Fullscreen & Lockdown proctoring
-  const handleThreshold = useCallback(() => {
-    voiceAnnouncer.announceQuarantineLock();
-    setState((prev) => ({ ...prev, is_locked: true, lock_reason: 'Automated lockdown: maximum proctoring violation threshold reached.' }));
-  }, [setState]);
-
   useProctoring({
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onServerResult: (res) => {
       if (res?.is_locked) {
-        setState((prev) => ({ ...prev, is_locked: true }));
+        voiceAnnouncer.announceQuarantineLock();
+        setState((prev) => ({
+          ...prev,
+          is_locked: true,
+          lock_reason: res.lock_reason || prev.lock_reason || 'Automated lockdown: maximum proctoring violation threshold reached.',
+        }));
       }
     },
-    onThresholdExceeded: handleThreshold,
   });
 
   const reenterFs = async () => {
@@ -172,6 +171,11 @@ export default function StudentMCQView({
   // Auto-submit when time expires (with 1.5s backoff retry on client/server clock skew)
   const autoSubmitRef = useRef(false);
   const autoSubmitTimerRef = useRef(null);
+  const onSubmittedRef = useRef(onSubmitted);
+  useEffect(() => {
+    onSubmittedRef.current = onSubmitted;
+  }, [onSubmitted]);
+
   useEffect(() => {
     if (!timeOver || state.status !== 'ACTIVE') return undefined;
     if (autoSubmitRef.current) return undefined;
@@ -181,14 +185,14 @@ export default function StudentMCQView({
       autoSubmitRef.current = true;
       studentApi.mcqSubmit('')
         .then((res) => {
-          if (!cancelled) onSubmitted(res);
+          if (!cancelled) onSubmittedRef.current(res);
         })
         .catch((err) => {
           if (cancelled) return;
           if (err?.status === 409) {
             studentApi.state().then((st) => {
               const fresh = st?.state || st;
-              if (!cancelled && fresh?.status === 'SUBMITTED') onSubmitted(fresh);
+              if (!cancelled && fresh?.status === 'SUBMITTED') onSubmittedRef.current(fresh);
             }).catch(() => {});
             return;
           }
@@ -205,7 +209,7 @@ export default function StudentMCQView({
         autoSubmitTimerRef.current = null;
       }
     };
-  }, [timeOver, state.status, onSubmitted]);
+  }, [timeOver, state.status]);
 
   // Track visited questions
   const goToQuestion = (idx) => {
@@ -217,12 +221,12 @@ export default function StudentMCQView({
   const currentQ = questions[currentIdx] || null;
   const currentResp = currentQ ? (responses[currentQ.id] || {}) : {};
 
-  // Helper to extract selected options as an array
+  // Helper to extract selected options as normalized uppercase IDs
   const getSelectedList = (r) => {
     if (!r) return [];
     const sel = r.selected ?? r.selected_options;
     if (!sel) return [];
-    if (Array.isArray(sel)) return sel;
+    if (Array.isArray(sel)) return sel.map((s) => String(s).trim().toUpperCase()).filter(Boolean);
     if (typeof sel === 'string') {
       return sel.includes(',')
         ? sel.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
@@ -234,22 +238,22 @@ export default function StudentMCQView({
   // Answer selection handler (supports both single-choice radio and multi-choice toggle)
   const handleSelectOption = useCallback(async (optionId) => {
     if (!currentQ || state.is_locked || timeOver) return;
+    const normOptId = String(optionId).trim().toUpperCase();
     const nowIso = new Date().toISOString();
     const prevResponses = responsesRef.current || {};
     const cur = prevResponses[currentQ.id] || {};
     const isMarked = !!cur.marked_review;
-    let nextSelected = null;
+    let nextSelected;
 
     if (currentQ.multiple_choice) {
-      // Multi-select toggle
+      // Multi-select toggle (send [] rather than null so server records cleared MSQ choice)
       const curList = getSelectedList(cur);
-      const updatedList = curList.includes(optionId)
-        ? curList.filter((x) => x !== optionId)
-        : [...curList, optionId].sort();
-      nextSelected = updatedList.length > 0 ? updatedList : null;
+      nextSelected = curList.includes(normOptId)
+        ? curList.filter((x) => x !== normOptId)
+        : [...curList, normOptId].sort();
     } else {
       // Single-choice select
-      nextSelected = optionId;
+      nextSelected = normOptId;
     }
 
     const nextResponses = {
@@ -280,7 +284,7 @@ export default function StudentMCQView({
     const prevResponses = responsesRef.current || {};
     const cur = prevResponses[currentQ.id] || {};
     const nextReview = !cur.marked_review;
-    const selectedVal = cur.selected ?? cur.selected_options ?? null;
+    const selectedVal = cur.selected ?? cur.selected_options ?? (currentQ.multiple_choice ? [] : '');
 
     const nextResponses = {
       ...prevResponses,
@@ -307,12 +311,13 @@ export default function StudentMCQView({
     const prevResponses = responsesRef.current || {};
     const cur = prevResponses[currentQ.id] || {};
     const isMarked = !!cur.marked_review;
+    const clearVal = currentQ.multiple_choice ? [] : '';
 
     const nextResponses = {
       ...prevResponses,
       [currentQ.id]: {
         ...cur,
-        selected: null,
+        selected: clearVal,
         updated_at: nowIso,
       },
     };
@@ -320,7 +325,7 @@ export default function StudentMCQView({
     setResponses(nextResponses);
 
     try {
-      await studentApi.mcqResponse(currentQ.id, null, isMarked);
+      await studentApi.mcqResponse(currentQ.id, clearVal, isMarked);
     } catch (err) {
       console.error('Failed to clear response:', err);
     }
@@ -641,8 +646,9 @@ export default function StudentMCQView({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 28 }}>
                 {(currentQ.options || []).map((opt, optIdx) => {
                   const displayLetter = String.fromCharCode(65 + optIdx);
+                  const optId = String(opt.id ?? displayLetter).trim().toUpperCase();
                   const curSelectedList = getSelectedList(currentResp);
-                  const isSelected = curSelectedList.includes(opt.id);
+                  const isSelected = curSelectedList.includes(optId);
                   const isMulti = !!currentQ.multiple_choice;
                   return (
                     <div
@@ -878,7 +884,7 @@ export default function StudentMCQView({
 
               // Filter logic
               if (paletteFilter === 'answered' && !isSelected) return null;
-              if (paletteFilter === 'not_answered' && (isSelected || !hasVisited)) return null;
+              if (paletteFilter === 'not_answered' && (isSelected || isMarked || !hasVisited)) return null;
               if (paletteFilter === 'review' && !isMarked) return null;
 
               let bg = isDark ? '#232541' : '#e2e8f0'; // default not visited
@@ -971,7 +977,7 @@ export default function StudentMCQView({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          zIndex: 9999
+          zIndex: 8500
         }}>
           <div style={{
             background: mcqColors.modalBg,

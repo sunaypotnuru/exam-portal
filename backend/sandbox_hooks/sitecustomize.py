@@ -60,7 +60,14 @@ _add_allowed_target("exam-mysql")
 _add_allowed_target("exam-postgres")
 
 
+def _is_unix_socket(sock_obj) -> bool:
+    af_unix = getattr(socket, "AF_UNIX", None)
+    return af_unix is not None and getattr(sock_obj, "family", None) == af_unix
+
+
 def _is_allowed(host) -> bool:
+    if isinstance(host, (bytes, bytearray)):
+        host = host.decode("ascii", "ignore")
     if not host or not isinstance(host, str):
         return False
     h = host.strip().lower()
@@ -77,8 +84,10 @@ def _extract_host(address):
 
 
 def _sandboxed_connect(self, address):
+    if _is_unix_socket(self):
+        return _orig_connect(self, address)
     host = _extract_host(address)
-    if _is_allowed(str(host)):
+    if _is_allowed(host):
         return _orig_connect(self, address)
     raise OSError(
         101,
@@ -87,8 +96,10 @@ def _sandboxed_connect(self, address):
 
 
 def _sandboxed_connect_ex(self, address):
+    if _is_unix_socket(self):
+        return _orig_connect_ex(self, address)
     host = _extract_host(address)
-    if _is_allowed(str(host)):
+    if _is_allowed(host):
         return _orig_connect_ex(self, address)
     return 101  # ENETUNREACH
 
@@ -99,9 +110,9 @@ def _sandboxed_sendto(self, *args, **kwargs):
         address = args[-1]
     elif "address" in kwargs:
         address = kwargs["address"]
-    if address is not None:
+    if address is not None and not _is_unix_socket(self):
         host = _extract_host(address)
-        if not _is_allowed(str(host)):
+        if not _is_allowed(host):
             raise OSError(
                 101,
                 "Network is unreachable: external network access is strictly prohibited during examinations.",
@@ -115,9 +126,9 @@ def _sandboxed_sendmsg(self, *args, **kwargs):
         address = args[3]
     elif "address" in kwargs:
         address = kwargs["address"]
-    if address is not None:
+    if address is not None and not _is_unix_socket(self):
         host = _extract_host(address)
-        if not _is_allowed(str(host)):
+        if not _is_allowed(host):
             raise OSError(
                 101,
                 "Network is unreachable: external network access is strictly prohibited during examinations.",
@@ -126,7 +137,7 @@ def _sandboxed_sendmsg(self, *args, **kwargs):
 
 
 def _sandboxed_getaddrinfo(host, port, *args, **kwargs):
-    if _is_allowed(str(host)):
+    if host is None or _is_allowed(host):
         return _orig_getaddrinfo(host, port, *args, **kwargs)
     raise socket.gaierror(
         -2,
@@ -135,7 +146,7 @@ def _sandboxed_getaddrinfo(host, port, *args, **kwargs):
 
 
 def _sandboxed_gethostbyname(hostname):
-    if _is_allowed(str(hostname)):
+    if _is_allowed(hostname):
         return _orig_gethostbyname(hostname)
     raise socket.gaierror(
         -2,
@@ -144,7 +155,7 @@ def _sandboxed_gethostbyname(hostname):
 
 
 def _sandboxed_gethostbyname_ex(hostname):
-    if _is_allowed(str(hostname)):
+    if _is_allowed(hostname):
         return _orig_gethostbyname_ex(hostname)
     raise socket.gaierror(
         -2,
@@ -153,14 +164,14 @@ def _sandboxed_gethostbyname_ex(hostname):
 
 
 def _sandboxed_gethostbyaddr(ip_address):
-    if _is_allowed(str(ip_address)):
+    if _is_allowed(ip_address):
         return _orig_gethostbyaddr(ip_address)
     raise socket.herror(1, "Unknown host")
 
 
 def _sandboxed_getnameinfo(sockaddr, flags):
     host = _extract_host(sockaddr)
-    if _is_allowed(str(host)):
+    if _is_allowed(host):
         return _orig_getnameinfo(sockaddr, flags)
     raise socket.gaierror(
         -2,
@@ -203,16 +214,21 @@ _GCF_HOOKED = False
 _PYPLOT_HOOKED = False
 _INSTALLING_HOOK = False
 _PLOT_LOCK = threading.Lock()
+_PLOT_HOOK_LOCK = threading.Lock()
 _THREAD_LOCAL = threading.local()
 _SAVED_PLOTS_COUNT = 0
 MAX_AUTO_PLOTS = 50
+try:
+    _INITIAL_CWD = os.getcwd()
+except Exception:
+    _INITIAL_CWD = "."
 
 
 def _next_plot_filename() -> str:
-    """Atomically reserve the next available plot filename to prevent race conditions."""
+    """Atomically reserve the next available plot filename in workspace root."""
     idx = 1
     while True:
-        fname = f"plot_{idx}.png"
+        fname = os.path.join(_INITIAL_CWD, f"plot_{idx}.png")
         try:
             fd = os.open(fname, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             os.close(fd)
@@ -229,20 +245,8 @@ def _auto_save_figures(source="show"):
                 return
             plt = sys.modules["matplotlib.pyplot"]
 
-            # In show(), preferentially save and close the current thread's active figure
-            target_nums = []
-            if source == "show":
-                active_mgr = getattr(_THREAD_LOCAL, "active_manager", None)
-                if (
-                    active_mgr is not None
-                    and hasattr(active_mgr, "num")
-                    and plt.fignum_exists(active_mgr.num)
-                ):
-                    target_nums = [active_mgr.num]
-                else:
-                    target_nums = plt.get_fignums()
-            else:
-                target_nums = plt.get_fignums()
+            # Save all open figures (Real plt.show() renders every open figure, not just active_manager)
+            target_nums = list(plt.get_fignums())
 
             if not target_nums:
                 return
@@ -260,7 +264,7 @@ def _auto_save_figures(source="show"):
                     fname = _next_plot_filename()
                     fig.savefig(fname, dpi=120, bbox_inches="tight")
                     _SAVED_PLOTS_COUNT += 1
-                    sys.stderr.write(f"[Plot saved to workspace: {fname}]\n")
+                    sys.stderr.write(f"[Plot saved to workspace: {os.path.basename(fname)}]\n")
                     sys.stderr.flush()
                 except Exception:
                     # Clean up placeholder file on failure
@@ -312,6 +316,12 @@ def _safe_switch(newbackend):
 
 
 def _install_pyplot_hook():
+    global _GCF_HOOKED, _INSTALLING_HOOK, _orig_mpl_use, _orig_switch_backend
+    with _PLOT_HOOK_LOCK:
+        _install_pyplot_hook_locked()
+
+
+def _install_pyplot_hook_locked():
     global _GCF_HOOKED, _INSTALLING_HOOK, _orig_mpl_use, _orig_switch_backend
     if _INSTALLING_HOOK:
         return

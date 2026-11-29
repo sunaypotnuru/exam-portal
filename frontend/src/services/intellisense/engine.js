@@ -77,35 +77,56 @@ function hasUnclosedMultilineCommentBefore(model, lineNumber) {
   for (let ln = startLine; ln < lineNumber; ln++) {
     const text = model.getLineContent(ln);
     let i = 0;
+    let inStr = null;
     while (i < text.length) {
-      if (!inBlock && text[i] === '/' && text[i + 1] === '*') {
-        inBlock = true;
-        i += 2;
-      } else if (inBlock && text[i] === '*' && text[i + 1] === '/') {
-        inBlock = false;
-        i += 2;
-      } else {
+      const ch = text[i];
+      if (!inBlock && !inStr) {
+        if (ch === '/' && text[i + 1] === '/') break;
+        if (ch === '"' || ch === "'") {
+          inStr = ch;
+          i++;
+        } else if (ch === '/' && text[i + 1] === '*') {
+          inBlock = true;
+          i += 2;
+        } else {
+          i++;
+        }
+      } else if (inStr) {
+        if (ch === '\\') { i += 2; continue; }
+        if (ch === inStr) inStr = null;
         i++;
+      } else {
+        if (ch === '*' && text[i + 1] === '/') {
+          inBlock = false;
+          i += 2;
+        } else {
+          i++;
+        }
       }
     }
   }
   return inBlock;
 }
 
-function isInsidePythonTripleQuote(model, lineNumber) {
+function isInsidePythonTripleQuote(model, lineNumber, lineUntilCursor = '') {
   const startLine = Math.max(1, lineNumber - 120);
   let quote = null;
-  for (let ln = startLine; ln < lineNumber; ln++) {
-    const text = model.getLineContent(ln);
+  const scanLine = (text) => {
     let i = 0;
+    let singleStr = null;
     while (i < text.length) {
       if (quote) {
+        if (text[i] === '\\') { i += 2; continue; }
         if (text.startsWith(quote, i)) {
           quote = null;
           i += 3;
         } else {
           i++;
         }
+      } else if (singleStr) {
+        if (text[i] === '\\') { i += 2; continue; }
+        if (text[i] === singleStr) singleStr = null;
+        i++;
       } else {
         if (text[i] === '#') break;
         if (text.startsWith('"""', i)) {
@@ -114,22 +135,30 @@ function isInsidePythonTripleQuote(model, lineNumber) {
         } else if (text.startsWith("'''", i)) {
           quote = "'''";
           i += 3;
+        } else if (text[i] === '"' || text[i] === "'") {
+          singleStr = text[i];
+          i++;
         } else {
           i++;
         }
       }
     }
+  };
+  for (let ln = startLine; ln < lineNumber; ln++) {
+    scanLine(model.getLineContent(ln));
   }
+  scanLine(lineUntilCursor);
   return Boolean(quote);
 }
 
 function isInsidePythonFStringExpr(lineUntilCursor) {
-  // Scan lineUntilCursor to see if we are inside f"...{ ... }..."
   let i = 0;
   const n = lineUntilCursor.length;
   let inStr = null;
   let isFStr = false;
+  let isRaw = false;
   let braceDepth = 0;
+  let innerStr = null;
 
   while (i < n) {
     const ch = lineUntilCursor[i];
@@ -138,19 +167,21 @@ function isInsidePythonFStringExpr(lineUntilCursor) {
       const fMatch = lineUntilCursor.slice(i).match(/^([fFrRuUbB]{1,2})("""|'''|"|')/);
       if (fMatch) {
         isFStr = /f/i.test(fMatch[1]);
+        isRaw = /r/i.test(fMatch[1]);
         inStr = fMatch[2];
         i += fMatch[0].length;
         continue;
       }
       if (ch === '"' || ch === "'") {
         isFStr = false;
+        isRaw = false;
         inStr = ch;
         i++;
         continue;
       }
       i++;
     } else {
-      if (ch === '\\') {
+      if (!isRaw && ch === '\\') {
         i += 2;
         continue;
       }
@@ -160,12 +191,19 @@ function isInsidePythonFStringExpr(lineUntilCursor) {
           continue;
         }
         braceDepth = 1;
+        innerStr = null;
         i++;
         continue;
       }
       if (isFStr && braceDepth > 0) {
-        if (ch === '{') braceDepth++;
-        else if (ch === '}') braceDepth--;
+        if (innerStr) {
+          if (ch === '\\') { i += 2; continue; }
+          if (ch === innerStr) innerStr = null;
+        } else {
+          if (ch === '"' || ch === "'") innerStr = ch;
+          else if (ch === '{') braceDepth++;
+          else if (ch === '}') braceDepth--;
+        }
         i++;
         continue;
       }
@@ -173,6 +211,7 @@ function isInsidePythonFStringExpr(lineUntilCursor) {
         const qLen = inStr.length;
         inStr = null;
         isFStr = false;
+        isRaw = false;
         braceDepth = 0;
         i += qLen;
         continue;
@@ -225,7 +264,7 @@ export function getCursorTokenContext(monaco, model, position) {
     }
   }
   if (!inString && langId === 'python') {
-    if (isInsidePythonTripleQuote(model, position.lineNumber)) {
+    if (isInsidePythonTripleQuote(model, position.lineNumber, lineUntilCursor)) {
       inString = true;
     }
   }
@@ -250,7 +289,9 @@ export function getCursorTokenContext(monaco, model, position) {
     }
   }
 
-  const inIncludeString = (langId === 'c' || langId === 'cpp') && /^\s*#\s*include\s*"[^"]*$/.test(lineUntilCursor);
+  const inIncludeString =
+    (langId === 'c' || langId === 'cpp') &&
+    (/^\s*#\s*include\s*"[^"]*$/.test(lineUntilCursor) || /^\s*#\s*include\s*<[^>]*$/.test(lineUntilCursor));
   const inFStringExpr = langId === 'python' && isInsidePythonFStringExpr(lineUntilCursor);
 
   return {
@@ -384,18 +425,19 @@ export function registerPolyglotCompletions(monaco, getOptions) {
     const seen = new Set();
     for (const raw of items) {
       if (!raw || !raw.label || seen.has(raw.label)) continue;
-      const rank = computeMatchRank(query, raw.label, opts.isLocalScope || raw.isLocalScope);
+      const matchTarget = raw.filterText || raw.label;
+      const rank = computeMatchRank(query, matchTarget, opts.isLocalScope || raw.isLocalScope);
       if (!rank.matched) continue;
       seen.add(raw.label);
-      out.push(
-        mkItem(raw.label, raw.kind || Kind.Text, raw.insert ?? raw.insertText ?? raw.label, raw.doc, range, {
-          isSnippet: Boolean(raw.isSnippet),
-          detail: raw.detail || raw.signature,
-          query,
-          isLocalScope: Boolean(opts.isLocalScope || raw.isLocalScope),
-          filterText: raw.filterText
-        })
-      );
+      const item = mkItem(raw.label, raw.kind || Kind.Text, raw.insert ?? raw.insertText ?? raw.label, raw.doc, range, {
+        isSnippet: Boolean(raw.isSnippet),
+        detail: raw.detail || raw.signature,
+        query,
+        isLocalScope: Boolean(opts.isLocalScope || raw.isLocalScope),
+        filterText: raw.filterText
+      });
+      item.sortText = buildSortText(rank.tier, rank.subScore, matchTarget);
+      out.push(item);
     }
     return out;
   };
@@ -452,7 +494,8 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         const fromImpMatch = lineUntilCursor.match(/(?:^|\s)from\s+([a-zA-Z_0-9.]+)\s+import\s+([a-zA-Z_0-9,\s]*)$/);
         if (fromImpMatch) {
           const modName = fromImpMatch[1];
-          const lastTok = fromImpMatch[2].split(',').pop().trim();
+          const rawTail = fromImpMatch[2].split(',').pop() || '';
+          const lastTok = (rawTail.match(/([a-zA-Z_0-9]+)$/) || ['', ''])[1];
           const replaceRange = {
             startLineNumber: position.lineNumber,
             endLineNumber: position.lineNumber,
@@ -507,13 +550,17 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                     doc: a.type ? `Attribute (${a.type}) of ${bestClass.name}` : `Attribute of ${bestClass.name}`,
                     isLocalScope: true
                   })),
-                  ...bestClass.methods.map((m) => ({
-                    label: m.name,
-                    kind: Kind.Method,
-                    insert: `${m.name}()`,
-                    doc: m.doc || `def ${m.name}(${m.rawParams})`,
-                    isLocalScope: true
-                  }))
+                  ...bestClass.methods.map((m) => {
+                    const userParams = (m.params || []).filter((p) => !p.startsWith('self') && !p.startsWith('cls'));
+                    return {
+                      label: m.name,
+                      kind: Kind.Method,
+                      insert: userParams.length > 0 ? `${m.name}(\${1})` : `${m.name}()`,
+                      isSnippet: userParams.length > 0,
+                      doc: m.doc || `def ${m.name}(${m.rawParams})`,
+                      isLocalScope: true
+                    };
+                  })
                 ];
               }
             }

@@ -34,11 +34,15 @@ if not exist ".env" (
 )
 
 echo [STEP 1/5] Detecting server IP address...
-:: Get primary IPv4 address (usually WiFi)
-for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4 Address" ^| findstr /v "127.0.0.1"') do (
-    set IP=%%a
-    set IP=!IP: =!
-    goto :ip_found
+:: Get primary LAN IPv4 address (excluding Loopback, vEthernet, WSL, Docker)
+set "IP="
+for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "IP=%%i"
+if not defined IP (
+    for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4 Address" ^| findstr /v "127.0.0.1"') do (
+        set "IP=%%a"
+        set "IP=!IP: =!"
+        goto :ip_found
+    )
 )
 :ip_found
 
@@ -108,7 +112,7 @@ echo [STEP 5/5] Waiting for server to be healthy...
 :wait_loop
 set /a WAIT_COUNT=0
 :wait_check
-if %WAIT_COUNT% geq 30 goto :timeout
+if %WAIT_COUNT% geq 60 goto :timeout
 docker ps --filter "name=uai-exam-server" --filter "health=healthy" --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
 if errorlevel 1 (
     set /a WAIT_COUNT+=1
@@ -118,8 +122,8 @@ if errorlevel 1 (
 echo [SUCCESS] Server is healthy!
 
 :: Get admin credentials from .env
-for /f "tokens=2 delims==" %%a in ('findstr /c:"SUPER_ADMIN_EMAIL" .env') do set "ADMIN_EMAIL=%%a"
-for /f "tokens=2 delims==" %%a in ('findstr /c:"SUPER_ADMIN_PASSWORD" .env') do set "ADMIN_PASSWORD=%%a"
+for /f "tokens=2 delims==" %%a in ('findstr /b "SUPER_ADMIN_EMAIL=" .env') do set "ADMIN_EMAIL=%%a"
+for /f "tokens=2 delims==" %%a in ('findstr /b "SUPER_ADMIN_PASSWORD=" .env') do set "ADMIN_PASSWORD=%%a"
 
 echo.
 echo ===============================================================================

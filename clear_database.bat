@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 title UAI Lab Examinations - Complete Database Reset
 color 0c
 cd /d "%~dp0"
@@ -45,7 +45,7 @@ admin = admins[0]
 print(f'      Found admin: {admin.get(\"email\")}')
 
 print('[2/4] Purging child and candidate records...')
-for t in ['submission_files', 'submissions', 'telemetry', 'candidates', 'evaluation_jobs']:
+for t in ['final_submissions', 'code_drafts', 'code_snapshots', 'security_telemetry', 'broadcast_messages', 'question_sets', 'candidates']:
     try:
         n = repo.delete(t, [('id', 'neq', '_never_match_')])
         print(f'      Cleared {t}: {n} rows')

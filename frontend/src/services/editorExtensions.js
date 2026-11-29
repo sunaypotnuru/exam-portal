@@ -156,6 +156,8 @@ export function setupAutoCloseTag(editor, monaco) {
 
       const lang = model.getLanguageId();
       if (!tagLangs.has(lang)) continue;
+      // Avoid triggering on TypeScript generics unless the file is JSX/TSX
+      if (lang === 'typescript' && !/\.tsx$/i.test(model.uri?.path || '')) continue;
 
       const pos = editor.getPosition();
       if (!pos) continue;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { publicApi } from '../services/api';
 import { BrandingContext, DEFAULT_BRANDING } from './brandingConstants';
 
@@ -12,11 +12,13 @@ export function BrandingProvider({ children }) {
     }
     return DEFAULT_BRANDING;
   });
+  const genRef = useRef(0);
 
   const reloadBranding = useCallback(async () => {
+    const myGen = ++genRef.current;
     try {
       const data = await publicApi.branding();
-      if (data && typeof data === 'object') {
+      if (myGen === genRef.current && data && typeof data === 'object') {
         setBranding((prev) => {
           const next = { ...prev, ...data };
           try {
@@ -34,8 +36,9 @@ export function BrandingProvider({ children }) {
 
   useEffect(() => {
     let ignore = false;
+    const myGen = genRef.current;
     publicApi.branding().then((data) => {
-      if (!ignore && data && typeof data === 'object') {
+      if (!ignore && myGen === genRef.current && data && typeof data === 'object') {
         setBranding((prev) => {
           const next = { ...prev, ...data };
           try {
@@ -55,12 +58,11 @@ export function BrandingProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (branding?.portal_title) {
-      document.title = branding.portal_title;
-    }
+    document.title = branding?.portal_title || DEFAULT_BRANDING.portal_title;
   }, [branding?.portal_title]);
 
   const setBrandingState = useCallback((newValues) => {
+    genRef.current += 1;
     setBranding((prev) => {
       const updated = { ...prev, ...newValues };
       try {

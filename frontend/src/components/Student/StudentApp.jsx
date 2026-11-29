@@ -113,7 +113,15 @@ export default function StudentApp() {
 
   useEffect(() => {
     const onUnauthorized = (e) => {
-      if (String(e.detail || '').includes('SESSION_REVOKED')) setRevoked('This session was closed because you signed in elsewhere or the invigilator reset it.');
+      const detail = String(e.detail || '');
+      const lower = detail.toLowerCase();
+      if (detail.includes('SESSION_REVOKED')) {
+        setRevoked('This session was closed because you signed in elsewhere or the invigilator reset it.');
+        tokens.setStudent(null);
+      } else if (!lower.includes('password') && !lower.includes('unlock') && stateRef.current) {
+        setRevoked(detail || 'Your examination session is no longer valid.');
+        tokens.setStudent(null);
+      }
     };
     window.addEventListener('uai:student-unauthorized', onUnauthorized);
     return () => window.removeEventListener('uai:student-unauthorized', onUnauthorized);
@@ -169,6 +177,7 @@ export default function StudentApp() {
             if (fresh?.roll_number) {
               setState(withAnchor(fresh));
               setAgentOnline(!!fresh.agent_online);
+              if (fresh.agent_sanitized !== undefined) setAgentSanitized(fresh.agent_sanitized !== false);
             }
           }).catch(() => {});
         }
@@ -267,6 +276,7 @@ export default function StudentApp() {
           if (fresh?.roll_number) {
             setState(withAnchor(fresh));
             setAgentOnline(!!fresh.agent_online);
+            if (fresh.agent_sanitized !== undefined) setAgentSanitized(fresh.agent_sanitized !== false);
           }
         }).catch(() => {});
         break;
@@ -298,6 +308,7 @@ export default function StudentApp() {
         if (fresh?.roll_number) {
           setState(withAnchor(fresh));
           setAgentOnline(!!fresh.agent_online);
+          if (fresh.agent_sanitized !== undefined) setAgentSanitized(fresh.agent_sanitized !== false);
         }
       }).catch(() => {});
     }
@@ -334,8 +345,10 @@ export default function StudentApp() {
     const interval = setInterval(() => {
       studentApi.state().then((res) => {
         const fresh = res?.state || res;
-        if (fresh && !fresh.is_locked) {
+        if (fresh && (!fresh.is_locked || fresh.status === 'SUBMITTED' || fresh.status === 'COMPLETED')) {
           setState(withAnchor(fresh));
+          setAgentOnline(!!fresh.agent_online);
+          if (fresh.agent_sanitized !== undefined) setAgentSanitized(fresh.agent_sanitized !== false);
         }
       }).catch(() => {});
     }, 5000);
@@ -348,6 +361,7 @@ export default function StudentApp() {
     setSubmission(null);
     setState(withAnchor(data.state));
     setAgentOnline(!!data.state.agent_online);
+    setAgentSanitized(data.state.agent_sanitized !== false);
   };
 
   const logout = () => {
