@@ -537,27 +537,35 @@ def test_macos_trackpad_lock_and_restore_cycle(tmp_path):
     state_file = tmp_path / "dock_state.json"
     # Call _dock_lock
     wd._dock_lock()
-    assert state_file.is_file(), "dock_state.json should be written by _dock_lock"
-    saved = json.loads(state_file.read_text())
-    assert (
-        "com.apple.AppleMultitouchTrackpad:TrackpadThreeFingerHorizSwipeGesture"
-        in saved
-    )
-    assert "dock:mcx-expose-disabled" in saved
+    try:
+        assert state_file.is_file(), "dock_state.json should be written by _dock_lock"
+        saved = json.loads(state_file.read_text())
+        assert (
+            "com.apple.AppleMultitouchTrackpad:TrackpadThreeFingerHorizSwipeGesture"
+            in saved
+        )
+        assert "dock:mcx-expose-disabled" in saved
 
-    # Verify defaults were written to 0
-    rc, val = px._run(
-        [
-            "defaults",
-            "read",
-            "com.apple.AppleMultitouchTrackpad",
-            "TrackpadThreeFingerHorizSwipeGesture",
-        ]
-    )
-    assert rc == 0 and val.strip() == "0"
+        # Verify defaults were written to 0 (allow cfprefsd a moment to respawn after `killall cfprefsd`)
+        import time
 
-    # Call _dock_restore
-    wd._dock_restore()
+        rc, val = 1, ""
+        for _ in range(20):
+            rc, val = px._run(
+                [
+                    "defaults",
+                    "read",
+                    "com.apple.AppleMultitouchTrackpad",
+                    "TrackpadThreeFingerHorizSwipeGesture",
+                ]
+            )
+            if rc == 0 and val.strip() == "0":
+                break
+            time.sleep(0.1)
+        assert rc == 0 and val.strip() == "0"
+    finally:
+        # Call _dock_restore
+        wd._dock_restore()
     assert not state_file.exists(), "dock_state.json should be unlinked after restore"
     assert wd._dock_saved == {}
 
