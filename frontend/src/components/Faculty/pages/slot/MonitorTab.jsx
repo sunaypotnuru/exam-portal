@@ -86,6 +86,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
   useLiveEvent((m) => {
     if (m.slot_id !== slot.id) return;
+    if (m.event === 'slot_changed' && m.status === 'DELETED') return;
 
     if (m.event === 'presence' && m.roll_number) {
       setDeltas((prev) => ({

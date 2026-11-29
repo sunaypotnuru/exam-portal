@@ -40,21 +40,27 @@ function Secret({ label, value, onReveal, revealing }) {
 
 export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const toast = useToast();
-  const { data: slotRes, error, reload, setData } = useAsync(() => facultyApi.slot(slotId), [slotId], { interval: 30000 });
+  const deletingRef = useRef(false);
+  const { data: slotRes, error, reload, setData } = useAsync(
+    () => (deletingRef.current ? Promise.resolve(null) : facultyApi.slot(slotId)),
+    [slotId],
+    { interval: 30000 }
+  );
   const slot = slotRes?.slot || slotRes;
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [passwords, setPasswords] = useState(null);
   const [revealing, setRevealing] = useState(false);
   const [prevSlotId, setPrevSlotId] = useState(slotId);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastMsg, setBroadcastMsg] = useState('');
-  const deletingRef = useRef(false);
 
   if (slotId !== prevSlotId) {
     setPrevSlotId(slotId);
     setPasswords(null);
+    setDeleting(false);
   }
   useEffect(() => {
     deletingRef.current = false;
@@ -62,7 +68,15 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const refresh = useDebounced(() => {
     if (!deletingRef.current) reload();
   }, 1500);
-  useLiveEvent((m) => { if (!deletingRef.current && m.slot_id === slotId && ['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh(); }, [slotId]);
+  useLiveEvent((m) => {
+    if (deletingRef.current || m.slot_id !== slotId) return;
+    if (m.event === 'slot_changed' && m.status === 'DELETED') {
+      deletingRef.current = true;
+      go('slots');
+      return;
+    }
+    if (['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh();
+  }, [slotId]);
   const editor = user?.role !== 'INVIGILATOR';
   const isInvigilator = user?.role === 'INVIGILATOR';
 
@@ -105,11 +119,13 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const doReopen = () => act(() => facultyApi.reopen(slot.id), () => 'Exam re-opened.');
   const doDelete = async () => {
     deletingRef.current = true;
+    setDeleting(true);
     const r = await act(() => facultyApi.deleteSlot(slot.id), () => 'Slot deleted.', { skipReload: true });
     if (r) {
       go('slots');
     } else {
       deletingRef.current = false;
+      setDeleting(false);
     }
   };
   const doBroadcast = async () => {
@@ -204,13 +220,19 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       </div>
 
       <div className="f-tab-body">
-        {activeTab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} editor={editor} user={user} />}
-        {activeTab === 'candidates' && <CandidatesTab slot={slot} editor={editor} user={user} />}
-        {!isInvigilator && activeTab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} user={user} />}
-        {activeTab === 'anomalies' && <SlotAnomaliesTab slot={slot} go={go} />}
-        {!isInvigilator && activeTab === 'results' && <ResultsTab slot={slot} editor={editor} user={user} />}
-        {!isInvigilator && activeTab === 'similarity' && <SimilarityTab slot={slot} />}
-        {!isInvigilator && activeTab === 'activity' && <ActivityTab slot={slot} />}
+        {deleting ? (
+          <div className="f-center-pad"><div className="spinner" /></div>
+        ) : (
+          <>
+            {activeTab === 'monitor' && <MonitorTab slot={slot} focusRoll={focusRoll} go={go} editor={editor} user={user} />}
+            {activeTab === 'candidates' && <CandidatesTab slot={slot} editor={editor} user={user} />}
+            {!isInvigilator && activeTab === 'papers' && <PapersTab slot={slot} editor={editor} onSaved={reload} user={user} />}
+            {activeTab === 'anomalies' && <SlotAnomaliesTab slot={slot} go={go} />}
+            {!isInvigilator && activeTab === 'results' && <ResultsTab slot={slot} editor={editor} user={user} />}
+            {!isInvigilator && activeTab === 'similarity' && <SimilarityTab slot={slot} />}
+            {!isInvigilator && activeTab === 'activity' && <ActivityTab slot={slot} />}
+          </>
+        )}
       </div>
 
       {broadcastOpen && (

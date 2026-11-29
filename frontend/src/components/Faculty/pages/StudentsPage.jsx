@@ -249,7 +249,7 @@ export default function StudentsPage({ user }) {
         <div className="f-toolbar-right"><span className="f-muted">{rows.length} student(s)</span><div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
       </div>
       <section className="f-card">
-        {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text={year === 'ALL' ? 'No students in directory yet.' : `No students in ${year} yet.`} /> : (
+        {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text={(data?.students || []).length > 0 ? `No students match "${q.trim()}".` : year === 'ALL' ? 'No students in directory yet.' : `No students in ${year} yet.`} /> : (
           <div className="f-table-wrap">
             <table className="f-table">
               <thead>

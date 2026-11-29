@@ -653,7 +653,16 @@ export default function StudentMCQView({
                   return (
                     <div
                       key={opt.id || optIdx}
+                      role={isMulti ? 'checkbox' : 'radio'}
+                      aria-checked={isSelected}
+                      tabIndex={0}
                       onClick={() => handleSelectOption(opt.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectOption(opt.id);
+                        }
+                      }}
                       style={{
                         display: 'flex',
                         alignItems: 'center',

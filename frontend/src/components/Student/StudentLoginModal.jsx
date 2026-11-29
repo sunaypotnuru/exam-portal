@@ -126,7 +126,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
           <span className="stu-muted">Exam concluded and need to restore your laptop? </span>
           <a
             href="/unlock"
-            style={{ color: '#38bdf8', fontWeight: 600, textDecoration: 'none' }}
+            style={{ color: '#38bdf8', fontWeight: 600, textDecoration: 'none', display: 'inline-block', whiteSpace: 'nowrap' }}
             onClick={(e) => {
               if (window.history && window.history.pushState) {
                 e.preventDefault();

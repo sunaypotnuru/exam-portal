@@ -75,6 +75,7 @@ export default function CandidatesTab({ slot, editor, user }) {
   const refresh = useDebounced(reload, 1200);
 
   useLiveEvent((m) => {
+    if (m.event === 'slot_changed' && m.status === 'DELETED') return;
     if (m.slot_id === slot.id && ['candidate_changed', 'submission', 'submission_removed', 'presence', 'telemetry', 'slot_changed', 'lock', 'unlock', 'pause', 'resume'].includes(m.event)) {
       refresh();
     }
@@ -339,7 +340,7 @@ export default function CandidatesTab({ slot, editor, user }) {
       {loading && !data ? (
         <div className="f-center-pad"><div className="spinner" /></div>
       ) : cands.length === 0 ? (
-        <Empty text="No candidates enrolled yet. Use “Enroll from directory” or “Add candidate”." />
+        <Empty text={(data?.candidates || []).length > 0 ? 'No candidates match your current search or filter.' : 'No candidates enrolled yet. Use “Enroll from directory” or “Add candidate”.'} />
       ) : view === 'sets' ? (
         <div className="f-set-columns" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(codes.length, 4))}, minmax(220px, 1fr))` }}>
           {codes.map((code) => {

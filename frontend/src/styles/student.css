@@ -1,6 +1,23 @@
 /* ============================ STUDENT KIOSK ============================ */
 .mono { font-family: var(--font-mono); }
-.stu-center { height: 100vh; width: 100vw; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0b132b; color: #e2e8f0; }
+.stu-center { min-height: 100vh; height: 100vh; width: 100vw; display: flex; align-items: flex-start; justify-content: center; padding: 24px; overflow-y: auto; background: #0b132b; color: #e2e8f0; }
+.stu-center > .stu-card { margin: auto; }
+
+/* Pre-Exam Briefing Backdrop (adapts cleanly to Light & Dark theme) */
+.stu-briefing-bg,
+body.theme-light .stu-briefing-bg {
+  background: radial-gradient(1100px 600px at 15% 0%, #dbeafe 0%, transparent 65%),
+              radial-gradient(900px 550px at 90% 100%, #e0f2fe 0%, transparent 60%),
+              #f1f5f9 !important;
+  color: #0f172a;
+}
+
+body.theme-dark .stu-briefing-bg {
+  background: radial-gradient(1000px 500px at 50% 0%, rgba(155, 107, 223, 0.16) 0%, transparent 70%),
+              radial-gradient(800px 400px at 100% 100%, rgba(0, 232, 198, 0.12) 0%, transparent 60%),
+              #131421 !important;
+  color: #e2e8f0;
+}
 
 /* Student Login Backdrop (Midnight Blue & Cyan Glow Theme - never affected by inside theme) */
 .stu-login-bg,
@@ -316,7 +333,7 @@ body.theme-contrast .stu-login-bg .stu-btn-primary:hover:not(:disabled) {
 .folder-row { font-weight: 600; }
 .folder-row:hover { background: #e0f2fe22; }
 .file-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-actions { display: none; gap: 2px; } .file-row:hover .file-actions { display: inline-flex; }
+.file-actions { display: inline-flex; gap: 2px; opacity: 0.45; transition: opacity 0.15s ease; } .file-row:hover .file-actions, .file-row:focus-within .file-actions { opacity: 1; }
 .file-actions button { background: transparent; border: none; color: #64748b; padding: 2px; border-radius: 3px; } .file-actions button:hover { color: #0f172a; background: #e2e8f0; }
 .dirty-dot { width: 7px; height: 7px; border-radius: 50%; background: #0284c7; display: inline-block; flex-shrink: 0; }
 .question-text { white-space: pre-wrap; font-size: .86rem; line-height: 1.62; background: #ffffff; border: 1px solid var(--d-border); border-radius: 10px; padding: 12px; color: var(--d-text); }

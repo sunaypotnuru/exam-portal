@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle, Clock, Lock, Play, Shield, ShieldAlert, Wifi, WifiOff, LogOut,
   ChevronDown, ChevronUp, FileArchive, Terminal, HelpCircle, Loader2, Sun, Moon,
@@ -15,24 +15,24 @@ const AGENT_BLURB = {
 };
 
 /** Step-by-step instructions per operating system. */
-const stepsFor = (os, roll) => ({
+const stepsFor = (os, roll, isDark) => ({
   windows: [
     <><b>Download and Extract:</b> Click <b>Download .zip</b> above. Once downloaded, right-click the zip file and choose <b>Extract All…</b> (do not run directly from inside the archive). Supported browsers: Google Chrome or Microsoft Edge.</>,
     <><b>Run as Administrator:</b> Open the extracted folder, right-click <code>UAI_Exam_Kiosk_{roll}.bat</code> and select <b>Run as administrator</b>.</>,
     <><b>Windows SmartScreen:</b> If a blue popup says <i>"Windows protected your PC"</i>, click <b><u>More info</u></b> then click <b>Run anyway</b>.</>,
-    <><b>Workstation Lock:</b> The kiosk agent will start, verify connectivity, and the badge above will turn <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>. You can then click the button below to start the examination.</>,
+    <><b>Workstation Lock:</b> The kiosk agent will start, verify connectivity, and the badge above will turn <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>. You can then click the button below to start the examination.</>,
   ],
   macos: [
     <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it (Python 3 and Google Chrome, Microsoft Edge, or Chromium are required; run <code>xcode-select --install</code> once if Python 3 is missing).</>,
     <><b>Run the Launcher:</b> Open Terminal in the extracted folder and run: <code>bash ./launch_exam_kiosk.sh</code> (or right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b>). Enter your Mac password when prompted — only system policy hooks elevate, never the browser itself.</>,
     <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> under <b>Accessibility</b> and <b>Input Monitoring</b>. The launcher opens this page for you.</>,
-    <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
+    <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
   ],
   linux: [
     <><b>Download and Extract:</b> Click <b>Download .zip</b> above and extract it. Python 3.8+ and Google Chrome, Chromium, or Microsoft Edge are required (recommended: <code>sudo apt install xdotool xsel</code>).</>,
     <><b>Run the launcher:</b> Open a terminal in the extracted folder and run <code>bash ./launch_exam_kiosk.sh</code> (or <code>bash ./UAI_Exam_Kiosk_{roll}.sh</code>). Enter your password when prompted — only system policy hooks elevate, keeping the browser unprivileged.</>,
     <><b>Session type:</b> Use an <b>Xorg</b> login for full window-focus enforcement. On Wayland the keyboard lock still works, but focus checks are unavailable.</>,
-    <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: '#4ade80' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
+    <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
   ],
 }[os]);
 
@@ -65,15 +65,19 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
     return 'light';
   });
 
-  const cycleTheme = () => {
-    const next = theme === 'light' ? 'dark' : 'light';
-    setTheme(next);
-    try { localStorage.setItem('uai_theme', next); } catch { /* ignore */ }
+  const isDark = theme === 'dark';
+
+  useEffect(() => {
+    try { localStorage.setItem('uai_theme', theme); } catch { /* ignore */ }
     if (typeof document !== 'undefined') {
       document.body.classList.remove('theme-dark', 'theme-light', 'theme-contrast');
-      document.body.classList.add(`theme-${next}`);
-      document.documentElement.setAttribute('data-theme', next);
+      document.body.classList.add(`theme-${theme}`);
+      document.documentElement.setAttribute('data-theme', theme);
     }
+  }, [theme]);
+
+  const cycleTheme = () => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   };
 
   const handleDownload = async (type) => {
@@ -121,20 +125,20 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
   };
 
   return (
-    <div className="stu-center stu-login-bg" style={{ overflowY: 'auto' }}>
+    <div className="stu-center stu-briefing-bg" style={{ overflowY: 'auto' }}>
       <div className="stu-card" style={{ width: '100%', maxWidth: 780 }}>
         <div className="stu-brief-head">
-          <ExamLogo size={36} showText isLight={false} />
+          <ExamLogo size={36} showText isLight={!isDark} />
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               type="button"
               className="stu-btn stu-btn-ghost sm"
               onClick={cycleTheme}
-              title={`Current theme: ${theme === 'dark' ? 'Dark' : 'Light'}. Click to toggle.`}
+              title={`Current theme: ${isDark ? 'Dark' : 'Light'}. Click to toggle.`}
               style={{ fontSize: '0.74rem', padding: '4px 8px' }}
             >
-              {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : <Sun size={13} color="#f59e0b" />}
-              {' '}{theme === 'dark' ? 'Dark' : 'Light'}
+              {isDark ? <Moon size={13} color="#60a5fa" /> : <Sun size={13} color="#f59e0b" />}
+              {' '}{isDark ? 'Dark' : 'Light'}
             </button>
             <span className="stu-chip"><Shield size={14} /> LOCKDOWN PORTAL</span>
           </div>
@@ -147,9 +151,9 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
 
         <div className="stu-grid4">
           <div><span>Candidate</span><b>{state.full_name}</b></div>
-          <div><span>Roll number</span><b className="mono" style={{ color: '#38bdf8' }}>{state.roll_number}</b></div>
-          <div><span>Question set</span><b style={{ color: '#34d399' }}>{state.assigned_set?.replace('_', ' ')}</b></div>
-          <div><span>Duration</span><b style={{ color: '#fbbf24' }}><Clock size={13} /> {Math.round((state.timing?.total_seconds || (slot.duration_mins ? slot.duration_mins * 60 : 0)) / 60)} min</b></div>
+          <div><span>Roll number</span><b className="mono" style={{ color: isDark ? '#38bdf8' : '#0284c7' }}>{state.roll_number}</b></div>
+          <div><span>Question set</span><b style={{ color: isDark ? '#34d399' : '#059669' }}>{state.assigned_set?.replace('_', ' ')}</b></div>
+          <div><span>Duration</span><b style={{ color: isDark ? '#fbbf24' : '#b45309' }}><Clock size={13} /> {Math.round((state.timing?.total_seconds || (slot.duration_mins ? slot.duration_mins * 60 : 0)) / 60)} min</b></div>
         </div>
 
         {slot.instructions && <div className="stu-instructions">{slot.instructions}</div>}
@@ -227,16 +231,16 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
             onClick={() => setShowInstructions((v) => !v)}
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
           >
-            <span style={{ fontSize: '.84rem', fontWeight: 600, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: '.84rem', fontWeight: 600, color: isDark ? '#38bdf8' : '#0284c7', display: 'flex', alignItems: 'center', gap: 6 }}>
               <HelpCircle size={15} /> Step-by-Step Instructions: How to Run the Kiosk Launcher
             </span>
-            {showInstructions ? <ChevronUp size={16} color="#94a3b8" /> : <ChevronDown size={16} color="#94a3b8" />}
+            {showInstructions ? <ChevronUp size={16} color={isDark ? '#94a3b8' : '#64748b'} /> : <ChevronDown size={16} color={isDark ? '#94a3b8' : '#64748b'} />}
           </div>
 
           {showInstructions && (
             <div style={{ marginTop: 10, fontSize: '.78rem', lineHeight: '1.5' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 12px', alignItems: 'start' }}>
-                {stepsFor(os, state.roll_number).map((step, i) => (
+                {stepsFor(os, state.roll_number, isDark).map((step, i) => (
                   <React.Fragment key={i}>
                     <span style={{ background: '#0284c7', color: '#fff', borderRadius: '50%', width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '.7rem', fontWeight: 'bold' }}>{i + 1}</span>
                     <div>{step}</div>

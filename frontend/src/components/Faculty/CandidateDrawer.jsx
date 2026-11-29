@@ -45,14 +45,15 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [execResult, setExecResult] = useState(null);
   const [now, setNow] = useState(() => Date.now());
   const [fetchedAt, setFetchedAt] = useState(() => Date.now());
+  const [customStdin, setCustomStdin] = useState('');
+  const [showStdinBox, setShowStdinBox] = useState(false);
+  const [showConsole, setShowConsole] = useState(false);
+  const [copiedStdout, setCopiedStdout] = useState(false);
 
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
-    marksLoadedRef.current = false;
+  const resetKey = `${roll || ''}|${slot?.id || ''}|${slot?.exam_type || ''}|${initialTab || ''}`;
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
     setTab(initialTab || (slot?.exam_type === 'MCQ' ? 'mcq' : 'code'));
     setInfo(null);
     setFile(null);
@@ -64,11 +65,16 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     setRemarks('');
     setExecResult(null);
     setShowConsole(false);
+  }
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    marksLoadedRef.current = false;
   }, [roll, slot?.id, slot?.exam_type, initialTab]);
-  const [customStdin, setCustomStdin] = useState('');
-  const [showStdinBox, setShowStdinBox] = useState(false);
-  const [showConsole, setShowConsole] = useState(false);
-  const [copiedStdout, setCopiedStdout] = useState(false);
 
   const handleCompileRun = async (overrideFile = null) => {
     const targetFile = overrideFile || file || files[0]?.file_path;
@@ -226,10 +232,9 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const c = info?.candidate;
   const files = (info?.files || []).filter((f) => !f.is_directory);
   const current = files.find((f) => f.file_path === file);
+  const snap = snaps[snapIdx];
   const currentContent = (tab === 'timeline' ? snap?.file_content : current?.file_content) || '';
-  const hasInteractiveInput = React.useMemo(() => {
-    return /cin\s*>>|scanf\s*\(|input\s*\(|Scanner\s|readline\s*\(|System\.in/i.test(currentContent);
-  }, [currentContent]);
+  const hasInteractiveInput = /cin\s*>>|scanf\s*\(|input\s*\(|Scanner\s|readline\s*\(|System\.in/i.test(currentContent);
   const timing = info?.timing;
   const presence = info?.presence || {};
   const slotStatus = info?.slot_status || slot?.status;
@@ -272,7 +277,6 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       setBusy(false);
     }
   };
-  const snap = snaps[snapIdx];
   const agent = presence.agent_info || {};
   const isAnomalyEvent = (t) => t.severity !== 'INFO' || (t.points && t.points > 0);
   const summary = useMemo(() => {
