@@ -381,9 +381,8 @@ jobs:
             release-assets/launch_exam_kiosk.bat
             release-assets/launch_exam_kiosk.sh
             release-assets/launch_exam_kiosk.command
-            release-assets/restore_workstation.bat
+            release-assets/RESTORE_STUDENT_LAPTOP.bat
             release-assets/restore_workstation.sh
-            release-assets/EMERGENCY_UNLOCK.bat
             release-assets/pre_exam_check.bat
             release-assets/SHA256SUMS.txt
         env:

@@ -680,8 +680,8 @@ export default function UnlockPortal() {
                       </div>
                     </div>
                     <a
-                      href="/api/kiosk/restore_workstation.bat"
-                      download="restore_workstation.bat"
+                      href="/api/kiosk/RESTORE_STUDENT_LAPTOP.bat"
+                      download="RESTORE_STUDENT_LAPTOP.bat"
                       style={{
                         padding: '8px 14px',
                         background: '#2563eb',
@@ -700,7 +700,7 @@ export default function UnlockPortal() {
                     </a>
                   </div>
                   <div style={{ fontSize: '.74rem', color: '#475569', background: '#f8fafc', padding: '6px 10px', borderRadius: 6, border: '1px solid #f1f5f9' }}>
-                    💡 <strong>Run instructions:</strong> Right-click <code style={{ color: '#2563eb' }}>restore_workstation.bat</code> and select <em>"Run as Administrator"</em>.
+                    💡 <strong>Run instructions:</strong> Right-click <code style={{ color: '#2563eb' }}>RESTORE_STUDENT_LAPTOP.bat</code> and select <em>"Run as Administrator"</em>.
                   </div>
                 </div>
 

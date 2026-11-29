@@ -569,9 +569,7 @@ def test_scripts_secondary_blanker_and_safe_taskbar_handling():
     root = Path(__file__).resolve().parent.parent
     scripts = [
         "launch_exam_kiosk.bat",
-        "restore_workstation.bat",
         "RESTORE_STUDENT_LAPTOP.bat",
-        "EMERGENCY_UNLOCK.bat",
     ]
     for s in scripts:
         script_path = root / s

@@ -2375,16 +2375,18 @@ def generic_kiosk_zip(
     )
 
 
+@app.head("/api/kiosk/RESTORE_STUDENT_LAPTOP.bat")
 @app.head("/api/kiosk/restore_workstation.bat")
 @app.head("/api/kiosk/restore")
 @app.head("/unlock.bat")
 @app.head("/api/kiosk/emergency-unlock.bat")
+@app.get("/api/kiosk/RESTORE_STUDENT_LAPTOP.bat")
 @app.get("/api/kiosk/restore_workstation.bat")
 @app.get("/api/kiosk/restore")
 @app.get("/unlock.bat")
 @app.get("/api/kiosk/emergency-unlock.bat")
 def kiosk_restore_download():
-    for name in ("EMERGENCY_UNLOCK.bat", "restore_workstation.bat", "RESTORE_STUDENT_LAPTOP.bat"):
+    for name in ("RESTORE_STUDENT_LAPTOP.bat",):
         for root in (PROJECT_ROOT, BASE_DIR, PROJECT_ROOT / "release-assets"):
             target = root / name
             if target.exists():

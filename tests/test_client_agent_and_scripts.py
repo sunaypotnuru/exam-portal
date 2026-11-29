@@ -593,18 +593,18 @@ def test_kiosk_browser_launch_non_blocking():
 
 
 def test_restore_workstation_restart_explorer_handling():
-    """Verify restore_workstation.bat handles --restart-explorer across all arguments."""
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    """Verify RESTORE_STUDENT_LAPTOP.bat handles --restart-explorer across all arguments."""
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
     assert "for %%A in (%*) do" in restore_bat
     assert "!RESTART_EXP!" in restore_bat
     assert "SendMessageTimeout" in restore_bat
 
 
 def test_restore_workstation_batch_coverage():
-    """Verify restore_workstation.bat covers all policies including change password & regedit."""
-    restore_bat_path = PROJECT_ROOT / "restore_workstation.bat"
+    """Verify RESTORE_STUDENT_LAPTOP.bat covers all policies including change password & regedit."""
+    restore_bat_path = PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat"
     if not restore_bat_path.is_file():
-        pytest.skip("restore_workstation.bat is not present in container runtime")
+        pytest.skip("RESTORE_STUDENT_LAPTOP.bat is not present in container runtime")
     restore_bat = restore_bat_path.read_text(encoding="utf-8")
     assert "DisableTaskMgr" in restore_bat
     assert "DisableLockWorkstation" in restore_bat
@@ -627,9 +627,9 @@ def test_restore_workstation_batch_coverage():
 
 
 def test_windows_trackpad_gestures_and_edge_swipes_in_scripts():
-    """Verify both launch_exam_kiosk.bat and restore_workstation.bat manage trackpad gestures and edge swipes."""
+    """Verify both launch_exam_kiosk.bat and RESTORE_STUDENT_LAPTOP.bat manage trackpad gestures and edge swipes."""
     launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
     for script in (launch_bat, restore_bat):
         assert "TouchGestureSetting" in script
         assert "ThreeFingerSlideEnabled" in script
@@ -672,7 +672,7 @@ def test_cleanup_and_self_destruction_safety():
     assert "Remove-Item" in launch_bat
     assert "IS_SPECIAL_DIR" in launch_bat
 
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
     assert 'if not exist "%~dp0tests"' in restore_bat
     assert "UAI_Exam_Kiosk*.zip" in restore_bat
 
@@ -898,8 +898,8 @@ def test_launch_student_locked_exam_script():
 
 
 def test_restore_workstation_clipboard_history_policy():
-    """Verify restore_workstation.bat includes AllowClipboardHistory policy deletion across HKLM, HKCU, and HKU."""
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    """Verify RESTORE_STUDENT_LAPTOP.bat includes AllowClipboardHistory policy deletion across HKLM, HKCU, and HKU."""
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
     assert (
         'reg delete "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System" /v AllowClipboardHistory'
         in restore_bat
@@ -1160,20 +1160,20 @@ def test_foreground_blacklisted_window_title_suppression(tmp_path):
 def test_audio_endpoint_headphone_lockdown_in_scripts():
     """Verify scripts enforce AudioEndpoint lockdown (disabling headphones) and restoration."""
     launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
 
     # In launch_exam_kiosk.bat, AudioEndpoint headphones must be disabled
     assert "AudioEndpoint" in launch_bat
     assert "Disable-PnpDevice" in launch_bat
     assert "Headphone|Headset|Earphone|AirPods|Buds" in launch_bat
 
-    # In restore_workstation.bat, AudioEndpoint must be re-enabled
+    # In RESTORE_STUDENT_LAPTOP.bat, AudioEndpoint must be re-enabled
     assert "AudioEndpoint" in restore_bat
     assert "Enable-PnpDevice" in restore_bat
     assert "Headphone|Headset|Earphone|AirPods|Buds" in restore_bat
 
-    # If running on host where emergency unlock scripts are present, verify them too
-    for script_name in ("EMERGENCY_UNLOCK.bat", "RESTORE_STUDENT_LAPTOP.bat"):
+    # Verify standalone restore script if present on host
+    for script_name in ("RESTORE_STUDENT_LAPTOP.bat",):
         script_path = PROJECT_ROOT / script_name
         if script_path.is_file():
             content = script_path.read_text(encoding="utf-8")

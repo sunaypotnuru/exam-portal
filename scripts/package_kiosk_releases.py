@@ -51,8 +51,8 @@ ANTIVIRUS / DEFENDER NOTICES:
 
 AFTER EXAM SUBMISSION:
 - The exam session will automatically unlock, clean up temporary files, and exit.
-- In case of an unexpected power cut or abort, lab staff can run
-  'restore_workstation.bat' or 'EMERGENCY_UNLOCK.bat'.
+- In case of an unexpected power cut or abort, lab staff or students can run
+  'RESTORE_STUDENT_LAPTOP.bat'.
 ==========================================================
 """
 
@@ -139,32 +139,24 @@ def package_windows(dist_dir: Path):
     print(f"[*] Packaging Windows release -> {zip_path.name}")
 
     bat_launcher = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_bytes()
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_bytes()
     restore_laptop_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_bytes()
-    emergency_bat = (PROJECT_ROOT / "EMERGENCY_UNLOCK.bat").read_bytes()
     pre_exam_bat = (PROJECT_ROOT / "pre_exam_check.bat").read_bytes()
     unlock_ps1 = (PROJECT_ROOT / "unlock.ps1").read_bytes()
 
     bat_launcher_crlf = _normalize_line_endings(bat_launcher, crlf=True)
-    restore_bat_crlf = _normalize_line_endings(restore_bat, crlf=True)
     restore_laptop_bat_crlf = _normalize_line_endings(restore_laptop_bat, crlf=True)
-    emergency_bat_crlf = _normalize_line_endings(emergency_bat, crlf=True)
     pre_exam_bat_crlf = _normalize_line_endings(pre_exam_bat, crlf=True)
     unlock_ps1_crlf = _normalize_line_endings(unlock_ps1, crlf=True)
 
     # Standalone files
     (dist_dir / "launch_exam_kiosk.bat").write_bytes(bat_launcher_crlf)
-    (dist_dir / "restore_workstation.bat").write_bytes(restore_bat_crlf)
     (dist_dir / "RESTORE_STUDENT_LAPTOP.bat").write_bytes(restore_laptop_bat_crlf)
-    (dist_dir / "EMERGENCY_UNLOCK.bat").write_bytes(emergency_bat_crlf)
     (dist_dir / "pre_exam_check.bat").write_bytes(pre_exam_bat_crlf)
     (dist_dir / "unlock.ps1").write_bytes(unlock_ps1_crlf)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.bat", bat_launcher_crlf, is_win=True)
-        _add_file_to_zip(zf, "restore_workstation.bat", restore_bat_crlf, is_win=True)
         _add_file_to_zip(zf, "RESTORE_STUDENT_LAPTOP.bat", restore_laptop_bat_crlf, is_win=True)
-        _add_file_to_zip(zf, "EMERGENCY_UNLOCK.bat", emergency_bat_crlf, is_win=True)
         _add_file_to_zip(zf, "pre_exam_check.bat", pre_exam_bat_crlf, is_win=True)
         _add_file_to_zip(zf, "unlock.ps1", unlock_ps1_crlf, is_win=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(WINDOWS_README.encode("utf-8"), crlf=True), is_win=True)

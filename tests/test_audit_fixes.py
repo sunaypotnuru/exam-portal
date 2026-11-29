@@ -479,6 +479,6 @@ def test_intel_graphics_and_touchpad_preservation_in_agent():
     assert "taskkill /F /IM ETDCtrl.exe" not in kiosk_bat
     assert "OmenGamingHub.exe" in kiosk_bat
 
-    restore_bat = (PROJECT_ROOT / "restore_workstation.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
     assert "taskkill /F /IM ETDCtrl.exe" not in restore_bat
     assert "OmenGamingHub.exe" in restore_bat
