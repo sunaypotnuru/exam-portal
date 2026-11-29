@@ -238,8 +238,8 @@ jobs:
             fi
             sleep 2
           done
-          # Direct HTTP check to ensure endpoint responsiveness
-          curl --retry 10 --retry-delay 2 --retry-connrefused -fs http://localhost:8000/api/health
+          # Direct HTTP check to ensure endpoint responsiveness (retry ECONNRESET/56 as well as ECONNREFUSED)
+          curl --retry 15 --retry-delay 2 --retry-all-errors -fs http://localhost:8000/api/health
 
       - name: Verify API endpoints and frontend serving
         run: |

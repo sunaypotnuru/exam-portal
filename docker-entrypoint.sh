@@ -36,11 +36,12 @@ setup_firewall() {
     iptables -A UAI_SANDBOX -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null \
         || iptables -A UAI_SANDBOX -m state --state ESTABLISHED,RELATED -j ACCEPT 2>/dev/null \
         || echo "[FIREWALL] conntrack/state match unavailable; continuing without established rule"
+    wait_secs="${SQL_WAIT_SECONDS:-3}"
     for spec in "${MYSQL_HOST:-exam-mysql}:${MYSQL_PORT:-3306}" "${POSTGRES_HOST:-exam-postgres}:${POSTGRES_PORT:-5432}"; do
         host="${spec%:*}"; port="${spec##*:}"
         i=0
         ip=""
-        while [ $i -lt 30 ] && [ -z "$ip" ]; do
+        while [ "$i" -lt "$wait_secs" ] && [ -z "$ip" ]; do
             ip=$(getent hosts "$host" 2>/dev/null | awk '{print $1; exit}') || true
             [ -z "$ip" ] && sleep 1
             i=$((i + 1))
