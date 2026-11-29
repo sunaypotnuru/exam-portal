@@ -21,7 +21,7 @@ from typing import Dict, Optional
 import requests
 
 # Test configuration
-BASE_URL = os.environ.get("TEST_BASE_URL", "http://localhost:8000")
+BASE_URL = os.environ.get("TEST_BASE_URL", "http://localhost:8080")
 API_BASE = f"{BASE_URL}/api"
 
 # Test results
@@ -923,41 +923,71 @@ def main():
 
     # Create test exam
     test_slot = test_create_exam_slot(faculty_token)
-    if test_slot:
-        slot_id = test_slot.get("id")
-        exam_lab_id = test_slot.get("exam_lab_id")
+    slot_id = test_slot.get("id") if test_slot else None
+    enrolled_students = []
+    try:
+        if test_slot:
+            exam_lab_id = test_slot.get("exam_lab_id")
 
-        # Add questions and enroll students
-        test_add_question(faculty_token, slot_id)
-        enrolled_students = test_enroll_students(faculty_token, slot_id)
+            # Add questions and enroll students
+            test_add_question(faculty_token, slot_id)
+            enrolled_students = test_enroll_students(faculty_token, slot_id)
 
-        # Launch exam
-        launched = test_launch_exam(faculty_token, slot_id)
+            # Launch exam
+            launched = test_launch_exam(faculty_token, slot_id)
 
-        # Phase 3: Student Journey
-        if launched and enrolled_students:
-            print("\n[Phase 3: Student Journey Tests]")
-            student_roll = enrolled_students[0]
-            student_token = test_student_login(exam_lab_id, student_roll)
+            # Phase 3: Student Journey
+            if launched and enrolled_students:
+                print("\n[Phase 3: Student Journey Tests]")
+                student_roll = enrolled_students[0]
+                student_token = test_student_login(exam_lab_id, student_roll)
 
-            if student_token:
-                started = test_student_start_exam(student_token)
-                if started:
-                    test_student_get_paper(student_token)
-                    test_student_save_files(student_token)
+                if student_token:
+                    started = test_student_start_exam(student_token)
+                    if started:
+                        test_student_get_paper(student_token)
+                        test_student_save_files(student_token)
 
-                    # Phase 4: Code Execution
-                    print("\n[Phase 4: Code Execution Tests]")
-                    test_student_code_execution_python(student_token)
-                    test_student_code_execution_java(student_token)
-                    test_student_code_execution_c(student_token)
-                    test_code_timeout_handling(student_token)
-                    test_code_memory_limit(student_token)
+                        # Phase 4: Code Execution
+                        print("\n[Phase 4: Code Execution Tests]")
+                        test_student_code_execution_python(student_token)
+                        test_student_code_execution_java(student_token)
+                        test_student_code_execution_c(student_token)
+                        test_code_timeout_handling(student_token)
+                        test_code_memory_limit(student_token)
 
-        # Phase 5: Monitoring
-        print("\n[Phase 5: Real-time Monitoring Tests]")
-        test_faculty_monitoring(faculty_token, slot_id)
-        test_websocket_connection()
+            # Phase 5: Monitoring
+            print("\n[Phase 5: Real-time Monitoring Tests]")
+            test_faculty_monitoring(faculty_token, slot_id)
+            test_websocket_connection()
+    finally:
+        if faculty_token and slot_id:
+            try:
+                requests.post(
+                    f"{API_BASE}/faculty/slots/{slot_id}/complete",
+                    headers={"Authorization": f"Bearer {faculty_token}"},
+                    timeout=10,
+                )
+            except Exception:
+                pass
+            try:
+                requests.delete(
+                    f"{API_BASE}/faculty/slots/{slot_id}",
+                    headers={"Authorization": f"Bearer {faculty_token}"},
+                    timeout=10,
+                )
+            except Exception:
+                pass
+        if faculty_token:
+            for rno in enrolled_students:
+                try:
+                    requests.delete(
+                        f"{API_BASE}/faculty/students/{rno}",
+                        headers={"Authorization": f"Bearer {faculty_token}"},
+                        timeout=10,
+                    )
+                except Exception:
+                    pass
 
     # Generate report
     print("\n[Generating Test Report]")

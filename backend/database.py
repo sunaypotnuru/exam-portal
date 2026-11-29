@@ -408,8 +408,12 @@ class SupabaseBackend:
                         f"Duplicate record [{resp.status_code}]: {resp.text[:300]}"
                     )
                 if resp.status_code >= 400:
-                    # Allow schema cache errors (PGRST204, PGRST205) to be handled and retried by caller
-                    if "PGRST204" in resp.text or "PGRST205" in resp.text:
+                    # Allow schema cache / missing-column errors (PGRST204, PGRST205, 42703) to be handled and retried by caller
+                    if (
+                        "PGRST204" in resp.text
+                        or "PGRST205" in resp.text
+                        or '"42703"' in resp.text
+                    ):
                         return resp
                     raise DatabaseError(
                         f"Supabase {method} {path} failed [{resp.status_code}]: {resp.text[:400]}"
@@ -441,16 +445,22 @@ class SupabaseBackend:
                 ]
                 return self._enrich_rows(clean_table, rows)
 
-        safe_columns = (
-            "*"
-            if columns == "*"
-            else ",".join(
-                _check_ident(c.strip()) for c in columns.split(",") if c.strip()
-            )
-        )
-        params = [("select", safe_columns)] + self._params(where)
+        known_missing = self._missing_columns.get(clean_table, set())
+        allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
+        if columns == "*":
+            col_list: Optional[List[str]] = None
+        else:
+            col_list = [
+                _check_ident(c.strip())
+                for c in columns.split(",")
+                if c.strip()
+                and c.strip() not in known_missing
+                and (not allowed or c.strip() in allowed)
+            ]
+
+        base_params = self._params(where)
         if order:
-            params.append(
+            base_params.append(
                 (
                     "order",
                     ",".join(
@@ -459,27 +469,53 @@ class SupabaseBackend:
                 )
             )
         if limit is not None:
-            params.append(("limit", str(int(limit))))
+            base_params.append(("limit", str(int(limit))))
         if offset:
-            params.append(("offset", str(int(offset))))
+            base_params.append(("offset", str(int(offset))))
 
-        resp = self._request("GET", clean_table, params=params)
-        if resp.status_code == 404 and "PGRST205" in resp.text:
-            with self._lock:
-                self._missing_tables.add(clean_table)
-                self._fallback_dirty = True
-                self._save_fallback(force=True)
-                tbl_records = self._fallback_cache.get(clean_table, {})
-                rows = [
-                    dict(v)
-                    for v in tbl_records.values()
-                    if self._matches_where(v, where)
-                ]
-                return self._enrich_rows(clean_table, rows)
-        if resp.status_code >= 400:
-            raise DatabaseError(
-                f"Supabase GET {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
-            )
+        resp = None
+        for _attempt in range(6):
+            safe_columns = "*" if not col_list else ",".join(col_list)
+            params = [("select", safe_columns)] + base_params
+            resp = self._request("GET", clean_table, params=params)
+            if resp.status_code == 404 and "PGRST205" in resp.text:
+                with self._lock:
+                    self._missing_tables.add(clean_table)
+                    self._fallback_dirty = True
+                    self._save_fallback(force=True)
+                    tbl_records = self._fallback_cache.get(clean_table, {})
+                    rows = [
+                        dict(v)
+                        for v in tbl_records.values()
+                        if self._matches_where(v, where)
+                    ]
+                    return self._enrich_rows(clean_table, rows)
+            if resp.status_code >= 400 and (
+                '"42703"' in resp.text or "PGRST204" in resp.text
+            ):
+                m = re.search(
+                    r"column\s+(?:[a-zA-Z_]\w*\.)?([a-zA-Z_]\w*)\s+does not exist",
+                    resp.text,
+                ) or re.search(
+                    r"Could not find the '([^']+)' column of '([^']+)'",
+                    resp.text,
+                )
+                if m:
+                    missing_col = m.group(1)
+                    with self._lock:
+                        self._missing_columns.setdefault(clean_table, set()).add(
+                            missing_col
+                        )
+                        self._fallback_dirty = True
+                        self._save_fallback(force=True)
+                    if col_list is not None:
+                        col_list = [c for c in col_list if c != missing_col]
+                        continue
+            break
+        if resp is None or resp.status_code >= 400:
+            code = resp.status_code if resp is not None else 500
+            txt = resp.text[:400] if resp is not None else "no response"
+            raise DatabaseError(f"Supabase GET {clean_table} failed [{code}]: {txt}")
 
         rows = resp.json()
         return self._enrich_rows(clean_table, rows)
