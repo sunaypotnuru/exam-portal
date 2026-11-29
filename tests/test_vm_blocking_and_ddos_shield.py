@@ -696,3 +696,15 @@ def test_remote_desktop_and_mirroring_immediate_lock(client, fac):
         json={"files": [{"file_path": "main.py", "file_content": "print(1)"}]},
     )
     assert save_blocked.status_code in (403, 423)
+
+
+def test_restore_scripts_preserve_canonical_line_endings(client):
+    r_bat = client.get("/api/kiosk/restore")
+    assert r_bat.status_code == 200
+    assert b"\r\n" in r_bat.content
+    assert b"\n" not in r_bat.content.replace(b"\r\n", b"")
+
+    r_sh = client.get("/api/kiosk/restore_workstation.sh")
+    assert r_sh.status_code == 200
+    assert b"\r\n" not in r_sh.content
+    assert b"\n" in r_sh.content

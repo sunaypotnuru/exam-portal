@@ -2075,7 +2075,8 @@ def _kiosk_zip(
                 if not r_src.exists():
                     r_src = PROJECT_ROOT.parent / r_name
                 if r_src.exists():
-                    zf.write(r_src, r_name)
+                    r_txt = r_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+                    zf.writestr(r_name, r_txt.encode("utf-8"))
 
             exe_bytes = _get_agent_exe_bytes()
             if exe_bytes:
@@ -2284,7 +2285,8 @@ def kiosk_restore_download():
             target = root / name
             if target.exists():
                 content = target.read_text(encoding="utf-8", errors="replace")
-                return _attachment(content, name, "application/octet-stream")
+                content = content.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+                return _attachment(content.encode("utf-8"), name, "application/octet-stream")
     raise HTTPException(404, "Emergency unlock script not found on server.")
 
 
@@ -2312,8 +2314,8 @@ def kiosk_restore_sh():
         for root in (PROJECT_ROOT, BASE_DIR, PROJECT_ROOT / "release-assets"):
             target = root / name
             if target.exists():
-                content = target.read_text(encoding="utf-8", errors="replace")
-                return _attachment(content, name, "application/x-sh")
+                content = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+                return _attachment(content.encode("utf-8"), name, "application/x-sh")
     raise HTTPException(404, "Emergency unlock shell script not found on server.")
 
 

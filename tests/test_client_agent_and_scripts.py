@@ -1188,7 +1188,7 @@ def test_kiosk_auto_restores_workstation_and_includes_restore_bat():
 
     backend_main = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
     assert "RESTORE_STUDENT_LAPTOP.bat" in backend_main
-    assert "zf.write(r_src, r_name)" in backend_main
+    assert ("zf.write(r_src, r_name)" in backend_main or "zf.writestr(r_name," in backend_main)
 
 
 @pytest.mark.skipif(
