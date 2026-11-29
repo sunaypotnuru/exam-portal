@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from fastapi import (
     BackgroundTasks,
+    Body,
     Depends,
     FastAPI,
     File,
@@ -97,6 +98,7 @@ from main_state import BOOT_TIME, presence
 from security import (
     AccountLockout,
     RateLimiter,
+    TokenBucketShield,
     agent_key,
     hash_password,
     is_mobile_user_agent,
@@ -264,6 +266,10 @@ async def request_timing_middleware(request: Request, call_next):
             logger.error(
                 f"[REQ {request_id}] ERROR: {method} {path} - {response.status_code} in {duration:.3f}s"
             )
+        elif response.status_code in (413, 429, 503):
+            logger.debug(
+                f"[REQ {request_id}] SHED: {method} {path} - {response.status_code} in {duration:.3f}s"
+            )
         elif response.status_code >= 400:
             logger.warning(
                 f"[REQ {request_id}] CLIENT_ERROR: {method} {path} - {response.status_code} in {duration:.3f}s"
@@ -306,6 +312,8 @@ account_lockout = AccountLockout(max_failures=5, lockout_minutes=15)
 # Granular rate limiter on sandbox execution to prevent DoS attacks (LOW-007)
 SANDBOX_RATE_LIMIT = int(os.environ.get("SANDBOX_RATE_LIMIT", "60"))
 sandbox_limiter = RateLimiter(SANDBOX_RATE_LIMIT, 60)
+STUDENT_API_RATE_LIMIT = int(os.environ.get("STUDENT_API_RATE_LIMIT", "240"))
+student_api_limiter = RateLimiter(STUDENT_API_RATE_LIMIT, 10)
 
 
 def _sanitize_log_message(msg: Any) -> str:
@@ -511,7 +519,13 @@ def student_auth(request: Request) -> StudentCtx:
             "/api/student/artifacts",
         )
     )
-    return _resolve_student(_token_from(request, allow_query=allow_query))
+    ctx = _resolve_student(_token_from(request, allow_query=allow_query))
+    skey = f"sapi|{ctx.slot['id']}|{ctx.cand['roll_number']}"
+    if not student_api_limiter.hit(skey):
+        raise HTTPException(
+            429, "Too many requests from this candidate session. Please slow down."
+        )
+    return ctx
 
 
 _faculty_cache: Dict[str, Any] = {}
@@ -672,6 +686,11 @@ class StudentLogin(BaseModel):
     roll_number: str
     password: str
     fingerprint: Optional[str] = ""
+    vm_hint: Optional[str] = ""
+
+
+class StudentStartReq(BaseModel):
+    vm_hint: Optional[str] = ""
 
 
 class UnlockVerifyReq(BaseModel):
@@ -779,6 +798,7 @@ class SlotIn(BaseModel):
     allowed_languages: Optional[List[str]] = None
     sql_dialect: Optional[str] = None
     require_agent: Optional[bool] = None
+    block_vm: Optional[bool] = None
     auto_lock: Optional[bool] = None
     max_violations: Optional[int] = None
     allow_file_create: Optional[bool] = None
@@ -918,6 +938,7 @@ class AgentRegister(BaseModel):
     exam_lab_id: str
     entry_password: str
     roll_number: str
+    vm_hint: Optional[str] = ""
 
 
 class AgentBeat(BaseModel):
@@ -957,6 +978,13 @@ def public_languages():
 @app.get("/api/public/branding")
 def public_branding():
     return service.get_branding()
+
+
+@app.get("/api/public/vm-policy")
+def public_vm_policy(slot_id: Optional[str] = None, lab_id: Optional[str] = None):
+    key = (slot_id or lab_id or "").strip()
+    slot = service.get_slot(key, use_cache=True) if key else None
+    return {"block_vm": bool(slot.get("block_vm", True)) if slot else True}
 
 
 # =============================================================================
@@ -1028,6 +1056,7 @@ def student_login(req: StudentLogin, request: Request):
             ip,
             request.headers.get("user-agent", ""),
             req.fingerprint or "",
+            req.vm_hint or "",
         )
     except ConflictError:
         raise HTTPException(409, "Another login is in progress. Please try again.")
@@ -1064,13 +1093,17 @@ def student_state(ctx: StudentCtx = Depends(student_auth)):
 
 
 @app.post("/api/student/start")
-def student_start(ctx: StudentCtx = Depends(student_auth)):
+def student_start(
+    req: Optional[StudentStartReq] = Body(default=None),
+    ctx: StudentCtx = Depends(student_auth),
+):
     if ctx.cand["status"] == "SUBMITTED":
         raise HTTPException(403, "Examination has already been submitted and sealed.")
     fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
     if fresh_slot["status"] != "LAUNCHED":
         raise HTTPException(403, "The examination is not live.")
-    cand = service.start_exam(fresh_slot, ctx.cand)
+    vm_hint = (req.vm_hint if req else "") or ""
+    cand = service.start_exam(fresh_slot, ctx.cand, vm_hint=vm_hint)
     return _student_payload(fresh_slot, cand)
 
 
@@ -1221,6 +1254,8 @@ async def student_run(req: RunReq, request: Request):
             429,
             "Too many code execution requests. Please wait a moment before trying again.",
         )
+    if len(req.stdin or "") > 524_288:
+        raise HTTPException(413, "Standard input too large (max 512 KB).")
     if not service.language_allowed(ctx.slot, req.entry_file):
         raise HTTPException(403, "This language is not permitted in this exam.")
     if req.files:
@@ -2467,6 +2502,21 @@ def agent_register(req: AgentRegister, request: Request):
     if not cand:
         ip_limiter.hit(ip_bad_key)
         raise HTTPException(404, "Roll number not enrolled in this exam.")
+    vm_hint = (req.vm_hint or "").strip()[:200]
+    if slot.get("block_vm", True) and vm_hint:
+        service.log_event(
+            slot,
+            cand,
+            "VIRTUAL_MACHINE_BLOCKED",
+            {"detail": f"Agent registration blocked inside virtual machine: {vm_hint}", "vm": vm_hint},
+            source="SERVER",
+            ip=ip,
+        )
+        raise HTTPException(
+            403,
+            f"Virtual machines, emulators, and containers are strictly prohibited for this examination ({vm_hint}). "
+            "Close the virtual machine and launch the kiosk directly on your physical host OS.",
+        )
     login_limiter.reset(limiter_key)
     return {
         "slot_id": slot["id"],
@@ -2515,6 +2565,27 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         for k, v in list((req.info or {}).items())[:25]
     }
     info["ip"] = client_ip(request)
+    vm_detected = str(info.get("vm") or "").strip()[:200]
+    if fresh_slot.get("block_vm", True) and vm_detected:
+        service.log_event(
+            slot,
+            cand,
+            "VIRTUAL_MACHINE_BLOCKED",
+            {"detail": f"Blocked agent running inside virtual machine: {vm_detected}", "vm": vm_detected},
+            source="SERVER",
+            ip=info["ip"],
+        )
+        presence.clear_candidate(slot["id"], cand["roll_number"])
+        return {
+            "command": "vm_blocked",
+            "vm_blocked": True,
+            "detail": f"Virtual machines are strictly prohibited for this examination ({vm_detected}).",
+            "status": cand.get("status", "REGISTERED"),
+            "slot_status": fresh_slot.get("status", "LAUNCHED"),
+            "exam_finished": False,
+            "finished": False,
+            "is_locked": True,
+        }
     pres_before = presence.get(slot["id"], cand["roll_number"])
     was_online = pres_before["agent_online"]
     was_sanitized = (pres_before.get("agent_info") or {}).get("sanitized", True)
@@ -2604,8 +2675,8 @@ def agent_snapshot_upload(
         raise HTTPException(404, "Candidate not found for snapshot.")
 
     try:
-        # Read image data
-        image_data = file.file.read()
+        # Read image data with hard upper bound (+1 byte sentinel to detect oversize without RAM DoS)
+        image_data = file.file.read(2 * 1024 * 1024 + 1)
 
         # Validate it's an image (basic check)
         if len(image_data) < 100:
@@ -2658,7 +2729,7 @@ def student_snapshot_upload(
     slot_id = user.slot["id"]
     roll = user.cand["roll_number"].strip().upper()
     try:
-        image_data = file.file.read()
+        image_data = file.file.read(2 * 1024 * 1024 + 1)
         if len(image_data) < 100:
             raise HTTPException(400, "Invalid image data")
         if len(image_data) > 2 * 1024 * 1024:
@@ -2802,8 +2873,12 @@ async def ws_student(websocket: WebSocket):
 
     async def receive():
         last_state = time.time()
+        frame_bucket = TokenBucketShield(capacity=120, refill_per_sec=30.0)
         while True:
             msg = await websocket.receive_json()
+            if not frame_bucket.allow("ws_stu")[0]:
+                await websocket.close(code=1008)
+                return
             if msg.get("type") == "hb":
                 presence.browser_heartbeat(
                     slot_id,
@@ -2873,6 +2948,40 @@ async def ws_student(websocket: WebSocket):
             hub.publish_faculty("presence", slot_id, roll_number=roll, online=False)
 
 
+_ws_run_active: Dict[str, int] = {}
+_ws_run_active_lock = threading.Lock()
+MAX_WS_RUN_PER_STUDENT = max(1, int(os.environ.get("MAX_WS_RUN_PER_STUDENT", "2")))
+
+
+class _RateLimitedWebSocket:
+    """Wraps a WebSocket to cap incoming JSON frame burst/rate and frame size in interactive PTY runs."""
+
+    def __init__(self, ws: WebSocket, capacity: float = 180.0, refill_per_sec: float = 60.0):
+        self._ws = ws
+        self._bucket = TokenBucketShield(capacity=capacity, refill_per_sec=refill_per_sec)
+
+    def __getattr__(self, name: str):
+        return getattr(self._ws, name)
+
+    async def receive_json(self, mode: str = "text"):
+        data = await self._ws.receive_json(mode=mode)
+        if not self._bucket.allow("frame")[0]:
+            raise WebSocketDisconnect(code=1008)
+        if isinstance(data, dict):
+            raw = str(data.get("data") or "")
+            if len(raw) > 65_536:
+                raise WebSocketDisconnect(code=1009)
+        return data
+
+    async def receive_text(self) -> str:
+        text = await self._ws.receive_text()
+        if not self._bucket.allow("frame")[0]:
+            raise WebSocketDisconnect(code=1008)
+        if len(text) > 65_536:
+            raise WebSocketDisconnect(code=1009)
+        return text
+
+
 @app.websocket("/ws/run")
 async def ws_run(websocket: WebSocket):
     await websocket.accept()
@@ -2889,6 +2998,16 @@ async def ws_run(websocket: WebSocket):
         except Exception:
             pass
         return
+    run_key = f"run|{ctx.slot['id']}|{ctx.cand['roll_number']}"
+    if not sandbox_limiter.hit(run_key):
+        try:
+            await websocket.send_json(
+                {"type": "error", "data": "Too many code execution requests. Please wait a moment."}
+            )
+            await websocket.close(code=1008)
+        except Exception:
+            pass
+        return
     entry = q.get("entry_file", "")
     if not service.language_allowed(ctx.slot, entry):
         try:
@@ -2902,37 +3021,63 @@ async def ws_run(websocket: WebSocket):
         except Exception:
             pass
         return
-    files = await run_in_threadpool(
-        service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
-    )
-    env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
+    stu_ws_key = f"{ctx.slot['id']}|{ctx.cand['roll_number']}"
+    with _ws_run_active_lock:
+        cur = _ws_run_active.get(stu_ws_key, 0)
+        if cur >= MAX_WS_RUN_PER_STUDENT:
+            try:
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "data": "Too many active terminal sessions for your workstation. Close an existing run first.",
+                    }
+                )
+                await websocket.close(code=1008)
+            except Exception:
+                pass
+            return
+        _ws_run_active[stu_ws_key] = cur + 1
+
     try:
-        cols = max(20, min(300, int(q.get("cols") or 120)))
-    except (ValueError, TypeError):
-        cols = 120
-    try:
-        rows = max(5, min(100, int(q.get("rows") or 30)))
-    except (ValueError, TypeError):
-        rows = 30
-    try:
-        await sandbox.interactive_session(
-            websocket,
-            ctx.slot["id"],
-            ctx.cand["roll_number"],
-            files,
-            entry,
-            _sql_factory(ctx.slot, ctx.cand["roll_number"]),
-            cols=cols,
-            rows=rows,
-            extra_env=env,
+        files = await run_in_threadpool(
+            service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
         )
-    except WebSocketDisconnect:
-        pass
-    except Exception as exc:
+        env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
         try:
-            await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
-        except Exception:
+            cols = max(20, min(300, int(q.get("cols") or 120)))
+        except (ValueError, TypeError):
+            cols = 120
+        try:
+            rows = max(5, min(100, int(q.get("rows") or 30)))
+        except (ValueError, TypeError):
+            rows = 30
+        guarded_ws = _RateLimitedWebSocket(websocket)
+        try:
+            await sandbox.interactive_session(
+                guarded_ws,
+                ctx.slot["id"],
+                ctx.cand["roll_number"],
+                files,
+                entry,
+                _sql_factory(ctx.slot, ctx.cand["roll_number"]),
+                cols=cols,
+                rows=rows,
+                extra_env=env,
+            )
+        except WebSocketDisconnect:
             pass
+        except Exception as exc:
+            try:
+                await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
+            except Exception:
+                pass
+    finally:
+        with _ws_run_active_lock:
+            nxt = _ws_run_active.get(stu_ws_key, 1) - 1
+            if nxt <= 0:
+                _ws_run_active.pop(stu_ws_key, None)
+            else:
+                _ws_run_active[stu_ws_key] = nxt
     try:
         await websocket.close()
     except Exception:
@@ -6251,7 +6396,263 @@ def spa(full_path: str = ""):
     )
 
 
+class _PayloadTooLargeError(Exception):
+    pass
+
+
+def _scope_client_ip(scope: Dict[str, Any]) -> str:
+    client = scope.get("client")
+    peer = client[0] if client else ""
+    if not peer:
+        peer = "unknown"
+    trust = peer == "testclient" or (TRUST_PROXY_HEADERS and _is_private_peer(peer))
+    if trust:
+        for k, v in scope.get("headers") or ():
+            lk = k.lower()
+            if lk == b"x-forwarded-for" and v:
+                val = v.decode("latin1").split(",")[-1].strip()
+                if val:
+                    return val
+            elif lk == b"x-real-ip" and v:
+                val = v.decode("latin1").strip()
+                if val:
+                    return val
+        if peer == "testclient":
+            return "127.0.0.1"
+    return peer
+
+
+class _WsConnectionGuard:
+    """Tracks active WebSocket connections globally and per client IP before accept()."""
+
+    def __init__(self, max_global: int = 4000, max_per_ip: int = 800):
+        self.max_global = max(10, int(max_global))
+        self.max_per_ip = max(5, int(max_per_ip))
+        self._total = 0
+        self._per_ip: Dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def try_acquire(self, ip: str) -> bool:
+        with self._lock:
+            if self._total >= self.max_global:
+                return False
+            cur = self._per_ip.get(ip, 0)
+            if cur >= self.max_per_ip:
+                return False
+            self._total += 1
+            self._per_ip[ip] = cur + 1
+            return True
+
+    def release(self, ip: str) -> None:
+        with self._lock:
+            self._total = max(0, self._total - 1)
+            cur = self._per_ip.get(ip, 0) - 1
+            if cur <= 0:
+                self._per_ip.pop(ip, None)
+            else:
+                self._per_ip[ip] = cur
+
+    def clear(self) -> None:
+        with self._lock:
+            self._total = 0
+            self._per_ip.clear()
+
+
+_HEAVY_DOWNLOAD_PATHS = frozenset({
+    "/api/kiosk/launcher.zip",
+    "/api/kiosk/download.zip",
+    "/api/kiosk/exam_proctor_agent.exe",
+    "/api/kiosk/uai_proctor_agent.exe",
+    "/api/student/kiosk-zip",
+})
+_LARGE_UPLOAD_HINTS = ("/snapshot", "/import", "/upload", "/evidence/verify", "/bulk")
+
+FLOOD_SHIELD_ENABLED = os.environ.get("FLOOD_SHIELD_ENABLED", "1").lower() not in ("0", "false", "no")
+MAX_IN_FLIGHT_HTTP = max(50, int(os.environ.get("MAX_IN_FLIGHT_HTTP", "1500")))
+MAX_CONCURRENT_DOWNLOADS = max(4, int(os.environ.get("MAX_CONCURRENT_DOWNLOADS", "48")))
+
+_shield_api = TokenBucketShield(
+    capacity=float(os.environ.get("FLOOD_API_BURST", "2500")),
+    refill_per_sec=float(os.environ.get("FLOOD_API_REFILL", "350")),
+    cooldown_strikes=100,
+    cooldown_seconds=5.0,
+)
+_shield_static = TokenBucketShield(
+    capacity=float(os.environ.get("FLOOD_STATIC_BURST", "2000")),
+    refill_per_sec=float(os.environ.get("FLOOD_STATIC_REFILL", "400")),
+    cooldown_strikes=100,
+    cooldown_seconds=5.0,
+)
+_shield_downloads = TokenBucketShield(
+    capacity=float(os.environ.get("FLOOD_DL_BURST", "16")),
+    refill_per_sec=float(os.environ.get("FLOOD_DL_REFILL", "1.0")),
+    cooldown_strikes=12,
+    cooldown_seconds=15.0,
+)
+_shield_health = TokenBucketShield(
+    capacity=1200.0,
+    refill_per_sec=200.0,
+    cooldown_strikes=100,
+    cooldown_seconds=5.0,
+)
+_shield_ws = TokenBucketShield(
+    capacity=float(os.environ.get("FLOOD_WS_BURST", "400")),
+    refill_per_sec=float(os.environ.get("FLOOD_WS_REFILL", "40")),
+    cooldown_strikes=40,
+    cooldown_seconds=10.0,
+)
+_ws_conn_guard = _WsConnectionGuard(
+    max_global=int(os.environ.get("MAX_GLOBAL_WS", "4000")),
+    max_per_ip=int(os.environ.get("MAX_WS_PER_IP", "800")),
+)
+
+
+def reset_flood_shield() -> None:
+    """Reset flood-protection token buckets and WebSocket guards (primarily for isolated tests)."""
+    for s in (_shield_api, _shield_static, _shield_downloads, _shield_health, _shield_ws):
+        s.clear()
+    _ws_conn_guard.clear()
+    student_api_limiter._hits.clear()
+
+
+class FloodProtectionMiddleware:
+    """Outermost pure-ASGI layer shedding extreme request floods (60k req/s), oversized bodies,
+    concurrent saturation, and raw WebSocket storms BEFORE Pydantic, threadpool, or DB work.
+    """
+
+    def __init__(self, app):
+        self.app = app
+        self._in_flight_http = 0
+        self._in_flight_downloads = 0
+        self._flight_lock = threading.Lock()
+
+    @staticmethod
+    async def _send_json(send, status: int, detail: str, retry_after: Optional[int] = None) -> None:
+        body = json.dumps({"detail": detail}).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json"),
+            (b"cache-control", b"no-store"),
+            (b"content-length", str(len(body)).encode("ascii")),
+        ]
+        if retry_after is not None:
+            headers.append((b"retry-after", str(retry_after).encode("ascii")))
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send):
+        stype = scope.get("type")
+        if stype not in ("http", "websocket") or not FLOOD_SHIELD_ENABLED:
+            await self.app(scope, receive, send)
+            return
+
+        ip = _scope_client_ip(scope)
+        if stype == "websocket":
+            allowed, _retry = _shield_ws.allow(ip)
+            if not allowed or not _ws_conn_guard.try_acquire(ip):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                _ws_conn_guard.release(ip)
+            return
+
+        path = scope.get("path") or ""
+        is_health = path == "/api/health"
+        is_heavy_dl = path in _HEAVY_DOWNLOAD_PATHS
+        is_large_upload = any(tok in path for tok in _LARGE_UPLOAD_HINTS)
+        max_body = (32 * 1024 * 1024) if is_large_upload else (8 * 1024 * 1024)
+
+        for k, v in scope.get("headers") or ():
+            if k.lower() == b"content-length" and v:
+                try:
+                    if int(v.decode("ascii").strip()) > max_body:
+                        await self._send_json(send, 413, f"Request body exceeds {max_body // (1024 * 1024)} MB limit.")
+                        return
+                except ValueError:
+                    pass
+                break
+
+        shield = (
+            _shield_health
+            if is_health
+            else (_shield_downloads if is_heavy_dl else (_shield_api if path.startswith("/api/") else _shield_static))
+        )
+        allowed, retry_after = shield.allow(ip)
+        if not allowed:
+            await self._send_json(
+                send,
+                429,
+                "Server request rate limit exceeded. Please wait before retrying.",
+                retry_after=retry_after,
+            )
+            return
+
+        with self._flight_lock:
+            if not is_health and self._in_flight_http >= MAX_IN_FLIGHT_HTTP:
+                overloaded = True
+                dl_saturated = False
+            elif is_heavy_dl and self._in_flight_downloads >= MAX_CONCURRENT_DOWNLOADS:
+                overloaded = False
+                dl_saturated = True
+            else:
+                overloaded = False
+                dl_saturated = False
+                self._in_flight_http += 1
+                if is_heavy_dl:
+                    self._in_flight_downloads += 1
+
+        if overloaded or dl_saturated:
+            await self._send_json(
+                send,
+                503,
+                "Server temporarily busy handling peak examination traffic. Retry shortly.",
+                retry_after=2 if dl_saturated else 1,
+            )
+            return
+
+        response_started = False
+        bytes_seen = 0
+
+        async def bounded_receive():
+            nonlocal bytes_seen
+            msg = await receive()
+            if msg.get("type") == "http.request":
+                bytes_seen += len(msg.get("body") or b"")
+                if bytes_seen > max_body:
+                    raise _PayloadTooLargeError()
+            return msg
+
+        async def tracking_send(msg):
+            nonlocal response_started
+            if msg.get("type") == "http.response.start":
+                response_started = True
+            await send(msg)
+
+        try:
+            await self.app(scope, bounded_receive, tracking_send)
+        except _PayloadTooLargeError:
+            if not response_started:
+                await self._send_json(send, 413, f"Request body exceeds {max_body // (1024 * 1024)} MB limit.")
+        finally:
+            with self._flight_lock:
+                self._in_flight_http = max(0, self._in_flight_http - 1)
+                if is_heavy_dl:
+                    self._in_flight_downloads = max(0, self._in_flight_downloads - 1)
+
+
+app.add_middleware(FloodProtectionMiddleware)
+
+
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host=SERVER_HOST, port=SERVER_PORT, ws_max_size=4 * 1024 * 1024)
+    uvicorn.run(
+        app,
+        host=SERVER_HOST,
+        port=SERVER_PORT,
+        ws_max_size=4 * 1024 * 1024,
+        limit_concurrency=MAX_IN_FLIGHT_HTTP,
+        backlog=4096,
+        timeout_keep_alive=15,
+    )

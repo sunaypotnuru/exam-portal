@@ -362,7 +362,7 @@ BLACKLIST_MAC_APPS = {
     # utilities
     "maccy", "paste", "nova",
     # virtual machines
-    "utm", "vmware fusion", "parallels desktop",
+    "utm", "vmware fusion", "parallels desktop", "orbstack", "limactl", "colima", "multipass",
     # media
     "iina", "vlc", "infuse",
 }
@@ -958,6 +958,7 @@ def count_displays() -> int:
 
 
 def detect_vm() -> str:
+    """Detect VirtualBox, VMware, QEMU/KVM, Hyper-V, Xen, Parallels, UTM, WSL, and containers on macOS/Linux."""
     if IS_MAC:
         _rc, hv = _run(["sysctl", "-n", "kern.hv_vmm_present"])
         _rc, model = _run(["sysctl", "-n", "hw.model"])
@@ -965,42 +966,206 @@ def detect_vm() -> str:
         for vendor in ("vmware", "virtualbox", "parallels", "qemu", "virtual"):
             if vendor in low:
                 return f"{vendor} ({model})"
-        return f"Hypervisor guest ({model})" if hv.strip() == "1" else ""
+        if hv.strip() == "1":
+            return f"Hypervisor guest ({model or 'macOS VM'})"
+        _rc2, ioreg_out = _run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"])
+        low_io = (ioreg_out or "").lower()
+        for tok, lbl in (
+            ("parallels", "Parallels"),
+            ("vmware", "VMware"),
+            ("virtualbox", "VirtualBox"),
+            ("qemu", "QEMU"),
+            ("virtualmac", "Apple Virtualization VM"),
+            ("apple virtual", "Apple Virtualization VM"),
+        ):
+            if tok in low_io:
+                return f"{lbl} ({model or 'macOS'})"
+        _rc3, prof = _run(["system_profiler", "SPHardwareDataType", "SPDisplaysDataType"])
+        low_prof = (prof or "").lower()
+        for tok, lbl in (
+            ("parallels", "Parallels"),
+            ("vmware", "VMware"),
+            ("virtualbox", "VirtualBox"),
+            ("qemu", "QEMU"),
+            ("apple paravirtual", "Apple Virtualization VM"),
+        ):
+            if tok in low_prof:
+                return f"{lbl} ({model or 'macOS'})"
+        return ""
+
+    # Linux / WSL / Container VM detection
+    # 1. Container environments (Docker / Podman / LXC)
+    if os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv"):
+        return "Container environment (Docker/Podman)"
+    try:
+        with open("/proc/1/cgroup", encoding="utf-8", errors="ignore") as fh:
+            cg = fh.read().lower()
+        for ctok in ("docker", "containerd", "kubepods", "/lxc/"):
+            if ctok in cg:
+                return f"Container environment ({ctok.strip('/')})"
+    except OSError:
+        pass
+
+    # 2. WSL1 / WSL2 (Windows students running Ubuntu/Kali/Debian inside WSL)
+    for wsl_path in ("/proc/sys/fs/binfmt_misc/WSLInterop", "/proc/sys/fs/binfmt_misc/WSLInterop-late"):
+        if os.path.exists(wsl_path):
+            return "Windows Subsystem for Linux (WSL)"
+    try:
+        with open("/proc/version", encoding="utf-8", errors="ignore") as fh:
+            ver = fh.read().lower()
+        if "microsoft-standard-wsl" in ver or "microsoft" in ver and "wsl" in ver:
+            return "Windows Subsystem for Linux (WSL2)"
+    except OSError:
+        pass
+
+    # 3. DMI / SMBIOS hardware identifiers
     dmi = {}
-    for key in ("sys_vendor", "product_name", "board_vendor", "bios_vendor"):
+    for key in ("sys_vendor", "product_name", "board_vendor", "bios_vendor", "chassis_vendor"):
         try:
-            with open(f"/sys/class/dmi/id/{key}") as fh:
+            with open(f"/sys/class/dmi/id/{key}", encoding="utf-8", errors="ignore") as fh:
                 dmi[key] = fh.read().strip()
         except OSError:
             pass
     blob = " ".join(dmi.values()).lower()
-    for vendor, label in (("vmware", "VMware"), ("virtualbox", "VirtualBox"), ("innotek", "VirtualBox"), ("qemu", "QEMU/KVM"),
-                          ("kvm", "KVM"), ("parallels", "Parallels"), ("xen", "Xen"), ("microsoft corporation virtual", "Hyper-V")):
+    for vendor, label in (
+        ("vmware", "VMware"),
+        ("virtualbox", "VirtualBox"),
+        ("innotek", "VirtualBox"),
+        ("oracle corporation", "VirtualBox"),
+        ("qemu", "QEMU/KVM"),
+        ("bochs", "Bochs/QEMU"),
+        ("kvm", "KVM"),
+        ("parallels", "Parallels"),
+        ("xen", "Xen"),
+        ("microsoft corporation virtual", "Hyper-V"),
+    ):
         if vendor in blob:
             return f"{label} ({dmi.get('product_name', '')})"
     if "microsoft" in blob and "virtual" in blob:
         return "Hyper-V guest"
+
+    # 4. systemd-detect-virt
     if _have("systemd-detect-virt"):
         rc, out = _run(["systemd-detect-virt"])
         if rc == 0 and out and out != "none":
             return f"Virtualised ({out})"
+
+    # 5. CPUID hypervisor flag in /proc/cpuinfo (ONLY present inside a guest kernel, not on bare-metal KVM hosts)
     try:
-        mac_int = uuid.getnode()
-        mac_hex = f"{mac_int:012x}".lower()
-        oui = mac_hex[:6]
+        with open("/proc/cpuinfo", encoding="utf-8", errors="ignore") as fh:
+            cpuinfo = fh.read().lower()
+        if re.search(r"\bhypervisor\b", cpuinfo):
+            return "Hypervisor CPUID flag detected"
+    except OSError:
+        pass
+
+    # 6. PCI Hardware Vendor IDs under /sys/bus/pci/devices/*/vendor
+    vm_pci_vendors = {
+        "0x80ee": "VirtualBox Guest PCI Device",
+        "0x15ad": "VMware Virtual PCI Device",
+        "0x1af4": "QEMU/KVM VirtIO Device",
+        "0x1b36": "QEMU Virtual PCIe",
+        "0x1234": "QEMU/Bochs Virtual VGA",
+        "0x1ab8": "Parallels Virtual PCI Device",
+        "0x5853": "Xen Platform Virtual Device",
+        "0x1414": "Microsoft Hyper-V Virtual Device",
+    }
+    try:
+        pci_dir = "/sys/bus/pci/devices"
+        if os.path.isdir(pci_dir):
+            for dev in os.listdir(pci_dir):
+                try:
+                    with open(os.path.join(pci_dir, dev, "vendor"), encoding="utf-8", errors="ignore") as fh:
+                        vid = fh.read().strip().lower()
+                    if vid in vm_pci_vendors:
+                        return f"{vm_pci_vendors[vid]} ({vid})"
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+    # 7. SCSI Disk Identifiers & Loaded Guest Kernel Modules
+    try:
+        with open("/proc/scsi/scsi", encoding="utf-8", errors="ignore") as fh:
+            scsi = fh.read().lower()
+        for tok, label in (("vbox", "VirtualBox Disk"), ("vmware", "VMware Disk"), ("qemu", "QEMU Disk"), ("msft virtual", "Hyper-V Disk")):
+            if tok in scsi:
+                return label
+    except OSError:
+        pass
+    try:
+        with open("/proc/modules", encoding="utf-8", errors="ignore") as fh:
+            mods = {line.split()[0].lower() for line in fh if line.strip()}
+        guest_mods = {
+            "vboxguest": "VirtualBox Guest Module",
+            "vboxsf": "VirtualBox Shared Folders Module",
+            "vboxvideo": "VirtualBox Video Module",
+            "vmw_balloon": "VMware Balloon Module",
+            "vmwgfx": "VMware SVGA DRM Module",
+            "virtio_balloon": "QEMU VirtIO Balloon Module",
+            "hv_vmbus": "Hyper-V Guest VMBus Module",
+            "hv_storvsc": "Hyper-V Guest Storage Module",
+            "xen_blkfront": "Xen Guest Block Module",
+            "prl_fs": "Parallels Guest Module",
+        }
+        for mod_name, label in guest_mods.items():
+            if mod_name in mods:
+                return f"{label} ({mod_name})"
+    except OSError:
+        pass
+
+    # 8. Active Guest Agent Daemons
+    try:
+        guest_daemons = {
+            "vboxservice": "VirtualBox Guest Service",
+            "vboxclient": "VirtualBox Guest Client",
+            "vmtoolsd": "VMware Tools Daemon",
+            "vmware-user": "VMware User Agent",
+            "qemu-ga": "QEMU Guest Agent",
+            "spice-vdagent": "SPICE/QEMU Guest Agent",
+            "prltoolsd": "Parallels Tools Agent",
+            "hv_kvp_daemon": "Hyper-V Guest KVP Daemon",
+            "xe-daemon": "Xen Guest Daemon",
+        }
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/comm", encoding="utf-8", errors="ignore") as fh:
+                    comm = fh.read().strip().lower()
+                if comm in guest_daemons:
+                    return f"{guest_daemons[comm]} ({comm})"
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+    # 9. Primary Physical Network Interface MAC OUI Check (ignores virtual bridges like virbr/docker/veth/vmnet/vboxnet)
+    try:
         vm_ouis = {
             "000569": "VMware Virtual NIC",
             "000c29": "VMware Virtual NIC",
-            "005056": "VMware Virtual NIC",
             "001c14": "VMware Virtual NIC",
             "080027": "VirtualBox Virtual NIC",
-            "00155d": "Hyper-V Virtual NIC",
             "525400": "QEMU/KVM Virtual NIC",
             "00163e": "Xen Virtual NIC",
             "001c42": "Parallels Virtual NIC",
         }
-        if oui in vm_ouis:
-            return f"{vm_ouis[oui]} ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
+        net_dir = "/sys/class/net"
+        if os.path.isdir(net_dir):
+            for iface in os.listdir(net_dir):
+                if iface == "lo" or iface.startswith(("docker", "veth", "virbr", "br-", "vmnet", "vboxnet", "tun", "tap")):
+                    continue
+                try:
+                    with open(os.path.join(net_dir, iface, "address"), encoding="utf-8", errors="ignore") as fh:
+                        mac = fh.read().strip().lower().replace(":", "")
+                    oui = mac[:6]
+                    if oui in vm_ouis:
+                        return f"{vm_ouis[oui]} ({iface})"
+                    if oui == "005056" and not mac.startswith("005056c0"):
+                        return f"VMware Virtual NIC ({iface})"
+                except OSError:
+                    pass
     except Exception:
         pass
     return ""
@@ -1519,6 +1684,7 @@ def _make_watchdog_class():
             self._pos_vol: Optional[Tuple[float, bool]] = None
             self._pos_drives = removable_mounts()
             self._vm = detect_vm()
+            self.vm_hint = self._vm
             self._fg_name = ""
             self._fg_supported = IS_MAC and _have("lsappinfo") or (IS_LINUX and _have("xdotool") and bool(os.environ.get("DISPLAY")) and os.environ.get("XDG_SESSION_TYPE") != "wayland")
             self._kbd_ok = False

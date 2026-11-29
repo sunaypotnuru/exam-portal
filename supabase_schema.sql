@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS public.exam_slots (
     allowed_languages  JSONB NOT NULL DEFAULT '[]'::jsonb,
     sql_dialect        TEXT NOT NULL DEFAULT 'mysql' CHECK (sql_dialect IN ('mysql', 'postgresql', 'sqlite')),
     require_agent      BOOLEAN NOT NULL DEFAULT FALSE,
+    block_vm           BOOLEAN NOT NULL DEFAULT TRUE,
     auto_lock          BOOLEAN NOT NULL DEFAULT TRUE,
     max_violations     INTEGER NOT NULL DEFAULT 10 CHECK (max_violations BETWEEN 1 AND 1000),
     allow_file_create  BOOLEAN NOT NULL DEFAULT TRUE,
@@ -334,6 +335,8 @@ ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS password_plain TEXT NOT NULL DEFAULT '';
 
 -- 3. Exam Slots
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS require_agent BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS block_vm BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_viva_pause BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_file_create BOOLEAN NOT NULL DEFAULT TRUE;

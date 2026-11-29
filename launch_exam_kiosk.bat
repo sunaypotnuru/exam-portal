@@ -149,6 +149,14 @@ if not defined AGENT_CMD (
 )
 :agent_ready
 
+set "VM_HINT="
+if exist "%STATE_DIR%\vm_check.txt" del /q "%STATE_DIR%\vm_check.txt" >nul 2>&1
+cmd /c %AGENT_CMD% --check-vm > "%STATE_DIR%\vm_check.txt" 2>nul
+if exist "%STATE_DIR%\vm_check.txt" (
+    set /p VM_HINT=<"%STATE_DIR%\vm_check.txt"
+    del /q "%STATE_DIR%\vm_check.txt" >nul 2>&1
+)
+
 if not defined ROLL (
     set /p "LAB_ID=Exam Lab ID (e.g. UAI-2026-CS101): "
     set /p "ROLL=Your Roll Number: "
@@ -165,10 +173,29 @@ set /a REG_TRIES+=1
 set "ENTRY_PW="
 set /p "ENTRY_PW=Exam entry password (announced by invigilator): "
 set "REG_RESULT="
-for /f "usebackq tokens=1,2,3 delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $b = @{exam_lab_id=$env:LAB_ID; entry_password=$env:ENTRY_PW; roll_number=$env:ROLL} | ConvertTo-Json; $r = Invoke-RestMethod -Method Post -Uri ($env:SERVER_URL + 'api/agent/register') -ContentType 'application/json' -Body $b -TimeoutSec 15; Write-Output ($r.slot_id + '|' + $r.agent_key + '|' + $r.roll_number) } catch { Write-Output 'ERR|0|0' }"`) do (
-    if not "%%A"=="ERR" set "SLOT_ID=%%A" & set "AGENT_KEY=%%B" & set "ROLL=%%C" & set "REG_RESULT=ok"
+set "REG_ERR_CODE=0"
+set "REG_ERR_MSG="
+for /f "usebackq tokens=1,2,3 delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $b = @{exam_lab_id=$env:LAB_ID; entry_password=$env:ENTRY_PW; roll_number=$env:ROLL; vm_hint=$env:VM_HINT} | ConvertTo-Json; $r = Invoke-RestMethod -Method Post -Uri ($env:SERVER_URL + 'api/agent/register') -ContentType 'application/json' -Body $b -TimeoutSec 15; Write-Output ($r.slot_id + '|' + $r.agent_key + '|' + $r.roll_number) } catch { $code = '0'; $msg = ''; try { if ($_.Exception.Response) { $code = [string][int]$_.Exception.Response.StatusCode; $sr = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $raw = $sr.ReadToEnd(); $sr.Close(); $j = $raw | ConvertFrom-Json -ErrorAction SilentlyContinue; if ($j.detail) { $msg = [string]$j.detail } else { $msg = $raw } } } catch {}; Write-Output ('ERR|' + $code + '|' + ($msg -replace '[\r\n\|]', ' ')) }"`) do (
+    if "%%A"=="ERR" (
+        set "REG_ERR_CODE=%%B"
+        set "REG_ERR_MSG=%%C"
+    ) else (
+        set "SLOT_ID=%%A" & set "AGENT_KEY=%%B" & set "ROLL=%%C" & set "REG_RESULT=ok"
+    )
 )
 set "ENTRY_PW="
+if "%REG_ERR_CODE%"=="403" (
+    echo !REG_ERR_MSG! | findstr /I "Virtual" >nul && (
+        echo.
+        echo ===============================================================================
+        echo   [SECURITY BLOCK] VIRTUAL MACHINE ENVIRONMENT DETECTED
+        echo ===============================================================================
+        echo   !REG_ERR_MSG!
+        echo ===============================================================================
+        pause
+        exit /b 1
+    )
+)
 if not defined REG_RESULT (
     echo [AGENT] Registration failed - invalid Lab ID, roll number, entry password, or exam inactive.
     if !REG_TRIES! lss 5 goto :register
@@ -179,6 +206,25 @@ if not defined REG_RESULT (
 echo [AGENT] Registered successfully for examination.
 
 :registered
+if defined VM_HINT (
+    set "BLOCK_VM=1"
+    if defined SLOT_ID (
+        for /f "usebackq tokens=*" %%V in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $p = Invoke-RestMethod -Method Get -Uri ($env:SERVER_URL + 'api/public/vm-policy?slot_id=' + [uri]::EscapeDataString($env:SLOT_ID)) -TimeoutSec 5; if ($p.block_vm -eq $false) { '0' } else { '1' } } catch { '1' }"`) do set "BLOCK_VM=%%V"
+    )
+    if "!BLOCK_VM!"=="1" (
+        color 0c
+        echo.
+        echo ===============================================================================
+        echo   [SECURITY BLOCK] VIRTUAL MACHINE PROHIBITED FOR EXAMINATION
+        echo ===============================================================================
+        echo   Detected environment: !VM_HINT!
+        echo   Examinations must be taken directly on your physical computer's host OS.
+        echo   Please close this VM and launch the exam directly from your physical laptop.
+        echo ===============================================================================
+        pause
+        exit /b 1
+    )
+)
 del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
 
 :: ---- 3. Close prohibited applications ---------------------------------------

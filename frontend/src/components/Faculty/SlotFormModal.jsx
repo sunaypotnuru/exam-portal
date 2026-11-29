@@ -71,6 +71,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     allowed_languages: slot?.allowed_languages || [],
     sql_dialect: slot?.sql_dialect || 'mysql',
     require_agent: slot?.require_agent ?? true,
+    block_vm: slot?.block_vm ?? true,
     auto_lock: slot?.auto_lock ?? true,
     max_violations: slot?.max_violations || 10,
     allow_file_create: slot?.allow_file_create ?? true,
@@ -421,6 +422,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
         <div className="f-section-title">Security & Policy</div>
         <div className="f-grid2">
           <Toggle checked={f.require_agent} onChange={set('require_agent')} label="Require security agent (Windows / macOS / Linux)" hint="Students cannot start (and are blocked mid-exam) unless the kiosk agent is running." />
+          <Toggle checked={f.block_vm} onChange={set('block_vm')} label="Block Virtual Machines & Containers" hint="Rejects students running inside VMware, VirtualBox, QEMU/KVM, Hyper-V guests, Parallels, UTM, WSL, or virtualized browsers." />
           <Toggle checked={f.auto_lock} onChange={set('auto_lock')} label="Auto-lock on threshold" hint="Lock a workstation automatically when its violation points reach the threshold." />
           <Field label="Auto-lock threshold (violation points)"><input type="number" min={1} max={1000} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} /></Field>
           {f.exam_type === 'LAB' && (

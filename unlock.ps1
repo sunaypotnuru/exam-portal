@@ -133,7 +133,7 @@ public class Win32Unlock {
             SystemParametersInfoW(0x0057, 0, IntPtr.Zero, 3);
             SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3);
             LockSetForegroundWindow(2);
-            foreach (var cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "StartMenuExperienceHost", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskSwitcherWnd", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland" }) {
+            foreach (var cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "StartMenuExperienceHost", "MultitaskingViewFrame", "TaskSwitcherWnd", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland" }) {
                 IntPtr h = FindWindow(cls, null);
                 if (h != IntPtr.Zero) { ShowWindow(h, 5); EnableWindow(h, true); }
             }

@@ -67,6 +67,7 @@ JSON_COLUMNS = {
 BOOL_COLUMNS = {
     "is_active",
     "require_agent",
+    "block_vm",
     "auto_lock",
     "allow_file_create",
     "allow_code_completion",
@@ -198,6 +199,7 @@ class SupabaseBackend:
             "allowed_languages",
             "sql_dialect",
             "require_agent",
+            "block_vm",
             "auto_lock",
             "max_violations",
             "allow_file_create",
@@ -391,6 +393,7 @@ class SupabaseBackend:
                 r.setdefault("designation", "Assistant Professor")
             if table in ("exam_slots", "v_slot_overview"):
                 r.setdefault("assigned_invigilators", [])
+                r.setdefault("block_vm", True)
                 r.setdefault("allow_code_completion", True)
                 r.setdefault("exam_type", "LAB")
                 r.setdefault("allow_viva_pause", (r.get("exam_type", "LAB") == "LAB"))
@@ -1182,6 +1185,10 @@ class SQLiteBackend:
 
             cur.execute("PRAGMA table_info(exam_slots)")
             slot_cols = {r["name"] for r in cur.fetchall()}
+            if slot_cols and "block_vm" not in slot_cols:
+                cur.execute(
+                    "ALTER TABLE exam_slots ADD COLUMN block_vm INTEGER DEFAULT 1"
+                )
             if slot_cols and "allow_code_completion" not in slot_cols:
                 cur.execute(
                     "ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1"

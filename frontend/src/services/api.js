@@ -82,6 +82,55 @@ export function detectPlatform() {
 
 export const isMac = () => detectPlatform() === 'macos';
 
+/**
+ * Inspects WebGL renderer/vendor strings and userAgent tokens for hypervisor
+ * virtual graphics adapters (VMware SVGA, VirtualBox, virgl/QXL, Parallels, llvmpipe).
+ * Does NOT flag bare-metal GPUs or headless SwiftShader.
+ */
+export function detectVirtualMachine() {
+  try {
+    const ua = (typeof navigator !== 'undefined' ? navigator.userAgent : '').toLowerCase();
+    for (const tok of ['virtualbox', 'vmware', 'parallels', 'qemu']) {
+      if (ua.includes(tok)) return `VM Browser UA (${tok})`;
+    }
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl') || canvas.getContext('webgl2');
+      if (gl) {
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        const parts = [];
+        if (dbg) {
+          parts.push(String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || ''));
+          parts.push(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''));
+        }
+        parts.push(String(gl.getParameter(gl.VENDOR) || ''));
+        parts.push(String(gl.getParameter(gl.RENDERER) || ''));
+        const gpu = parts.join(' ').toLowerCase();
+        const vmGpuSignatures = [
+          ['vmware', 'VMware SVGA'],
+          ['svga3d', 'VMware SVGA3D'],
+          ['virtualbox', 'VirtualBox Graphics'],
+          ['vbox', 'VirtualBox Graphics'],
+          ['innotek', 'VirtualBox Graphics'],
+          ['virgl', 'QEMU/KVM VirGL'],
+          ['red hat, inc.', 'QEMU/KVM RedHat Virtual GPU'],
+          ['qxl', 'QEMU QXL Display'],
+          ['bochs', 'QEMU/Bochs Display'],
+          ['parallels', 'Parallels Display'],
+          ['llvmpipe', 'Software/VM CPU Renderer (llvmpipe)'],
+          ['softpipe', 'Software/VM CPU Renderer (softpipe)'],
+        ];
+        for (const [needle, label] of vmGpuSignatures) {
+          if (gpu.includes(needle)) {
+            return `${label} (WebGL)`;
+          }
+        }
+      }
+    }
+  } catch { /* ignore WebGL errors */ }
+  return '';
+}
+
 export const PLATFORM_META = {
   windows: { label: 'Windows 10/11', ext: 'bat' },
   macos: { label: 'macOS', ext: 'command' },
@@ -144,7 +193,7 @@ export const studentApi = {
   login: (body) => request(null, 'POST', '/student/login', body),
   logout: () => s('POST', '/student/logout'),
   state: () => s('GET', '/student/state'),
-  start: () => s('POST', '/student/start'),
+  start: (vm_hint = '') => s('POST', '/student/start', { vm_hint }),
   paper: () => s('GET', '/student/paper'),
   files: () => s('GET', '/student/files'),
   save: (files, keystrokes = 0) => s('PUT', '/student/files', { files, keystrokes }),

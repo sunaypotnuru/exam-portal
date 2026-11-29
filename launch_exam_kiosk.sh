@@ -126,6 +126,7 @@ for f in proctor_agent.py proctor_agent_posix.py; do
     fi
 done
 AGENT="$AGENT_DIR/proctor_agent.py"
+VM_HINT="$(PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --check-vm 2>/dev/null || true)"
 
 # ---- 4. trust the server's private CA (HTTPS deployments only) -------------------------------
 CA_TRUSTED=""
@@ -172,13 +173,27 @@ if [ -z "$AGENT_KEY" ]; then
     while [ -z "$AGENT_KEY" ]; do
         TRIES=$((TRIES + 1))
         printf 'Exam entry password (announced by invigilator): '; read -r -s ENTRY_PW; echo
-        BODY="$(LAB_ID="$LAB_ID" ENTRY_PW="$ENTRY_PW" ROLL="$ROLL" "$PY" -c 'import json,os; print(json.dumps({"exam_lab_id": os.environ["LAB_ID"], "entry_password": os.environ["ENTRY_PW"], "roll_number": os.environ["ROLL"]}))')"
+        BODY="$(LAB_ID="$LAB_ID" ENTRY_PW="$ENTRY_PW" ROLL="$ROLL" VM_HINT="$VM_HINT" "$PY" -c 'import json,os; print(json.dumps({"exam_lab_id": os.environ["LAB_ID"], "entry_password": os.environ["ENTRY_PW"], "roll_number": os.environ["ROLL"], "vm_hint": os.environ.get("VM_HINT", "")}))')"
         ENTRY_PW=""
-        REG="$(curlx --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null)"
-        if [ -n "$REG" ]; then
-            SLOT_ID="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["slot_id"])' <<<"$REG" 2>/dev/null)"
-            AGENT_KEY="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["agent_key"])' <<<"$REG" 2>/dev/null)"
-            ROLL="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["roll_number"])' <<<"$REG" 2>/dev/null)"
+        REG_CODE="000"
+        REG_BODY=""
+        REG_RESP="$(
+            case "$SERVER_URL" in
+                https://*) if [ -n "$CA_FILE" ]; then curl -s -w '\n%{http_code}' --cacert "$CA_FILE" --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null; else curl -s -w '\n%{http_code}' --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null; fi ;;
+                *) curl -s -w '\n%{http_code}' --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null ;;
+            esac
+        )"
+        REG_CODE="$(printf '%s' "$REG_RESP" | tail -n1)"
+        REG_BODY="$(printf '%s' "$REG_RESP" | sed '$d')"
+        if [ "$REG_CODE" = "200" ] && [ -n "$REG_BODY" ]; then
+            SLOT_ID="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["slot_id"])' <<<"$REG_BODY" 2>/dev/null)"
+            AGENT_KEY="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["agent_key"])' <<<"$REG_BODY" 2>/dev/null)"
+            ROLL="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["roll_number"])' <<<"$REG_BODY" 2>/dev/null)"
+        elif [ "$REG_CODE" = "403" ]; then
+            ERR_DETAIL="$("$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("detail",""))' <<<"$REG_BODY" 2>/dev/null || true)"
+            if printf '%s' "$ERR_DETAIL" | grep -qi "virtual machine"; then
+                fail "$ERR_DETAIL"
+            fi
         fi
         if [ -z "$AGENT_KEY" ]; then
             echo "[AGENT] Registration failed - invalid Lab ID, roll number, entry password, or exam inactive."
@@ -186,6 +201,19 @@ if [ -z "$AGENT_KEY" ]; then
         fi
     done
     echo "[AGENT] Registered successfully for examination."
+fi
+
+if [ -n "$VM_HINT" ]; then
+    BLOCK_VM="1"
+    if [ -n "$SLOT_ID" ]; then
+        VM_POL="$(curlx --max-time 5 "${SERVER_URL}api/public/vm-policy?slot_id=${SLOT_ID}" 2>/dev/null || true)"
+        if [ -n "$VM_POL" ]; then
+            BLOCK_VM="$("$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); print("0" if d.get("block_vm") is False else "1")' <<<"$VM_POL" 2>/dev/null || echo "1")"
+        fi
+    fi
+    if [ "$BLOCK_VM" = "1" ]; then
+        fail "Virtual machine / container / WSL environment detected ($VM_HINT). Examinations must be taken directly on your physical host operating system."
+    fi
 fi
 
 FLAG="$STATE_DIR/finished_${ROLL}.flag"

@@ -599,3 +599,92 @@ def is_mobile_user_agent(user_agent: Optional[str]) -> bool:
     if not user_agent or not isinstance(user_agent, str):
         return False
     return bool(_MOBILE_UA_PATTERN.search(user_agent.strip()))
+
+
+class TokenBucketShield:
+    """O(1) per-key token-bucket flood shield with strike-based temporary cooldown.
+
+    Designed for extreme bursts (e.g., 60,000 req/s floods from a single student
+    workstation) without blocking legitimate university campus NAT pools.
+    """
+
+    def __init__(
+        self,
+        capacity: float,
+        refill_per_sec: float,
+        *,
+        cooldown_strikes: int = 0,
+        cooldown_seconds: float = 0.0,
+        max_keys: int = 50_000,
+    ):
+        self.capacity = float(max(1.0, capacity))
+        self.refill_per_sec = float(max(0.01, refill_per_sec))
+        self.cooldown_strikes = max(0, int(cooldown_strikes))
+        self.cooldown_seconds = float(max(0.0, cooldown_seconds))
+        self.max_keys = max(100, int(max_keys))
+        # key -> [tokens, last_monotonic, strikes, blocked_until]
+        self._buckets: Dict[str, list] = {}
+        self._lock = threading.Lock()
+        self._last_gc = time.monotonic()
+
+    def _evict_if_needed(self, now: float) -> None:
+        if now - self._last_gc >= 30.0 or len(self._buckets) > self.max_keys:
+            self._last_gc = now
+            stale_before = now - 300.0
+            stale_keys = [
+                k
+                for k, v in self._buckets.items()
+                if v[1] < stale_before and v[3] <= now
+            ]
+            for k in stale_keys:
+                self._buckets.pop(k, None)
+            if len(self._buckets) > self.max_keys:
+                # FIFO eviction of oldest entries
+                excess = len(self._buckets) - self.max_keys
+                for k in list(self._buckets.keys())[:excess]:
+                    self._buckets.pop(k, None)
+
+    def allow(self, key: str, cost: float = 1.0) -> Tuple[bool, int]:
+        """Consume `cost` tokens. Returns (allowed, retry_after_seconds)."""
+        now = time.monotonic()
+        with self._lock:
+            self._evict_if_needed(now)
+            state = self._buckets.get(key)
+            if state is None:
+                tokens = self.capacity - cost
+                if tokens < 0.0:
+                    self._buckets[key] = [0.0, now, 1, 0.0]
+                    return False, 1
+                self._buckets[key] = [tokens, now, 0, 0.0]
+                return True, 0
+
+            blocked_until = state[3]
+            if blocked_until > now:
+                return False, max(1, int(blocked_until - now) + 1)
+            if blocked_until > 0.0 and blocked_until <= now:
+                # Cooldown expired: grant half capacity recovery
+                state[0] = max(state[0], self.capacity * 0.5)
+                state[2] = 0
+                state[3] = 0.0
+
+            elapsed = max(0.0, now - state[1])
+            tokens = min(self.capacity, state[0] + elapsed * self.refill_per_sec)
+            state[1] = now
+
+            if tokens >= cost:
+                state[0] = tokens - cost
+                if state[2] > 0:
+                    state[2] = 0
+                return True, 0
+
+            state[0] = tokens
+            state[2] += 1
+            if self.cooldown_strikes > 0 and state[2] >= self.cooldown_strikes:
+                state[3] = now + self.cooldown_seconds
+                return False, max(1, int(self.cooldown_seconds))
+            needed = (cost - tokens) / self.refill_per_sec
+            return False, max(1, min(30, int(needed) + 1))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._buckets.clear()

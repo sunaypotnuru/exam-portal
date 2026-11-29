@@ -281,6 +281,8 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "VOLUME_RESTORED": ("LOW", 0, "Volume was lowered or muted (restored to 100%)"),
     "REMOTE_SESSION_DETECTED": ("CRITICAL", 5, "Remote desktop session detected"),
     "VIRTUAL_MACHINE_DETECTED": ("CRITICAL", 5, "Virtual machine detected"),
+    "VIRTUAL_MACHINE_BLOCKED": ("CRITICAL", 5, "Virtual machine access blocked"),
+    "CLIENT_SPOOFED_EVENT": ("CRITICAL", 4, "Tampered telemetry event name rejected"),
     "USB_STORAGE_CONNECTED": ("HIGH", 2, "USB storage device connected"),
     "AGENT_TERMINATED": ("CRITICAL", 5, "Security agent was terminated"),
     "AGENT_STOPPED_CLEANLY": ("INFO", 0, "Security agent stopped after exam"),
@@ -325,6 +327,34 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
 }
 SEVERITY_ORDER = ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
 _EVENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,47}$")
+_SERVER_ONLY_EVENTS = frozenset({
+    "FACULTY_UNLOCK",
+    "FACULTY_LOCK",
+    "AUTO_LOCKED",
+    "VIVA_PAUSED",
+    "VIVA_RESUMED",
+    "TIME_EXTENDED",
+    "STRIKES_RESET",
+    "EXAM_STARTED",
+    "EXAM_SUBMITTED",
+    "FORCE_SUBMITTED",
+    "AUTO_SUBMITTED",
+    "SESSION_RESET",
+    "CANDIDATE_UNSUBMITTED",
+    "AGENT_ONLINE",
+    "AGENT_OFFLINE",
+    "HEARTBEAT_RESTORED",
+    "CONCURRENT_LOGIN",
+    "IP_CHANGED",
+    "FINGERPRINT_CHANGED",
+    "SESSION_RESUMED",
+    "INVALID_ASSISTANT_PASSWORD",
+    "ACTION_WHILE_LOCKED",
+    "MESSAGE_SENT",
+    "FACULTY_OVERRIDE_VIVA",
+    "FACULTY_OVERRIDE_SUBMIT",
+    "FACULTY_OVERRIDE_UNLOCK",
+})
 
 # Roll numbers are embedded in batch files (kiosk launcher), SQL identifiers,
 # workspace directory names, etc. Keep them to a strict safe charset so they
@@ -685,6 +715,7 @@ class ExamService:
                     raise ServiceError(400, f"Invalid value for {f}")
         for f in (
             "require_agent",
+            "block_vm",
             "auto_lock",
             "allow_file_create",
             "allow_code_completion",
@@ -876,6 +907,7 @@ class ExamService:
             "allowed_languages": [],
             "sql_dialect": "mysql",
             "require_agent": REQUIRE_AGENT_DEFAULT,
+            "block_vm": True,
             "auto_lock": True,
             "max_violations": 10,
             "allow_file_create": True,
@@ -956,6 +988,7 @@ class ExamService:
                 "allowed_languages",
                 "sql_dialect",
                 "require_agent",
+                "block_vm",
                 "auto_lock",
                 "max_violations",
                 "allow_file_create",
@@ -1014,6 +1047,7 @@ class ExamService:
                 "max_violations",
                 "auto_lock",
                 "require_agent",
+                "block_vm",
                 "late_entry_mins",
                 "allow_code_completion",
                 "assigned_invigilators",
@@ -1115,6 +1149,7 @@ class ExamService:
                     "max_violations": updated_slot.get("max_violations", 10),
                     "auto_lock": bool(updated_slot.get("auto_lock", True)),
                     "require_agent": bool(updated_slot.get("require_agent", False)),
+                    "block_vm": bool(updated_slot.get("block_vm", True)),
                     "faculty_in_charge": updated_slot.get("faculty_in_charge", ""),
                 },
             )
@@ -2853,6 +2888,7 @@ class ExamService:
         ip: str,
         user_agent: str,
         fingerprint: str,
+        vm_hint: str = "",
     ) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
         clean_roll = (roll or "").strip().upper()
         from security import is_mobile_user_agent
@@ -2957,6 +2993,37 @@ class ExamService:
                 )
 
             from main_state import presence
+
+            if slot.get("block_vm", True):
+                pres_vm = str(
+                    ((presence.get(slot["id"], clean_roll).get("agent_info") or {}).get("vm"))
+                    or ((cand.get("agent_info") or {}).get("vm"))
+                    or ""
+                ).strip()
+                clean_vm = str(vm_hint or pres_vm or "").strip()[:200]
+                if clean_vm:
+                    self.audit(
+                        clean_roll,
+                        "STUDENT",
+                        "VM_LOGIN_BLOCKED",
+                        slot["id"],
+                        clean_roll,
+                        {"reason": "Virtual machine prohibited", "vm": clean_vm},
+                        ip,
+                    )
+                    self.log_event(
+                        slot,
+                        cand,
+                        "VIRTUAL_MACHINE_BLOCKED",
+                        {"detail": f"Blocked login inside virtual machine: {clean_vm}", "vm": clean_vm},
+                        source="SERVER",
+                        ip=ip,
+                    )
+                    raise ServiceError(
+                        403,
+                        f"Virtual machines, emulators, and containers are strictly prohibited for this examination ({clean_vm}). "
+                        "Close the virtual machine and log in directly from your physical computer.",
+                    )
 
             session_id = uuid.uuid4().hex
             prev_session = (
@@ -3239,13 +3306,37 @@ class ExamService:
             "message": "Student credentials verified successfully.",
         }
 
-    def start_exam(self, slot, cand) -> Dict[str, Any]:
+    def start_exam(self, slot, cand, vm_hint: str = "") -> Dict[str, Any]:
         with self.lock_for(slot["id"], cand["roll_number"]):
             fresh_cand = (
                 self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
             )
             if fresh_cand["status"] == "SUBMITTED":
                 raise ServiceError(409, "Already submitted.")
+            from main_state import presence
+
+            pres = presence.get(slot["id"], fresh_cand["roll_number"])
+            agent_info = pres.get("agent_info") or {}
+            if slot.get("block_vm", True):
+                vm_detected = str(
+                    vm_hint
+                    or agent_info.get("vm")
+                    or ((fresh_cand.get("agent_info") or {}).get("vm"))
+                    or ""
+                ).strip()[:200]
+                if vm_detected:
+                    self.log_event(
+                        slot,
+                        fresh_cand,
+                        "VIRTUAL_MACHINE_BLOCKED",
+                        {"detail": f"Exam start blocked inside virtual machine: {vm_detected}", "vm": vm_detected},
+                        source="SERVER",
+                    )
+                    raise ServiceError(
+                        403,
+                        f"Virtual machines, emulators, and containers are strictly prohibited ({vm_detected}). "
+                        "Close the virtual machine and restart the examination directly on your physical host OS.",
+                    )
             if fresh_cand["status"] == "ACTIVE" and fresh_cand.get("start_time"):
                 return fresh_cand
             if slot.get("scheduled_start"):
@@ -3253,15 +3344,11 @@ class ExamService:
                 if st and _now() < st:
                     raise ServiceError(403, f"The exam starts at {st.isoformat()}.")
             if slot.get("require_agent"):
-                from main_state import presence
-
-                pres = presence.get(slot["id"], fresh_cand["roll_number"])
                 if not pres["agent_online"]:
                     raise ServiceError(
                         412,
                         "The UAI security agent is not running on this workstation. Run the kiosk launcher first.",
                     )
-                agent_info = pres.get("agent_info") or {}
                 if agent_info.get("sanitized") is False:
                     raise ServiceError(
                         412,
@@ -3312,6 +3399,7 @@ class ExamService:
                 "allowed_languages": langs,
                 "sql_dialect": slot.get("sql_dialect", "mysql"),
                 "require_agent": slot.get("require_agent", False),
+                "block_vm": bool(slot.get("block_vm", True)),
                 "allow_file_create": slot.get("allow_file_create", True),
                 "allow_code_completion": bool(slot.get("allow_code_completion", True)),
                 "exam_type": slot.get("exam_type", "LAB"),
@@ -3357,10 +3445,22 @@ class ExamService:
             raise ServiceError(423, "Your exam is paused for viva voce.")
         if self.is_time_over(slot, fresh, grace=SUBMIT_GRACE_SECONDS):
             raise ServiceError(410, "Examination time is over.")
-        if slot.get("require_agent"):
+        if slot.get("require_agent") or slot.get("block_vm", True):
             from main_state import presence
 
-            if not presence.get(slot["id"], fresh["roll_number"])["agent_online"]:
+            pres = presence.get(slot["id"], fresh["roll_number"])
+            if slot.get("block_vm", True):
+                vm_detected = str(
+                    ((pres.get("agent_info") or {}).get("vm"))
+                    or ((fresh.get("agent_info") or {}).get("vm"))
+                    or ""
+                ).strip()
+                if vm_detected:
+                    raise ServiceError(
+                        403,
+                        f"Virtual machine environment detected ({vm_detected}). Examinations cannot proceed inside a VM or container.",
+                    )
+            if slot.get("require_agent") and not pres["agent_online"]:
                 raise ServiceError(
                     412,
                     "Security agent is offline. You cannot work without the proctoring agent active.",
@@ -3682,6 +3782,11 @@ class ExamService:
         event_type = (event_type or "").strip().upper()
         if not _EVENT_NAME.match(event_type):
             event_type = "UNKNOWN_EVENT"
+        if source != "SERVER" and event_type in _SERVER_ONLY_EVENTS:
+            if not isinstance(details, dict):
+                details = {"raw": str(details)[:200] if details is not None else ""}
+            details = {**details, "attempted_event": event_type, "spoofed_source": source}
+            event_type = "CLIENT_SPOOFED_EVENT"
         severity, points, label = EVENT_RULES.get(
             event_type, ("MEDIUM", 1, event_type.replace("_", " ").title())
         )

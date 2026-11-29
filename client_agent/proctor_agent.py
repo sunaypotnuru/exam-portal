@@ -1944,6 +1944,15 @@ class Watchdog:
                         self._terminate_kiosk_browser()
                     self.stop()
                     return
+                elif cmd == "vm_blocked" or resp.get("vm_blocked") is True:
+                    print("[AGENT] Virtual machine blocked by examination security policy — releasing workstation.")
+                    speak("Virtual machines are not permitted for this examination.")
+                    self.report("AGENT_STOPPED_CLEANLY", "Blocked due to virtual machine policy.")
+                    self._flush_final()
+                    self._write_flag()
+                    self._terminate_kiosk_browser()
+                    self.stop()
+                    return
                 if cmd == "locked" or resp.get("is_locked") is True:
                     if not self._has_announced_lock:
                         speak("Your exam is locked. Contact the invigilator.")
@@ -1953,6 +1962,20 @@ class Watchdog:
                     for ev in reversed(batch):
                         self.events.appendleft(ev)
                 failures += 1
+                if exc.code == 403:
+                    try:
+                        err_body = exc.read().decode(errors="ignore")
+                    except Exception:
+                        err_body = ""
+                    if "virtual machine" in err_body.lower():
+                        print("[AGENT] Virtual machine blocked by examination policy — releasing workstation.")
+                        speak("Virtual machines are not permitted for this examination.")
+                        self.report("AGENT_STOPPED_CLEANLY", "Blocked due to virtual machine policy.")
+                        self._flush_final()
+                        self._write_flag()
+                        self._terminate_kiosk_browser()
+                        self.stop()
+                        return
                 if exc.code in (404, 410):
                     print(f"[AGENT] Exam concluded or candidate removed on server (HTTP {exc.code}) — releasing workstation.")
                     self.report("AGENT_STOPPED_CLEANLY", "Exam concluded or candidate removed; agent exiting.")
@@ -2192,14 +2215,16 @@ class Watchdog:
     def _detect_vm() -> str:
         """Sub-millisecond, zero-dependency virtual machine detection.
 
-        Inspects Win32 Registry BIOS keys, SCSI device map, System32 driver signatures,
-        VM service registrations, and Network Adapter MAC OUIs.
+        Inspects Win32 Registry BIOS/BaseBoard keys, Hyper-V Guest Parameters,
+        SCSI device map, ACPI DSDT/FADT firmware tables, PCI vendor IDs,
+        display adapters, System32 guest drivers, guest-only registry services,
+        active guest processes, and guest MAC OUIs.
         Guards against VBS/HVCI Hyper-V root partition false positives on physical hardware.
         """
         if not IS_WINDOWS:
             return ""
         try:
-            # 1. Registry BIOS Analysis
+            # 1. Registry BIOS / BaseBoard Analysis
             bios_info: Dict[str, str] = {}
             try:
                 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\Description\System\BIOS") as key:
@@ -2212,40 +2237,117 @@ class Watchdog:
 
             sys_mfg = bios_info.get("SystemManufacturer", "")
             sys_prod = bios_info.get("SystemProductName", "")
-            bios_vendor = bios_info.get("BIOSVendor", "")
-            bios_ver = bios_info.get("BIOSVersion", "")
-            combined = f"{sys_mfg} {sys_prod} {bios_vendor} {bios_ver}".lower()
+            combined = " ".join(bios_info.values()).lower()
 
-            if "virtualbox" in combined or "innotek" in combined:
-                return f"VirtualBox ({sys_prod})"
+            if "virtualbox" in combined or "innotek" in combined or "oracle corporation" in sys_mfg.lower():
+                return f"VirtualBox ({sys_prod or 'Oracle VM'})"
             if "vmware" in combined:
-                return f"VMware ({sys_prod})"
-            if "qemu" in combined or "bochs" in combined:
-                return f"QEMU/KVM ({sys_prod})"
-            if "xen" in combined:
-                return f"Xen ({sys_prod})"
+                return f"VMware ({sys_prod or 'Guest'})"
+            if "qemu" in combined or "bochs" in combined or "seabios" in combined:
+                return f"QEMU/KVM ({sys_prod or 'Guest'})"
+            if "xen" in combined and "hvm" in combined:
+                return f"Xen HVM ({sys_prod or 'Guest'})"
             if "parallels" in combined:
-                return f"Parallels ({sys_prod})"
-            if sys_mfg.lower() == "microsoft corporation" and "virtual machine" in sys_prod.lower():
+                return f"Parallels ({sys_prod or 'Guest'})"
+            if "microsoft corporation" in sys_mfg.lower() and "virtual machine" in combined:
                 return f"Hyper-V Guest VM ({sys_prod})"
 
-            # 2. SCSI Map Disk Identifiers
+            # 2. Hyper-V Guest Parameters key (ONLY exists inside Hyper-V guest VMs, never on bare metal)
             try:
-                scsi_path = r"HARDWARE\DEVICEMAP\Scsi\Scsi Port 0\Scsi Bus 0\Target Id 0\Logical Unit Id 0"
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, scsi_path) as key:
-                    disk_id = str(winreg.QueryValueEx(key, "Identifier")[0]).lower()
-                    if "vbox" in disk_id:
-                        return f"VirtualBox Disk ({disk_id})"
-                    if "vmware" in disk_id:
-                        return f"VMware Disk ({disk_id})"
-                    if "qemu" in disk_id:
-                        return f"QEMU Disk ({disk_id})"
-                    if "msft virtual disk" in disk_id:
-                        return "Hyper-V Virtual Disk"
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters") as hkey:
+                    try:
+                        vm_name = str(winreg.QueryValueEx(hkey, "VirtualMachineName")[0])
+                    except OSError:
+                        vm_name = "Guest"
+                    return f"Hyper-V Guest VM ({vm_name})"
             except OSError:
                 pass
 
-            # 3. System32\drivers Artifacts & Sandboxing Drivers
+            # 3. SCSI Map Disk Identifiers across ports 0-3
+            for port in range(4):
+                for bus in range(2):
+                    for target in range(2):
+                        try:
+                            scsi_path = rf"HARDWARE\DEVICEMAP\Scsi\Scsi Port {port}\Scsi Bus {bus}\Target Id {target}\Logical Unit Id 0"
+                            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, scsi_path) as key:
+                                disk_id = str(winreg.QueryValueEx(key, "Identifier")[0]).lower()
+                                if "vbox" in disk_id:
+                                    return f"VirtualBox Disk ({disk_id})"
+                                if "vmware" in disk_id:
+                                    return f"VMware Disk ({disk_id})"
+                                if "qemu" in disk_id or "virtio" in disk_id:
+                                    return f"QEMU/VirtIO Disk ({disk_id})"
+                                if "msft virtual disk" in disk_id:
+                                    return f"Hyper-V Virtual Disk ({disk_id})"
+                        except OSError:
+                            pass
+
+            # 4. ACPI DSDT/FADT Firmware Signatures
+            for table in ("DSDT", "FADT", "FACP"):
+                for sig, vname in (
+                    ("VBOX__", "VirtualBox"),
+                    ("VMWARE", "VMware"),
+                    ("QEMU", "QEMU/KVM"),
+                    ("BOCHS_", "Bochs/QEMU"),
+                    ("PRLS", "Parallels"),
+                ):
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"HARDWARE\ACPI\{table}\{sig}"):
+                            return f"{vname} ACPI Firmware ({table}\\{sig})"
+                    except OSError:
+                        pass
+
+            # 5. PCI Hardware Vendor IDs in Enum\PCI (guest hypervisor virtual devices)
+            vm_pci_tokens = (
+                ("VEN_80EE", "VirtualBox Guest PCI Device"),
+                ("VEN_15AD", "VMware Virtual PCI Device"),
+                ("VEN_1AF4", "QEMU/KVM VirtIO Device"),
+                ("VEN_1B36", "QEMU Virtual PCIe Controller"),
+                ("VEN_1234&DEV_1111", "QEMU/Bochs Virtual VGA"),
+                ("VEN_1AB8", "Parallels Virtual PCI Device"),
+                ("VEN_5853", "Xen Platform Virtual Device"),
+                ("VEN_1414&DEV_5353", "Hyper-V Virtual Display Adapter"),
+            )
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\PCI") as pci_root:
+                    idx = 0
+                    while True:
+                        try:
+                            dev_key = winreg.EnumKey(pci_root, idx)
+                            idx += 1
+                        except OSError:
+                            break
+                        up_dev = dev_key.upper()
+                        for tok, label in vm_pci_tokens:
+                            if tok in up_dev:
+                                return f"{label} ({dev_key[:40]})"
+            except OSError:
+                pass
+
+            # 6. Display Class DriverDesc check
+            try:
+                cls_path = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, cls_path) as cls_root:
+                    for sub in ("0000", "0001", "0002"):
+                        try:
+                            with winreg.OpenKey(cls_root, sub) as adapter:
+                                desc = str(winreg.QueryValueEx(adapter, "DriverDesc")[0]).lower()
+                                for pat, label in (
+                                    ("virtualbox graphics", "VirtualBox Display Adapter"),
+                                    ("vmware svga", "VMware SVGA 3D Adapter"),
+                                    ("red hat qxl", "QEMU/KVM QXL Display Adapter"),
+                                    ("virtio gpu", "QEMU VirtIO GPU Adapter"),
+                                    ("parallels display", "Parallels Display Adapter"),
+                                    ("microsoft hyper-v video", "Hyper-V Virtual Video"),
+                                ):
+                                    if pat in desc:
+                                        return f"{label} ({desc})"
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+
+            # 7. System32\drivers Artifacts & Sandboxing Drivers
             sys_root = os.environ.get("SystemRoot", r"C:\Windows")
             vm_drivers = {
                 "VBoxMouse.sys": "VirtualBox Mouse Integration",
@@ -2268,7 +2370,7 @@ class Watchdog:
                 if os.path.exists(os.path.join(sys_root, "System32", "drivers", drv)):
                     return f"{label} ({drv})"
 
-            # 4. Sandboxie DLL / Device check
+            # 8. Sandboxie DLL / Device check
             try:
                 if kernel32.GetModuleHandleW("SbieDll.dll") or kernel32.GetModuleHandleW("sbiedll.dll"):
                     return "Sandboxie Container (SbieDll.dll loaded)"
@@ -2284,7 +2386,59 @@ class Watchdog:
             except Exception:
                 pass
 
-            # 5. Network Adapter MAC OUI Check
+            # 9. Guest-only VM Integration Services in Registry
+            # NOTE: vmicheartbeat & vmicrdv are intentionally excluded because bare-metal Windows 11
+            # hosts ship those service keys with Start=3 by default.
+            vm_svc_keys = [
+                (r"SYSTEM\CurrentControlSet\Services\VBoxGuest", "VirtualBox Guest Service"),
+                (r"SYSTEM\CurrentControlSet\Services\VBoxMouse", "VirtualBox Mouse Service"),
+                (r"SYSTEM\CurrentControlSet\Services\VBoxSF", "VirtualBox Shared Folders Service"),
+                (r"SYSTEM\CurrentControlSet\Services\VMTools", "VMware Tools Service"),
+                (r"SYSTEM\CurrentControlSet\Services\vmmouse", "VMware Mouse Service"),
+                (r"SYSTEM\CurrentControlSet\Services\QEMU-GA", "QEMU Guest Agent Service"),
+                (r"SYSTEM\CurrentControlSet\Services\prl_fs", "Parallels Guest Service"),
+            ]
+            for svc_path, svc_name in vm_svc_keys:
+                try:
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, svc_path) as sk:
+                        try:
+                            start_val = int(winreg.QueryValueEx(sk, "Start")[0])
+                        except OSError:
+                            start_val = 0
+                        if start_val != 4:
+                            return f"{svc_name} present"
+                except OSError:
+                    pass
+
+            # 10. Running Guest Agent Daemons (fast Win32 Toolhelp32 snapshot — ~2ms, avoids psutil overhead)
+            try:
+                guest_procs = {
+                    "vboxservice.exe": "VirtualBox Guest Service",
+                    "vboxtray.exe": "VirtualBox Guest Tray",
+                    "vmtoolsd.exe": "VMware Tools Daemon",
+                    "vmwareuser.exe": "VMware User Agent",
+                    "qemu-ga.exe": "QEMU Guest Agent",
+                    "vdagent.exe": "SPICE/QEMU Guest Agent",
+                    "prl_tools.exe": "Parallels Tools Agent",
+                    "xenservice.exe": "Xen Guest Service",
+                }
+                snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)
+                if snap and snap != ctypes.c_void_p(-1).value and snap != -1:
+                    try:
+                        entry = PROCESSENTRY32W()
+                        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+                        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+                        while ok:
+                            low_p = (entry.szExeFile or "").lower()
+                            if low_p in guest_procs:
+                                return f"{guest_procs[low_p]} running ({entry.szExeFile})"
+                            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+                    finally:
+                        kernel32.CloseHandle(snap)
+            except Exception:
+                pass
+
+            # 11. Guest Network Adapter MAC OUI Check (excludes Hyper-V host 00:15:5d and VMware host VMnet 00:50:56:c0)
             try:
                 mac_int = uuid.getnode()
                 mac_hex = f"{mac_int:012x}".lower()
@@ -2292,33 +2446,18 @@ class Watchdog:
                 vm_ouis = {
                     "000569": "VMware Virtual NIC",
                     "000c29": "VMware Virtual NIC",
-                    "005056": "VMware Virtual NIC",
                     "001c14": "VMware Virtual NIC",
                     "080027": "VirtualBox Virtual NIC",
-                    "00155d": "Hyper-V Virtual NIC",
                     "525400": "QEMU/KVM Virtual NIC",
                     "00163e": "Xen Virtual NIC",
                     "001c42": "Parallels Virtual NIC",
                 }
                 if oui in vm_ouis:
                     return f"{vm_ouis[oui]} ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
+                if oui == "005056" and not mac_hex.startswith("005056c0"):
+                    return f"VMware Virtual NIC ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
             except Exception:
                 pass
-
-            # 6. Windows VM Integration Services in Registry
-            vm_svc_keys = [
-                (r"SYSTEM\CurrentControlSet\Services\VBoxGuest", "VirtualBox Guest Service"),
-                (r"SYSTEM\CurrentControlSet\Services\VBoxMouse", "VirtualBox Mouse Service"),
-                (r"SYSTEM\CurrentControlSet\Services\vmicheartbeat", "Hyper-V Integration Heartbeat"),
-                (r"SYSTEM\CurrentControlSet\Services\vmicrdv", "Hyper-V Remote Desktop Virtualization"),
-                (r"SYSTEM\CurrentControlSet\Services\VMTools", "VMware Tools Service"),
-            ]
-            for svc_path, svc_name in vm_svc_keys:
-                try:
-                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, svc_path):
-                        return f"{svc_name} present"
-                except OSError:
-                    pass
         except Exception:
             pass
         return ""
@@ -3812,6 +3951,7 @@ def main() -> None:
     p.add_argument("--policy", choices=("apply", "restore"), default="",
                    help="macOS/Linux only: apply or remove the browser lockdown policies (run as root by the launcher)")
     p.add_argument("--isolated-desktop", action="store_true", help="Run exam on an isolated Win32 Desktop without Explorer")
+    p.add_argument("--check-vm", action="store_true", help="Print detected virtual machine / hypervisor and exit 42 if detected")
     args = p.parse_args()
     server = args.server.strip().rstrip("/")
     if not server.startswith("http://") and not server.startswith("https://"):
@@ -3819,6 +3959,16 @@ def main() -> None:
 
     # The macOS/Linux implementation lives in proctor_agent_posix.py and builds on this module's Watchdog.
     sys.modules.setdefault("proctor_agent", sys.modules[__name__])
+    if args.check_vm:
+        if IS_WINDOWS:
+            vm = Watchdog._detect_vm()
+        else:
+            import proctor_agent_posix
+            vm = proctor_agent_posix.detect_vm()
+        if vm:
+            print(vm, flush=True)
+            sys.exit(42)
+        sys.exit(0)
     if args.policy:
         if IS_WINDOWS:
             print("[POLICY] Browser policies are managed by the Windows launcher; nothing to do.")
@@ -3845,11 +3995,12 @@ def main() -> None:
         lab = args.lab or input("Exam Lab ID (UAIEXAM-...): ").strip().upper()
         roll = roll or input("Your Roll Number: ").strip().upper()
         entry = getpass.getpass("Exam entry password: ")
+        vm_hint = Watchdog._detect_vm() if IS_WINDOWS else __import__("proctor_agent_posix").detect_vm()
         while True:
             try:
                 res = post_json(
                     f"{server}/api/agent/register",
-                    {"exam_lab_id": lab, "entry_password": entry, "roll_number": roll},
+                    {"exam_lab_id": lab, "entry_password": entry, "roll_number": roll, "vm_hint": vm_hint},
                     ca_cert=args.ca_cert,
                     state_dir=args.state_dir,
                 )
@@ -3857,8 +4008,11 @@ def main() -> None:
                 print(f"[AGENT] Registered for {res.get('exam_title')}")
                 break
             except urllib.error.HTTPError as exc:
-                err_msg = exc.read().decode(errors='ignore')[:200]
+                err_msg = exc.read().decode(errors='ignore')[:250]
                 print(f"[AGENT] Registration failed: {err_msg}")
+                if exc.code == 403 and "virtual machine" in err_msg.lower():
+                    print("[SECURITY BLOCK] Virtual machines are strictly prohibited for this exam.")
+                    sys.exit(42)
                 if "slot not found" in err_msg.lower() or "exam not found" in err_msg.lower():
                     lab = input("Exam Lab ID (retry): ").strip().upper()
                 elif "candidate not found" in err_msg.lower() or "roll" in err_msg.lower():

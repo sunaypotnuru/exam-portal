@@ -96,4 +96,4 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \
     CMD curl -fs http://localhost:8000/api/health || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
-CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "4194304", "--timeout-keep-alive", "30"]
+CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "4194304", "--timeout-keep-alive", "15", "--limit-concurrency", "1500", "--backlog", "4096"]

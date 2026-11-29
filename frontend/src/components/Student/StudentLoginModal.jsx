@@ -3,7 +3,7 @@ import { Key, User, Hash, Lock, AlertCircle, ArrowRight, AlertTriangle, Eye, Eye
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import { voiceAnnouncer } from '../../services/voice';
-import { studentApi, deviceFingerprint, detectPlatform } from '../../services/api';
+import { studentApi, deviceFingerprint, detectPlatform, detectVirtualMachine } from '../../services/api';
 
 export default function StudentLoginModal({ onLoginSuccess }) {
   const { branding } = useBranding();
@@ -59,6 +59,7 @@ export default function StudentLoginModal({ onLoginSuccess }) {
         roll_number: rollNumber.trim().toUpperCase(),
         password: candidatePassword.trim(),
         fingerprint: deviceFingerprint(),
+        vm_hint: detectVirtualMachine(),
       });
       onLoginSuccess(data);
     } catch (err) {
