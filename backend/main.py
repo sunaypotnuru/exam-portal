@@ -2517,7 +2517,11 @@ def public_platforms():
                 "id": "macos",
                 "label": KIOSK_TARGETS["macos"]["label"],
                 "launcher": ".command / .zip",
-                "agent": "Python 3.8+ (CGEventTap)",
+                "agent": (
+                    "native binary (CGEventTap)"
+                    if _find_posix_agent_binary("macos")
+                    else "Python 3.8+ (CGEventTap)"
+                ),
                 "enforcement": [
                     "keyboard lock (needs Accessibility permission)",
                     "process killer",
@@ -2533,7 +2537,11 @@ def public_platforms():
                 "id": "linux",
                 "label": KIOSK_TARGETS["linux"]["label"],
                 "launcher": ".sh / .zip",
-                "agent": "Python 3.8+ (evdev grab, needs sudo)",
+                "agent": (
+                    "native binary (evdev grab, needs sudo)"
+                    if _find_posix_agent_binary("linux")
+                    else "Python 3.8+ (evdev grab, needs sudo)"
+                ),
                 "enforcement": [
                     "keyboard lock (X11 + Wayland)",
                     "process killer",

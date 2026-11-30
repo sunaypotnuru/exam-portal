@@ -290,3 +290,107 @@ def test_new_agent_events_have_catalogue_entries():
 
     assert EVENT_RULES["AGENT_CAPABILITIES"][1] == 0  # informational, never a strike
     assert EVENT_RULES["KEYBOARD_HOOK_UNAVAILABLE"][0] == "HIGH"
+
+
+def test_posix_binary_endpoints_and_source_blocking(client):
+    from main import _find_posix_agent_binary
+
+    for target, ep, ua in (
+        (
+            "linux",
+            "/api/kiosk/exam_proctor_agent_linux",
+            "Mozilla/5.0 (X11; Ubuntu; Linux x86_64)",
+        ),
+        (
+            "macos",
+            "/api/kiosk/exam_proctor_agent_macos",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        ),
+    ):
+        has_bin = _find_posix_agent_binary(target) is not None
+        r = client.get(ep)
+        if has_bin:
+            assert r.status_code == 200
+            assert r.headers["content-type"] == "application/octet-stream"
+            assert len(r.content) > 100_000
+            assert client.get(
+                "/api/kiosk/proctor_agent.py", headers={"User-Agent": ua}
+            ).status_code == 403
+            assert client.get(
+                "/api/kiosk/agent/proctor_agent.py", headers={"User-Agent": ua}
+            ).status_code == 403
+        else:
+            assert r.status_code == 404
+
+
+def test_packager_script_outputs_binary_only_zips(tmp_path):
+    import hashlib
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "package_kiosk_releases", ROOT / "scripts" / "package_kiosk_releases.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    mod.package_windows(tmp_path)
+    mod.package_linux(tmp_path)
+    mod.package_macos(tmp_path)
+    mod.compute_checksums(tmp_path)
+
+    with zipfile.ZipFile(tmp_path / "UAI_Exam_Kiosk_Windows.zip") as zf:
+        if (ROOT / "client_agent" / "dist" / "exam_proctor_agent.exe").is_file():
+            assert "exam_proctor_agent.exe" in zf.namelist()
+            assert "proctor_agent.py" not in zf.namelist()
+
+    for os_name, arc in (
+        ("linux", "UAI_Exam_Kiosk_Linux.zip"),
+        ("macos", "UAI_Exam_Kiosk_macOS.zip"),
+    ):
+        if (ROOT / "client_agent" / "dist" / f"exam_proctor_agent_{os_name}").is_file():
+            with zipfile.ZipFile(tmp_path / arc) as zf:
+                names = set(zf.namelist())
+                assert "exam_proctor_agent" in names
+                assert "proctor_agent.py" not in names and "proctor_agent_posix.py" not in names
+
+    sums = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").strip().splitlines()
+    assert len(sums) >= 8
+    for line in sums:
+        digest, fname = line.split(None, 1)
+        assert hashlib.sha256((tmp_path / fname).read_bytes()).hexdigest() == digest
+
+
+def test_frontend_detect_platform_touchscreen_windows_and_mobile_blocking():
+    node = shutil.which("node")
+    api_js = ROOT / "frontend" / "src" / "services" / "api.js"
+    if not node or not api_js.is_file():
+        pytest.skip("Node or frontend api.js not present")
+    js = r"""
+import fs from 'node:fs';
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const match = src.match(/export function detectPlatform\(\) \{[\s\S]*?\n\}/);
+const fnCode = match[0].replace('export ', '');
+const run = (nav, coarse, anyFine) => {
+  const win = { matchMedia: (q) => ({ matches: q.includes('coarse') ? coarse : anyFine }) };
+  return new Function('navigator', 'window', fnCode + '; return detectPlatform();')(nav, win);
+};
+const checks = [
+  [run({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0', platform: 'Win32', maxTouchPoints: 10, userAgentData: { platform: 'Windows', mobile: false } }, true, false), 'windows'],
+  [run({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32', maxTouchPoints: 0 }, false, true), 'windows'],
+  [run({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0', platform: 'Linux armv8l', maxTouchPoints: 5, userAgentData: { platform: 'Android', mobile: false } }, true, false), 'unsupported'],
+  [run({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 }, true, false), 'unsupported'],
+  [run({ userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0)', platform: 'Linux x86_64', maxTouchPoints: 0 }, false, true), 'unsupported'],
+  [run({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 }, false, true), 'macos'],
+  [run({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 }, false, true), 'linux'],
+];
+for (const [got, exp] of checks) {
+  if (got !== exp) { console.error({ got, exp }); process.exit(1); }
+}
+"""
+    r = subprocess.run(
+        [node, "--input-type=module", "-e", js, str(api_js)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert r.returncode == 0, r.stderr or r.stdout

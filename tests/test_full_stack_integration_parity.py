@@ -322,3 +322,134 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
                 pass
     except (concurrent.futures.CancelledError, asyncio.CancelledError):
         pass
+
+
+def test_dual_websocket_realtime_anomaly_and_unlock_sync(client, fac, parity_slot):
+    """
+    End-to-end integration test verifying that both browser telemetry and OS-agent
+    heartbeat telemetry immediately propagate over /ws/faculty and /ws/student,
+    clear summary cache, and synchronize lock/unlock state.
+    """
+    import concurrent.futures
+    from fastapi import HTTPException
+
+    slot_id = parity_slot["id"]
+    roll = parity_slot["test_roll0"]
+
+    login_res = client.post(
+        "/api/student/login",
+        json={
+            "exam_lab_id": parity_slot["exam_lab_id"],
+            "entry_password": "enter-parity",
+            "roll_number": roll,
+            "password": "pw-parity",
+            "fingerprint": f"fp_rt_{roll}",
+        },
+    )
+    assert login_res.status_code == 200
+    stu_token = login_res.json()["token"]
+    stu_headers = {"Authorization": f"Bearer {stu_token}"}
+    assert client.post("/api/student/start", headers=stu_headers).status_code == 200
+
+    reg_res = client.post(
+        "/api/agent/register",
+        json={
+            "exam_lab_id": parity_slot["exam_lab_id"],
+            "entry_password": "enter-parity",
+            "roll_number": roll,
+        },
+    )
+    assert reg_res.status_code == 200
+    agent_key = reg_res.json()["agent_key"]
+    fac_token = fac["Authorization"].replace("Bearer ", "")
+
+    def _recv_until(ws, pred, limit=6):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+            for _ in range(limit):
+                fut = ex.submit(ws.receive_json)
+                try:
+                    msg = fut.result(timeout=3.0)
+                except concurrent.futures.TimeoutError:
+                    return None
+                if pred(msg):
+                    return msg
+        return None
+
+    with client.websocket_connect(f"/ws/faculty?token={fac_token}&slot_id={slot_id}") as fac_ws:
+        hello = _recv_until(fac_ws, lambda m: m.get("event") == "hello", limit=2)
+        assert hello is not None
+
+        with client.websocket_connect(f"/ws/student?token={stu_token}") as stu_ws:
+            init_state = _recv_until(stu_ws, lambda m: m.get("type") == "state", limit=2)
+            assert init_state and init_state["state"]["roll_number"] == roll
+
+            # 1. Agent heartbeat anomaly -> must reach BOTH faculty WS and student WS immediately
+            hb = client.post(
+                "/api/agent/heartbeat",
+                json={
+                    "slot_id": slot_id,
+                    "roll_number": roll,
+                    "agent_key": agent_key,
+                    "info": {"hostname": "test-ws", "sanitized": True},
+                    "events": [
+                        {
+                            "event_type": "SCREENSHOT_ATTEMPT_BLOCKED",
+                            "details": {"detail": "PrintScreen blocked in live WS test"},
+                        }
+                    ],
+                },
+            )
+            assert hb.status_code == 200
+
+            fac_tel = _recv_until(
+                fac_ws,
+                lambda m: m.get("event") == "telemetry"
+                and (m.get("telemetry") or {}).get("event_type") == "SCREENSHOT_ATTEMPT_BLOCKED",
+            )
+            assert fac_tel is not None
+            t_payload = fac_tel["telemetry"]
+            assert t_payload["roll_number"] == roll
+            assert t_payload["violation_points"] >= 2
+            assert t_payload["total_violations"] >= 1
+            assert t_payload["is_anomaly"] is True
+
+            stu_upd = _recv_until(stu_ws, lambda m: m.get("type") == "violation_update")
+            assert stu_upd is not None
+            assert stu_upd["violation_points"] == t_payload["violation_points"]
+            assert stu_upd["total_violations"] == t_payload["total_violations"]
+
+            # 2. Browser telemetry -> must also propagate immediately & appear in candidates API
+            tel = client.post(
+                "/api/student/telemetry",
+                headers=stu_headers,
+                json={"event_type": "TAB_SWITCH", "details": {"detail": "Switched tab"}},
+            )
+            assert tel.status_code == 200
+            assert tel.json()["violation_points"] > t_payload["violation_points"]
+
+            fac_tel2 = _recv_until(
+                fac_ws,
+                lambda m: m.get("event") == "telemetry"
+                and (m.get("telemetry") or {}).get("event_type") == "TAB_SWITCH",
+            )
+            assert fac_tel2 is not None
+            assert fac_tel2["telemetry"]["total_violations"] >= 2
+
+            cands = client.get(f"/api/faculty/slots/{slot_id}/candidates", headers=fac).json()["candidates"]
+            cand_row = next(c for c in cands if c["roll_number"] == roll)
+            assert cand_row["total_violations"] == fac_tel2["telemetry"]["total_violations"]
+            assert cand_row["violation_points"] == tel.json()["violation_points"]
+
+            # 3. Faculty unlock -> pushes unlocked to student WS
+            assert client.post(f"/api/faculty/slots/{slot_id}/candidates/{roll}/unlock", headers=fac).status_code == 200
+            unlocked_msg = _recv_until(stu_ws, lambda m: m.get("type") in ("unlock", "unlocked"))
+            assert unlocked_msg is not None
+
+            try:
+                stu_ws.close()
+            except Exception:
+                pass
+        try:
+            fac_ws.close()
+        except Exception:
+            pass
