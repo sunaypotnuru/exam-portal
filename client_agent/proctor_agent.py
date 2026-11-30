@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — WINDOWS OS SECURITY WATCHDOG AGENT (v7.1 Enterprise)
+UAI LAB EXAMINATIONS — WINDOWS OS SECURITY WATCHDOG AGENT (v1.0)
 (macOS and Linux are handled by proctor_agent_posix.py, started from this same entry point)
 ===============================================================================
 Runs on the student workstation next to the kiosk browser (started by
@@ -60,7 +60,7 @@ import ctypes
 from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
-AGENT_VERSION = "7.4.0"
+AGENT_VERSION = "1.0.0"
 IS_WINDOWS = sys.platform == "win32"
 
 try:

@@ -1,5 +1,5 @@
 # ===============================================================================
-# ExamProctor v7.1 - Python Dependencies & Polyglot Runtime Specification
+# ExamProctor v1.0 - Python Dependencies & Polyglot Runtime Specification
 # ===============================================================================
 # Canonical requirements specification for ExamProctor server and student sandbox.
 # Supports full curricula:

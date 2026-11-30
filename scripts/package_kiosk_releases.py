@@ -255,7 +255,7 @@ def compute_checksums(dist_dir: Path):
 
 def main():
     print("=" * 80)
-    print(" ExamProctor v7.1 - Multi-Platform Release Asset Packager")
+    print(" ExamProctor v1.0 - Multi-Platform Release Asset Packager")
     print("=" * 80)
 
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)

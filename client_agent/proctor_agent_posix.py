@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — macOS + LINUX SECURITY WATCHDOG AGENT (v7.3)
+UAI LAB EXAMINATIONS — macOS + LINUX SECURITY WATCHDOG AGENT (v1.0)
 ===============================================================================
 POSIX counterpart of the Windows agent in proctor_agent.py. It plugs into the
 same Watchdog base class (heartbeat, event queue, clean shutdown) and replaces
@@ -50,7 +50,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
-POSIX_AGENT_VERSION = "7.5.0"
+POSIX_AGENT_VERSION = "1.0.0"
 
 try:  # optional accelerator
     import psutil

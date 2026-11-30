@@ -1,4 +1,4 @@
-# UAI ExamProctor v7.1 Enterprise
+# ExamProctor v1
 
 > **High-Security, Cross-Platform BYOD Laboratory, SQL, and MCQ Examination Platform**  
 > Built specifically for **Windows 10/11**, **macOS (Intel & Apple Silicon)**, and **Linux (X11 / Wayland)** laptops. Smartphones and tablets are blocked at the portal, API, and WebSocket layers.
@@ -34,7 +34,7 @@
 
 ## 2. Key Differences vs. Traditional Exam Browsers
 
-| Capability | Traditional Exam Browsers (e.g., SEB / Proctoring Extensions) | UAI ExamProctor v7.1 |
+| Capability | Traditional Exam Browsers (e.g., SEB / Proctoring Extensions) | ExamProctor v1 |
 | :--- | :--- | :--- |
 | **Coding & ML/DL Workloads** | Typically web-only forms or external un-isolated links without local compiler/GPU sandboxes | Integrated polyglot compiler/runtime sandbox (13 languages + optional NVIDIA GPU container mode), live terminal, and React/HTML preview |
 | **SQL Practical Exams** | Static text answers or screenshots | Live per-student SQLite, MySQL/MariaDB, and PostgreSQL lab instances with schema reset and automated SQL test evaluation |

@@ -1,6 +1,6 @@
 """
 Comprehensive pytest tests for security validation functions.
-Tests the security fixes applied to ExamProctor v7.1.
+Tests the security fixes applied to ExamProctor v1.0.
 """
 
 import pytest

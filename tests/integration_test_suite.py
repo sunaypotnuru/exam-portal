@@ -753,7 +753,7 @@ def generate_report():
         f.write("# Integration Test Results\n\n")
         f.write(f"**Test Run:** {test_results['timestamp']}  \n")
         f.write(f"**Base URL:** {test_results['base_url']}  \n")
-        f.write("**Server Version:** 7.0.0  \n\n")
+        f.write("**Server Version:** 1.0.0  \n\n")
 
         f.write("## Summary\n\n")
         f.write(f"- **Total Tests:** {test_results['total_tests']}\n")

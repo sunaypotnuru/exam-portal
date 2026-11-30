@@ -145,7 +145,7 @@ logger.info("========================================")
 logger.info("UAI Lab Examinations Server Starting")
 logger.info("========================================")
 
-APP_VERSION = "7.0.0"
+APP_VERSION = "1.0.0"
 
 
 _background_tasks: List[asyncio.Task] = []

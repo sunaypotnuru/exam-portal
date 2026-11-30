@@ -1,5 +1,5 @@
 # ===============================================================================
-# ExamProctor v7.1 - Enterprise CI/CD Pipeline
+# ExamProctor v1.0 - Enterprise CI/CD Pipeline
 # ===============================================================================
 # Architecture & Responsibilities:
 # 1. Frontend: Node.js 20 build, lint, and distribution verification

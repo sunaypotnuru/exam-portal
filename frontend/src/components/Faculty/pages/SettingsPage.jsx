@@ -1644,7 +1644,7 @@ function System() {
             <button className="f-btn sm" onClick={reload}>Refresh Metrics</button>
           </div>
           <div className="f-kv-grid">
-            <div><span>Server Version</span><b>{data.version || '7.0.0'}</b></div>
+            <div><span>Server Version</span><b>{data.version || '1.0.0'}</b></div>
             <div><span>Active Backend</span><b>{data.database === 'supabase' ? 'Supabase (cloud PostgreSQL)' : 'Local SQLite (offline mode)'}</b></div>
             <div><span>DB Health</span><b><span style={{ color: data.database_status === 'HEALTHY' ? '#10b981' : '#f59e0b' }}>{data.database_status || 'HEALTHY'}</span> ({data.db_latency_ms != null ? `${data.db_latency_ms} ms` : '< 1 ms'})</b></div>
             <div><span>Sandbox Isolation</span><b>{data.sandbox?.privilege_drop ? 'per-student UID + rlimits (POSIX)' : 'Isolated workspace directories + rlimits'}</b></div>

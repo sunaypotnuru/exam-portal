@@ -268,7 +268,7 @@ def package_draft_files(
 
     # 5. Build Signed Payload (Layers 1, 2, and 3)
     body = f'''# =============================================================================
-# EXAM INTEGRITY EVIDENCE CONTAINER — POLYGLOT DUAL-LAYER SPECIFICATION v7.0
+# EXAM INTEGRITY EVIDENCE CONTAINER — POLYGLOT DUAL-LAYER SPECIFICATION v1.0
 # =============================================================================
 # ROLL NUMBER : {metadata["roll_number"]}
 # CANDIDATE   : {metadata["student_name"]}

@@ -4,7 +4,7 @@ title UAI Lab Examinations - Secure Kiosk Launcher
 color 0b
 
 :: =============================================================================
-:: UAI LAB EXAMINATIONS - SECURE STUDENT KIOSK LAUNCHER (v7.1 Enterprise)
+:: UAI LAB EXAMINATIONS - SECURE STUDENT KIOSK LAUNCHER (v1.0)
 :: -----------------------------------------------------------------------------
 :: Enterprise Workstation Lockdown & Kiosk Execution Engine
 :: =============================================================================

@@ -1,5 +1,5 @@
 # ===============================================================================
-# ExamProctor v7.1 - Production Docker Image Publishing Pipeline
+# ExamProctor v1.0 - Production Docker Image Publishing Pipeline
 # ===============================================================================
 # Automatically builds, tags, and publishes production multi-stage Docker images
 # to the GitHub Container Registry (ghcr.io) on release tags (v*.*.*).
@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: 'Custom tag for published image (e.g. v7.1.0, latest)'
+        description: 'Custom tag for published image (e.g. v1.0.0, latest)'
         required: false
         default: 'latest'
       publish_latest:
@@ -82,7 +82,7 @@ jobs:
             type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' && inputs.publish_latest }}
             type=raw,value=${{ inputs.image_tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.image_tag != '' }}
           labels: |
-            org.opencontainers.image.title=ExamProctor v7
+            org.opencontainers.image.title=ExamProctor v1
             org.opencontainers.image.description=Production Multi-Stage Exam Server with Polyglot Sandboxing
             org.opencontainers.image.vendor=Online Examination Platform
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

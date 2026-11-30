@@ -25,7 +25,7 @@ def run_audit():
         out_lines.append(msg)
 
     log("=" * 75)
-    log("EXAMPROCTOR V7.1 — COMPREHENSIVE MULTI-ROLE PORTAL & BUTTON AUDIT")
+    log("EXAMPROCTOR V1.0 — COMPREHENSIVE MULTI-ROLE PORTAL & BUTTON AUDIT")
     log("=" * 75)
     log(f"Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S')}")
 
