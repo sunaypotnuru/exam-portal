@@ -522,6 +522,7 @@ set "AGENT_EXTRA_ARGS="
 if exist "%STATE_DIR%\server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%STATE_DIR%\server_ca.crt""
 if not defined AGENT_EXTRA_ARGS if exist "%~dp0server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%~dp0server_ca.crt""
 if "%SERVER_URL:~0,7%"=="http://" set "AGENT_EXTRA_ARGS="
+set "EXAM_LAUNCHER_HANDLES_RESTORE=1"
 start "" %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%" %AGENT_EXTRA_ARGS%
 timeout /t 2 >nul
 
@@ -607,35 +608,38 @@ echo ===========================================================================
 echo [RESTORE] Examination concluded. Restoring workstation policies...
 echo ===============================================================================
 
-:: 1. If RESTORE_STUDENT_LAPTOP.bat exists, invoke it silently for 100% full restoration
-::    and skip duplicate fallback resets so restored pre-exam snapshots & Explorer aren't clobbered.
-set "FULL_RESTORED=0"
+:: 0. Terminate security agent & kiosk browser FIRST so hooks/files cannot block restoration
+taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
+taskkill /F /T /IM uai_proctor_agent.exe >nul 2>&1
+powershell -NoProfile -Command ^
+    "$p = $env:PROFILE_DIR.ToLower(); " ^
+    "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and ($_.CommandLine.ToLower().Contains($p) -or $_.CommandLine -like '*ExamProctor\kiosk_profile*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
+    "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent.py*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+
+:: 1. Execute RESTORE_STUDENT_LAPTOP.bat SYNCHRONOUSLY FIRST (before deleting any script/zip/folder)
+::    Pass --no-kill-agent --no-restart-explorer so restore completes safely; inline passes follow
+::    to guarantee full restoration even if RESTORE_STUDENT_LAPTOP.bat was not extracted locally.
 if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
-    echo [RESTORE] Invoking full workstation restoration utility...
-    call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent
-    set "FULL_RESTORED=1"
+    echo [RESTORE] Running RESTORE_STUDENT_LAPTOP.bat...
+    call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent --no-restart-explorer
 ) else if exist "%CD%\RESTORE_STUDENT_LAPTOP.bat" (
-    echo [RESTORE] Invoking full workstation restoration utility...
-    call "%CD%\RESTORE_STUDENT_LAPTOP.bat" --silent
-    set "FULL_RESTORED=1"
+    echo [RESTORE] Running RESTORE_STUDENT_LAPTOP.bat...
+    call "%CD%\RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent --no-restart-explorer
 ) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
-    echo [RESTORE] Invoking full workstation restoration utility...
-    call "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" --silent
-    set "FULL_RESTORED=1"
+    echo [RESTORE] Running RESTORE_STUDENT_LAPTOP.bat...
+    call "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent --no-restart-explorer
 ) else if exist "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" (
-    echo [RESTORE] Invoking full workstation restoration utility...
-    call "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" --silent
-    set "FULL_RESTORED=1"
+    echo [RESTORE] Running RESTORE_STUDENT_LAPTOP.bat...
+    call "%ProgramData%\ExamProctor\RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent --no-restart-explorer
 ) else if exist "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" (
-    echo [RESTORE] Invoking full workstation restoration utility...
-    call "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" --silent
-    set "FULL_RESTORED=1"
+    echo [RESTORE] Running RESTORE_STUDENT_LAPTOP.bat...
+    call "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent --no-restart-explorer
 )
 
 :: Restore Chrome Remote Desktop service if installed
 sc config chromoting start= demand >nul 2>&1
 
-if "!FULL_RESTORED!"=="1" goto :cleanup_after_restore
+:: 2. Always verify & finish full inline restoration guarantees BEFORE any file cleanup
 
 :: Terminate Kiosk Browser Instances Holding Profile Locks
 powershell -NoProfile -Command ^
@@ -859,61 +863,67 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
 
-:: Refresh per-user shell parameters and broadcast WM_SETTINGCHANGE
+:: Refresh per-user shell parameters, FilterKeys/StickyKeys/ToggleKeys kernel state, and broadcast WM_SETTINGCHANGE
+rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$code = '[DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool SystemParametersInfoW(int uAction, int uParam, IntPtr lpvParam, int fuWinIni);'; " ^
-    "try { $w = Add-Type -MemberDefinition $code -Name Win32RefreshCleanup -PassThru; [void]$w::SystemParametersInfoW(0x0057, 0, [IntPtr]::Zero, 3); $res = [IntPtr]::Zero; foreach ($p in @('Policy', 'Environment', 'PrecisionTouchPad', 'TouchGestureSetting', 'Keyboard', '')) { [void]$w::SendMessageTimeout([IntPtr]0xffff, 0x001a, [IntPtr]::Zero, $p, 2, 500, [ref]$res) } } catch {}" >nul 2>&1
+    "$cs = 'using System; using System.Runtime.InteropServices; public class UaiKernUnlock2 { [DllImport(\"user32.dll\", SetLastError=true)] public static extern bool SystemParametersInfoW(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni); [DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(uint uLockCode); [StructLayout(LayoutKind.Sequential)] public struct FILTERKEYS { public uint cbSize; public uint dwFlags; public uint iWaitMSec; public uint iDelayMSec; public uint iRepeatMSec; public uint iBounceMSec; } [StructLayout(LayoutKind.Sequential)] public struct STICKYKEYS { public uint cbSize; public uint dwFlags; } [StructLayout(LayoutKind.Sequential)] public struct TOGGLEKEYS { public uint cbSize; public uint dwFlags; } public static void Apply() { try { var fk = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf(typeof(FILTERKEYS)), dwFlags = 0 }; IntPtr pFk = Marshal.AllocHGlobal(Marshal.SizeOf(fk)); Marshal.StructureToPtr(fk, pFk, false); SystemParametersInfoW(0x0033, (uint)Marshal.SizeOf(fk), pFk, 3); Marshal.FreeHGlobal(pFk); var sk = new STICKYKEYS { cbSize = (uint)Marshal.SizeOf(typeof(STICKYKEYS)), dwFlags = 506 }; IntPtr pSk = Marshal.AllocHGlobal(Marshal.SizeOf(sk)); Marshal.StructureToPtr(sk, pSk, false); SystemParametersInfoW(0x003B, (uint)Marshal.SizeOf(sk), pSk, 3); Marshal.FreeHGlobal(pSk); var tk = new TOGGLEKEYS { cbSize = (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), dwFlags = 58 }; IntPtr pTk = Marshal.AllocHGlobal(Marshal.SizeOf(tk)); Marshal.StructureToPtr(tk, pTk, false); SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(tk), pTk, 3); Marshal.FreeHGlobal(pTk); SystemParametersInfoW(0x0057, 0, IntPtr.Zero, 3); SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3); LockSetForegroundWindow(2); IntPtr res = IntPtr.Zero; foreach (var p in new[] { \"Policy\", \"Environment\", \"PrecisionTouchPad\", \"TouchGestureSetting\", \"Keyboard\", \"\" }) { SendMessageTimeout((IntPtr)0xffff, 0x001a, IntPtr.Zero, p, 2, 500, out res); } } catch {} } }'; " ^
+    "try { Add-Type -TypeDefinition $cs -Language CSharp -ErrorAction SilentlyContinue; [UaiKernUnlock2]::Apply() } catch {}" >nul 2>&1
 
-:: Restart Explorer cleanly so hotkey registrations (Win+D, Win+X, Win+V) are 100% refreshed
+:: Restart Explorer cleanly ONCE so taskbar and hotkey registrations (Win+D, Win+X, Win+V) are 100% refreshed
 taskkill /F /IM explorer.exe >nul 2>&1
 start explorer.exe
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Invoke-WmiMethod -Class Win32_Process -Name Create -ArgumentList 'C:\Windows\explorer.exe' }" >nul 2>&1
 
 :cleanup_after_restore
-:: Terminate Security Agent Processes
-taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
-taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*proctor_agent.py*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
-
-:: Allow OS File Handles to Dissipate Before Wiping Storage
+:: Ensure state directories are removed AFTER full restoration & snapshot import complete
 ping -n 3 127.0.0.1 >nul
-powershell -NoProfile -Command "Remove-Item -LiteralPath $env:STATE_DIR -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
+powershell -NoProfile -Command "Remove-Item -LiteralPath $env:STATE_DIR -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'UAIExam') -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
 if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
+if exist "%ProgramData%\UAIExam" rmdir /s /q "%ProgramData%\UAIExam" >nul 2>&1
 
-:: Clean up extracted files and downloaded ZIP (safe guard: never touch development repository)
-if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
-    del /f /q "%~dp0exam_proctor_agent.exe" >nul 2>&1
-    del /f /q "%~dp0proctor_agent.py" >nul 2>&1
-    del /f /q "%~dp0server_ca.crt" >nul 2>&1
-    del /f /q "%~dp0README_INSTRUCTIONS.txt" >nul 2>&1
-    del /f /q "%~dp0restore_workstation.bat" >nul 2>&1
-    del /f /q "%~dp0RESTORE_STUDENT_LAPTOP.bat" >nul 2>&1
-    del /f /q "%~dp0EMERGENCY_UNLOCK.bat" >nul 2>&1
-    del /f /q "%~dp0pre_exam_check.bat" >nul 2>&1
-    if exist "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Downloads\UAI_Exam_Kiosk*.zip" >nul 2>&1
-    if exist "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" del /f /q "%USERPROFILE%\Desktop\UAI_Exam_Kiosk*.zip" >nul 2>&1
-)
-
-echo [DONE] Workstation unlocked and cleaned up successfully.
-echo        All exam files and agent binaries have been removed.
-echo        You may collect your belongings and exit the examination hall.
-ping -n 5 127.0.0.1 >nul
-
-:: Self-destruct launcher batch file and remove empty extraction directory on exit (never rmdir /s /q on user folder)
+:: Clean up extracted files, downloaded ZIPs, and extracted folder (safe guard: never touch development repository)
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
     set "SELF_BAT=%~f0"
     set "FOLDER=%~dp0"
     if "!FOLDER:~-1!"=="\" set "FOLDER=!FOLDER:~0,-1!"
     set "SELF_FOLDER=!FOLDER!"
+    set "PARENT_FOLDER="
+    for %%P in ("!FOLDER!\..") do set "PARENT_FOLDER=%%~fP"
     set "IS_SPECIAL_DIR=0"
     if /i "!FOLDER!"=="%USERPROFILE%\Downloads" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%\Desktop" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%\Documents" set "IS_SPECIAL_DIR=1"
     if /i "!FOLDER!"=="%USERPROFILE%" set "IS_SPECIAL_DIR=1"
-    if "!IS_SPECIAL_DIR!"=="1" (
-        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue"
-    ) else (
-        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue; if ((Get-ChildItem -LiteralPath $env:SELF_FOLDER -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) { Remove-Item -LiteralPath $env:SELF_FOLDER -Force -ErrorAction SilentlyContinue }"
+    if /i "!FOLDER!"=="%SystemRoot%" set "IS_SPECIAL_DIR=1"
+    if /i "!FOLDER!"=="%SystemRoot%\System32" set "IS_SPECIAL_DIR=1"
+    if "!FOLDER:~1!"==":" set "IS_SPECIAL_DIR=1"
+
+    :: Move cmd.exe working directory to TEMP BEFORE deleting extracted files or parent folder
+    cd /d "%TEMP%"
+
+    for %%F in (exam_proctor_agent.exe uai_proctor_agent.exe proctor_agent.py proctor_agent_posix.py server_ca.crt README_INSTRUCTIONS.txt restore_workstation.bat RESTORE_STUDENT_LAPTOP.bat EMERGENCY_UNLOCK.bat pre_exam_check.bat unlock.ps1 remote_check.txt) do (
+        if exist "!SELF_FOLDER!\%%F" del /f /q "!SELF_FOLDER!\%%F" >nul 2>&1
     )
+    for %%D in ("%USERPROFILE%\Downloads" "%USERPROFILE%\Desktop" "%USERPROFILE%\Documents" "!SELF_FOLDER!" "!PARENT_FOLDER!") do (
+        if exist "%%~D\UAI_Exam_Kiosk*.zip" del /f /q "%%~D\UAI_Exam_Kiosk*.zip" >nul 2>&1
+        if exist "%%~D\Exam_Kiosk*.zip" del /f /q "%%~D\Exam_Kiosk*.zip" >nul 2>&1
+    )
+
+    echo [DONE] Workstation unlocked and cleaned up successfully.
+    echo        All exam files, ZIP archives, and temporary folders are being removed.
+    echo        You may collect your belongings and exit the examination hall.
+    ping -n 4 127.0.0.1 >nul
+
+    if "!IS_SPECIAL_DIR!"=="1" (
+        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue"
+    ) else (
+        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue; $f = $env:SELF_FOLDER; $bn = Split-Path -Leaf $f; if ($bn -match '^(UAI_Exam|Exam_Kiosk|ExamProctor)' -or ((Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0)) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }"
+    )
+    exit /b
 )
+
+echo [DONE] Workstation unlocked and cleaned up successfully.
+echo        All exam files and agent binaries have been removed.
+echo        You may collect your belongings and exit the examination hall.
+ping -n 4 127.0.0.1 >nul
 exit /b

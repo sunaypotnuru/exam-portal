@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 from pathlib import Path
 import pytest
 
@@ -38,6 +39,51 @@ def test_launch_kiosk_bat_watchdog_and_restoration():
     assert "RESTORE_STUDENT_LAPTOP.bat" in kiosk_bat
     assert "ThreeFingerSlideHorzAction" in kiosk_bat
     assert "FourFingerSlideHorzAction" in kiosk_bat
+    assert 'set "EXAM_LAUNCHER_HANDLES_RESTORE=1"' in kiosk_bat
+    assert "UaiKernUnlock2" in kiosk_bat
+    # Restoration MUST run synchronously BEFORE any script/zip/folder deletion
+    restore_pos = kiosk_bat.index('call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent')
+    cd_temp_pos = kiosk_bat.index('cd /d "%TEMP%"')
+    folder_rm_pos = kiosk_bat.index("Remove-Item -LiteralPath $f -Recurse -Force")
+    assert restore_pos < cd_temp_pos < folder_rm_pos
+    assert "Set-Location -LiteralPath $env:TEMP" in kiosk_bat
+    assert "[Environment]::CurrentDirectory = $env:TEMP" in kiosk_bat
+
+
+def test_extracted_kiosk_folder_and_zip_cleanup_on_windows(tmp_path):
+    """Verify the cleanup routine releases directory handles and deletes extracted exam folder & zip."""
+    if sys.platform != "win32":
+        pytest.skip("Windows PowerShell folder cleanup simulation")
+    import subprocess
+
+    parent = tmp_path / "Downloads"
+    parent.mkdir()
+    zip_file = parent / "UAI_Exam_Kiosk_ROLL1.zip"
+    zip_file.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+    ext_dir = parent / "UAI_Exam_Kiosk_ROLL1"
+    ext_dir.mkdir()
+    bat_file = ext_dir / "UAI_Exam_Kiosk_ROLL1.bat"
+    bat_file.write_text("@echo off\r\n", encoding="utf-8")
+    (ext_dir / "RESTORE_STUDENT_LAPTOP.bat").write_text("@echo off\r\n", encoding="utf-8")
+
+    ps_cmd = (
+        "$f = $env:TEST_SELF_FOLDER; "
+        "[Environment]::CurrentDirectory = $env:TEMP; "
+        "Set-Location -LiteralPath $env:TEMP; "
+        "Get-ChildItem -LiteralPath (Split-Path -Parent $f) -Filter 'UAI_Exam_Kiosk*.zip' -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; "
+        "Remove-Item -LiteralPath $env:TEST_SELF_BAT -Force -ErrorAction SilentlyContinue; "
+        "$bn = Split-Path -Leaf $f; "
+        "if ($bn -match '^(UAI_Exam|Exam_Kiosk|ExamProctor)' -or ((Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0)) { "
+        "Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }"
+    )
+    env = dict(os.environ, TEST_SELF_FOLDER=str(ext_dir), TEST_SELF_BAT=str(bat_file))
+    # Spawn WITH cwd=ext_dir to prove Set-Location $env:TEMP releases the handle!
+    res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], cwd=str(ext_dir), env=env, timeout=15)
+    assert res.returncode == 0
+    assert not zip_file.exists()
+    assert not bat_file.exists()
+    assert not ext_dir.exists()
 
 def test_release_packaging_includes_restore_student_laptop():
     """Verify release packager and backend zip builder include RESTORE_STUDENT_LAPTOP.bat."""

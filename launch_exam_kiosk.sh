@@ -290,12 +290,25 @@ cleanup() {
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     rm -rf "$STATE_DIR" >/dev/null 2>&1
-    case "$HERE" in
-        "$HOME/Downloads"|"$HOME/Desktop"|"$HOME") ;;
-        *) if [ ! -d "$HERE/.git" ] && [ ! -d "$HERE/backend" ] && [ ! -d "$HERE/client_agent" ] && [ ! -d "$HERE/tests" ]; then
-               rm -f "$HERE/proctor_agent.py" "$HERE/proctor_agent_posix.py" "$HERE/server_ca.crt" "$HERE/README_INSTRUCTIONS.txt" >/dev/null 2>&1
-           fi ;;
-    esac
+    for zdir in "$REAL_HOME/Downloads" "$REAL_HOME/Desktop" "$REAL_HOME/Documents" "$HERE" "$(dirname "$HERE")"; do
+        [ -d "$zdir" ] && rm -f "$zdir"/UAI_Exam_Kiosk*.zip "$zdir"/Exam_Kiosk*.zip >/dev/null 2>&1 || true
+    done
+    if [ ! -d "$HERE/.git" ] && [ ! -d "$HERE/backend" ] && [ ! -d "$HERE/client_agent" ] && [ ! -d "$HERE/tests" ]; then
+        cd /tmp >/dev/null 2>&1 || true
+        case "$HERE" in
+            "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
+                rm -f "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                ;;
+            *)
+                rm -f "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                HERE_BASE="$(basename "$HERE")"
+                case "$HERE_BASE" in
+                    UAI_Exam*|Exam_Kiosk*|ExamProctor*) rm -rf "$HERE" >/dev/null 2>&1 || true ;;
+                    *) rmdir "$HERE" >/dev/null 2>&1 || true ;;
+                esac
+                ;;
+        esac
+    fi
     echo "[DONE] Workstation unlocked and cleaned up successfully."
 }
 trap 'cleanup; exit 0' HUP TERM

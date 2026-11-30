@@ -3912,27 +3912,28 @@ class Watchdog:
                 subprocess.run(["taskkill", "/F", "/IM", "explorer.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False, **_hidden_spawn_kwargs())
                 subprocess.Popen(["explorer.exe"], shell=False)
 
-                # Launch RESTORE_STUDENT_LAPTOP.bat detached with --no-kill-agent --no-restart-explorer
-                # so the agent finishes stop() cleanly without being killed mid-restoration
-                cand_paths = [
-                    os.path.join(state_dir, "RESTORE_STUDENT_LAPTOP.bat") if state_dir else "",
-                    os.path.join(os.getcwd(), "RESTORE_STUDENT_LAPTOP.bat"),
-                    os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "RESTORE_STUDENT_LAPTOP.bat"),
-                    os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "ExamProctor", "RESTORE_STUDENT_LAPTOP.bat"),
-                    os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "UAIExam", "RESTORE_STUDENT_LAPTOP.bat"),
-                ]
-                for rp in cand_paths:
-                    if rp and os.path.isfile(rp):
-                        try:
-                            subprocess.Popen(
-                                ["cmd.exe", "/c", rp, "--silent", "--no-kill-agent", "--no-restart-explorer"],
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                                **_hidden_spawn_kwargs(),
-                            )
-                            break
-                        except Exception:
-                            pass
+                # Launch RESTORE_STUDENT_LAPTOP.bat detached ONLY if not already coordinated by launch_exam_kiosk.bat
+                # (avoids racing with or getting deleted mid-run by launch_exam_kiosk.bat :cleanup)
+                if os.environ.get("EXAM_LAUNCHER_HANDLES_RESTORE") != "1":
+                    cand_paths = [
+                        os.path.join(state_dir, "RESTORE_STUDENT_LAPTOP.bat") if state_dir else "",
+                        os.path.join(os.getcwd(), "RESTORE_STUDENT_LAPTOP.bat"),
+                        os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "RESTORE_STUDENT_LAPTOP.bat"),
+                        os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "ExamProctor", "RESTORE_STUDENT_LAPTOP.bat"),
+                        os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"), "UAIExam", "RESTORE_STUDENT_LAPTOP.bat"),
+                    ]
+                    for rp in cand_paths:
+                        if rp and os.path.isfile(rp):
+                            try:
+                                subprocess.Popen(
+                                    ["cmd.exe", "/c", rp, "--silent", "--no-kill-agent", "--no-restart-explorer"],
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    **_hidden_spawn_kwargs(),
+                                )
+                                break
+                            except Exception:
+                                pass
             else:
                 if not user32.FindWindowW("Shell_TrayWnd", None):
                     subprocess.Popen(["explorer.exe"], shell=False)
