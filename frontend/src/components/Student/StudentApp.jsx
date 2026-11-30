@@ -156,6 +156,21 @@ export default function StudentApp() {
         if (msg.agent_sanitized !== undefined) setAgentSanitized(!!msg.agent_sanitized);
         break;
       }
+      case 'violation_update': {
+        setState((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            violation_points: msg.violation_points !== undefined ? msg.violation_points : prev.violation_points,
+            total_violations: msg.total_violations !== undefined ? msg.total_violations : prev.total_violations,
+            max_violations: msg.max_violations !== undefined ? msg.max_violations : prev.max_violations,
+            is_locked: msg.is_locked !== undefined ? !!msg.is_locked : prev.is_locked,
+            lock_reason: msg.is_locked ? (msg.lock_reason || prev.lock_reason || '') : '',
+          };
+        });
+        if (msg.is_locked) voiceAnnouncer.announceQuarantineLock();
+        break;
+      }
       case 'slot_updated': {
         const patchObj = (msg.slot && typeof msg.slot === 'object') ? msg.slot : {};
         const hasInlineFields = Object.keys(patchObj).length > 0 || msg.allow_code_completion !== undefined;

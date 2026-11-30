@@ -59,10 +59,15 @@ except ImportError:  # pragma: no cover
 
 
 def _core():
-    """The Windows-agent module (shared Watchdog base, post_json, ...), however it was loaded."""
+    """The core agent module (shared Watchdog base, post_json, ...), however it was loaded."""
     mod = sys.modules.get("proctor_agent")
-    if mod is None:
-        import proctor_agent as mod  # type: ignore
+    if mod is not None and hasattr(mod, "Watchdog"):
+        return mod
+    main_mod = sys.modules.get("__main__")
+    if main_mod is not None and hasattr(main_mod, "Watchdog"):
+        sys.modules.setdefault("proctor_agent", main_mod)
+        return main_mod
+    import proctor_agent as mod  # type: ignore
     return mod
 
 

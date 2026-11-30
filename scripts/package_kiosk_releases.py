@@ -161,18 +161,18 @@ def package_windows(dist_dir: Path):
         _add_file_to_zip(zf, "unlock.ps1", unlock_ps1_crlf, is_win=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(WINDOWS_README.encode("utf-8"), crlf=True), is_win=True)
 
-        # Include client_agent executable if available
+        # Include client_agent executable if available (omit readable .py source)
         exe_src = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent.exe"
         if exe_src.is_file():
             print(f"  [+] Including compiled binary: {exe_src.name} ({exe_src.stat().st_size:,} bytes)")
             _add_file_to_zip(zf, "exam_proctor_agent.exe", exe_src.read_bytes(), is_win=True)
             # Copy to dist_dir as standalone
             shutil.copy2(exe_src, dist_dir / "exam_proctor_agent.exe")
-        
-        # Include python source fallback
-        py_agent = CLIENT_AGENT_DIR / "proctor_agent.py"
-        if py_agent.is_file():
-            _add_file_to_zip(zf, "proctor_agent.py", _normalize_line_endings(py_agent.read_bytes(), crlf=True), is_win=True)
+        else:
+            # Fallback python source only when compiled binary does not exist
+            py_agent = CLIENT_AGENT_DIR / "proctor_agent.py"
+            if py_agent.is_file():
+                _add_file_to_zip(zf, "proctor_agent.py", _normalize_line_endings(py_agent.read_bytes(), crlf=True), is_win=True)
 
 
 def package_linux(dist_dir: Path):
@@ -195,12 +195,20 @@ def package_linux(dist_dir: Path):
         _add_file_to_zip(zf, "restore_workstation.sh", restore_sh_lf, is_exec=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(LINUX_README.encode("utf-8"), crlf=False))
 
-        agent_main = CLIENT_AGENT_DIR / "proctor_agent.py"
-        agent_posix = CLIENT_AGENT_DIR / "proctor_agent_posix.py"
-        if agent_main.is_file():
-            _add_file_to_zip(zf, "proctor_agent.py", _normalize_line_endings(agent_main.read_bytes(), crlf=False))
-        if agent_posix.is_file():
-            _add_file_to_zip(zf, "proctor_agent_posix.py", _normalize_line_endings(agent_posix.read_bytes(), crlf=False))
+        linux_bin = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent_linux"
+        if not linux_bin.is_file():
+            linux_bin = CLIENT_AGENT_DIR / "dist" / "linux" / "exam_proctor_agent"
+        if linux_bin.is_file():
+            print(f"  [+] Including compiled Linux binary: {linux_bin.name} ({linux_bin.stat().st_size:,} bytes)")
+            _add_file_to_zip(zf, "exam_proctor_agent", linux_bin.read_bytes(), is_exec=True)
+            shutil.copy2(linux_bin, dist_dir / "exam_proctor_agent_linux")
+        else:
+            agent_main = CLIENT_AGENT_DIR / "proctor_agent.py"
+            agent_posix = CLIENT_AGENT_DIR / "proctor_agent_posix.py"
+            if agent_main.is_file():
+                _add_file_to_zip(zf, "proctor_agent.py", _normalize_line_endings(agent_main.read_bytes(), crlf=False))
+            if agent_posix.is_file():
+                _add_file_to_zip(zf, "proctor_agent_posix.py", _normalize_line_endings(agent_posix.read_bytes(), crlf=False))
 
 
 def package_macos(dist_dir: Path):
@@ -225,12 +233,20 @@ def package_macos(dist_dir: Path):
         _add_file_to_zip(zf, "restore_workstation.sh", restore_sh_lf, is_exec=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(MACOS_README.encode("utf-8"), crlf=False))
 
-        agent_main = CLIENT_AGENT_DIR / "proctor_agent.py"
-        agent_posix = CLIENT_AGENT_DIR / "proctor_agent_posix.py"
-        if agent_main.is_file():
-            _add_file_to_zip(zf, "proctor_agent.py", _normalize_line_endings(agent_main.read_bytes(), crlf=False))
-        if agent_posix.is_file():
-            _add_file_to_zip(zf, "proctor_agent_posix.py", _normalize_line_endings(agent_posix.read_bytes(), crlf=False))
+        mac_bin = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent_macos"
+        if not mac_bin.is_file():
+            mac_bin = CLIENT_AGENT_DIR / "dist" / "macos" / "exam_proctor_agent"
+        if mac_bin.is_file():
+            print(f"  [+] Including compiled macOS binary: {mac_bin.name} ({mac_bin.stat().st_size:,} bytes)")
+            _add_file_to_zip(zf, "exam_proctor_agent", mac_bin.read_bytes(), is_exec=True)
+            shutil.copy2(mac_bin, dist_dir / "exam_proctor_agent_macos")
+        else:
+            agent_main = CLIENT_AGENT_DIR / "proctor_agent.py"
+            agent_posix = CLIENT_AGENT_DIR / "proctor_agent_posix.py"
+            if agent_main.is_file():
+                _add_file_to_zip(zf, "proctor_agent.py", _normalize_line_endings(agent_main.read_bytes(), crlf=False))
+            if agent_posix.is_file():
+                _add_file_to_zip(zf, "proctor_agent_posix.py", _normalize_line_endings(agent_posix.read_bytes(), crlf=False))
 
 
 def compute_checksums(dist_dir: Path):

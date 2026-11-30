@@ -4,7 +4,7 @@ import {
   Users, FileText, ShieldAlert, Award, GitCompare, ScrollText, Radio,
 } from 'lucide-react';
 import { StatusBadge, Modal } from '../common';
-import { useAsync, useToast, fmtDateTime, useDebounced } from '../facultyUtils';
+import { useAsync, useToast, fmtDateTime, useThrottled } from '../facultyUtils';
 import SlotFormModal from '../SlotFormModal';
 import DeleteSlotModal from '../DeleteSlotModal';
 import MonitorTab from './slot/MonitorTab';
@@ -65,14 +65,29 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   useEffect(() => {
     deletingRef.current = false;
   }, [slotId]);
-  const refresh = useDebounced(() => {
+  const refresh = useThrottled(() => {
     if (!deletingRef.current) reload();
-  }, 1500);
+  }, 600);
   useLiveEvent((m) => {
     if (deletingRef.current || m.slot_id !== slotId) return;
     if (m.event === 'slot_changed' && m.status === 'DELETED') {
       deletingRef.current = true;
       go('slots');
+      return;
+    }
+    if (m.event === 'telemetry' && m.telemetry) {
+      const t = m.telemetry;
+      const isAnom = t.is_anomaly !== undefined ? !!t.is_anomaly : (t.severity !== 'INFO' || Number(t.points || 0) > 0);
+      if (isAnom) {
+        setData((prev) => {
+          if (!prev) return prev;
+          if (prev.slot) {
+            return { ...prev, slot: { ...prev.slot, total_violations: Number(prev.slot.total_violations || 0) + 1 } };
+          }
+          return { ...prev, total_violations: Number(prev.total_violations || 0) + 1 };
+        });
+      }
+      refresh();
       return;
     }
     if (['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh();

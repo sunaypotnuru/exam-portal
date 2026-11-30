@@ -113,21 +113,45 @@ sudo -v || fail "Administrator (sudo) rights are required to run the secure exam
 ( while true; do sudo -n true 2>/dev/null; sleep 60; kill -0 "$$" 2>/dev/null || exit; done ) 2>/dev/null &
 SUDO_KEEPALIVE_PID=$!
 
-# ---- 3. agent files ----------------------------------------------------------------------
+# ---- 3. agent files (prefer compiled native binary; fall back to Python agent if absent) ---
 AGENT_DIR="$STATE_DIR/agent"
 mkdir -p "$AGENT_DIR"
-for f in proctor_agent.py proctor_agent_posix.py; do
-    if [ -f "$HERE/$f" ]; then
-        cp -f "$HERE/$f" "$AGENT_DIR/$f"
-    elif [ -f "$HERE/client_agent/$f" ]; then
-        cp -f "$HERE/client_agent/$f" "$AGENT_DIR/$f"
+AGENT_BIN=""
+AGENT=""
+BIN_CANDIDATE="$AGENT_DIR/exam_proctor_agent"
+if [ -f "$HERE/exam_proctor_agent" ]; then
+    cp -f "$HERE/exam_proctor_agent" "$BIN_CANDIDATE" && chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
+elif [ -f "$HERE/exam_proctor_agent_${PLATFORM}" ]; then
+    cp -f "$HERE/exam_proctor_agent_${PLATFORM}" "$BIN_CANDIDATE" && chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
+elif [ -f "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}" ]; then
+    cp -f "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}" "$BIN_CANDIDATE" && chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
+elif curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
+    chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
+else
+    rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+    for f in proctor_agent.py proctor_agent_posix.py; do
+        if [ -f "$HERE/$f" ]; then
+            cp -f "$HERE/$f" "$AGENT_DIR/$f"
+        elif [ -f "$HERE/client_agent/$f" ]; then
+            cp -f "$HERE/client_agent/$f" "$AGENT_DIR/$f"
+        else
+            curlx "${SERVER_URL}api/kiosk/agent/$f" -o "$AGENT_DIR/$f" || fail "Could not obtain $f. Verify connectivity to the exam server."
+        fi
+    done
+    AGENT="$AGENT_DIR/proctor_agent.py"
+fi
+
+run_agent() {
+    if [ -n "$AGENT_BIN" ]; then
+        "$AGENT_BIN" "$@"
     else
-        curlx "${SERVER_URL}api/kiosk/agent/$f" -o "$AGENT_DIR/$f" || fail "Could not obtain $f. Verify connectivity to the exam server."
+        PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" "$@"
     fi
-done
-AGENT="$AGENT_DIR/proctor_agent.py"
-VM_HINT="$(PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --check-vm 2>/dev/null || true)"
-REMOTE_HINT="$(PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --check-remote 2>/dev/null || true)"
+}
+
+AGENT_PROC_MATCH="${AGENT_BIN:-$AGENT}"
+VM_HINT="$(run_agent --check-vm 2>/dev/null || true)"
+REMOTE_HINT="$(run_agent --check-remote 2>/dev/null || true)"
 if [ -n "$REMOTE_HINT" ]; then
     fail "Remote desktop / SSH / VNC session detected ($REMOTE_HINT). Examinations must be taken directly on your physical console display."
 fi
@@ -269,10 +293,14 @@ cleanup() {
     [ -n "${BROWSER_PID:-}" ] && kill "$BROWSER_PID" >/dev/null 2>&1
     pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
     # stop the agent: SIGTERM lets it release the keyboard, volume, and Dock/trackpad settings itself
-    if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT" >/dev/null 2>&1; else pkill -TERM -f "$AGENT" >/dev/null 2>&1; fi
+    if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
     sleep 4
-    if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT" >/dev/null 2>&1; else pkill -KILL -f "$AGENT" >/dev/null 2>&1; fi
-    sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
+    if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
+    if [ -n "$AGENT_BIN" ]; then
+        sudo "$AGENT_BIN" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
+    else
+        sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
+    fi
     if [ -f "$STATE_DIR/dock_state.json" ]; then
         if [ -f "$HERE/restore_workstation.sh" ]; then
             sudo bash "$HERE/restore_workstation.sh" >/dev/null 2>&1 || true
@@ -297,10 +325,10 @@ cleanup() {
         cd /tmp >/dev/null 2>&1 || true
         case "$HERE" in
             "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
-                rm -f "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
                 ;;
             *)
-                rm -f "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
                 HERE_BASE="$(basename "$HERE")"
                 case "$HERE_BASE" in
                     UAI_Exam*|Exam_Kiosk*|ExamProctor*) rm -rf "$HERE" >/dev/null 2>&1 || true ;;
@@ -318,7 +346,11 @@ trap '' INT TSTP QUIT   # the candidate cannot abort the launcher with Ctrl+C / 
 # ---- 9. lock-down ------------------------------------------------------------------------------------------
 echo "[SECURITY] Enforcing browser security policies..."
 trust_ca
-sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
+if [ -n "$AGENT_BIN" ]; then
+    sudo "$AGENT_BIN" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
+else
+    sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
+fi
 
 # Audio Jack & Speaker Output Enforcement (Forces internal speakers at 100% volume)
 # Note: Dock, Mission Control, gsettings workspaces & xinput trackpad gestures are snapshotted & locked inside PosixWatchdog._dock_lock() so pre-exam values are preserved cleanly without poisoning dock_state.json.
@@ -375,12 +407,23 @@ if [ "$PLATFORM" = "linux" ]; then
     REAL_UID="$(id -u "$REAL_USER" 2>/dev/null || echo "")"
     [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$REAL_UID" ] && [ -d "/run/user/$REAL_UID" ] && XDG_RUNTIME_DIR="/run/user/$REAL_UID"
     [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$REAL_UID" ] && [ -S "/run/user/$REAL_UID/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$REAL_UID/bus"
-    sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
-        "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
-        "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
-        "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+    if [ -n "$AGENT_BIN" ]; then
+        sudo env "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
+            "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
+            "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
+            "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+    else
+        sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
+            "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
+            "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
+            "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+    fi
 else
-    PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+    if [ -n "$AGENT_BIN" ]; then
+        "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+    else
+        PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+    fi
 fi
 AGENT_PID=$!
 sleep 3

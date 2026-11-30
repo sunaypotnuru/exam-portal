@@ -230,7 +230,35 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     const evRoll = m.roll_number || m.telemetry?.roll_number;
     if (m.slot_id === slot.id && evRoll === roll) {
       if (['draft_saved', 'candidate_changed', 'submission', 'submission_removed', 'evaluation'].includes(m.event)) load();
-      if (m.event === 'telemetry') loadTelemetry();
+      if (m.event === 'telemetry' && m.telemetry) {
+        const t = m.telemetry;
+        setTelemetry((prev) => {
+          if (t.id && prev.some((x) => x.id === t.id)) return prev;
+          return [t, ...prev];
+        });
+        setInfo((prev) => {
+          if (!prev?.candidate) return prev;
+          const cur = prev.candidate;
+          const isAnom = t.is_anomaly !== undefined ? !!t.is_anomaly : (t.severity !== 'INFO' || Number(t.points || 0) > 0);
+          const nextTot = t.total_violations !== undefined ? Number(t.total_violations) : (Number(cur.total_violations || 0) + (isAnom ? 1 : 0));
+          const nextPts = t.violation_points !== undefined ? Number(t.violation_points) : (Number(cur.violation_points || 0) + Number(t.points || 0));
+          return {
+            ...prev,
+            candidate: {
+              ...cur,
+              violation_points: nextPts,
+              total_violations: nextTot,
+              total_anomalies: nextTot,
+              is_locked: t.is_locked !== undefined ? !!t.is_locked : cur.is_locked,
+              risk_score: t.risk_score !== undefined ? t.risk_score : cur.risk_score,
+              risk_level: t.risk_level !== undefined ? t.risk_level : cur.risk_level,
+            },
+          };
+        });
+        loadTelemetry();
+      } else if (m.event === 'telemetry') {
+        loadTelemetry();
+      }
       if (m.event === 'candidate_snapshot_updated') setSnapTime(Date.now());
     }
   }, [slot.id, roll]);

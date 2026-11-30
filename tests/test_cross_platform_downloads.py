@@ -164,6 +164,8 @@ def test_shell_template_has_every_placeholder_the_server_fills():
 # ---- zips -------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("target,ext", [("macos", "command"), ("linux", "sh")])
 def test_posix_zip_contents_and_permissions(target, ext):
+    from main import _find_posix_agent_binary
+
     data = _kiosk_zip(
         _req(), lab_id="L1", roll="UAI001", slot_id="s1", key="k", target=target
     )
@@ -171,7 +173,14 @@ def test_posix_zip_contents_and_permissions(target, ext):
         names = set(zf.namelist())
         script = f"UAI_Exam_Kiosk_UAI001.{ext}"
         assert script in names and "README_INSTRUCTIONS.txt" in names
-        assert set(POSIX_AGENT_FILES) <= names
+        has_bin = _find_posix_agent_binary(target) is not None
+        if has_bin:
+            assert "exam_proctor_agent" in names
+            assert "proctor_agent.py" not in names and "proctor_agent_posix.py" not in names
+            bin_mode = zf.getinfo("exam_proctor_agent").external_attr >> 16
+            assert (bin_mode & 0o111) == 0o111, "native binary must keep its executable bit"
+        else:
+            assert set(POSIX_AGENT_FILES) <= names
         assert not any(n.endswith(".exe") or n.endswith(".bat") for n in names)
         mode = zf.getinfo(script).external_attr >> 16
         assert (

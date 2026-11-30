@@ -4,7 +4,7 @@ import {
   Radio, UserCheck, Clock, MapPin, Copy, Trash2, ArrowRight,
 } from 'lucide-react';
 import { StatusBadge, Empty } from '../common';
-import { useAsync, fmtDateTime, useDebounced, useToast } from '../facultyUtils';
+import { useAsync, fmtDateTime, useThrottled, useToast } from '../facultyUtils';
 import SlotFormModal from '../SlotFormModal';
 import DeleteSlotModal from '../DeleteSlotModal';
 import { facultyApi } from '../../../services/api';
@@ -14,7 +14,7 @@ const FILTERS = [['ALL', 'All slots'], ['LAUNCHED', 'Live'], ['DRAFT', 'Draft'],
 
 export default function SlotsPage({ go, user }) {
   const toast = useToast();
-  const { data, loading, error, reload } = useAsync(() => facultyApi.slots(), [], { interval: 20000 });
+  const { data, loading, error, reload, setData } = useAsync(() => facultyApi.slots(), [], { interval: 20000 });
   const [filter, setFilter] = useState('ALL');
   const [q, setQ] = useState('');
   const [year, setYear] = useState('ALL');
@@ -22,8 +22,27 @@ export default function SlotsPage({ go, user }) {
   const [deletingSlot, setDeletingSlot] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  const refresh = useDebounced(reload, 1200);
-  useLiveEvent((m) => { if (['slot_changed', 'candidate_changed', 'submission', 'telemetry'].includes(m.event)) refresh(); });
+  const refresh = useThrottled(reload, 600);
+  useLiveEvent((m) => {
+    if (m.event === 'telemetry' && m.telemetry && m.slot_id) {
+      const t = m.telemetry;
+      const isAnom = t.is_anomaly !== undefined ? !!t.is_anomaly : (t.severity !== 'INFO' || Number(t.points || 0) > 0);
+      if (isAnom) {
+        setData((prev) => {
+          if (!prev?.slots) return prev;
+          return {
+            ...prev,
+            slots: prev.slots.map((s) => (
+              s.id === m.slot_id
+                ? { ...s, total_violations: Number(s.total_violations || 0) + 1 }
+                : s
+            )),
+          };
+        });
+      }
+    }
+    if (['slot_changed', 'candidate_changed', 'submission', 'telemetry'].includes(m.event)) refresh();
+  });
 
   const isInvigilator = user?.role === 'INVIGILATOR';
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';

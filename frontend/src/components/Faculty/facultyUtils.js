@@ -112,6 +112,36 @@ export function useDebounced(fn, ms = 600) {
   }, [ms]);
 }
 
+/**
+ * Leading + trailing throttle: runs promptly on burst start and at most once
+ * per `ms` window, preventing starvation when WebSocket events stream steadily.
+ */
+export function useThrottled(fn, ms = 600) {
+  const t = useRef(null);
+  const lastRun = useRef(0);
+  const f = useRef(fn);
+  useEffect(() => {
+    f.current = fn;
+  });
+  useEffect(() => () => clearTimeout(t.current), []);
+  return useCallback((...args) => {
+    const now = Date.now();
+    const wait = ms - (now - lastRun.current);
+    if (wait <= 0) {
+      clearTimeout(t.current);
+      t.current = null;
+      lastRun.current = now;
+      if (f.current) f.current(...args);
+    } else if (!t.current) {
+      t.current = setTimeout(() => {
+        t.current = null;
+        lastRun.current = Date.now();
+        if (f.current) f.current(...args);
+      }, wait);
+    }
+  }, [ms]);
+}
+
 export const SEVERITIES = ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 export const DEFAULT_YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 export const YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];

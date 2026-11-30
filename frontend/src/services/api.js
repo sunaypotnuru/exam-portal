@@ -72,17 +72,26 @@ export function deviceFingerprint() {
 export function detectPlatform() {
   if (typeof navigator === 'undefined') return 'windows';
   const ua = (navigator.userAgent || '').toLowerCase();
-  const plat = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
+  const chPlat = (navigator.userAgentData?.platform || '').toLowerCase();
+  const navPlat = (navigator.platform || '').toLowerCase();
+  const plat = chPlat || navPlat;
+  const isExplicitMobileUa = /android|iphone|ipad|ipod|blackberry|bb10|iemobile|windows phone|opera mini|opera mobi|kindle|silk\/|cros|\bmobile\b|\btablet\b/.test(ua);
   const uaMobile = navigator.userAgentData?.mobile === true
     || /^(android|ios|chrome os|chromeos)$/i.test(navigator.userAgentData?.platform || '');
+  const isWindowsDesktop = (plat.includes('win') || navPlat.includes('win') || ua.includes('windows nt'))
+    && !isExplicitMobileUa
+    && !uaMobile;
+  if (isWindowsDesktop) return 'windows';
   const isTouchOnlyNoMouse = typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && (navigator.maxTouchPoints || 0) > 0
     && window.matchMedia('(pointer: coarse)').matches
     && !window.matchMedia('(any-pointer: fine)').matches;
-  const isLinuxArmTouch = plat.includes('linux') && /arm|aarch64/i.test(plat) && (navigator.maxTouchPoints || 0) > 1;
+  const isLinuxArmTouch = (plat.includes('linux') || navPlat.includes('linux'))
+    && /arm|aarch64/i.test(`${plat} ${navPlat} ${ua}`)
+    && (navigator.maxTouchPoints || 0) > 1;
   if (
-    /android|iphone|ipad|ipod|blackberry|bb10|iemobile|windows phone|opera mini|opera mobi|kindle|silk\/|cros|\bmobile\b|\btablet\b/.test(ua)
+    isExplicitMobileUa
     || (plat.includes('mac') && (navigator.maxTouchPoints || 0) > 1)
     || uaMobile
     || isTouchOnlyNoMouse

@@ -145,14 +145,19 @@ export default function StudentMCQView({
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onServerResult: (res) => {
-      if (res?.is_locked) {
+      if (!res || res.throttled) return;
+      if (res.is_locked) {
         voiceAnnouncer.announceQuarantineLock();
-        setState((prev) => ({
-          ...prev,
+      }
+      setState((prev) => ({
+        ...prev,
+        violation_points: res.violation_points !== undefined ? res.violation_points : prev.violation_points,
+        total_violations: res.total_violations !== undefined ? res.total_violations : prev.total_violations,
+        ...(res.is_locked ? {
           is_locked: true,
           lock_reason: res.lock_reason || prev.lock_reason || 'Automated lockdown: maximum proctoring violation threshold reached.',
-        }));
-      }
+        } : {}),
+      }));
     },
   });
 

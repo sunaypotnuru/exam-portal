@@ -1,7 +1,7 @@
 import React from 'react';
 import { Radio, Users, Wifi, CheckCircle2, Lock, AlertTriangle, ShieldAlert, CalendarClock, ArrowRight } from 'lucide-react';
 import { Stat, StatusBadge, Sev, Empty } from '../common';
-import { useAsync, fmtTime, useDebounced } from '../facultyUtils';
+import { useAsync, fmtTime, useThrottled } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import { useLiveEvent, useLive } from '../../../hooks/useFacultySocket';
 
@@ -9,8 +9,38 @@ export default function DashboardPage({ go, user }) {
   const dash = useAsync(() => facultyApi.dashboard(), [], { interval: 15000 });
   const recent = useAsync(() => facultyApi.telemetry({ min_severity: 'MEDIUM', limit: 60 }), []);
   const { feed } = useLive();
-  const refresh = useDebounced(dash.reload, 1500);
-  useLiveEvent((m) => { if (m.event !== 'pong') refresh(); });
+  const refresh = useThrottled(dash.reload, 700);
+  useLiveEvent((m) => {
+    if (m.event === 'telemetry' && m.telemetry) {
+      const t = m.telemetry;
+      const isAnom = t.is_anomaly !== undefined ? !!t.is_anomaly : (t.severity !== 'INFO' || Number(t.points || 0) > 0);
+      const isScored = Number(t.points || 0) > 0;
+      if (isAnom || isScored) {
+        dash.setData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            ...(isScored ? {
+              anomalies_last_hour: Number(prev.anomalies_last_hour || 0) + 1,
+              ...(t.severity === 'CRITICAL' ? { critical_last_hour: Number(prev.critical_last_hour || 0) + 1 } : {}),
+            } : {}),
+            live_slots: Array.isArray(prev.live_slots)
+              ? prev.live_slots.map((s) => (
+                  s.id === m.slot_id
+                    ? { ...s, total_violations: Number(s.total_violations || 0) + (isAnom ? 1 : 0) }
+                    : s
+                ))
+              : prev.live_slots,
+          };
+        });
+      }
+      refresh();
+      return;
+    }
+    if (['slot_changed', 'candidate_changed', 'submission', 'submission_removed', 'presence'].includes(m.event)) {
+      refresh();
+    }
+  });
   const d = dash.data || {};
   const merged = [...feed.filter((t) => t.severity !== 'INFO' && t.severity !== 'LOW'), ...((recent.data?.telemetry) || [])];
   const seen = new Set();

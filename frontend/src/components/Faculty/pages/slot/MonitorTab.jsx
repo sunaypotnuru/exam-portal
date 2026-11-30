@@ -4,7 +4,7 @@ import {
   AlertTriangle, Users, Radio, CheckCircle2, UserX, Camera, LayoutGrid, List, RefreshCw, Send,
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Stat, Empty, Modal } from '../../common';
-import { useAsync, useToast, fmtClock, timeAgo, useDebounced } from '../../facultyUtils';
+import { useAsync, useToast, fmtClock, timeAgo, useThrottled } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
@@ -66,10 +66,17 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const [lockReason, setLockReason] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
 
-  const refresh = useDebounced(async () => {
+  const refresh = useThrottled(async () => {
+    const startedAt = Date.now();
     await reload();
-    setDeltas({});
-  }, 1200);
+    setDeltas((prev) => {
+      const next = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if ((v._deltaAt || 0) >= startedAt) next[k] = v;
+      }
+      return next;
+    });
+  }, 600);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -94,36 +101,46 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
         ...prev,
         [m.roll_number]: {
           ...(prev[m.roll_number] || {}),
+          _deltaAt: Date.now(),
           online: m.online !== undefined ? m.online : prev[m.roll_number]?.online,
           agent_online: m.agent_online !== undefined ? m.agent_online : prev[m.roll_number]?.agent_online,
           last_activity_secs: m.online ? 0 : prev[m.roll_number]?.last_activity_secs,
         },
       }));
     } else if (m.event === 'telemetry' && m.telemetry) {
-      const r = m.telemetry.roll_number;
-      if (m.telemetry.points > 0) {
+      const t = m.telemetry;
+      const r = t.roll_number;
+      const isAnom = t.is_anomaly !== undefined ? !!t.is_anomaly : (t.severity !== 'INFO' || Number(t.points || 0) > 0);
+      if (Number(t.points || 0) > 0 || isAnom) {
         setFlash((f) => ({ ...f, [r]: Date.now() }));
       }
-      const pts = Number(m.telemetry.points || 0);
-      const isCrit = m.telemetry.severity === 'CRITICAL';
-      const isLockEvt = m.telemetry.event_type === 'AUTO_LOCKED' || m.telemetry.event_type === 'FACULTY_LOCK';
-      const isUnlockEvt = m.telemetry.event_type === 'FACULTY_UNLOCK';
+      const pts = Number(t.points || 0);
+      const isCrit = t.severity === 'CRITICAL';
+      const isLockEvt = t.event_type === 'AUTO_LOCKED' || t.event_type === 'FACULTY_LOCK';
+      const isUnlockEvt = t.event_type === 'FACULTY_UNLOCK';
       setDeltas((prev) => {
         const cur = prev[r] || {};
         const base = serverMapRef.current[r] || {};
         const basePts = cur.violation_points !== undefined ? cur.violation_points : Number(base.violation_points || 0);
         const baseCrit = cur.critical_violations !== undefined ? cur.critical_violations : Number(base.critical_violations || 0);
         const baseTot = cur.total_violations !== undefined ? cur.total_violations : Number(base.total_violations || 0);
-        const nextLocked = isLockEvt ? true : isUnlockEvt ? false : (m.telemetry.locked !== undefined ? m.telemetry.locked : (cur.is_locked !== undefined ? cur.is_locked : base.is_locked));
+        const nextLocked = t.is_locked !== undefined ? !!t.is_locked : (isLockEvt ? true : isUnlockEvt ? false : (t.locked !== undefined ? t.locked : (cur.is_locked !== undefined ? cur.is_locked : base.is_locked)));
+        const nextPts = t.violation_points !== undefined ? Number(t.violation_points) : (isUnlockEvt ? 0 : basePts + pts);
+        const nextTot = t.total_violations !== undefined ? Number(t.total_violations) : (baseTot + (isAnom ? 1 : 0));
+        const nextCrit = t.critical_violations !== undefined ? Number(t.critical_violations) : (baseCrit + (isCrit ? 1 : 0));
         return {
           ...prev,
           [r]: {
             ...cur,
-            violation_points: isUnlockEvt ? 0 : basePts + pts,
-            critical_violations: baseCrit + (isCrit ? 1 : 0),
-            total_violations: baseTot + 1,
+            _deltaAt: Date.now(),
+            violation_points: nextPts,
+            critical_violations: nextCrit,
+            total_violations: nextTot,
+            total_anomalies: nextTot,
+            risk_score: t.risk_score !== undefined ? t.risk_score : cur.risk_score,
+            risk_level: t.risk_level !== undefined ? t.risk_level : cur.risk_level,
             is_locked: nextLocked,
-            last_event_at: m.telemetry.timestamp || new Date().toISOString(),
+            last_event_at: t.timestamp || new Date().toISOString(),
           },
         };
       });

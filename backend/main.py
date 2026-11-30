@@ -329,7 +329,7 @@ SLOT_LOGIN_RATE_LIMIT = int(
 login_limiter = RateLimiter(LOGIN_RATE_LIMIT, 300)
 ip_limiter = RateLimiter(STU_IP_RATE_LIMIT, 300)
 slot_limiter = RateLimiter(SLOT_LOGIN_RATE_LIMIT, 300)
-agent_limiter = RateLimiter(30, 60)
+agent_limiter = RateLimiter(120, 60)
 # Account lockout after repeated failed attempts
 account_lockout = AccountLockout(max_failures=5, lockout_minutes=15)
 # Granular rate limiter on sandbox execution to prevent DoS attacks (LOW-007)
@@ -2099,6 +2099,37 @@ _kiosk_zip_lock = threading.Lock()
 _cached_agent_exe_data: Optional[bytes] = None
 _cached_agent_exe_path: Optional[Path] = None
 _cached_agent_exe_mtime: float = 0.0
+_cached_posix_bins: Dict[str, Tuple[Path, float, bytes]] = {}
+
+
+def _find_posix_agent_binary(target: str) -> Optional[Path]:
+    if target not in ("linux", "macos"):
+        return None
+    for cand in (
+        CLIENT_AGENT_DIR / "dist" / f"exam_proctor_agent_{target}",
+        CLIENT_AGENT_DIR / "dist" / target / "exam_proctor_agent",
+    ):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _get_posix_agent_bytes(target: str) -> Optional[bytes]:
+    bin_path = _find_posix_agent_binary(target)
+    if bin_path is None:
+        return None
+    try:
+        mtime = bin_path.stat().st_mtime
+        with _kiosk_zip_lock:
+            cached = _cached_posix_bins.get(target)
+            if cached and cached[0] == bin_path and cached[1] == mtime:
+                return cached[2]
+        data = bin_path.read_bytes()
+        with _kiosk_zip_lock:
+            _cached_posix_bins[target] = (bin_path, mtime, data)
+            return data
+    except Exception:
+        return None
 
 
 def _get_agent_exe_bytes() -> Optional[bytes]:
@@ -2140,11 +2171,13 @@ def _kiosk_zip(
     # Windows zips containing the ~80 MB PyInstaller binary so 1,500+ unique downloads
     # never multiply an 80 MB payload in RAM (generation from _cached_agent_exe_data takes ~12ms).
     exe_bytes = _get_agent_exe_bytes() if target == "windows" else None
-    should_cache = not (target == "windows" and bool(roll) and exe_bytes)
+    posix_bytes = _get_posix_agent_bytes(target) if target in ("linux", "macos") else None
+    should_cache = not (bool(roll) and (exe_bytes or posix_bytes))
     base_url = public_base_url(request)
     with _kiosk_zip_lock:
         exe_mtime = _cached_agent_exe_mtime
-    cache_key = f"{base_url}:{slot_id}:{roll}:{target}:{key}:{lab_id}:{str(CLIENT_AGENT_DIR)}:{exe_mtime}"
+        posix_mtime = (_cached_posix_bins.get(target) or (None, 0.0, b""))[1]
+    cache_key = f"{base_url}:{slot_id}:{roll}:{target}:{key}:{lab_id}:{str(CLIENT_AGENT_DIR)}:{exe_mtime}:{posix_mtime}"
     now = time.time()
     if should_cache:
         with _kiosk_zip_lock:
@@ -2246,10 +2279,17 @@ def _kiosk_zip(
                 r_info.compress_type = zipfile.ZIP_DEFLATED
                 zf.writestr(r_info, restore_src.read_bytes())
 
-            for fname in POSIX_AGENT_FILES:
-                src = CLIENT_AGENT_DIR / fname
-                if src.is_file():
-                    zf.write(src, fname)
+            if posix_bytes:
+                bin_info = zipfile.ZipInfo("exam_proctor_agent", date_time=time.localtime()[:6])
+                bin_info.create_system = 3
+                bin_info.external_attr = 0o755 << 16
+                bin_info.compress_type = zipfile.ZIP_STORED
+                zf.writestr(bin_info, posix_bytes)
+            else:
+                for fname in POSIX_AGENT_FILES:
+                    src = CLIENT_AGENT_DIR / fname
+                    if src.is_file():
+                        zf.write(src, fname)
             instructions = _posix_instructions(script_name, target)
 
         zf.writestr("README_INSTRUCTIONS.txt", instructions)
@@ -2511,13 +2551,42 @@ def public_platforms():
 
 @app.head("/api/kiosk/agent/{filename}")
 @app.get("/api/kiosk/agent/{filename}")
-def download_agent_file(filename: str):
+def download_agent_file(filename: str, request: Request):
+    if filename in ("exam_proctor_agent_linux", "exam_proctor_agent_macos"):
+        target = "linux" if filename.endswith("_linux") else "macos"
+        bin_path = _find_posix_agent_binary(target)
+        if not bin_path:
+            raise HTTPException(404, f"Compiled {target} agent binary has not been built on this server.")
+        return FileResponse(str(bin_path), media_type="application/octet-stream", filename=filename)
     if filename not in POSIX_AGENT_FILES:
         raise HTTPException(404, "Unknown agent file.")
+    ua = request.headers.get("user-agent", "").lower()
+    if ("linux" in ua or "x11" in ua) and _find_posix_agent_binary("linux"):
+        raise HTTPException(403, "Linux workstations must run the compiled exam_proctor_agent binary.")
+    if ("macintosh" in ua or "mac os x" in ua) and _find_posix_agent_binary("macos"):
+        raise HTTPException(403, "macOS workstations must run the compiled exam_proctor_agent binary.")
     path = CLIENT_AGENT_DIR / filename
     if not path.is_file():
         raise HTTPException(404, "Agent not found on server.")
     return FileResponse(str(path), media_type="text/x-python", filename=filename)
+
+
+@app.head("/api/kiosk/exam_proctor_agent_linux")
+@app.get("/api/kiosk/exam_proctor_agent_linux")
+def download_agent_linux():
+    path = _find_posix_agent_binary("linux")
+    if not path:
+        raise HTTPException(404, "Linux agent executable has not been built on this server.")
+    return FileResponse(str(path), media_type="application/octet-stream", filename="exam_proctor_agent_linux")
+
+
+@app.head("/api/kiosk/exam_proctor_agent_macos")
+@app.get("/api/kiosk/exam_proctor_agent_macos")
+def download_agent_macos():
+    path = _find_posix_agent_binary("macos")
+    if not path:
+        raise HTTPException(404, "macOS agent executable has not been built on this server.")
+    return FileResponse(str(path), media_type="application/octet-stream", filename="exam_proctor_agent_macos")
 
 
 @app.head("/api/kiosk/proctor_agent.py")
@@ -2528,6 +2597,16 @@ def download_agent(request: Request):
         raise HTTPException(
             403,
             "Windows workstations must run the compiled exam_proctor_agent.exe binary.",
+        )
+    if ("linux" in ua or "x11" in ua) and _find_posix_agent_binary("linux"):
+        raise HTTPException(
+            403,
+            "Linux workstations must run the compiled exam_proctor_agent binary.",
+        )
+    if ("macintosh" in ua or "mac os x" in ua) and _find_posix_agent_binary("macos"):
+        raise HTTPException(
+            403,
+            "macOS workstations must run the compiled exam_proctor_agent binary.",
         )
     path = CLIENT_AGENT_DIR / "proctor_agent.py"
     if not path.exists():

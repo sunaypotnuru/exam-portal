@@ -1968,6 +1968,7 @@ class Watchdog:
         self.events: deque = deque(maxlen=500)
         self.throttle: Dict[str, float] = {}
         self._lock = threading.Lock()
+        self._wake_event = threading.Event()
         self._worker_threads: List[threading.Thread] = []
         self.info: Dict[str, Any] = {
             "hostname": socket.gethostname(),
@@ -2019,6 +2020,9 @@ class Watchdog:
             self.throttle[key] = now
             details = {"detail": detail, "agent_time": time.strftime("%Y-%m-%dT%H:%M:%S"), **extra}
             self.events.append({"event_type": event_type, "details": details})
+        wake = getattr(self, "_wake_event", None)
+        if wake is not None:
+            wake.set()
         try:
             print(f"[{time.strftime('%H:%M:%S')}] {event_type}: {detail}", flush=True)
         except Exception:
@@ -2026,7 +2030,10 @@ class Watchdog:
 
     def heartbeat_loop(self) -> None:
         failures = 0
+        wake = getattr(self, "_wake_event", None)
         while self.running:
+            if wake is not None:
+                wake.clear()
             batch: List[Dict[str, Any]] = []
             with self._lock:
                 while self.events and len(batch) < 20:
@@ -2133,13 +2140,19 @@ class Watchdog:
                         q_len = len(self.events)
                     print(f"[AGENT] server unreachable ({exc}); events queued: {q_len}")
 
-            # If events remain in backlog after successful transmission, flush rapidly
+            # If events remain in backlog after successful transmission, flush rapidly;
+            # otherwise wait up to 5s (woken immediately when report() queues an event).
             with self._lock:
                 has_pending = bool(self.events)
-            if failures == 0 and has_pending:
-                time.sleep(0.5)
+            wait_s = (
+                0.25
+                if (failures == 0 and has_pending)
+                else (5.0 if failures == 0 else min(10.0, 2.0 + failures))
+            )
+            if wake is not None:
+                wake.wait(timeout=wait_s)
             else:
-                time.sleep(5 if failures == 0 else min(10, 2 + failures))
+                time.sleep(wait_s)
 
     @staticmethod
     def _is_webcam_in_use_by_browser() -> bool:
@@ -4044,6 +4057,9 @@ class Watchdog:
         
         self.running = False
         self.enforcing = False
+        wake = getattr(self, "_wake_event", None)
+        if wake is not None:
+            wake.set()
 
         # 1. Unhook Low-Level Hooks
         if IS_WINDOWS and _hook_thread_id:

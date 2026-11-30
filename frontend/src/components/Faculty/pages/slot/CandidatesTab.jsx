@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal } from '../../common';
 import { executeWithConfirm } from '../../confirmHelper';
-import { useAsync, useToast, useDebounced, getStoredAcademicYears } from '../../facultyUtils';
+import { useAsync, useToast, useThrottled, getStoredAcademicYears } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
@@ -16,7 +16,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
       (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
     ) || (owner === undefined && editor === true && !user)
   );
-  const { data, reload, loading } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
+  const { data, reload, loading, setData } = useAsync(() => facultyApi.candidates(slot.id), [slot.id]);
   const [view, setView] = useState('sets');
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -76,11 +76,37 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
   });
   const codes = (slot.set_codes && slot.set_codes.length) ? slot.set_codes : Array.from({ length: slot.num_sets || 1 }, (_, i) => `SET_${String.fromCharCode(65 + i)}`);
   const locked = slot.status === 'COMPLETED';
-  const refresh = useDebounced(reload, 1200);
+  const refresh = useThrottled(reload, 600);
 
   useLiveEvent((m) => {
     if (m.event === 'slot_changed' && m.status === 'DELETED') return;
-    if (m.slot_id === slot.id && ['candidate_changed', 'submission', 'submission_removed', 'presence', 'telemetry', 'slot_changed', 'lock', 'unlock', 'pause', 'resume'].includes(m.event)) {
+    if (m.slot_id !== slot.id) return;
+    if (m.event === 'telemetry' && m.telemetry) {
+      const t = m.telemetry;
+      const isAnom = t.is_anomaly !== undefined ? !!t.is_anomaly : (t.severity !== 'INFO' || Number(t.points || 0) > 0);
+      setData((prev) => {
+        if (!prev?.candidates) return prev;
+        return {
+          ...prev,
+          candidates: prev.candidates.map((c) => {
+            if (c.roll_number !== t.roll_number) return c;
+            const nextTot = t.total_violations !== undefined ? Number(t.total_violations) : (Number(c.total_violations || 0) + (isAnom ? 1 : 0));
+            const nextPts = t.violation_points !== undefined ? Number(t.violation_points) : (Number(c.violation_points || 0) + Number(t.points || 0));
+            return {
+              ...c,
+              violation_points: nextPts,
+              total_violations: nextTot,
+              total_anomalies: nextTot,
+              critical_violations: t.critical_violations !== undefined ? Number(t.critical_violations) : c.critical_violations,
+              is_locked: t.is_locked !== undefined ? !!t.is_locked : c.is_locked,
+              risk_score: t.risk_score !== undefined ? t.risk_score : c.risk_score,
+              risk_level: t.risk_level !== undefined ? t.risk_level : c.risk_level,
+            };
+          }),
+        };
+      });
+    }
+    if (['candidate_changed', 'submission', 'submission_removed', 'presence', 'telemetry', 'slot_changed', 'lock', 'unlock', 'pause', 'resume'].includes(m.event)) {
       refresh();
     }
   }, [slot.id]);

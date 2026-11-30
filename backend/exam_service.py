@@ -2572,14 +2572,23 @@ class ExamService:
 
         return rows
 
-    def calculate_risk_score(self, slot_id: str, roll: str) -> Dict[str, Any]:
+    def calculate_risk_score(
+        self,
+        slot_id: str,
+        roll: str,
+        telemetry_rows: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         """Calculates a real-time risk score (0 to 100) per candidate based on anomaly count, severity, and frequency."""
         clean_roll = (roll or "").strip().upper()
-        telemetry = repo.select(
-            "security_telemetry",
-            {"slot_id": slot_id, "roll_number": clean_roll},
-            order=[("timestamp", False)],
-            limit=200,
+        telemetry = (
+            telemetry_rows
+            if telemetry_rows is not None
+            else repo.select(
+                "security_telemetry",
+                {"slot_id": slot_id, "roll_number": clean_roll},
+                order=[("timestamp", False)],
+                limit=200,
+            )
         )
         return self._compute_risk_from_telemetry(telemetry, _now())
 
@@ -4030,17 +4039,52 @@ class ExamService:
                 locked_now = True
             if upd:
                 fresh = self._update_candidate(slot["id"], roll, upd)
+            self._summary_cache.pop(str(slot["id"]).strip(), None)
         row["student_name"] = cand.get("full_name", "")
         row["assigned_set"] = cand.get("assigned_set", "")
-        risk = self.calculate_risk_score(slot["id"], roll)
+        telem_history = repo.select(
+            "security_telemetry",
+            {"slot_id": slot["id"], "roll_number": roll},
+            order=[("timestamp", False)],
+            limit=2000,
+        )
+        risk = self.calculate_risk_score(slot["id"], roll, telemetry_rows=telem_history)
+        anomaly_count = sum(
+            1
+            for t in telem_history
+            if t.get("severity") != "INFO" or int(t.get("points") or 0) > 0
+        )
+        critical_count = sum(
+            1 for t in telem_history if t.get("severity") == "CRITICAL"
+        )
+        current_points = int(fresh.get("violation_points") or 0)
+        total_anomalies = max(int(fresh.get("total_violations") or 0), anomaly_count)
         row["risk_score"] = risk["score"]
         row["risk_level"] = risk["level"]
+        row["violation_points"] = current_points
+        row["max_violations"] = max_v
+        row["total_violations"] = total_anomalies
+        row["total_anomalies"] = total_anomalies
+        row["critical_violations"] = critical_count
+        row["is_locked"] = bool(fresh.get("is_locked"))
+        row["is_anomaly"] = bool(effective_severity != "INFO" or effective_points > 0)
         if effective_severity != "INFO" or event_type in (
             "EXAM_STARTED",
             "EXAM_SUBMITTED",
             "AGENT_ONLINE",
         ):
             hub.publish_faculty("telemetry", slot["id"], telemetry=row)
+        if row["is_anomaly"]:
+            hub.send_student(
+                slot["id"],
+                roll,
+                "violation_update",
+                violation_points=current_points,
+                max_violations=max_v,
+                total_violations=total_anomalies,
+                is_locked=bool(fresh.get("is_locked")),
+                lock_reason=fresh.get("lock_reason", ""),
+            )
         if locked_now:
             self.log_event(
                 slot,
@@ -4060,8 +4104,9 @@ class ExamService:
             )
         return {
             "is_locked": fresh["is_locked"],
-            "violation_points": fresh.get("violation_points", 0),
-            "max_violations": int(slot.get("max_violations") or 10) if slot else 10,
+            "violation_points": current_points,
+            "total_violations": total_anomalies,
+            "max_violations": max_v,
             "severity": effective_severity,
             "risk_score": risk["score"],
             "risk_level": risk["level"],

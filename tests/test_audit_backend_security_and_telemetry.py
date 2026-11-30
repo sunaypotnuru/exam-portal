@@ -409,3 +409,77 @@ def test_presence_thread_safety():
 
     assert errors == []
     presence.clear_slot(slot_id)
+
+
+def test_realtime_anomaly_broadcast_and_summary_cache_invalidation(audit_env, monkeypatch):
+    """Verify log_event invalidates summary cache even on 0-pt anomalies and emits exact WS counts."""
+    import events as ev_mod
+
+    slot, cand, _ = audit_env
+    roll = cand["roll_number"]
+    presence.agent_seen(slot["id"], roll, {"sanitized": True})
+    cand = service.start_exam(slot, cand)
+
+    # Warm summary cache
+    initial_summaries = service.candidate_summaries(slot["id"])
+    assert slot["id"] in service._summary_cache
+    assert next(s for s in initial_summaries if s["roll_number"] == roll)["total_violations"] == 0
+
+    fac_events = []
+    stu_events = []
+    monkeypatch.setattr(ev_mod.hub, "publish_faculty", lambda event, slot_id="", **data: fac_events.append((event, slot_id, data)))
+    monkeypatch.setattr(ev_mod.hub, "send_student", lambda slot_id, r, cmd, **data: stu_events.append((slot_id, r, cmd, data)))
+
+    # Log a 0-point non-INFO anomaly (VOLUME_RESTORED has severity=LOW, points=0)
+    cand_fresh = service.get_candidate(slot["id"], roll, fresh=True)
+    res = service.log_event(
+        slot,
+        cand_fresh,
+        "VOLUME_RESTORED",
+        {"detail": "Workstation volume lowered"},
+        source="AGENT",
+    )
+
+    # Summary cache must have been invalidated immediately
+    assert slot["id"] not in service._summary_cache
+
+    # Updated candidate_summaries must reflect total_violations immediately
+    updated_summaries = service.candidate_summaries(slot["id"])
+    s_cand = next(s for s in updated_summaries if s["roll_number"] == roll)
+    assert s_cand["total_violations"] >= 1
+    assert res["total_violations"] == s_cand["total_violations"]
+
+    # Faculty telemetry broadcast includes authoritative counts; student receives instant violation_update
+    telem_publishes = [d for ev, sid, d in fac_events if ev == "telemetry" and sid == slot["id"]]
+    assert telem_publishes
+    payload = telem_publishes[-1]["telemetry"]
+    assert payload["total_violations"] == s_cand["total_violations"]
+    assert payload["violation_points"] == s_cand["violation_points"]
+    assert payload["is_anomaly"] is True
+
+    stu_updates = [d for sid, r, cmd, d in stu_events if cmd == "violation_update" and sid == slot["id"] and r == roll]
+    assert stu_updates
+    assert stu_updates[-1]["total_violations"] == s_cand["total_violations"]
+    assert stu_updates[-1]["violation_points"] == s_cand["violation_points"]
+
+
+def test_watchdog_report_wakes_heartbeat_immediately():
+    """Verify Watchdog.report signals _wake_event so queued anomalies flush without 5s sleep."""
+    import sys
+    from pathlib import Path
+
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from client_agent import proctor_agent as pa
+
+    wd = pa.Watchdog.__new__(pa.Watchdog)
+    wd.throttle = {}
+    wd._lock = threading.Lock()
+    wd._wake_event = threading.Event()
+    wd.events = pa.deque(maxlen=500)
+    assert wd._wake_event.is_set() is False
+
+    wd.report("TAB_SWITCH", "Candidate switched tabs", throttle_s=0)
+    assert wd._wake_event.is_set() is True
+    assert len(wd.events) == 1
