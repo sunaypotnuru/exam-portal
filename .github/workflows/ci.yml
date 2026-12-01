@@ -278,8 +278,8 @@ jobs:
   build-posix-agents:
     name: Build Native Agent (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    needs: [backend-matrix-test]
+    timeout-minutes: 30
+    needs: [frontend-build-test]
     strategy:
       fail-fast: false
       matrix:

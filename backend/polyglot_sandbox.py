@@ -343,36 +343,6 @@ def normalize_stdin(text: str) -> str:
     return str(text).replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _probe_rustc_bin() -> Optional[str]:
-    """Return rustc path only if a working toolchain & linker can compile a minimal binary."""
-    rustc = _which("rustc")
-    if not rustc:
-        return None
-    try:
-        import subprocess
-
-        probe_env = os.environ.copy()
-        for var, default_sub in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
-            if not probe_env.get(var):
-                cand = os.path.join(os.path.expanduser("~"), default_sub)
-                if os.path.isdir(cand):
-                    probe_env[var] = cand
-        with tempfile.TemporaryDirectory(prefix="uai_rust_probe_") as td:
-            src = os.path.join(td, "p.rs")
-            out = os.path.join(td, "p.exe" if os.name == "nt" else "p")
-            with open(src, "w", encoding="utf-8") as fh:
-                fh.write("fn main(){}\n")
-            res = subprocess.run(
-                [rustc, "-C", "opt-level=0", "-C", "debuginfo=0", "--edition", "2021", "-o", out, src],
-                env=probe_env,
-                capture_output=True,
-                timeout=15,
-            )
-            return rustc if res.returncode == 0 and os.path.isfile(out) else None
-    except Exception:
-        return None
-
-
 PYTHON_BIN = _which("python3", "python") or sys.executable
 if os.name == "nt":
     PYTHON_BIN = sys.executable
@@ -413,7 +383,7 @@ LANGUAGES: Dict[str, Dict[str, Any]] = {
     "rust": {
         "label": "Rust (rustc)",
         "exts": [".rs"],
-        "bin": _probe_rustc_bin(),
+        "bin": _which("rustc"),
         "monaco": "rust",
     },
     "php": {"label": "PHP", "exts": [".php"], "bin": _which("php"), "monaco": "php"},
@@ -1030,12 +1000,44 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "C:\\Windows")
         env["WINDIR"] = os.environ.get("WINDIR", "C:\\Windows")
-        for vs_var in ("LIB", "INCLUDE", "VSINSTALLDIR", "VCINSTALLDIR", "WindowsSdkDir", "VCToolsInstallDir"):
+        for vs_var in (
+            "LIB", "INCLUDE", "VSINSTALLDIR", "VCINSTALLDIR", "WindowsSdkDir", "VCToolsInstallDir",
+            "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ComSpec",
+        ):
             if os.environ.get(vs_var):
                 env[vs_var] = os.environ[vs_var]
     if extra:
         env.update(_clean_extra_env(extra))
     return env
+
+
+def _probe_rustc_bin() -> Optional[str]:
+    """Return rustc path only if a working toolchain & linker succeed inside _sandbox_env."""
+    rustc = _which("rustc")
+    if not rustc:
+        return None
+    try:
+        import subprocess
+
+        with tempfile.TemporaryDirectory(prefix="uai_rust_probe_") as td:
+            td_path = Path(td)
+            (td_path / ".tmp").mkdir(exist_ok=True)
+            src = td_path / "p.rs"
+            out = td_path / ("p.exe" if os.name == "nt" else "p")
+            src.write_text("fn main(){}\n", encoding="utf-8")
+            res = subprocess.run(
+                [rustc, "-C", "opt-level=0", "-C", "debuginfo=0", "--edition", "2021", "-o", str(out), str(src)],
+                cwd=str(td_path),
+                env=_sandbox_env(td_path),
+                capture_output=True,
+                timeout=15,
+            )
+            return rustc if res.returncode == 0 and out.is_file() else None
+    except Exception:
+        return None
+
+
+LANGUAGES["rust"]["bin"] = _probe_rustc_bin()
 
 
 def _compute_rlimit_as_bytes() -> int:
