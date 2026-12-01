@@ -39,6 +39,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -342,6 +343,36 @@ def normalize_stdin(text: str) -> str:
     return str(text).replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _probe_rustc_bin() -> Optional[str]:
+    """Return rustc path only if a working toolchain & linker can compile a minimal binary."""
+    rustc = _which("rustc")
+    if not rustc:
+        return None
+    try:
+        import subprocess
+
+        probe_env = os.environ.copy()
+        for var, default_sub in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
+            if not probe_env.get(var):
+                cand = os.path.join(os.path.expanduser("~"), default_sub)
+                if os.path.isdir(cand):
+                    probe_env[var] = cand
+        with tempfile.TemporaryDirectory(prefix="uai_rust_probe_") as td:
+            src = os.path.join(td, "p.rs")
+            out = os.path.join(td, "p.exe" if os.name == "nt" else "p")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("fn main(){}\n")
+            res = subprocess.run(
+                [rustc, "-C", "opt-level=0", "-C", "debuginfo=0", "--edition", "2021", "-o", out, src],
+                env=probe_env,
+                capture_output=True,
+                timeout=15,
+            )
+            return rustc if res.returncode == 0 and os.path.isfile(out) else None
+    except Exception:
+        return None
+
+
 PYTHON_BIN = _which("python3", "python") or sys.executable
 if os.name == "nt":
     PYTHON_BIN = sys.executable
@@ -382,7 +413,7 @@ LANGUAGES: Dict[str, Dict[str, Any]] = {
     "rust": {
         "label": "Rust (rustc)",
         "exts": [".rs"],
-        "bin": _which("rustc"),
+        "bin": _probe_rustc_bin(),
         "monaco": "rust",
     },
     "php": {"label": "PHP", "exts": [".php"], "bin": _which("php"), "monaco": "php"},
@@ -988,9 +1019,20 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "NO_PROXY": "",
         "NODE_OPTIONS": f"--max-old-space-size={min(256, max(64, MEMORY_LIMIT_MB // 2))}",
     }
+    for rust_var, default_sub in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
+        rust_val = os.environ.get(rust_var)
+        if not rust_val:
+            cand_dir = os.path.join(os.path.expanduser("~"), default_sub)
+            if os.path.isdir(cand_dir):
+                rust_val = cand_dir
+        if rust_val:
+            env[rust_var] = rust_val
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "C:\\Windows")
         env["WINDIR"] = os.environ.get("WINDIR", "C:\\Windows")
+        for vs_var in ("LIB", "INCLUDE", "VSINSTALLDIR", "VCINSTALLDIR", "WindowsSdkDir", "VCToolsInstallDir"):
+            if os.environ.get(vs_var):
+                env[vs_var] = os.environ[vs_var]
     if extra:
         env.update(_clean_extra_env(extra))
     return env
@@ -1121,6 +1163,47 @@ def kill_uid(uid: Optional[int], exclude_pid: Optional[int] = None) -> None:
         pass
 
 
+def _kill_proc_by_env_token(token: str, exclude_pid: Optional[int] = None) -> None:
+    """Terminate lingering/detached POSIX child processes (including setsid daemons)
+    tagged with UAI_SANDBOX_JOB=<token> when running unprivileged (uid=None)."""
+    if not IS_POSIX or not token:
+        return
+    needle = f"UAI_SANDBOX_JOB={token}".encode("utf-8")
+    me = os.getpid()
+    try:
+        if os.path.isdir("/proc"):
+            for entry in os.scandir("/proc"):
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    pid = int(entry.name)
+                    if pid == me or (exclude_pid and pid == exclude_pid):
+                        continue
+                    with open(f"/proc/{pid}/environ", "rb") as fh:
+                        data = fh.read()
+                    if needle in data:
+                        os.kill(pid, signal.SIGKILL)
+                except (OSError, ValueError):
+                    pass
+        else:
+            try:
+                import psutil
+
+                for proc_item in psutil.process_iter(["pid"]):
+                    pid = proc_item.info.get("pid")
+                    if not pid or pid == me or (exclude_pid and pid == exclude_pid):
+                        continue
+                    try:
+                        if proc_item.environ().get("UAI_SANDBOX_JOB") == token:
+                            os.kill(pid, signal.SIGKILL)
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                        pass
+            except ImportError:
+                pass
+    except Exception:
+        pass
+
+
 # =============================================================================
 # Active Process Registry & Session Teardown
 # =============================================================================
@@ -1194,6 +1277,10 @@ async def _run_capture(
         f"[RUN_CAPTURE START] {cmd_str}, timeout={timeout}s, uid={uid}, cpu_limit={cpu_seconds}s, mem_limit={limit_memory}"
     )
 
+    job_token = uuid.uuid4().hex
+    proc_env = dict(env)
+    proc_env["UAI_SANDBOX_JOB"] = job_token
+
     kwargs: Dict[str, Any] = {}
     if os.name == "nt":
         import subprocess
@@ -1203,7 +1290,7 @@ async def _run_capture(
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(cwd),
-            env=env,
+            env=proc_env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -1296,6 +1383,8 @@ async def _run_capture(
             pass
         if uid is not None and cleanup_uid:
             await asyncio.to_thread(kill_uid, uid, exclude_pid=getattr(proc, "pid", None))
+        elif IS_POSIX and cleanup_uid:
+            await asyncio.to_thread(_kill_proc_by_env_token, job_token, exclude_pid=getattr(proc, "pid", None))
 
     code = proc.returncode
     stderr = err_buf.decode("utf-8", errors="replace")

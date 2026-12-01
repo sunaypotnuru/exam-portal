@@ -66,6 +66,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     setTelemetry([]);
     setSnaps([]);
     setSnapIdx(0);
+    setSnapErrors({});
     setEvalRes(null);
     setMarks('');
     setRemarks('');
@@ -187,11 +188,6 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   };
 
   useEffect(() => {
-    setInfo(null);
-    setTelemetry([]);
-    setSnaps([]);
-    setSnapErrors({});
-    setFile(null);
     let active = true;
     const fetchInfo = async () => {
       try {
