@@ -391,6 +391,11 @@ def derive_secret(*parts: str, length: int = 24) -> str:
     return hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).hexdigest()[:length]
 
 
+def hmac_hex(data: bytes) -> str:
+    """Return full lowercase hex HMAC-SHA256 digest keyed with APP_SECRET_KEY."""
+    return hmac.new(APP_SECRET_KEY, data, hashlib.sha256).hexdigest()
+
+
 class RateLimiter:
     """Sliding-window limiter: at most `limit` hits per `window` seconds per key."""
 

@@ -482,3 +482,103 @@ def test_intel_graphics_and_touchpad_preservation_in_agent():
     restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
     assert "taskkill /F /IM ETDCtrl.exe" not in restore_bat
     assert "OmenGamingHub.exe" in restore_bat
+
+
+def test_sql_script_sanitizer_blocks_inline_and_client_escapes():
+    import sql_engines as se
+
+    for bad in (
+        "SELECT 1; \\! id",
+        "\\.",
+        ".shell whoami",
+        "SELECT 1; system id",
+        "\\copy users from '/etc/passwd'",
+    ):
+        with pytest.raises(ValueError):
+            se.sanitize_sql_script(bad)
+
+    for safe in (
+        "SELECT 1;",
+        "SELECT '\\!';",
+        "SELECT '\\.';",
+        "SELECT 'dashboard' AS label;",
+    ):
+        assert se.sanitize_sql_script(safe) == safe
+
+
+def test_partial_slot_update_preserves_exam_type(client, fac):
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "UAIEXAM-PARTIAL-MCQ",
+            "exam_title": "Original MCQ Title",
+            "subject_id": "sub-002",
+            "faculty_in_charge": "Dr. Partial",
+            "target_year": "2nd Year",
+            "entry_password": "enter-1",
+            "viva_password": "viva-1",
+            "finish_password": "finish-1",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "exam_type": "MCQ",
+        },
+    )
+    assert r.status_code == 200, r.text
+    slot_id = r.json()["slot"]["id"]
+
+    upd = client.put(
+        f"/api/faculty/slots/{slot_id}",
+        headers=fac,
+        json={"exam_title": "Renamed MCQ Title"},
+    )
+    assert upd.status_code == 200, upd.text
+    updated_slot = upd.json()
+    assert updated_slot["exam_title"] == "Renamed MCQ Title"
+    assert updated_slot["exam_type"] == "MCQ"
+
+
+def test_posix_watchdog_stop_title_word_boundary_and_chrome_helpers(tmp_path, monkeypatch):
+    import sys
+
+    sys.path.insert(0, str(CLIENT_AGENT_DIR))
+    import proctor_agent_posix as pap
+
+    assert pap.matches_blacklisted_title("google bard assistant") is True
+    assert pap.matches_blacklisted_title("bing chat ai") is True
+    assert pap.matches_blacklisted_title("faculty dashboard") is False
+    assert pap.matches_blacklisted_title("debugging console") is False
+
+    core = pap._core()
+    if hasattr(core, "_restore_system_policies"):
+        monkeypatch.setattr(core, "_restore_system_policies", lambda *a, **kw: None)
+    if hasattr(core, "_restore_touchpad_gestures"):
+        monkeypatch.setattr(core, "_restore_touchpad_gestures", lambda *a, **kw: None)
+
+    cls = pap._make_watchdog_class()
+    wd = cls("https://exam.local", "slot-1", "ROLL01", "key-1", str(tmp_path))
+    assert wd.running is True
+    wd.stop()
+    assert wd.running is False
+
+    killed = []
+    procs = [
+        (100, 1, "chrome", "/usr/bin/chrome"),
+        (101, 100, "chrome", "/usr/bin/chrome"),
+        (200, 1, "chrome", "/usr/bin/chrome"),
+    ]
+    cmds = {
+        100: "/usr/bin/chrome --kiosk --user-data-dir=/tmp/u https://exam.local",
+        101: "/usr/bin/chrome --type=renderer",
+        200: "/usr/bin/chrome https://chatgpt.com",
+    }
+    monkeypatch.setattr(pap, "protected_pids", lambda _p: {1})
+    monkeypatch.setattr(pap, "get_process_cmdline", lambda pid: cmds.get(pid, ""))
+    monkeypatch.setattr(pap, "is_kiosk_chrome_process", lambda pid, _h: pid == 100)
+    monkeypatch.setattr(pap, "kill_tree", lambda pid, _p: killed.append(pid) or True)
+    monkeypatch.setattr(wd, "report", lambda *a, **kw: None)
+    monkeypatch.setattr(wd, "_speak", lambda *a, **kw: None)
+    monkeypatch.setattr(wd, "_focus_exam_window", lambda: None)
+
+    wd._disambiguate_chrome(procs)
+    assert killed == [200]

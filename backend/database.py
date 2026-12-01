@@ -538,7 +538,8 @@ class SupabaseBackend:
                 rows = self._sort_and_slice(rows, order=order, offset=offset, limit=limit)
                 return self._enrich_rows(clean_table, rows)
 
-        known_missing = self._missing_columns.get(clean_table, set())
+        with self._lock:
+            known_missing = set(self._missing_columns.get(clean_table, set()))
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
         if columns == "*":
             col_list: Optional[List[str]] = None
@@ -617,11 +618,13 @@ class SupabaseBackend:
                             col_list = [c for c in col_list if c != missing_col]
                             continue
                         if allowed:
+                            with self._lock:
+                                cur_missing = set(self._missing_columns.get(clean_table, set()))
                             col_list = [
                                 c
                                 for c in allowed
                                 if c != missing_col
-                                and c not in self._missing_columns.get(clean_table, set())
+                                and c not in cur_missing
                             ]
                             if col_list:
                                 continue
@@ -698,7 +701,8 @@ class SupabaseBackend:
                 self._save_fallback()
                 return self._enrich_rows(clean_table, out)
 
-        known_missing = self._missing_columns.get(clean_table, set())
+        with self._lock:
+            known_missing = set(self._missing_columns.get(clean_table, set()))
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
         curr_data = []
         pending_missing: List[Tuple[str, Dict[str, Any]]] = []
@@ -801,7 +805,8 @@ class SupabaseBackend:
                 self._save_fallback()
                 return self._enrich_rows(clean_table, out)
 
-        known_missing = self._missing_columns.get(clean_table, set())
+        with self._lock:
+            known_missing = set(self._missing_columns.get(clean_table, set()))
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
         clean_on_conflict = ",".join(
             _check_ident(c.strip()) for c in on_conflict.split(",")
@@ -901,7 +906,8 @@ class SupabaseBackend:
                 self._save_fallback()
                 return self._enrich_rows(clean_table, updated)
 
-        known_missing = self._missing_columns.get(clean_table, set())
+        with self._lock:
+            known_missing = set(self._missing_columns.get(clean_table, set()))
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
         target_ids: List[str] = []
         # Extract fallback keys across dict or list filters (including `in` lists)
@@ -1000,7 +1006,7 @@ class SupabaseBackend:
                             updated.append(dict(rec))
                     self._fallback_dirty = True
                     self._save_fallback(force=True)
-                return self._enrich_rows(clean_table, updated or [dict(values)])
+                return self._enrich_rows(clean_table, updated)
             raise DatabaseError(
                 f"Supabase PATCH {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
             )

@@ -50,10 +50,15 @@ export default function useFacultySocket(enabled) {
         if (m.event === 'telemetry' && m.telemetry) setFeed((f) => [m.telemetry, ...f].slice(0, 2000));
         subs.current.forEach((fn) => { try { fn(m); } catch { /* ignore */ } });
       };
-      sock.onclose = () => {
+      sock.onclose = (ev) => {
         if (ws !== sock) return;
         setConnected(false);
         clearInterval(ping);
+        if (ev?.code === 1008) {
+          stop = true;
+          window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: ev.reason || 'Session expired or unauthorized.' }));
+          return;
+        }
         if (stop) return;
         retry += 1;
         timer = setTimeout(connect, Math.min(10000, 1000 * retry));

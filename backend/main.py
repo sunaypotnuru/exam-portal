@@ -249,9 +249,10 @@ async def enforce_https(request: Request, call_next):
         # Force HTTPS redirect
         if request.url.scheme != "https":
             # Only trust X-Forwarded-Proto when behind a configured trusted reverse proxy
+            peer_host = request.client.host if request.client else ""
             forwarded_proto = (
                 request.headers.get("x-forwarded-proto", "").lower()
-                if TRUST_PROXY_HEADERS
+                if (TRUST_PROXY_HEADERS and _is_trusted_proxy(peer_host))
                 else ""
             )
             if forwarded_proto != "https":
@@ -470,10 +471,12 @@ def client_ip(request: Request) -> str:
     if peer == "testclient":
         xfwd = request.headers.get("x-forwarded-for")
         if xfwd:
-            return xfwd.split(",")[-1].strip()
-        xreal = request.headers.get("x-real-ip")
+            hops = [p.strip() for p in xfwd.split(",") if p.strip()]
+            if hops:
+                return hops[-1]
+        xreal = (request.headers.get("x-real-ip") or "").strip()
         if xreal:
-            return xreal.strip()
+            return xreal
         return "127.0.0.1"
 
     import sys
@@ -483,10 +486,12 @@ def client_ip(request: Request) -> str:
     if trust and _is_trusted_proxy(peer):
         xfwd = request.headers.get("x-forwarded-for")
         if xfwd:
-            return xfwd.split(",")[-1].strip()
-        xreal = request.headers.get("x-real-ip")
+            hops = [p.strip() for p in xfwd.split(",") if p.strip()]
+            if hops:
+                return hops[-1]
+        xreal = (request.headers.get("x-real-ip") or "").strip()
         if xreal:
-            return xreal.strip()
+            return xreal
     return peer
 
 
@@ -1089,11 +1094,12 @@ def student_login(req: StudentLogin, request: Request):
         raise HTTPException(403, chrome_reason)
     ip = client_ip(request)
     roll = req.roll_number.strip().upper()
+    lockout_key = f"{req.exam_lab_id.strip().upper()}|{roll}" if req.exam_lab_id else roll
 
     # Multi-level rate limiting (HIGH-002 fix)
-    # Level 1: Check account lockout (highest priority)
-    if account_lockout.is_locked(roll):
-        remaining = account_lockout.get_remaining_lockout_seconds(roll)
+    # Level 1: Check account lockout (highest priority, scoped per lab ID to block cross-slot DoS)
+    if account_lockout.is_locked(lockout_key):
+        remaining = account_lockout.get_remaining_lockout_seconds(lockout_key)
         minutes = remaining // 60
         seconds = remaining % 60
         raise HTTPException(
@@ -1141,8 +1147,8 @@ def student_login(req: StudentLogin, request: Request):
     except ServiceError as e:
         # Authentication failed - record failure for lockout tracking
         if e.status == 401 and getattr(e, "lockout_count", True):  # Unauthorized (wrong candidate credentials)
-            account_lockout.record_failure(roll)
-            failure_count = account_lockout.get_failure_count(roll)
+            account_lockout.record_failure(lockout_key)
+            failure_count = account_lockout.get_failure_count(lockout_key)
             remaining_attempts = account_lockout.max_failures - failure_count
             if remaining_attempts > 0 and remaining_attempts <= 2:
                 # Warn user they're close to lockout
@@ -1154,7 +1160,7 @@ def student_login(req: StudentLogin, request: Request):
         raise  # Re-raise ServiceError for other status codes
 
     # Successful login - clear lockout and reset rate limiter
-    account_lockout.clear_lockout(roll)
+    account_lockout.clear_lockout(lockout_key)
     login_limiter.reset(key)
 
     token = sign_token(
@@ -1305,11 +1311,21 @@ def student_rename(req: RenameReq, ctx: StudentCtx = Depends(student_auth)):
     from security import validate_upload_file
 
     try:
-        validate_upload_file(req.new_path, "", max_size_kb=MAX_FILE_SIZE_KB)
+        old_clean = sandbox.safe_rel_path(req.old_path)
+        new_clean = sandbox.safe_rel_path(req.new_path)
+        existing_drafts = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
+        is_dir_rename = any(
+            (d["file_path"] == old_clean and d.get("is_directory"))
+            or d["file_path"].startswith(old_clean + "/")
+            for d in existing_drafts
+        )
+        if not is_dir_rename:
+            validate_upload_file(new_clean, "", max_size_kb=MAX_FILE_SIZE_KB)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     if (
-        sandbox.detect_language(req.new_path) != "unknown"
+        not is_dir_rename
+        and sandbox.detect_language(req.new_path) != "unknown"
         and not service.language_allowed(ctx.slot, req.new_path)
     ):
         raise HTTPException(
@@ -1764,63 +1780,66 @@ def student_mcq_response(req: MCQResponseReq, ctx: StudentCtx = Depends(student_
 def student_mcq_submit(
     req: MCQSubmitReq, request: Request, ctx: StudentCtx = Depends(student_auth)
 ):
-    fresh_cand = service.get_candidate(
-        ctx.slot["id"], ctx.cand["roll_number"], fresh=True
-    )
-    if not fresh_cand or fresh_cand["status"] in (
-        "SUBMITTED",
-        "COMPLETED",
-        "TERMINATED",
-    ):
-        raise HTTPException(409, "Already submitted. Examination is sealed.")
-    if fresh_cand["status"] != "ACTIVE":
-        raise HTTPException(409, "Exam not started.")
+    req_ip = client_ip(request)
+    with service.lock_for(ctx.slot["id"], ctx.cand["roll_number"]):
+        fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+        fresh_cand = service.get_candidate(
+            fresh_slot["id"], ctx.cand["roll_number"], fresh=True
+        )
+        if not fresh_cand or fresh_cand["status"] in (
+            "SUBMITTED",
+            "COMPLETED",
+            "TERMINATED",
+        ):
+            raise HTTPException(409, "Already submitted. Examination is sealed.")
+        if fresh_cand["status"] != "ACTIVE":
+            raise HTTPException(409, "Exam not started.")
 
-    configured = (ctx.slot.get("finish_password") or "").strip()
-    pw = (req.password or "").strip()
-    is_time_over = service.is_time_over(ctx.slot, fresh_cand)
-    is_override = False
-    actor_desc = ""
-    if configured and not is_time_over:
-        ov_key = f"ov|{ctx.slot['id']}|{fresh_cand['roll_number']}"
-        if _override_lockout.is_locked(ov_key):
-            raise HTTPException(
-                429,
-                "Too many incorrect finish password attempts. Please wait 5 minutes.",
-            )
-        is_override, actor_desc = (False, "")
-        if not pw or not hmac.compare_digest(pw, configured):
-            is_override, actor_desc = _is_authorized_faculty_override(pw, ctx.slot)
-        if not is_override and (not pw or not hmac.compare_digest(pw, configured)):
-            _override_lockout.record_failure(ov_key)
-            service.log_event(
-                ctx.slot,
-                fresh_cand,
-                "INVALID_ASSISTANT_PASSWORD",
-                {"detail": "Wrong finish password at MCQ submission"},
-                source="SERVER",
-            )
-            raise HTTPException(
-                401,
-                "Invalid finish password. The invigilator or faculty must authorize submission.",
-            )
-        _override_lockout.clear_lockout(ov_key)
-        if is_override:
-            service.log_event(
-                ctx.slot,
-                fresh_cand,
-                "FACULTY_OVERRIDE_SUBMIT",
-                {"detail": f"{actor_desc} authorized MCQ submission"},
-                source="SERVER",
-            )
+        configured = (fresh_slot.get("finish_password") or "").strip()
+        pw = (req.password or "").strip()
+        is_time_over = service.is_time_over(fresh_slot, fresh_cand)
+        is_override = False
+        actor_desc = ""
+        if configured and not is_time_over:
+            ov_key = f"ov|{fresh_slot['id']}|{fresh_cand['roll_number']}"
+            if _override_lockout.is_locked(ov_key):
+                raise HTTPException(
+                    429,
+                    "Too many incorrect finish password attempts. Please wait 5 minutes.",
+                )
+            is_override, actor_desc = (False, "")
+            if not pw or not hmac.compare_digest(pw, configured):
+                is_override, actor_desc = _is_authorized_faculty_override(pw, fresh_slot)
+            if not is_override and (not pw or not hmac.compare_digest(pw, configured)):
+                _override_lockout.record_failure(ov_key)
+                service.log_event(
+                    fresh_slot,
+                    fresh_cand,
+                    "INVALID_ASSISTANT_PASSWORD",
+                    {"detail": "Wrong finish password at MCQ submission"},
+                    source="SERVER",
+                )
+                raise HTTPException(
+                    401,
+                    "Invalid finish password. The invigilator or faculty must authorize submission.",
+                )
+            _override_lockout.clear_lockout(ov_key)
+            if is_override:
+                service.log_event(
+                    fresh_slot,
+                    fresh_cand,
+                    "FACULTY_OVERRIDE_SUBMIT",
+                    {"detail": f"{actor_desc} authorized MCQ submission"},
+                    source="SERVER",
+                )
 
-    sub = service.submit_student_mcq_exam(
-        ctx.slot["id"],
-        fresh_cand["roll_number"],
-        mode="MANUAL",
-        submitted_by=actor_desc or "student-mcq",
-        ip=client_ip(request),
-    )
+        sub = service.submit_student_mcq_exam(
+            fresh_slot["id"],
+            fresh_cand["roll_number"],
+            mode="MANUAL",
+            submitted_by=actor_desc or "student-mcq",
+            ip=req_ip,
+        )
     return {
         "success": True,
         "roll_number": sub["roll_number"],
@@ -2543,63 +2562,70 @@ def _stream_kiosk_zip(
     script_name = _launcher_filename(roll, target)
     fd, tmp_name = tempfile.mkstemp(prefix="uai_dl_", suffix=".zip")
     os.close(fd)
-    shutil.copyfile(str(base_zip), tmp_name)
-    with zipfile.ZipFile(tmp_name, "a", zipfile.ZIP_DEFLATED) as zf:
-        if target == "windows":
-            zf.writestr(script_name, script)
-            instructions = (
-                "==========================================================\r\n"
-                "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\r\n"
-                "==========================================================\r\n\r\n"
-                "QUICK START INSTRUCTIONS:\r\n"
-                "1. Extract this entire zip file to a folder on your computer\r\n"
-                "   (e.g., Downloads or Desktop).\r\n"
-                "2. Right-click on '" + script_name + "' and select:\r\n"
-                "   'Run as administrator'\r\n\r\n"
-                "IF MCAFEE OR WINDOWS DEFENDER BLOCKS EXECUTION:\r\n"
-                "- Right-click on '"
-                + script_name
-                + "' -> Properties -> check 'Unblock' at bottom -> OK.\r\n"
-                "- In McAfee Real-Time Scanning / Threat Alert:\r\n"
-                "  Select 'Allow this file' or 'Exclude from scan'.\r\n"
-                "- In Windows SmartScreen: Click 'More info' -> 'Run anyway'.\r\n"
-                "  (The script is a secure academic kiosk lock that requires admin\r\n"
-                "   privileges to disable shortcut-switching during the exam).\r\n\r\n"
-                "AFTER EXAM SUBMISSION:\r\n"
-                "- The kiosk will automatically unlock, clean up temporary files, and exit.\r\n"
-                "- In case of any technical issue, inform your lab assistant or invigilator.\r\n"
-            )
-            ca_file = _find_server_ca_cert()
-            if ca_file and ca_file.is_file():
-                zf.write(ca_file, "server_ca.crt")
-            zf.writestr("README_INSTRUCTIONS.txt", instructions)
-        else:
-            def _write_exec(arcname: str, data: str) -> None:
-                zinfo = zipfile.ZipInfo(arcname, date_time=time.localtime()[:6])
-                zinfo.create_system = 3
-                zinfo.external_attr = 0o755 << 16
-                zinfo.compress_type = zipfile.ZIP_DEFLATED
-                zf.writestr(zinfo, data)
-            _write_exec(script_name, script)
-            if target == "macos":
-                sh_name = script_name.replace(".command", ".sh")
-                if sh_name != script_name:
-                    _write_exec(sh_name, script)
-                _write_exec("launch_exam_kiosk.sh", script)
-            elif target == "linux" and script_name != "launch_exam_kiosk.sh":
-                _write_exec("launch_exam_kiosk.sh", script)
-            restore_sh = PROJECT_ROOT / "restore_workstation.sh"
-            if not restore_sh.is_file():
-                restore_sh = PROJECT_ROOT.parent / "restore_workstation.sh"
-            if restore_sh.is_file():
-                _write_exec(
-                    "restore_workstation.sh",
-                    restore_sh.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n"),
+    try:
+        shutil.copyfile(str(base_zip), tmp_name)
+        with zipfile.ZipFile(tmp_name, "a", zipfile.ZIP_DEFLATED) as zf:
+            if target == "windows":
+                zf.writestr(script_name, script)
+                instructions = (
+                    "==========================================================\r\n"
+                    "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\r\n"
+                    "==========================================================\r\n\r\n"
+                    "QUICK START INSTRUCTIONS:\r\n"
+                    "1. Extract this entire zip file to a folder on your computer\r\n"
+                    "   (e.g., Downloads or Desktop).\r\n"
+                    "2. Right-click on '" + script_name + "' and select:\r\n"
+                    "   'Run as administrator'\r\n\r\n"
+                    "IF MCAFEE OR WINDOWS DEFENDER BLOCKS EXECUTION:\r\n"
+                    "- Right-click on '"
+                    + script_name
+                    + "' -> Properties -> check 'Unblock' at bottom -> OK.\r\n"
+                    "- In McAfee Real-Time Scanning / Threat Alert:\r\n"
+                    "  Select 'Allow this file' or 'Exclude from scan'.\r\n"
+                    "- In Windows SmartScreen: Click 'More info' -> 'Run anyway'.\r\n"
+                    "  (The script is a secure academic kiosk lock that requires admin\r\n"
+                    "   privileges to disable shortcut-switching during the exam).\r\n\r\n"
+                    "AFTER EXAM SUBMISSION:\r\n"
+                    "- The kiosk will automatically unlock, clean up temporary files, and exit.\r\n"
+                    "- In case of any technical issue, inform your lab assistant or invigilator.\r\n"
                 )
-            ca_file = _find_server_ca_cert()
-            if ca_file and ca_file.is_file():
-                zf.write(ca_file, "server_ca.crt")
-            zf.writestr("README_INSTRUCTIONS.txt", _posix_instructions(script_name, target))
+                ca_file = _find_server_ca_cert()
+                if ca_file and ca_file.is_file():
+                    zf.write(ca_file, "server_ca.crt")
+                zf.writestr("README_INSTRUCTIONS.txt", instructions)
+            else:
+                def _write_exec(arcname: str, data: str) -> None:
+                    zinfo = zipfile.ZipInfo(arcname, date_time=time.localtime()[:6])
+                    zinfo.create_system = 3
+                    zinfo.external_attr = 0o755 << 16
+                    zinfo.compress_type = zipfile.ZIP_DEFLATED
+                    zf.writestr(zinfo, data)
+                _write_exec(script_name, script)
+                if target == "macos":
+                    sh_name = script_name.replace(".command", ".sh")
+                    if sh_name != script_name:
+                        _write_exec(sh_name, script)
+                    _write_exec("launch_exam_kiosk.sh", script)
+                elif target == "linux" and script_name != "launch_exam_kiosk.sh":
+                    _write_exec("launch_exam_kiosk.sh", script)
+                restore_sh = PROJECT_ROOT / "restore_workstation.sh"
+                if not restore_sh.is_file():
+                    restore_sh = PROJECT_ROOT.parent / "restore_workstation.sh"
+                if restore_sh.is_file():
+                    _write_exec(
+                        "restore_workstation.sh",
+                        restore_sh.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n"),
+                    )
+                ca_file = _find_server_ca_cert()
+                if ca_file and ca_file.is_file():
+                    zf.write(ca_file, "server_ca.crt")
+                zf.writestr("README_INSTRUCTIONS.txt", _posix_instructions(script_name, target))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
     total_size = os.path.getsize(tmp_name)
     headers = {
@@ -2719,10 +2745,10 @@ def generic_kiosk_zip(
 ):
     target = _kiosk_target(request, os_name) if os_name else "windows"
     suffix = "" if target == "windows" else f"_{target}"
-    return _attachment(
-        _kiosk_zip(request, target=target),
-        f"UAI_Exam_Kiosk{suffix}.zip",
-        "application/zip",
+    return _stream_kiosk_zip(
+        request,
+        target=target,
+        filename=f"UAI_Exam_Kiosk{suffix}.zip",
     )
 
 
@@ -3154,6 +3180,14 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         }
     vm_detected = str(info.get("vm") or "").strip()[:200]
     if fresh_slot.get("block_vm", True) and vm_detected:
+        try:
+            with service.lock_for(slot["id"], cand["roll_number"]):
+                fresh_c = service.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
+                merged_ai = dict(fresh_c.get("agent_info") or {})
+                merged_ai["vm"] = vm_detected
+                service._update_candidate(slot["id"], cand["roll_number"], {"agent_info": merged_ai})
+        except Exception:
+            pass
         service.log_event(
             slot,
             cand,
@@ -3478,7 +3512,7 @@ async def ws_student(websocket: WebSocket):
             await websocket.send_json(
                 {"type": "session_revoked", "message": exc.detail}
             )
-            await websocket.close()
+            await websocket.close(code=1008)
         except Exception:
             pass
         return
@@ -3659,7 +3693,7 @@ async def ws_run(websocket: WebSocket):
             await websocket.send_json(
                 {"type": "error", "data": getattr(exc, "detail", str(exc))}
             )
-            await websocket.close()
+            await websocket.close(code=1008)
         except Exception:
             pass
         return
@@ -3682,7 +3716,7 @@ async def ws_run(websocket: WebSocket):
                     "data": "This language is not permitted in this exam.",
                 }
             )
-            await websocket.close()
+            await websocket.close(code=1008)
         except Exception:
             pass
         return
@@ -4217,7 +4251,7 @@ def update_slot(slot_id: str, req: SlotIn, user=Depends(faculty_editor)):
     _assert_slot_access(slot, user)
     data = {
         k: v
-        for k, v in req.model_dump().items()
+        for k, v in req.model_dump(exclude_unset=True).items()
         if v is not None and k not in ("exam_lab_id", "auto_enroll")
     }
     service.update_slot(slot_id, data, user)
@@ -6989,6 +7023,7 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                         for c in expired
                     }
                     for fut in concurrent.futures.as_completed(futs):
+                        presence.record_monitor_tick()
                         rn = futs[fut]
                         try:
                             fut.result()
@@ -7116,9 +7151,9 @@ def _scope_client_ip(scope: Dict[str, Any]) -> str:
         for k, v in scope.get("headers") or ():
             lk = k.lower()
             if lk == b"x-forwarded-for" and v:
-                val = v.decode("latin1").split(",")[-1].strip()
-                if val:
-                    return val
+                hops = [p.strip() for p in v.decode("latin1").split(",") if p.strip()]
+                if hops:
+                    return hops[-1]
             elif lk == b"x-real-ip" and v:
                 val = v.decode("latin1").strip()
                 if val:

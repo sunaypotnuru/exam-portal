@@ -5,6 +5,7 @@ Handles webcam snapshot storage with automatic cleanup and first-image preservat
 
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -28,6 +29,7 @@ class SnapshotManager:
     def __init__(self):
         self.snapshots_dir = DATA_DIR / "snapshots"
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+        self._snap_locks = [threading.Lock() for _ in range(256)]
         if hasattr(os, "chmod") and os.name != "nt":
             try:
                 os.chmod(self.snapshots_dir, 0o700)
@@ -117,51 +119,56 @@ class SnapshotManager:
         if not current_snapshot.is_relative_to(candidate_dir.resolve()):
             raise ValueError("Invalid snapshot filename")
 
-        # Check if first snapshot exists BEFORE saving
-        first_existed_before = first_snapshot.exists()
+        with self._snap_locks[hash((slot_id, roll)) % 256]:
+            # Check if first snapshot exists BEFORE saving
+            first_existed_before = first_snapshot.exists()
 
-        result = {
-            "saved": False,
-            "first_snapshot_exists": first_existed_before,
-            "current_path": str(current_snapshot),
-            "first_path": str(first_snapshot),
-            "cleaned": 0,
-        }
+            result = {
+                "saved": False,
+                "first_snapshot_exists": first_existed_before,
+                "current_path": str(current_snapshot),
+                "first_path": str(first_snapshot),
+                "cleaned": 0,
+            }
 
-        try:
-            # Save current snapshot
-            current_snapshot.write_bytes(image_data)
-            if hasattr(os, "chmod") and os.name != "nt":
-                try:
-                    os.chmod(current_snapshot, 0o600)
-                except OSError:
-                    pass
-            result["saved"] = True
-            result["size_kb"] = len(image_data) // 1024
-
-            # Save first snapshot if it doesn't exist
-            if not first_existed_before:
-                first_snapshot.write_bytes(image_data)
+            try:
+                # Save current snapshot atomically
+                tmp_cur = current_snapshot.with_suffix(".jpg.tmp")
+                tmp_cur.write_bytes(image_data)
+                os.replace(tmp_cur, current_snapshot)
                 if hasattr(os, "chmod") and os.name != "nt":
                     try:
-                        os.chmod(first_snapshot, 0o600)
+                        os.chmod(current_snapshot, 0o600)
                     except OSError:
                         pass
-                result["first_snapshot_created"] = True
-                result["first_snapshot_exists"] = True  # Update flag after creation
-                logger.info(f"First snapshot saved for {roll} in slot {slot_id}")
+                result["saved"] = True
+                result["size_kb"] = len(image_data) // 1024
 
-            # Cleanup old snapshots (keep only latest N)
-            result["cleaned"] = self._cleanup_old_snapshots(
-                candidate_dir, first_snapshot
-            )
+                # Save first snapshot if it doesn't exist
+                if not first_existed_before:
+                    tmp_first = first_snapshot.with_suffix(".jpg.tmp")
+                    tmp_first.write_bytes(image_data)
+                    os.replace(tmp_first, first_snapshot)
+                    if hasattr(os, "chmod") and os.name != "nt":
+                        try:
+                            os.chmod(first_snapshot, 0o600)
+                        except OSError:
+                            pass
+                    result["first_snapshot_created"] = True
+                    result["first_snapshot_exists"] = True  # Update flag after creation
+                    logger.info(f"First snapshot saved for {roll} in slot {slot_id}")
 
-            return result
+                # Cleanup old snapshots (keep only latest N)
+                result["cleaned"] = self._cleanup_old_snapshots(
+                    candidate_dir, first_snapshot
+                )
 
-        except Exception as e:
-            logger.error(f"Failed to save snapshot for {roll}: {e}")
-            result["error"] = str(e)
-            return result
+                return result
+
+            except Exception as e:
+                logger.error(f"Failed to save snapshot for {roll}: {e}")
+                result["error"] = str(e)
+                return result
 
     def _cleanup_old_snapshots(self, candidate_dir: Path, first_snapshot: Path) -> int:
         """

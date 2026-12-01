@@ -83,14 +83,14 @@ if exist "%~dp0.env" (
 :: Check 3: API health endpoint
 echo [CHECK 3/%TOTAL_CHECKS%] API health endpoint...
 echo [CHECK 3/%TOTAL_CHECKS%] API health endpoint... >> "%LOG_FILE%"
-curl -s http://localhost:%EXAM_PORT%/api/health 2>nul | findstr "ok" >nul
+curl -s http://localhost:%EXAM_PORT%/api/health 2>nul | findstr "ok" >nul || curl -s -k https://localhost:%EXAM_PORT%/api/health 2>nul | findstr "ok" >nul
 if errorlevel 1 (
-    echo   [FAIL] ❌ Health endpoint not responding at http://localhost:%EXAM_PORT%/api/health!
-    echo   [FAIL] Health endpoint not responding at http://localhost:%EXAM_PORT%/api/health! >> "%LOG_FILE%"
+    echo   [FAIL] ❌ Health endpoint not responding at localhost:%EXAM_PORT%/api/health!
+    echo   [FAIL] Health endpoint not responding at localhost:%EXAM_PORT%/api/health! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
-    echo   [PASS] ✅ HTTP health endpoint OK ^(Port %EXAM_PORT%^)
-    echo   [PASS] HTTP health endpoint OK ^(Port %EXAM_PORT%^) >> "%LOG_FILE%"
+    echo   [PASS] ✅ Health endpoint OK ^(Port %EXAM_PORT%^)
+    echo   [PASS] Health endpoint OK ^(Port %EXAM_PORT%^) >> "%LOG_FILE%"
     set /a CHECKS_PASSED+=1
 )
 
@@ -126,10 +126,10 @@ set /a CHECKS_PASSED+=1
 :: Check 6: Faculty portal accessibility
 echo [CHECK 6/%TOTAL_CHECKS%] Faculty portal...
 echo [CHECK 6/%TOTAL_CHECKS%] Faculty portal... >> "%LOG_FILE%"
-curl -s http://localhost:%EXAM_PORT%/faculty 2>nul | findstr /i "html root Online" >nul
+curl -s http://localhost:%EXAM_PORT%/faculty 2>nul | findstr /i "html root Online" >nul || curl -s -k https://localhost:%EXAM_PORT%/faculty 2>nul | findstr /i "html root Online" >nul
 if errorlevel 1 (
-    echo   [FAIL] ❌ Faculty portal not accessible at http://localhost:%EXAM_PORT%/faculty!
-    echo   [FAIL] Faculty portal not accessible at http://localhost:%EXAM_PORT%/faculty! >> "%LOG_FILE%"
+    echo   [FAIL] ❌ Faculty portal not accessible at localhost:%EXAM_PORT%/faculty!
+    echo   [FAIL] Faculty portal not accessible at localhost:%EXAM_PORT%/faculty! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
     echo   [PASS] ✅ Faculty portal accessible on Port %EXAM_PORT%

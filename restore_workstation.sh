@@ -6,37 +6,54 @@
 #   bash ./restore_workstation.sh        (asks for the administrator password)
 # =============================================================================
 set -u
+KEEP_LOGS=0
+for arg in "$@"; do
+    [ "$arg" = "--keep-logs" ] && KEEP_LOGS=1
+done
 OS_NAME="$(uname -s)"
 echo "UAI Lab Examinations - restoring this workstation ($OS_NAME)..."
 sudo -v || { echo "Administrator rights are required."; exit 1; }
 
-REAL_USER="${SUDO_USER:-$(whoami)}"
+REAL_USER="${SUDO_USER:-}"
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+    if [ "$OS_NAME" = "Darwin" ]; then
+        REAL_USER="$(stat -f %Su /dev/console 2>/dev/null || logname 2>/dev/null || whoami)"
+    else
+        REAL_USER="$(logname 2>/dev/null || who | awk 'NR==1{print $1}' || whoami)"
+    fi
+fi
 REAL_HOME="$(eval echo "~$REAL_USER")"
 run_as_user() {
-    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
         if [ "$OS_NAME" = "Darwin" ]; then
             local uid
             uid="$(id -u "$REAL_USER" 2>/dev/null)"
             if [ -n "$uid" ] && command -v launchctl >/dev/null 2>&1; then
-                launchctl asuser "$uid" sudo -u "$SUDO_USER" "$@"
+                launchctl asuser "$uid" sudo -u "$REAL_USER" "$@"
             else
-                sudo -u "$SUDO_USER" "$@"
+                sudo -u "$REAL_USER" "$@"
             fi
         else
-            local env_args=""
-            [ -n "${DISPLAY:-}" ] && env_args="$env_args DISPLAY=$DISPLAY"
-            [ -n "${WAYLAND_DISPLAY:-}" ] && env_args="$env_args WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
-            [ -n "${XAUTHORITY:-}" ] && env_args="$env_args XAUTHORITY=$XAUTHORITY"
-            local uid
-            uid="$(id -u "$REAL_USER" 2>/dev/null)"
+            local -a env_args=()
+            local disp xauth uid
+            uid="$(id -u "$REAL_USER" 2>/dev/null || echo "")"
+            disp="${DISPLAY:-}"
+            if [ -z "$disp" ] && [ -d /tmp/.X11-unix ]; then
+                for sock in /tmp/.X11-unix/X*; do
+                    [ -S "$sock" ] && { disp=":${sock##*/X}"; break; }
+                done
+            fi
+            [ -n "$disp" ] && env_args+=("DISPLAY=$disp")
+            [ -n "${WAYLAND_DISPLAY:-}" ] && env_args+=("WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
+            xauth="${XAUTHORITY:-$REAL_HOME/.Xauthority}"
+            [ -e "$xauth" ] && env_args+=("XAUTHORITY=$xauth")
             [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$uid" ] && [ -d "/run/user/$uid" ] && XDG_RUNTIME_DIR="/run/user/$uid"
-            [ -n "${XDG_RUNTIME_DIR:-}" ] && env_args="$env_args XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+            [ -n "${XDG_RUNTIME_DIR:-}" ] && env_args+=("XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR")
             if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$uid" ] && [ -S "/run/user/$uid/bus" ]; then
                 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
             fi
-            [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && env_args="$env_args DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
-            # shellcheck disable=SC2086
-            sudo -u "$SUDO_USER" env $env_args "$@"
+            [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && env_args+=("DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
+            sudo -u "$REAL_USER" env "${env_args[@]+"${env_args[@]}"}" "$@"
         fi
     else
         "$@"
@@ -117,9 +134,14 @@ else
     fi
     command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
     command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
+    command -v amixer >/dev/null 2>&1 && sudo amixer -c 0 set Headphone unmute >/dev/null 2>&1 || true
 fi
 
-# 3. temporary exam data
-rm -rf "$REAL_HOME/.uai_exam"
+# 3. temporary exam data (preserve agent.log when called on early startup failure)
+if [ "$KEEP_LOGS" -eq 1 ] && [ -d "$REAL_HOME/.uai_exam" ]; then
+    find "$REAL_HOME/.uai_exam" -mindepth 1 -maxdepth 1 ! -name 'agent.log' -exec rm -rf {} + >/dev/null 2>&1 || true
+else
+    rm -rf "$REAL_HOME/.uai_exam"
+fi
 
 echo "[DONE] Workstation restored. Log out and back in if the keyboard or Dock still behaves oddly."

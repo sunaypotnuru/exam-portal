@@ -369,7 +369,11 @@ cleanup() {
     fi
     if [ -f "$STATE_DIR/dock_state.json" ]; then
         if [ -f "$HERE/restore_workstation.sh" ]; then
-            sudo bash "$HERE/restore_workstation.sh" >/dev/null 2>&1 || true
+            if [ "$EXAM_LAUNCHED" -eq 0 ]; then
+                sudo bash "$HERE/restore_workstation.sh" --keep-logs >/dev/null 2>&1 || true
+            else
+                sudo bash "$HERE/restore_workstation.sh" >/dev/null 2>&1 || true
+            fi
         fi
     fi
     if [ "$PLATFORM" = "macos" ]; then
@@ -377,6 +381,7 @@ cleanup() {
     else
         command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
         command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
+        command -v amixer >/dev/null 2>&1 && sudo amixer -c 0 set Headphone unmute >/dev/null 2>&1 || true
     fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
@@ -456,20 +461,25 @@ case "$SERVER_URL" in
 esac
 if [ "$PLATFORM" = "linux" ]; then
     REAL_UID="$(id -u "$REAL_USER" 2>/dev/null || echo "")"
+    if [ -z "${DISPLAY:-}" ] && [ -d /tmp/.X11-unix ]; then
+        for sock in /tmp/.X11-unix/X*; do
+            [ -S "$sock" ] && { DISPLAY=":${sock##*/X}"; break; }
+        done
+    fi
     [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$REAL_UID" ] && [ -d "/run/user/$REAL_UID" ] && XDG_RUNTIME_DIR="/run/user/$REAL_UID"
     [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$REAL_UID" ] && [ -S "/run/user/$REAL_UID/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$REAL_UID/bus"
     if [ -n "$AGENT_BIN" ]; then
-        sudo env "SUDO_USER=${REAL_USER}" "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$REAL_HOME/.Xauthority}" \
+        sudo -n env "HOME=${REAL_HOME}" "SUDO_USER=${REAL_USER}" "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$REAL_HOME/.Xauthority}" \
             "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
             "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
             "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
-            "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
+            "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} </dev/null >"$STATE_DIR/agent.log" 2>&1 &
     else
-        sudo env PYTHONDONTWRITEBYTECODE=1 "SUDO_USER=${REAL_USER}" "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$REAL_HOME/.Xauthority}" \
+        sudo -n env PYTHONDONTWRITEBYTECODE=1 "HOME=${REAL_HOME}" "SUDO_USER=${REAL_USER}" "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$REAL_HOME/.Xauthority}" \
             "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
             "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
             "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
-            "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
+            "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} </dev/null >"$STATE_DIR/agent.log" 2>&1 &
     fi
 else
     if [ -n "$AGENT_BIN" ]; then

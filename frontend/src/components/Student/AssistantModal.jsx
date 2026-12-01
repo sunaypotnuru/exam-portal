@@ -32,7 +32,7 @@ export default function AssistantModal({ action, onConfirm, onClose }) {
   };
 
   return (
-    <div className="ovl" style={{ zIndex: 10050, background: 'rgba(2,6,23,.82)' }}>
+    <div className="ovl" role="dialog" aria-modal="true" style={{ zIndex: 10050, background: 'rgba(2,6,23,.82)' }}>
       <form className="ovl-card" style={{ maxWidth: action === 'SUBMIT' ? 520 : 440, textAlign: 'left' }} onSubmit={submit} data-allow-paste="true">
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 10 }}>
           <div className={`assist-icon ${action === 'SUBMIT' ? 'blue' : 'amber'}`}><Key size={20} /></div>

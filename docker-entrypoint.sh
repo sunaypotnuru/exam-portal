@@ -63,7 +63,9 @@ setup_firewall() {
     echo "[FIREWALL] sandbox uids $BASE-$END isolated"
 }
 
-setup_firewall || echo "[FIREWALL] Warning: firewall setup returned non-zero"
+if ! ( set -e; setup_firewall ); then
+    echo "[FIREWALL] Warning: firewall setup returned non-zero"
+fi
 mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
 chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null || true
 chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3* \

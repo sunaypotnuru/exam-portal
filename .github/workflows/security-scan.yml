@@ -165,9 +165,9 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "## Scan Results" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Python dependencies scanned with Safety & Bandit" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ NPM dependencies scanned with npm audit" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Docker image scanned with Trivy" >> $GITHUB_STEP_SUMMARY
+          echo "- Python security (`pip-audit` & `Bandit`): ${{ needs.python-security.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- NPM dependencies (`npm audit`): ${{ needs.npm-security.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Docker image (`Trivy`): ${{ needs.docker-security.result }}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "📊 Download detailed reports from the workflow artifacts." >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

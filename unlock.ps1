@@ -202,7 +202,13 @@ Get-PnpDevice -Class AudioEndpoint, Mouse, HIDClass -ErrorAction SilentlyContinu
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'TouchGestureSetting' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
 foreach ($p in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad')) {
     if (-not (Test-Path $p)) { New-Item -Path $p -Force -ErrorAction SilentlyContinue | Out-Null }
-    foreach ($v in @('ThreeFingerSlideEnabled', 'FourFingerSlideEnabled', 'ThreeFingerTapEnabled', 'FourFingerTapEnabled', 'ThreeFingerSwipeEnabled', 'FourFingerSwipeEnabled', 'EnableEdgy', 'AllowEdgeSwipe')) {
+    foreach ($v in @(
+        'ThreeFingerSlideEnabled', 'FourFingerSlideEnabled', 'ThreeFingerTapEnabled', 'FourFingerTapEnabled',
+        'ThreeFingerSwipeEnabled', 'FourFingerSwipeEnabled', 'EnableEdgy', 'AllowEdgeSwipe',
+        'ThreeFingerSlideHorzAction', 'ThreeFingerSlideVertAction', 'ThreeFingerHorzAction', 'ThreeFingerUpAction',
+        'ThreeFingerDownAction', 'ThreeFingerTapAction', 'FourFingerSlideHorzAction', 'FourFingerSlideVertAction',
+        'FourFingerHorzAction', 'FourFingerUpAction', 'FourFingerDownAction', 'FourFingerTapAction'
+    )) {
         Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
     }
 }
@@ -239,6 +245,8 @@ foreach ($p in @('HKCU:\Software\ASUS\ASUS Smart Gesture', 'HKLM:\Software\ASUS\
 foreach ($sd in @("$env:ProgramData\ExamProctor", "$env:ProgramData\UAIExam")) {
     if (Test-Path "$sd\orig_accessibility.reg") { reg.exe import "$sd\orig_accessibility.reg" 2>$null | Out-Null }
     if (Test-Path "$sd\orig_touchpad.reg") { reg.exe import "$sd\orig_touchpad.reg" 2>$null | Out-Null }
+    Get-ChildItem -Path $sd -Filter "orig_acc_*.reg" -ErrorAction SilentlyContinue | ForEach-Object { reg.exe import $_.FullName 2>$null | Out-Null }
+    Get-ChildItem -Path $sd -Filter "orig_tp_*.reg" -ErrorAction SilentlyContinue | ForEach-Object { reg.exe import $_.FullName 2>$null | Out-Null }
 }
 
 # 8. Restore Explorer and notify system

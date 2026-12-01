@@ -40,6 +40,7 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -641,16 +642,11 @@ def _read_regular_text_nofollow(path: Path) -> str:
     return _read_regular_bytes_nofollow(path).decode("utf-8", errors="replace")
 
 
-_workspace_locks: Dict[str, threading.Lock] = {}
-_workspace_locks_guard = threading.Lock()
+_workspace_locks = [threading.Lock() for _ in range(1024)]
 
 
 def _workspace_lock_for(slot_id: str, roll: str) -> threading.Lock:
-    k = f"{slot_id}:{roll.upper()}"
-    with _workspace_locks_guard:
-        if k not in _workspace_locks:
-            _workspace_locks[k] = threading.Lock()
-        return _workspace_locks[k]
+    return _workspace_locks[hash((slot_id, roll.upper())) % 1024]
 
 
 def _unlink_file_parents(wdir: Path, rel: str) -> None:
@@ -1126,9 +1122,10 @@ def kill_tree(proc) -> None:
         except OSError:
             pass
     try:
-        if hasattr(proc, "wait"):
+        wait_fn = getattr(proc, "wait", None)
+        if wait_fn is not None and not asyncio.iscoroutinefunction(wait_fn):
             try:
-                proc.wait(timeout=0.5)
+                wait_fn(timeout=0.5)
             except Exception:
                 pass
         if hasattr(proc, "poll"):
@@ -1235,6 +1232,14 @@ def unregister_active_process(slot_id: str, roll: str, proc: Any) -> None:
                 _active_processes.pop(key, None)
 
 
+def has_active_processes(slot_id: str, roll: str) -> bool:
+    if not slot_id or not roll:
+        return False
+    key = (slot_id, roll.upper())
+    with _active_processes_lock:
+        return bool(_active_processes.get(key))
+
+
 def terminate_candidate_sessions(slot_id: str, roll: str) -> None:
     """Terminate all active batch and interactive terminal processes for a candidate
     immediately upon submission, lock, or tab close."""
@@ -1338,7 +1343,7 @@ async def _run_capture(
                 buf.extend(chunk[:room])
             if len(chunk) > room:
                 truncated = True
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 break
 
     async def feed():
@@ -1367,7 +1372,7 @@ async def _run_capture(
         )
     except asyncio.TimeoutError:
         timed_out = True
-        kill_tree(proc)
+        await asyncio.to_thread(kill_tree, proc)
         try:
             await asyncio.wait_for(proc.wait(), timeout=3)
         except asyncio.TimeoutError:
@@ -1378,15 +1383,19 @@ async def _run_capture(
         if candidate_key and "proc" in locals():
             unregister_active_process(candidate_key[0], candidate_key[1], proc)
         if proc.returncode is None:
-            kill_tree(proc)
+            await asyncio.to_thread(kill_tree, proc)
         try:
             await asyncio.wait_for(proc.wait(), timeout=1.0)
         except Exception:
             pass
-        if uid is not None and cleanup_uid:
-            await asyncio.to_thread(kill_uid, uid, exclude_pid=getattr(proc, "pid", None))
-        elif IS_POSIX and cleanup_uid:
+        if IS_POSIX and cleanup_uid:
             await asyncio.to_thread(_kill_proc_by_env_token, job_token, exclude_pid=getattr(proc, "pid", None))
+        if (
+            uid is not None
+            and cleanup_uid
+            and not (candidate_key and has_active_processes(candidate_key[0], candidate_key[1]))
+        ):
+            await asyncio.to_thread(kill_uid, uid, exclude_pid=getattr(proc, "pid", None))
 
     code = proc.returncode
     stderr = err_buf.decode("utf-8", errors="replace")
@@ -1981,6 +1990,23 @@ def _prepare_build_dirs(
                         pass
 
 
+_compile_locks_by_loop: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[int, asyncio.Lock]]" = weakref.WeakKeyDictionary()
+
+
+def _compile_lock_for(wdir: Path, entry_rel: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    bucket = _compile_locks_by_loop.get(loop)
+    if bucket is None:
+        bucket = {}
+        _compile_locks_by_loop[loop] = bucket
+    stripe = hash((str(wdir), entry_rel)) % 512
+    lk = bucket.get(stripe)
+    if lk is None:
+        lk = asyncio.Lock()
+        bucket[stripe] = lk
+    return lk
+
+
 async def compile_plan(
     plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel: str
 ) -> Optional[Dict[str, Any]]:
@@ -1988,137 +2014,139 @@ async def compile_plan(
     import logging
 
     logger = logging.getLogger("polyglot_sandbox")
-    sig = await asyncio.to_thread(_compute_build_signature, wdir, plan.compile_cmds)
-    if await asyncio.to_thread(_build_cache_hit, wdir, plan, sig):
-        logger.debug(f"[COMPILE CACHE HIT] Skipping unchanged build for {entry_rel}")
-        return None
-
-    async with _compile_sem():
-        # Re-check cache after acquiring compile semaphore in case a concurrent run built it
+    async with _compile_lock_for(wdir, entry_rel):
+        sig = await asyncio.to_thread(_compute_build_signature, wdir, plan.compile_cmds)
         if await asyncio.to_thread(_build_cache_hit, wdir, plan, sig):
-            logger.debug(f"[COMPILE CACHE HIT] Reused recent build for {entry_rel}")
+            logger.debug(f"[COMPILE CACHE HIT] Skipping unchanged build for {entry_rel}")
             return None
 
-        await asyncio.to_thread(_prepare_build_dirs, wdir, plan, uid, True)
-        env = _sandbox_env(wdir, plan.env)
+        async with _compile_sem():
+            # Re-check cache after acquiring compile semaphore in case a concurrent run built it
+            if await asyncio.to_thread(_build_cache_hit, wdir, plan, sig):
+                logger.debug(f"[COMPILE CACHE HIT] Reused recent build for {entry_rel}")
+                return None
 
-        for idx, cmd in enumerate(plan.compile_cmds, 1):
-            cmd_str = " ".join(cmd[:3]) + "..." if len(cmd) > 3 else " ".join(cmd)
-            logger.info(f"[COMPILE CMD {idx}/{len(plan.compile_cmds)}] {cmd_str}")
-            logger.debug(f"[COMPILE CMD {idx}] Full command: {cmd}")
+            await asyncio.to_thread(_prepare_build_dirs, wdir, plan, uid, True)
+            env = _sandbox_env(wdir, plan.env)
 
-            compile_start = time.monotonic()
-            res = await _run_capture(
-                cmd,
-                wdir,
-                env,
-                "",
-                COMPILE_TIMEOUT_SECONDS,
-                uid,
-                int(COMPILE_TIMEOUT_SECONDS) + 5,
-                plan.limit_memory,
-            )
-            compile_duration = time.monotonic() - compile_start
+            for idx, cmd in enumerate(plan.compile_cmds, 1):
+                cmd_str = " ".join(cmd[:3]) + "..." if len(cmd) > 3 else " ".join(cmd)
+                logger.info(f"[COMPILE CMD {idx}/{len(plan.compile_cmds)}] {cmd_str}")
+                logger.debug(f"[COMPILE CMD {idx}] Full command: {cmd}")
+
+                compile_start = time.monotonic()
+                res = await _run_capture(
+                    cmd,
+                    wdir,
+                    env,
+                    "",
+                    COMPILE_TIMEOUT_SECONDS,
+                    uid,
+                    int(COMPILE_TIMEOUT_SECONDS) + 5,
+                    plan.limit_memory,
+                )
+                compile_duration = time.monotonic() - compile_start
+
+                logger.info(
+                    f"[COMPILE CMD {idx}] Completed in {compile_duration:.3f}s, Exit code: {res['exit_code']}"
+                )
+
+                if res["exit_code"] != 0:
+                    if plan.build_key_file:
+                        try:
+                            Path(plan.build_key_file).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    text = (
+                        (res["stdout"] + "\n" + res["stderr"])
+                        .replace(str(wdir) + os.sep, "")
+                        .replace(str(wdir) + "/", "")
+                    )
+                    logger.error(
+                        f"[COMPILE FAIL {idx}] Exit code: {res['exit_code']}, Output length: {len(text)}"
+                    )
+                    logger.error(f"[COMPILE OUTPUT {idx}] {text[:1000]}")
+                    return {
+                        "success": False,
+                        "compiled": False,
+                        "phase": "compile",
+                        "stdout": "",
+                        "stderr": text.strip(),
+                        "exit_code": res["exit_code"],
+                        "duration": res["duration"],
+                        "timed_out": res.get("timed_out", False),
+                        "truncated": res.get("truncated", False),
+                        "diagnostics": parse_diagnostics(text, entry_rel),
+                        "is_compile_error": True,
+                    }
 
             logger.info(
-                f"[COMPILE CMD {idx}] Completed in {compile_duration:.3f}s, Exit code: {res['exit_code']}"
+                f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded"
             )
 
-            if res["exit_code"] != 0:
+            def _finalize_build() -> None:
+                # Make compiled binaries executable (only regular files inside wdir; never follow symlinks)
+                if plan.run_cmd:
+                    bin_path = Path(plan.run_cmd[0])
+                    if (
+                        not bin_path.is_symlink()
+                        and _contained(wdir, bin_path)
+                        and bin_path.is_file()
+                    ):
+                        try:
+                            import stat
+
+                            rel_parts = os.path.relpath(
+                                os.path.realpath(bin_path), os.path.realpath(wdir)
+                            ).split(os.sep)
+                            cur = wdir
+                            has_sym = False
+                            for part in rel_parts:
+                                cur = cur / part
+                                if cur.is_symlink():
+                                    has_sym = True
+                                    break
+                            if not has_sym:
+                                if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
+                                    fd = os.open(str(bin_path), os.O_RDONLY | os.O_NOFOLLOW)
+                                    try:
+                                        st = os.fstat(fd)
+                                        if stat.S_ISREG(st.st_mode):
+                                            os.fchmod(
+                                                fd,
+                                                st.st_mode
+                                                | stat.S_IXUSR
+                                                | stat.S_IXGRP
+                                                | stat.S_IXOTH,
+                                            )
+                                    finally:
+                                        os.close(fd)
+                                else:
+                                    os.chmod(
+                                        str(bin_path),
+                                        os.stat(str(bin_path)).st_mode
+                                        | stat.S_IXUSR
+                                        | stat.S_IXGRP
+                                        | stat.S_IXOTH,
+                                    )
+                        except OSError as e:
+                            logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
+
                 if plan.build_key_file:
                     try:
-                        Path(plan.build_key_file).unlink(missing_ok=True)
-                    except OSError:
+                        kf = Path(plan.build_key_file)
+                        rel_kf = str(kf.relative_to(wdir)).replace("\\", "/")
+                        _unlink_symlink_parents(wdir, rel_kf)
+                        if _contained(wdir, kf) and not kf.is_symlink():
+                            kf.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                            _write_regular_bytes_nofollow(kf, sig.encode("utf-8"))
+                            lchown_fn = getattr(os, "lchown", None) or getattr(os, "chown", None)
+                            if uid is not None and lchown_fn is not None:
+                                lchown_fn(kf, uid, uid)
+                    except (OSError, ValueError):
                         pass
-                text = (
-                    (res["stdout"] + "\n" + res["stderr"])
-                    .replace(str(wdir) + os.sep, "")
-                    .replace(str(wdir) + "/", "")
-                )
-                logger.error(
-                    f"[COMPILE FAIL {idx}] Exit code: {res['exit_code']}, Output length: {len(text)}"
-                )
-                logger.error(f"[COMPILE OUTPUT {idx}] {text[:1000]}")
-                return {
-                    "success": False,
-                    "phase": "compile",
-                    "stdout": "",
-                    "stderr": text.strip(),
-                    "exit_code": res["exit_code"],
-                    "duration": res["duration"],
-                    "timed_out": res.get("timed_out", False),
-                    "truncated": res.get("truncated", False),
-                    "diagnostics": parse_diagnostics(text, entry_rel),
-                    "is_compile_error": True,
-                }
 
-        logger.info(
-            f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded"
-        )
-
-        def _finalize_build() -> None:
-            # Make compiled binaries executable (only regular files inside wdir; never follow symlinks)
-            if plan.run_cmd:
-                bin_path = Path(plan.run_cmd[0])
-                if (
-                    not bin_path.is_symlink()
-                    and _contained(wdir, bin_path)
-                    and bin_path.is_file()
-                ):
-                    try:
-                        import stat
-
-                        rel_parts = os.path.relpath(
-                            os.path.realpath(bin_path), os.path.realpath(wdir)
-                        ).split(os.sep)
-                        cur = wdir
-                        has_sym = False
-                        for part in rel_parts:
-                            cur = cur / part
-                            if cur.is_symlink():
-                                has_sym = True
-                                break
-                        if not has_sym:
-                            if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
-                                fd = os.open(str(bin_path), os.O_RDONLY | os.O_NOFOLLOW)
-                                try:
-                                    st = os.fstat(fd)
-                                    if stat.S_ISREG(st.st_mode):
-                                        os.fchmod(
-                                            fd,
-                                            st.st_mode
-                                            | stat.S_IXUSR
-                                            | stat.S_IXGRP
-                                            | stat.S_IXOTH,
-                                        )
-                                finally:
-                                    os.close(fd)
-                            else:
-                                os.chmod(
-                                    str(bin_path),
-                                    os.stat(str(bin_path)).st_mode
-                                    | stat.S_IXUSR
-                                    | stat.S_IXGRP
-                                    | stat.S_IXOTH,
-                                )
-                    except OSError as e:
-                        logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
-
-            if plan.build_key_file:
-                try:
-                    kf = Path(plan.build_key_file)
-                    rel_kf = str(kf.relative_to(wdir)).replace("\\", "/")
-                    _unlink_symlink_parents(wdir, rel_kf)
-                    if _contained(wdir, kf) and not kf.is_symlink():
-                        kf.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                        _write_regular_bytes_nofollow(kf, sig.encode("utf-8"))
-                        lchown_fn = getattr(os, "lchown", None) or getattr(os, "chown", None)
-                        if uid is not None and lchown_fn is not None:
-                            lchown_fn(kf, uid, uid)
-                except (OSError, ValueError):
-                    pass
-
-        await asyncio.to_thread(_finalize_build)
+            await asyncio.to_thread(_finalize_build)
     return None
 
 
@@ -2207,7 +2235,7 @@ async def execute(
                 if (lang == "sql" and sql_ctx_factory)
                 else None
             )
-            plan = build_plan(lang, entry_rel, wdir, sql_ctx)
+            plan = await asyncio.to_thread(build_plan, lang, entry_rel, wdir, sql_ctx)
             logger.info(
                 f"[EXECUTE] {exec_id} - Execution plan: compile_cmds={len(plan.compile_cmds)}, run_cmd={plan.run_cmd[0] if plan.run_cmd else 'none'}"
             )
@@ -2257,7 +2285,7 @@ async def execute(
         stdin_text = normalize_stdin(stdin_data or "")
         if plan.stdin_file is not None:
             stdin_text = normalize_stdin(
-                _read_regular_text_nofollow(plan.stdin_file)
+                await asyncio.to_thread(_read_regular_text_nofollow, plan.stdin_file)
             )
             if lang == "sql":
                 try:
@@ -2266,14 +2294,18 @@ async def execute(
                     stdin_text = sanitize_sql_script(stdin_text)
                 except ValueError as sql_err:
                     return {
+                        "success": False,
+                        "phase": "compile",
                         "language": lang,
                         "compiled": False,
                         "exit_code": 1,
                         "stdout": "",
                         "stderr": str(sql_err),
+                        "duration": 0.0,
                         "duration_ms": 0,
                         "timed_out": False,
                         "truncated": False,
+                        "diagnostics": [],
                         "artifacts": [],
                         "error_kind": "SECURITY_POLICY",
                     }
@@ -2424,6 +2456,20 @@ async def interactive_session(
                 )
             return
 
+        if lang == "sql" and plan.stdin_file is not None:
+            try:
+                from sql_engines import sanitize_sql_script
+
+                raw_sql = normalize_stdin(
+                    await asyncio.to_thread(_read_regular_text_nofollow, plan.stdin_file)
+                )
+                sanitize_sql_script(raw_sql)
+            except ValueError as sql_err:
+                await send({"type": "error", "data": str(sql_err)})
+                if on_finish:
+                    on_finish({"phase": "run", "exit_code": 1, "language": lang})
+                return
+
         env = _sandbox_env(wdir, plan.env)
         await send(
             {
@@ -2489,6 +2535,9 @@ async def _pipe_session(
     start = time.monotonic()
     last_activity = time.monotonic()
     idle_timed_out = False
+    job_token = uuid.uuid4().hex
+    proc_env = dict(env)
+    proc_env["UAI_SANDBOX_JOB"] = job_token
     kwargs: Dict[str, Any] = {}
     if os.name == "nt":
         import subprocess
@@ -2503,7 +2552,7 @@ async def _pipe_session(
         proc = await asyncio.create_subprocess_exec(
             *plan.run_cmd,
             cwd=str(wdir),
-            env=env,
+            env=proc_env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -2549,18 +2598,32 @@ async def _pipe_session(
                             "data": "\r\n[OUTPUT LIMIT] Output truncated.\r\n",
                         }
                     )
-                    kill_tree(proc)
+                    await asyncio.to_thread(kill_tree, proc)
                     break
             except Exception:
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 break
 
     async def stdin_loop():
         nonlocal last_activity
         if plan.stdin_file is not None:
             try:
-                proc.stdin.write(plan.stdin_file.read_bytes())
+                if lang == "sql":
+                    from sql_engines import sanitize_sql_script
+
+                    sql_txt = normalize_stdin(
+                        await asyncio.to_thread(_read_regular_text_nofollow, plan.stdin_file)
+                    )
+                    proc.stdin.write(sanitize_sql_script(sql_txt).encode("utf-8"))
+                else:
+                    proc.stdin.write(await asyncio.to_thread(_read_regular_bytes_nofollow, plan.stdin_file))
                 await proc.stdin.drain()
+            except ValueError as sql_err:
+                try:
+                    await send({"type": "stderr", "data": f"{sql_err}\r\n"})
+                except Exception:
+                    pass
+                await asyncio.to_thread(kill_tree, proc)
             except Exception:
                 pass
             finally:
@@ -2572,12 +2635,24 @@ async def _pipe_session(
             try:
                 msg = await websocket.receive_json()
             except Exception:
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 return
             last_activity = time.monotonic()
             mtype = msg.get("type")
             if mtype == "stdin" and plan.stdin_file is None:
                 data = normalize_stdin(str(msg.get("data", ""))[:65536])
+                if lang == "sql":
+                    try:
+                        from sql_engines import sanitize_sql_script
+
+                        sanitize_sql_script(data)
+                    except ValueError as sql_err:
+                        try:
+                            await send({"type": "stderr", "data": f"{sql_err}\r\n"})
+                        except Exception:
+                            pass
+                        await asyncio.to_thread(kill_tree, proc)
+                        return
                 try:
                     proc.stdin.write(data.encode("utf-8"))
                     await proc.stdin.drain()
@@ -2592,7 +2667,7 @@ async def _pipe_session(
                     except Exception:
                         pass
             elif mtype == "kill":
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 return
 
     async def idle_checker():
@@ -2610,7 +2685,7 @@ async def _pipe_session(
                     )
                 except Exception:
                     pass
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 break
 
     stdin_task = asyncio.create_task(stdin_loop())
@@ -2625,7 +2700,7 @@ async def _pipe_session(
         )
     except asyncio.TimeoutError:
         timed_out = True
-        kill_tree(proc)
+        await asyncio.to_thread(kill_tree, proc)
         await send(
             {
                 "type": "stderr",
@@ -2643,8 +2718,10 @@ async def _pipe_session(
         if slot_id and roll:
             unregister_active_process(slot_id, roll, proc)
         if proc.returncode is None:
-            kill_tree(proc)
-        if uid is not None:
+            await asyncio.to_thread(kill_tree, proc)
+        if IS_POSIX:
+            await asyncio.to_thread(_kill_proc_by_env_token, job_token, exclude_pid=getattr(proc, "pid", None))
+        if uid is not None and not (slot_id and roll and has_active_processes(slot_id, roll)):
             await asyncio.to_thread(kill_uid, uid)
     try:
         await asyncio.wait_for(proc.wait(), timeout=3)
@@ -2705,6 +2782,9 @@ async def _pty_session(
         )
     except OSError:
         pass
+    job_token = uuid.uuid4().hex
+    proc_env = dict(env)
+    proc_env["UAI_SANDBOX_JOB"] = job_token
     start = time.monotonic()
     last_activity = time.monotonic()
     idle_timed_out = False
@@ -2713,7 +2793,7 @@ async def _pty_session(
             return subprocess.Popen(
                 plan.run_cmd,
                 cwd=str(wdir),
-                env=env,
+                env=proc_env,
                 stdin=slave,
                 stdout=slave,
                 stderr=slave,
@@ -2783,7 +2863,7 @@ async def _pty_session(
                 loop.remove_reader(master)
             except Exception:
                 pass
-            kill_tree(proc)
+            loop.run_in_executor(None, kill_tree, proc)
             _force_put(_OUTPUT_LIMIT_SENTINEL)
             _force_put(None)
             return
@@ -2832,7 +2912,7 @@ async def _pty_session(
             try:
                 await send({"type": "stdout", "data": text})
             except Exception:
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 return
             if total > MAX_OUTPUT_BYTES:
                 if not limit_notified:
@@ -2846,7 +2926,7 @@ async def _pty_session(
                         )
                     except Exception:
                         pass
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 return
 
     async def reader():
@@ -2855,7 +2935,7 @@ async def _pty_session(
             try:
                 msg = await websocket.receive_json()
             except Exception:
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 return
             mtype = msg.get("type")
             if mtype == "stdin":
@@ -2897,7 +2977,7 @@ async def _pty_session(
                 except OSError:
                     return
             elif mtype == "kill":
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 return
 
     async def waiter():
@@ -2923,7 +3003,7 @@ async def _pty_session(
                     )
                 except Exception:
                     pass
-                kill_tree(proc)
+                await asyncio.to_thread(kill_tree, proc)
                 break
 
     writer_task = asyncio.create_task(writer())
@@ -2933,7 +3013,7 @@ async def _pty_session(
         await asyncio.wait_for(waiter(), timeout=INTERACTIVE_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         timed_out = True
-        kill_tree(proc)
+        await asyncio.to_thread(kill_tree, proc)
         await send(
             {
                 "type": "stderr",
@@ -2941,7 +3021,7 @@ async def _pty_session(
             }
         )
     except asyncio.CancelledError:
-        kill_tree(proc)
+        await asyncio.to_thread(kill_tree, proc)
         raise
     finally:
         reader_task.cancel()
@@ -2952,8 +3032,10 @@ async def _pty_session(
         if slot_id and roll:
             unregister_active_process(slot_id, roll, proc)
         if proc.poll() is None:
-            kill_tree(proc)
-        if uid is not None:
+            await asyncio.to_thread(kill_tree, proc)
+        if IS_POSIX:
+            await asyncio.to_thread(_kill_proc_by_env_token, job_token, exclude_pid=getattr(proc, "pid", None))
+        if uid is not None and not (slot_id and roll and has_active_processes(slot_id, roll)):
             await asyncio.to_thread(kill_uid, uid)
         # Drain remaining output (EIO after child exit ends the reader).
         try:

@@ -109,7 +109,9 @@ export default function UnlockPortal() {
     <div className="rec-root">
       <style>{`
         .rec-root {
+          height: 100vh;
           min-height: 100vh;
+          overflow: hidden;
           display: grid;
           grid-template-columns: 1.1fr 1fr;
           background: #f8fafc;
@@ -147,13 +149,13 @@ export default function UnlockPortal() {
         }
         .rec-panel {
           display: flex;
-          align-items: center;
-          justify-content: center;
+          flex-direction: column;
           padding: 40px 24px;
           background: radial-gradient(800px 500px at 70% 30%, #eff6ff 0%, #f8fafc 100%);
           overflow-y: auto;
         }
         .rec-card {
+          margin: auto;
           width: 100%;
           max-width: 520px;
           background: #ffffff;

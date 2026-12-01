@@ -237,6 +237,18 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v ThreeFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v FourFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v EnableEdgy /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v AllowEdgeSwipe /t REG_DWORD /d 1 /f >nul 2>&1
 )

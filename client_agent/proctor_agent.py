@@ -319,6 +319,18 @@ BLACKLIST_WINDOW_TITLES = (
     "yandex browser",
 )
 
+_SHORT_WINDOW_TITLE_TOKENS = ("bard", "bing", "warp")
+_SHORT_WINDOW_TITLE_RE = re.compile(r"\b(?:" + "|".join(_SHORT_WINDOW_TITLE_TOKENS) + r")\b")
+_LONG_WINDOW_TITLE_TOKENS = tuple(t for t in BLACKLIST_WINDOW_TITLES if t not in _SHORT_WINDOW_TITLE_TOKENS)
+
+
+def _matches_blacklisted_title(low_title: str) -> bool:
+    if not low_title:
+        return False
+    if any(k in low_title for k in _LONG_WINDOW_TITLE_TOKENS):
+        return True
+    return bool(_SHORT_WINDOW_TITLE_RE.search(low_title))
+
 BLACKLIST_NAME_PATTERNS = [
     r"cheat\s*engine",
     r"teamviewer",
@@ -1757,7 +1769,7 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Arrow history navigation blocked", "History navigation is disabled.")
             elif alt and vk == VK["HOME"]:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Home blocked", "Homepage navigation is disabled.")
-            elif ctrl and alt and (vk in (VK["F12"], VK["F11"], VK["F8"], VK["UP"], VK["DOWN"], VK["LEFT"], VK["RIGHT"]) or ord("0") <= vk <= ord("9")):
+            elif ctrl and alt and not _down(VK["RMENU"]) and (vk in (VK["F12"], VK["F11"], VK["F8"], VK["UP"], VK["DOWN"], VK["LEFT"], VK["RIGHT"]) or ord("0") <= vk <= ord("9")):
                 return 1  # Swallow Intel graphics and display orientation hotkeys silently without anomaly
             elif win:
                 if shift and vk == ord("S"):
@@ -1804,7 +1816,7 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif VK["F1"] <= vk <= VK["F12"]:
                 f_num = vk - VK["F1"] + 1
                 blocked = ("FUNCTION_KEY_ATTEMPT", f"Function key F{f_num} pressed (OS)", f"Function key F{f_num} is disabled.")
-            elif (alt and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
+            elif (alt and not _down(VK["RMENU"]) and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
             # 5. Context menu key and Shift+F10
             elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
@@ -2629,9 +2641,6 @@ class Watchdog:
 
             # 11. Guest Network Adapter MAC OUI Check (excludes Hyper-V host 00:15:5d and VMware host VMnet 00:50:56:c0)
             try:
-                mac_int = uuid.getnode()
-                mac_hex = f"{mac_int:012x}".lower()
-                oui = mac_hex[:6]
                 vm_ouis = {
                     "000569": "VMware Virtual NIC",
                     "000c29": "VMware Virtual NIC",
@@ -2641,10 +2650,23 @@ class Watchdog:
                     "00163e": "Xen Virtual NIC",
                     "001c42": "Parallels Virtual NIC",
                 }
-                if oui in vm_ouis:
-                    return f"{vm_ouis[oui]} ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
-                if oui == "005056" and not mac_hex.startswith("005056c0"):
-                    return f"VMware Virtual NIC ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
+                mac_candidates = [f"{uuid.getnode():012x}".lower()]
+                if psutil is not None:
+                    try:
+                        for _iface, addrs in psutil.net_if_addrs().items():
+                            for addr in addrs:
+                                if getattr(addr, "address", None):
+                                    clean_m = re.sub(r"[^0-9a-f]", "", addr.address.lower())
+                                    if len(clean_m) == 12 and clean_m not in mac_candidates:
+                                        mac_candidates.append(clean_m)
+                    except Exception:
+                        pass
+                for mac_hex in mac_candidates:
+                    oui = mac_hex[:6]
+                    if oui in vm_ouis:
+                        return f"{vm_ouis[oui]} ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
+                    if oui == "005056" and not mac_hex.startswith("005056c0"):
+                        return f"VMware Virtual NIC ({mac_hex[:2]}:{mac_hex[2:4]}:{mac_hex[4:6]}...)"
             except Exception:
                 pass
         except Exception:
@@ -2767,7 +2789,7 @@ class Watchdog:
 
         # 0. Instant suppression of windows matching blacklisted titles (AI tools, chat apps, search, cheat tools)
         low_title = title.lower()
-        if any(k in low_title for k in BLACKLIST_WINDOW_TITLES):
+        if _matches_blacklisted_title(low_title):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             if pid.value != me and pid.value != getattr(self, "_exam_pid", 0) and name not in SYSTEM_PROTECTED_PROCESSES:
                 _async_kill(pid.value, name)
@@ -2980,7 +3002,7 @@ class Watchdog:
         if not title:
             return False
         low = title.lower()
-        if any(k in low for k in BLACKLIST_WINDOW_TITLES):
+        if _matches_blacklisted_title(low):
             return False
         return "uai lab" in low or "exam" in low or "lockdown" in low or "examination" in low or bool(self._server_host and self._server_host in low)
 
@@ -3171,7 +3193,7 @@ class Watchdog:
                 if not title:
                     return True
                 low = title.lower()
-                if any(k in low for k in BLACKLIST_WINDOW_TITLES):
+                if _matches_blacklisted_title(low):
                     user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                     if pid.value != getattr(self, "_exam_pid", 0):
                         self._kill_tree(pid.value, self._process_snapshot(), image_name=name)
@@ -3688,10 +3710,14 @@ class Watchdog:
         """Removes all exam restrictions from Windows Registry across HKCU, HKLM, and HKU."""
         if not IS_WINDOWS:
             return
-        sys_keys = ["DisableTaskMgr", "DisableLockWorkstation", "DisableChangePassword", "DisableRegistryTools"]
+        sys_keys = [
+            "DisableTaskMgr", "DisableLockWorkstation", "DisableChangePassword",
+            "DisableRegistryTools", "HideFastUserSwitching", "NoLogoff",
+        ]
         exp_keys = [
             "NoWinKeys", "NoDesktop", "NoTrayContextMenu", "NoViewContextMenu",
             "DisabledHotkeys", "DisableVirtualDesktopManager", "NoWindowsHotKey", "ClassicShell",
+            "NoLogoff", "NoClose",
         ]
         browser_vals = [
             "DeveloperToolsAvailability", "PrintingEnabled", "BrowserGuestModeEnabled",
@@ -3790,10 +3816,9 @@ class Watchdog:
                 pass
 
         try:
-            key, _ = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Clipboard", 0, winreg.KEY_SET_VALUE)
-            winreg.SetValueEx(key, "EnableClipboardHistory", 0, winreg.REG_DWORD, 1)
-            winreg.SetValueEx(key, "ClipboardHistoryCloudEnabled", 0, winreg.REG_DWORD, 1)
-            winreg.CloseKey(key)
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Clipboard", 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, "EnableClipboardHistory", 0, winreg.REG_DWORD, 1)
+                winreg.SetValueEx(key, "ClipboardHistoryCloudEnabled", 0, winreg.REG_DWORD, 1)
         except OSError:
             pass
 
@@ -4262,9 +4287,40 @@ def main() -> None:
             sys.exit(0)
         import proctor_agent_posix
         sys.exit(0 if proctor_agent_posix.mac_accessibility_trusted() else 44)
+    def _win_detect_remote() -> str:
+        if user32.GetSystemMetrics(0x1000):
+            return "Windows Remote Desktop (RDP)"
+        _win_rem_procs = {
+            "anydesk.exe": "AnyDesk",
+            "teamviewer.exe": "TeamViewer",
+            "teamviewer_service.exe": "TeamViewer",
+            "rustdesk.exe": "RustDesk",
+            "parsec.exe": "Parsec",
+            "pservice.exe": "Parsec",
+            "tvnserver.exe": "TightVNC",
+            "vncserver.exe": "VNC Server",
+            "winvnc.exe": "UltraVNC",
+            "ultravnc.exe": "UltraVNC",
+            "srservice.exe": "Splashtop",
+            "todesk.exe": "ToDesk",
+            "sunloginclient.exe": "Sunlogin",
+            "deskin.exe": "DeskIn",
+            "screenconnect.client.exe": "ScreenConnect",
+            "quickassist.exe": "Quick Assist",
+        }
+        if psutil is not None:
+            try:
+                for p in psutil.process_iter(["name"]):
+                    pname = (p.info.get("name") or "").lower()
+                    if pname in _win_rem_procs:
+                        return f"{_win_rem_procs[pname]} ({pname})"
+            except Exception:
+                pass
+        return ""
+
     if args.preflight_check:
         if IS_WINDOWS:
-            rem = "Windows Remote Desktop (RDP)" if user32.GetSystemMetrics(0x1000) else ""
+            rem = _win_detect_remote()
             if rem:
                 print(rem, flush=True)
                 sys.exit(43)
@@ -4296,7 +4352,7 @@ def main() -> None:
         sys.exit(0)
     if args.check_remote:
         if IS_WINDOWS:
-            rem = "Windows Remote Desktop (RDP)" if user32.GetSystemMetrics(0x1000) else ""
+            rem = _win_detect_remote()
         else:
             import proctor_agent_posix
             rem = proctor_agent_posix.detect_remote_session()

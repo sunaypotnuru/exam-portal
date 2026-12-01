@@ -152,7 +152,7 @@ ${reactBundleText}
   <div id="root"></div>
   <script data-source="${escapeHtml(targetFile)}">
   try {
-    ${transpiled.replace(/<\/script>/gi, '<\\/script>')}
+    ${transpiled.replace(/<\/script/gi, '<\\/script')}
     var ComponentToMount = typeof App !== 'undefined' ? App : null;
     if (!ComponentToMount) {
       var candidates = Object.keys(window).filter(function(k) { return /^[A-Z]/.test(k) && typeof window[k] === 'function'; });
@@ -202,17 +202,17 @@ ${reactBundleText}
         const cleaned = cleanReactSource(inlined);
         inlined = transpileJsx(cleaned, key);
       } catch (err) {
-        inlined = `console.error("Babel transpile error in ${key}:", ${JSON.stringify(err.message)});`;
+        inlined = `console.error("Babel transpile error in " + ${JSON.stringify(key)} + ":", ${JSON.stringify(err.message)});`;
       }
     }
-    return `<script${a}${b}>\n${inlined.replace(/<\/script>/gi, '<\\/script>')}\n</script>`;
+    return `<script${a}${b}>\n${inlined.replace(/<\/script/gi, '<\\/script')}\n</script>`;
   });
 
   // 3. Transpile inline <script type="text/babel"> or <script type="text/jsx">
   out = out.replace(/<script([^>]*)type=["']text\/(?:babel|jsx)["']([^>]*)>([\s\S]*?)<\/script>/gi, (m, a, b, code) => {
     try {
       const transpiled = transpileJsx(code);
-      return `<script${a}type="text/javascript"${b}>\n${transpiled.replace(/<\/script>/gi, '<\\/script>')}\n</script>`;
+      return `<script${a}type="text/javascript"${b}>\n${transpiled.replace(/<\/script/gi, '<\\/script')}\n</script>`;
     } catch (err) {
       return `<script${a}type="text/javascript"${b}>\nconsole.error("Babel transpile error:", ${JSON.stringify(err.message)});\n</script>`;
     }

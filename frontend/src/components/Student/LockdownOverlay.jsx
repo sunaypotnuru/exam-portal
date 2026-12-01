@@ -118,6 +118,8 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
         {showUnlockModal && (
           <div
             className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
             style={{
               zIndex: 9999,
               position: 'fixed',

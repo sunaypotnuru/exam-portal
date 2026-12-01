@@ -298,18 +298,12 @@ class SqlEngines:
         self._provisioned: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
         self._status_cache: Dict[str, Tuple[float, bool, str]] = {}
         self._lock = threading.Lock()
-        self._key_locks: Dict[Tuple[str, str, str], threading.RLock] = {}
+        self._pg_harden_lock = threading.Lock()
+        self._key_locks = [threading.RLock() for _ in range(1024)]
         self._pg_hardened = False
 
     def _lock_for(self, key: Tuple[str, str, str]) -> threading.RLock:
-        with self._lock:
-            lk = self._key_locks.get(key)
-            if lk is None:
-                if len(self._key_locks) > 4096:
-                    self._key_locks.clear()
-                lk = threading.RLock()
-                self._key_locks[key] = lk
-            return lk
+        return self._key_locks[hash(key) % 1024]
 
     # ------------------------------------------------------------------ status
     def status(self, dialect: str, force: bool = False) -> Tuple[bool, str]:
@@ -441,8 +435,9 @@ class SqlEngines:
                 try:
                     cur = conn.cursor()
                     if not self._pg_hardened:
-                        with self._lock_for((dialect, slot_id, roll.upper())):
+                        with self._pg_harden_lock:
                             if not self._pg_hardened:
+                                rev_ok = True
                                 for maint in (POSTGRES_DB, "postgres", "template1"):
                                     try:
                                         if _validate_identifier(maint):
@@ -450,8 +445,9 @@ class SqlEngines:
                                                 f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC'
                                             )
                                     except Exception:
-                                        pass
-                                self._pg_hardened = True
+                                        rev_ok = False
+                                if rev_ok:
+                                    self._pg_hardened = True
                     cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (user,))
                     if cur.fetchone():
                         # CRITICAL-001 FIX: Use psycopg2's sql.Identifier for role names
@@ -813,22 +809,31 @@ class SqlEngines:
 sql_engines = SqlEngines()
 
 
-_SQL_UNSAFE_CMD_RE = re.compile(
-    r"(?im)^[ \t]*(?:"
+_SQL_LINE_DIRECTIVE_RE = re.compile(
+    r"^[ \t]*(?:"
     r"\\!"
+    r"|\\\."
     r"|\\(?:i|ir|o|w|cd|setenv|copy|gexec)\b"
     r"|system\b"
     r"|source\b"
     r"|\.(?:shell|system|read|open|save|cd|once|output|import|excel)\b"
     r"|set\s+(?:session\s+|local\s+)?(?:max_statement_time|statement_timeout)\b"
-    r")"
+    r")",
+    re.IGNORECASE | re.MULTILINE,
+)
+_SQL_INLINE_DIRECTIVE_RE = re.compile(
+    r"(?:^|[;\s])(?:\\!|\\\.|\\(?:i|ir|o|w|cd|setenv|copy|gexec)\b)"
+    r"|(?:^|;)[ \t]*(?:system\b|source\b|\.(?:shell|system|read|open|save|cd|once|output|import|excel)\b)"
+    r"|\bset\s+(?:session\s+|local\s+)?(?:max_statement_time|statement_timeout)\b",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
 def sanitize_sql_script(sql_text: str) -> str:
     """Reject client-side shell escapes / local file commands in student SQL scripts."""
     for lineno, line in enumerate(sql_text.splitlines(), 1):
-        if _SQL_UNSAFE_CMD_RE.match(line):
+        stripped = re.sub(r"'(?:''|\\.|[^'\\])*'", "''", line)
+        if _SQL_LINE_DIRECTIVE_RE.match(stripped) or _SQL_INLINE_DIRECTIVE_RE.search(stripped):
             raise ValueError(
                 f"Disallowed SQL client directive on line {lineno}: {line.strip()[:80]}"
             )

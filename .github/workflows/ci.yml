@@ -236,6 +236,11 @@ jobs:
             fi
             sleep 2
           done
+          if [ "$STATUS" != "\"healthy\"" ]; then
+            echo "::error::Container failed to reach healthy status (last status=$STATUS)"
+            docker logs examproctor-verify || true
+            exit 1
+          fi
           # Direct HTTP check to ensure endpoint responsiveness (retry ECONNRESET/56 as well as ECONNREFUSED)
           curl --retry 15 --retry-delay 2 --retry-all-errors -fs http://localhost:8000/api/health
 
@@ -305,7 +310,7 @@ jobs:
         run: |
           chmod +x build_agent_posix.sh
           if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            docker run --rm -v "${{ github.workspace }}:/work" -w /work ubuntu:22.04 bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq python3 python3-pip binutils libpython3.10 >/dev/null && pip3 install --no-cache-dir -q pyinstaller && PYTHON_BIN=python3 bash build_agent_posix.sh"
+            docker run --rm -v "${{ github.workspace }}:/work" -w /work ubuntu:22.04 bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq python3 python3-pip binutils libpython3.10 >/dev/null && pip3 install --no-cache-dir -q pyinstaller psutil && PYTHON_BIN=python3 bash build_agent_posix.sh"
           else
             bash build_agent_posix.sh
           fi

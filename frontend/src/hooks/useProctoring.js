@@ -203,7 +203,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
       // 3b. Escape key fullscreen exit trap (do not swallow Escape when dismissing an open modal or input)
       if (e.key === 'Escape') {
-        const hasOpenModal = !!document.querySelector('[role="dialog"], .f-modal, .f-modal-bg, .modal-bg');
+        const hasOpenModal = !!document.querySelector('[role="dialog"], .f-modal, .f-modal-bg, .modal-bg, .modal-backdrop, .ovl-card, .rec-modal');
         const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
         if (hasOpenModal || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
           return;

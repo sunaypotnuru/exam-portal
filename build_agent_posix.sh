@@ -32,7 +32,7 @@ esac
 echo "[1/3] Checking PyInstaller installation ($TARGET)..."
 if ! "$PY_BIN" -m PyInstaller --version >/dev/null 2>&1; then
     echo "[*] Installing PyInstaller..."
-    "$PY_BIN" -m pip install --no-cache-dir pyinstaller
+    "$PY_BIN" -m pip install --no-cache-dir pyinstaller psutil
 fi
 
 mkdir -p "$AGENT_DIR/dist"
@@ -50,6 +50,7 @@ echo "[2/3] Compiling $OUT_NAME from client_agent/proctor_agent.py..."
     --workpath "$BUILD_TMP/work" \
     --specpath "$BUILD_TMP/spec" \
     --hidden-import=proctor_agent_posix \
+    --hidden-import=psutil \
     --hidden-import=secrets \
     --exclude-module=cv2 \
     --exclude-module=numpy \

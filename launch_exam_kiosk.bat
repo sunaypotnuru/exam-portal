@@ -130,10 +130,10 @@ if not defined CURL_CA_FLAG if exist "%~dp0server_ca.crt" set "CURL_CA_FLAG=--ca
 if /i "%SERVER_URL:~0,7%"=="http://" set "CURL_CA_FLAG="
 
 echo [SETUP] Verifying security agent binary...
-if exist "%~dp0exam_proctor_agent.exe" (
-    copy /y "%~dp0exam_proctor_agent.exe" "%STATE_DIR%\exam_proctor_agent.exe" >nul
-) else if exist "%~dp0client_agent\dist\exam_proctor_agent.exe" (
+if exist "%~dp0client_agent\dist\exam_proctor_agent.exe" (
     copy /y "%~dp0client_agent\dist\exam_proctor_agent.exe" "%STATE_DIR%\exam_proctor_agent.exe" >nul
+) else if exist "%~dp0exam_proctor_agent.exe" (
+    copy /y "%~dp0exam_proctor_agent.exe" "%STATE_DIR%\exam_proctor_agent.exe" >nul
 ) else (
     del /q "%STATE_DIR%\exam_proctor_agent.exe" >nul 2>&1
     curl -s -f %CURL_CA_FLAG% "%SERVER_URL%api/kiosk/exam_proctor_agent.exe" -o "%STATE_DIR%\exam_proctor_agent.exe"
@@ -155,7 +155,7 @@ if not defined AGENT_CMD (
     echo [ERROR] The Exam Proctor Agent binary could not be verified.
     echo Please ensure the entire ZIP file was extracted or contact your invigilator.
     pause
-    exit /b 1
+    goto :early_abort
 )
 :agent_ready
 
@@ -191,7 +191,7 @@ if defined REMOTE_HINT (
     echo   Examinations must be taken directly on the physical console display.
     echo ===============================================================================
     pause
-    exit /b 1
+    goto :early_abort
 )
 
 if not defined ROLL (
@@ -230,7 +230,7 @@ if "%REG_ERR_CODE%"=="403" (
         echo   !REG_ERR_MSG!
         echo ===============================================================================
         pause
-        exit /b 1
+        goto :early_abort
     )
 )
 if not defined REG_RESULT (
@@ -238,7 +238,7 @@ if not defined REG_RESULT (
     if !REG_TRIES! lss 5 goto :register
     echo [ERROR] Maximum registration attempts exceeded. Call invigilator.
     pause
-    exit /b 1
+    goto :early_abort
 )
 echo [AGENT] Registered successfully for examination.
 
@@ -259,7 +259,7 @@ if defined VM_HINT (
         echo   Please close this VM and launch the exam directly from your physical laptop.
         echo ===============================================================================
         pause
-        exit /b 1
+        goto :early_abort
     )
 )
 del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
@@ -448,6 +448,9 @@ reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 58 /
 if not exist "%STATE_DIR%\orig_touchpad.reg" (
     reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "%STATE_DIR%\orig_touchpad.reg" /y >nul 2>&1
 )
+if not exist "%STATE_DIR%\orig_touchpad_hklm.reg" (
+    reg export "HKLM\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "%STATE_DIR%\orig_touchpad_hklm.reg" /y >nul 2>&1
+)
 reg add "HKCU\Control Panel\Desktop" /v TouchGestureSetting /t REG_DWORD /d 0 /f >nul 2>&1
 for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "HKLM\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad") do (
     reg add %%R /v ThreeFingerSlideEnabled /t REG_DWORD /d 0 /f >nul 2>&1
@@ -580,16 +583,9 @@ timeout /t 2 >nul
 powershell -NoProfile -Command "$a = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }; if ($a) { exit 0 } else { exit 1 }"
 if errorlevel 1 (
     echo [ERROR] Security agent exited unexpectedly on startup. Aborting launch without deleting installer files.
-    if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
-        call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent
-    ) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
-        call "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent
-    ) else (
-        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
-        start explorer.exe >nul 2>&1
-    )
+    set "PRESERVE_INSTALLER=1"
     pause
-    exit /b 1
+    goto :cleanup
 )
 
 :: ---- 6. Locate Google Chrome Browser ----------------------------------------
@@ -608,6 +604,7 @@ if not defined BROWSER (
     echo         Please install Google Chrome and re-run this launcher.
     echo ===============================================================================
     echo.
+    set "PRESERVE_INSTALLER=1"
     pause
     goto :cleanup
 )
@@ -764,6 +761,10 @@ for %%H in (HKLM HKCU) do (
     reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
     reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
     reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
+    reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v HideFastUserSwitching /f >nul 2>&1
+    reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v NoLogoff /f >nul 2>&1
+    reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogoff /f >nul 2>&1
+    reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDesktop /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /f >nul 2>&1
@@ -848,8 +849,14 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v FourFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v EnableEdgy /t REG_DWORD /d 1 /f >nul 2>&1
 )
-:: Restore ELAN SmartPad (ETDCtrl.exe) Multi-Finger Gestures
-for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture") do (
+if exist "%STATE_DIR%\orig_touchpad.reg" (
+    reg import "%STATE_DIR%\orig_touchpad.reg" >nul 2>&1
+)
+if exist "%STATE_DIR%\orig_touchpad_hklm.reg" (
+    reg import "%STATE_DIR%\orig_touchpad_hklm.reg" >nul 2>&1
+)
+:: Restore ELAN SmartPad (ETDCtrl.exe) Multi-Finger Gestures (HKCU and HKLM)
+for %%R in ("HKCU\Software\Elantech\SmartPad" "HKCU\Software\Elantech\Gesture" "HKLM\Software\Elantech\SmartPad" "HKLM\Software\Elantech\Gesture") do (
     reg add %%R /v ThreeFinger_Swipe_Enable /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFinger_Tap_Enable /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerMove_Enable /t REG_DWORD /d 1 /f >nul 2>&1
@@ -963,7 +970,8 @@ if exist "%ProgramData%\ExamProctor" rmdir /s /q "%ProgramData%\ExamProctor" >nu
 if exist "%ProgramData%\UAIExam" rmdir /s /q "%ProgramData%\UAIExam" >nul 2>&1
 if exist "%USERPROFILE%\.uai_exam\finished*.flag" del /f /q "%USERPROFILE%\.uai_exam\finished*.flag" >nul 2>&1
 
-:: Clean up extracted files, downloaded ZIPs, and extracted folder (safe guard: never touch development repository)
+:: Clean up extracted files, downloaded ZIPs, and extracted folder (safe guard: never touch development repository or error preserve mode)
+if "%PRESERVE_INSTALLER%"=="1" goto :preserve_end
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
     set "SELF_BAT=%~f0"
     set "FOLDER=%~dp0"
@@ -1004,8 +1012,14 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
     exit /b
 )
 
+:preserve_end
 echo [DONE] Workstation unlocked and cleaned up successfully.
 echo        All exam files and agent binaries have been removed.
 echo        You may collect your belongings and exit the examination hall.
 ping -n 4 127.0.0.1 >nul
 exit /b
+
+:early_abort
+sc config chromoting start= demand >nul 2>&1
+netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" >nul 2>&1
+exit /b 1

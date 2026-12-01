@@ -497,6 +497,7 @@ def test_student_realtime_lock_push(client, fac, live_slot):
     )
     client.post("/api/student/start", headers=h)
     token = h["Authorization"].split()[1]
+    verified = False
     try:
         with client.websocket_connect(f"/ws/student?token={token}") as ws:
             assert ws.receive_json()["type"] == "state"
@@ -519,12 +520,14 @@ def test_student_realtime_lock_push(client, fac, live_slot):
                 if m["type"] == "unlocked":
                     break
             assert m["type"] == "unlocked"
+            verified = True
             try:
                 ws.close()
             except Exception:
                 pass
     except CancelledError:
         pass
+    assert verified
 
 
 def test_faculty_ws_receives_anomalies(client, fac, live_slot):
@@ -537,6 +540,7 @@ def test_faculty_ws_receives_anomalies(client, fac, live_slot):
     )
     client.post("/api/student/start", headers=h)
     token = fac["Authorization"].split()[1]
+    verified = False
     try:
         with client.websocket_connect(
             f"/ws/faculty?token={token}&slot_id={live_slot['id']}"
@@ -557,12 +561,14 @@ def test_faculty_ws_receives_anomalies(client, fac, live_slot):
                 m["telemetry"]["event_type"] == "TAB_SWITCH"
                 and m["telemetry"]["severity"] == "HIGH"
             )
+            verified = True
             try:
                 ws.close()
             except Exception:
                 pass
     except CancelledError:
         pass  # Starlette TestClient portal exit timing on Windows
+    assert verified
 
 
 def test_viva_pause_freezes_timer(client, live_slot):

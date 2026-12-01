@@ -927,7 +927,7 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
           />
         ) : (
           <PaperSetEditor
-            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}-${currentSet?.updated_at || 'v1'}`}
+            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}`}
             slot={slot}
             active={active}
             initialSet={currentSet}

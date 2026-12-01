@@ -297,14 +297,17 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
                 if "candidate_changed" in unlock_events:
                     break
             assert "candidate_changed" in unlock_events
+            fac_verified = True
             try:
                 fac_ws.close()
             except Exception:
                 pass
     except (concurrent.futures.CancelledError, asyncio.CancelledError):
         pass
+    assert fac_verified
 
     # Open Student WS
+    stu_verified = False
     try:
         with client.websocket_connect(f"/ws/student?token={stu_token}") as stu_ws:
             # Initial message is state
@@ -316,12 +319,14 @@ def test_student_and_faculty_ws_contracts(client, fac, parity_slot):
             stu_ws.send_json({"type": "ping"})
             pong_msg = _recv(stu_ws)
             assert pong_msg and pong_msg["type"] == "pong"
+            stu_verified = True
             try:
                 stu_ws.close()
             except Exception:
                 pass
     except (concurrent.futures.CancelledError, asyncio.CancelledError):
         pass
+    assert stu_verified
 
 
 def test_dual_websocket_realtime_anomaly_and_unlock_sync(client, fac, parity_slot):

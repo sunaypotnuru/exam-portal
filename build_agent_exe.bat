@@ -26,11 +26,14 @@ if %errorlevel% neq 0 (
 
 :: 2. Upgrade pip and install/verify PyInstaller
 echo [1/5] Checking PyInstaller installation...
-python -m pip install --upgrade pyinstaller >nul 2>&1
+python -m PyInstaller --version >nul 2>&1
 if %errorlevel% neq 0 (
-    echo [ERROR] Failed to install or upgrade PyInstaller via pip.
-    pause
-    exit /b 1
+    python -m pip install --upgrade pyinstaller >nul 2>&1
+    if %errorlevel% neq 0 (
+        echo [ERROR] Failed to install or verify PyInstaller via pip.
+        pause
+        exit /b 1
+    )
 )
 
 :: 3. Prepare paths and clean stale build artifacts

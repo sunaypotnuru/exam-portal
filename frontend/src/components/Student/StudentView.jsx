@@ -636,6 +636,12 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       return n;
     });
   };
+  const lastCodeTabRef = useRef(null);
+  useEffect(() => {
+    if (activeFile && activeFile !== PREVIEW_TAB) {
+      lastCodeTabRef.current = activeFile;
+    }
+  }, [activeFile]);
   const openPreview = useCallback((p) => {
     const target = p || (isPreviewable(activeFile) ? activeFile : (files.find((f) => isPreviewable(f.file_path))?.file_path || 'index.html'));
     setPreviewSourceFile(target);
@@ -644,7 +650,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   }, [activeFile, files]);
   const togglePreview = useCallback(() => {
     if (activeFile === PREVIEW_TAB) {
-      const lastCodeTab = tabs.find((t) => t !== PREVIEW_TAB) || (contents[previewSourceFile] !== undefined ? previewSourceFile : null);
+      const lastCodeTab =
+        (lastCodeTabRef.current && tabs.includes(lastCodeTabRef.current) ? lastCodeTabRef.current : null)
+        || tabs.find((t) => t !== PREVIEW_TAB)
+        || (contents[previewSourceFile] !== undefined ? previewSourceFile : null);
       setActiveFile(lastCodeTab);
     } else {
       openPreview(isPreviewable(activeFile) ? activeFile : previewSourceFile);
@@ -1136,7 +1145,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const handleResetCode = () => {
     if (!activeFile || readOnly.includes(activeFile)) return;
     const currentLangKey = runLang(activeFile) || monacoLang(activeFile);
-    const original = boilerplatesRef.current[activeFile] || (LANG_TEMPLATES[currentLangKey] || '');
+    const original = boilerplatesRef.current[activeFile] ?? (LANG_TEMPLATES[currentLangKey] || '');
     setConfirmModal({
       title: 'Reset Template Code',
       message: `Reset "${activeFile}" back to initial template code? Any unsaved edits will be discarded.`,
@@ -1545,7 +1554,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                     <div className="ide-question-samples">
                       <div className="sample-title">Sample Test Cases</div>
                       <div className="sample-cards">
-                        {(activeQ?.test_cases || paper.test_cases).filter((tc) => !tc.hidden).slice(0, 3).map((tc, idx) => (
+                        {(activeQ?.test_cases?.length ? activeQ.test_cases : paper.test_cases).filter((tc) => !tc.hidden).slice(0, 3).map((tc, idx) => (
                           <div key={idx} className="sample-card">
                             <div className="sample-card-head">
                               <b>Case #{idx + 1}</b> {tc.marks ? <span>({tc.marks} pts)</span> : null}

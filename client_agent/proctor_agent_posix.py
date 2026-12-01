@@ -378,7 +378,7 @@ BLACKLIST_MAC_APPS = {
     "airdroid", "airdroid cast", "apowermirror", "letsview", "airserver", "reflector", "reflector 4",
     "duet", "duet display", "deskreen", "scrcpy", "vysor", "kde connect", "chrome remote desktop",
     # macOS system tools that could aid cheating
-    "activity monitor", "terminal-notifier",
+    "activity monitor", "terminal-notifier", "iphone mirroring", "siri", "preview", "stickies",
     # notes / documents
     "notes", "obsidian", "notion", "bear", "craft", "ulysses",
     "goodnotes", "notability", "devonthink 3",
@@ -458,6 +458,19 @@ BLACKLIST_WINDOW_TITLES = (
     "zen browser", "thorium", "brave", "firefox", "opera", "vivaldi", "tor browser", "arc browser",
     "yandex browser",
 )
+
+_SHORT_TITLE_TOKENS = ("bard", "bing", "warp")
+_SHORT_TITLE_RE = re.compile(r"\b(?:" + "|".join(_SHORT_TITLE_TOKENS) + r")\b")
+_LONG_TITLE_TOKENS = tuple(t for t in BLACKLIST_WINDOW_TITLES if t not in _SHORT_TITLE_TOKENS)
+
+
+def matches_blacklisted_title(low_title: str) -> bool:
+    if not low_title:
+        return False
+    if any(k in low_title for k in _LONG_TITLE_TOKENS):
+        return True
+    return bool(_SHORT_TITLE_RE.search(low_title))
+
 
 BLACKLIST_NAME_PATTERNS = [
     r"cheat\s*engine",
@@ -610,7 +623,7 @@ MAC = {
 }
 MAC_SHIFT, MAC_CTRL, MAC_OPT, MAC_CMD = 0x20000, 0x40000, 0x80000, 0x100000
 _MAC_DIGITS = {MAC[str(d)] for d in range(10)}
-_MAC_FKEYS_BLOCKED = {MAC[k] for k in ("F1", "F3", "F4", "F6", "F7", "F9", "F10", "F11", "F12")}
+_MAC_FKEYS_BLOCKED = {MAC[k] for k in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12")}
 _BLK = "KEYBOARD_TRAP_BLOCKED"
 
 
@@ -722,7 +735,7 @@ def linux_key_policy(code: int, ctrl: bool, shift: bool, alt: bool, meta: bool, 
         return (_BLK, "Ctrl+PageUp/Down blocked", "Switching tabs is not allowed.")
     if ctrl and code in LX_DIGITS:
         return (_BLK, "Ctrl+number tab switch blocked", "Switching tabs is not allowed.")
-    if ctrl and shift and code in (K["DELETE"], K["B"], K["O"], K["Y"], K["T"], K["N"], K["W"]):
+    if ctrl and shift and code in (K["DELETE"], K["B"], K["O"], K["Y"], K["T"], K["N"], K["W"], K["M"]):
         return (_BLK, "Ctrl+Shift browser shortcut blocked", "That shortcut is disabled.")
     if ctrl and code in (K["T"], K["N"], K["W"], K["Q"], K["L"]):
         return (_BLK, "Ctrl browser shortcut blocked", "That shortcut is disabled.")
@@ -868,7 +881,7 @@ def _euid() -> int:
     return getattr(os, "geteuid", lambda: 1)()
 
 
-def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool = True) -> Tuple[int, str]:
+def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool = True, input_data: Any = None) -> Tuple[int, str]:
     """Run a helper command; never raises. When root, desktop tools run as the logged-in user."""
     if as_user and _euid() == 0 and os.environ.get("SUDO_USER") and os.environ["SUDO_USER"] != "root":
         sudo_user = os.environ["SUDO_USER"]
@@ -888,8 +901,14 @@ def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool
         else:
             cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
     try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, text=text)
-        return r.returncode, (r.stdout or "").strip()
+        kwargs: Dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "timeout": timeout}
+        if input_data is not None:
+            kwargs["input"] = input_data if text else (input_data.encode("utf-8") if isinstance(input_data, str) else input_data)
+        else:
+            kwargs["text"] = text
+        r = subprocess.run(cmd, **kwargs)
+        out = r.stdout or ("" if text else b"")
+        return r.returncode, (out if isinstance(out, str) else out.decode("utf-8", errors="ignore")).strip()
     except (OSError, subprocess.SubprocessError):
         return 127, ""
 
@@ -1000,7 +1019,7 @@ def is_kiosk_chrome_process(pid: int, server_host: str = "") -> bool:
     tokens = cmd.split()
     if "--kiosk" in tokens or any(t.startswith("--kiosk=") for t in tokens):
         return True
-    if any(t.startswith("--user-data-dir=") and "kiosk_profile" in t for t in tokens):
+    if "--user-data-dir=" in cmd and "kiosk_profile" in cmd:
         return True
     if server_host and server_host.lower() in cmd and ("--kiosk" in cmd or "kiosk=1" in cmd):
         return True
@@ -1271,11 +1290,21 @@ def detect_remote_session() -> str:
             low = (name or "").strip().lower()
             base = os.path.basename(path or "").strip().lower()
             names = {n for n in (low, base) if n}
-            if IS_MAC and names & {"screensharingd", "screensharingagent", "ardagent", "applevncserver", "anydesk", "teamviewerd", "rustdesk"}:
-                matched = sorted(names & {"screensharingd", "screensharingagent", "ardagent", "applevncserver", "anydesk", "teamviewerd", "rustdesk"})[0]
+            if IS_MAC and names & {
+                "screensharingd", "screensharingagent", "ardagent", "applevncserver",
+                "anydesk", "teamviewerd", "rustdesk", "remoting_me2me_host", "chrome-remote-desktop-host",
+                "remoting_host", "parsec", "parsecd", "splashtop", "splashtop streamer", "nomachine",
+                "nxnode", "todesk", "sunlogin", "deskin", "jumpdesktop",
+            }:
+                matched = sorted(names)[0]
                 return f"macOS Remote Desktop / Screen Sharing ({matched})"
             if IS_LINUX and (
-                names & {"xrdp", "xrdp-sesman", "x11vnc", "wayvnc", "gnome-remote-desktop-daemon", "gnome-remote-d", "anydesk", "teamviewerd", "rustdesk"}
+                names & {
+                    "xrdp", "xrdp-sesman", "x11vnc", "wayvnc", "xvnc", "xtigervnc",
+                    "gnome-remote-desktop-daemon", "gnome-remote-d", "anydesk", "teamviewerd",
+                    "rustdesk", "remoting_me2me_host", "chrome-remote-desktop-host", "remoting_host",
+                    "parsec", "parsecd", "splashtop", "nomachine", "nxnode", "todesk", "sunlogin", "deskin",
+                }
                 or low.startswith("gnome-remote-d")
             ):
                 matched = base or low
@@ -1387,7 +1416,7 @@ class AudioPosix:
 
     def get(self) -> Tuple[float, bool]:
         if IS_MAC:
-            _rc, out = _run(["osascript", "-e", "set s to get volume settings", "-e", "return (output volume of s as string) & \",\" & (output muted of s as string)"])
+            _rc, out = _run(["osascript", "-e", "set s to get volume settings", "-e", "return (output volume of s as string) & \",\" & (output muted of s as string)"], as_user=True)
             vol, _, muted = out.partition(",")
             return float(vol or 100) / 100.0, muted.strip().lower() == "true"
         if _have("wpctl"):
@@ -1402,7 +1431,7 @@ class AudioPosix:
     def set(self, level: float, muted: bool) -> None:
         pct = max(0, min(150, int(round(level * 100))))
         if IS_MAC:
-            _run(["osascript", "-e", f"set volume output volume {min(pct, 100)}", "-e", f"set volume {'with' if muted else 'without'} output muted"])
+            _run(["osascript", "-e", f"set volume output volume {min(pct, 100)}", "-e", f"set volume {'with' if muted else 'without'} output muted"], as_user=True)
         elif _have("wpctl"):
             _run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"], as_user=True)
             _run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0"], as_user=True)
@@ -1881,7 +1910,7 @@ def _make_watchdog_class():
             self._guard: Optional[LinuxKeyboardGuard] = None
             self._dock_saved: Dict[str, Optional[str]] = {}
             self._stop_lock = threading.Lock()
-            self._stopped = False
+            self._posix_stopped = False
             try:
                 if self._pos_audio.available():
                     self._pos_vol = self._pos_audio.get()
@@ -2133,27 +2162,38 @@ def _make_watchdog_class():
         def _disambiguate_chrome(self, procs) -> None:
             """Detect and terminate any secondary Chrome instance outside the kiosk session."""
             keep = protected_pids(procs)
-            for pid, _ppid, name, path in procs:
+            kiosk_roots: Set[int] = set()
+            candidates = []
+            for pid, ppid, name, path in procs:
                 if pid in keep:
                     continue
                 low_name = name.lower()
                 base_path = os.path.basename(path).lower() if path else low_name
-                if base_path in ("chrome_crashpad_handler", "google chrome helper", "google chrome helper (renderer)", "google chrome helper (gpu)", "google chrome helper (plugin)"):
+                if base_path == "chrome_crashpad_handler" or base_path.startswith("google chrome helper"):
                     continue
                 bundle = app_bundle_name(path)
                 if any(cand in ("chrome", "google-chrome", "google-chrome-stable", "google chrome") for cand in (low_name, base_path, bundle)):
-                    if not is_kiosk_chrome_process(pid, self._server_host):
-                        success = kill_tree(pid, procs)
-                        if success:
-                            self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile (PID {pid})", throttle_s=5, process=name)
-                            self._speak("Secondary browser window closed.")
-                            self._focus_exam_window()
+                    cmd = get_process_cmdline(pid).lower()
+                    if "--type=" in cmd:
+                        continue  # Chrome renderer/gpu/utility/zygote helper child
+                    if is_kiosk_chrome_process(pid, self._server_host):
+                        kiosk_roots.add(pid)
+                    else:
+                        candidates.append((pid, ppid, name))
+            for pid, ppid, name in candidates:
+                if ppid in kiosk_roots:
+                    continue
+                success = kill_tree(pid, procs)
+                if success:
+                    self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile (PID {pid})", throttle_s=5, process=name)
+                    self._speak("Secondary browser window closed.")
+                    self._focus_exam_window()
 
         def _check_foreground(self) -> None:
             name, title = self._foreground()
             self._fg_name = name
             low_title = title.lower() if title else ""
-            if low_title and any(k in low_title for k in BLACKLIST_WINDOW_TITLES):
+            if low_title and matches_blacklisted_title(low_title) and not self._is_exam_title(title):
                 if IS_MAC:
                     _run(["osascript", "-e", 'tell application "System Events" to set frontProc to name of first application process whose frontmost is true\ntell application frontProc to close front window'], timeout=3)
                 elif self._fg_supported:
@@ -2340,10 +2380,7 @@ def _make_watchdog_class():
             if self._clip_tool:
                 for cmd in self._clip_tool:
                     if IS_MAC:
-                        try:
-                            subprocess.run(cmd, input=b"", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-                        except (OSError, subprocess.SubprocessError):
-                            pass
+                        _run(cmd, timeout=2, as_user=True, text=False, input_data=b"")
                     else:
                         _run(cmd, timeout=2, as_user=True)
 
@@ -2614,9 +2651,11 @@ def _make_watchdog_class():
 
         def stop(self) -> None:
             with self._stop_lock:
-                if self._stopped:
+                if self._posix_stopped:
                     return
-                self._stopped = True
+                self._posix_stopped = True
+                # Stop parent watchdog loops BEFORE restoring audio & Dock so background loops cannot re-apply locks
+                super().stop()
                 if self._guard:
                     self._guard.close()
                 if getattr(self, "_tap", None):
@@ -2627,10 +2666,92 @@ def _make_watchdog_class():
                     except Exception:
                         pass
                     self._pos_vol = None
+                if IS_LINUX and _have("amixer"):
+                    _run(["amixer", "-c", "0", "set", "Headphone", "unmute"])
                 self._dock_restore()
-                super().stop()
 
     return PosixWatchdog
+
+
+def restore_posix_dock_state(state_dir: str) -> None:
+    """Restore Dock, Trackpad, GNOME gsettings, xinput, and unmapped panels from dock_state.json."""
+    dock_file = os.path.join(state_dir, "dock_state.json")
+    if not os.path.isfile(dock_file):
+        return
+    try:
+        with open(dock_file, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        return
+    if not saved:
+        return
+    trackpad_domains = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
+    if IS_MAC:
+        for entry, v in saved.items():
+            if ":" not in entry:
+                k = entry
+                if v is None:
+                    _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
+                else:
+                    flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
+                    _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
+                continue
+            prefix, k = entry.split(":", 1)
+            if prefix == "dock":
+                if v is None:
+                    _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
+                else:
+                    flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
+                    _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
+            elif prefix in trackpad_domains:
+                if v is None:
+                    _run(["defaults", "delete", prefix, k], as_user=True)
+                else:
+                    _run(["defaults", "write", prefix, k, "-int", str(v)], as_user=True)
+            elif prefix == "global":
+                if v is None:
+                    _run(["defaults", "delete", "-g", k], as_user=True)
+                else:
+                    _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+            elif prefix == "wm":
+                if v is None:
+                    _run(["defaults", "delete", "com.apple.WindowManager", k], as_user=True)
+                else:
+                    _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+        _run(["killall", "cfprefsd"], as_user=True)
+        _run(["killall", "Dock"], as_user=True)
+        act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+        if os.path.exists(act_settings):
+            _run([act_settings, "-u"], as_user=True)
+    elif IS_LINUX:
+        for entry, v in saved.items():
+            if entry.startswith("gsettings:"):
+                _, schema, k = entry.split(":", 2)
+                if v is not None:
+                    _run(["gsettings", "set", schema, k, v], as_user=True)
+            elif entry.startswith("xinput:"):
+                _, dev_id, prop = entry.split(":", 2)
+                if prop == "Device Enabled":
+                    _run(["xinput", "set-prop", dev_id, "Device Enabled", "1"], as_user=True)
+                elif prop == "libinput Horizontal Scroll Enabled":
+                    val = str(v).strip() if v is not None else "1"
+                    _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", val or "1"], as_user=True)
+                elif prop == "libinput Scroll Method Enabled":
+                    parts = [p.strip() for p in str(v or "1, 0, 0").split(",") if p.strip()]
+                    if len(parts) < 3:
+                        parts = ["1", "0", "0"]
+                    _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled"] + parts[:3], as_user=True)
+                elif prop == "libinput Tapping Enabled":
+                    _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "1"], as_user=True)
+        unmapped = saved.get("x11:unmapped_panels")
+        if unmapped and _have("xdotool"):
+            for wid in unmapped.split(","):
+                if wid.strip():
+                    _run(["xdotool", "windowmap", wid.strip()], as_user=True)
+    try:
+        os.unlink(dock_file)
+    except OSError:
+        pass
 
 
 def make_watchdog(*args, **kwargs):
@@ -2647,5 +2768,8 @@ def run_policy(action: str, server: str, state_dir: str) -> int:
         print(f"[POLICY] Browser lockdown applied ({len(paths)} file(s)).")
     else:
         paths = policy_restore(state_dir)
-        print(f"[POLICY] Browser lockdown removed ({len(paths)} file(s)).")
+        restore_posix_dock_state(state_dir)
+        if IS_LINUX and _have("amixer"):
+            _run(["amixer", "-c", "0", "set", "Headphone", "unmute"])
+        print(f"[POLICY] Browser lockdown & desktop state removed ({len(paths)} file(s)).")
     return 0
