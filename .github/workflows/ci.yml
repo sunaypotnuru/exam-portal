@@ -156,6 +156,7 @@ jobs:
       - name: Run cross-platform pytest suite (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
+          MPLBACKEND=Agg python -c "import matplotlib.font_manager" 2>/dev/null || true
           python -m pytest tests/ \
             --ignore=tests/test_docker_comprehensive.py \
             --ignore=tests/test_docker_privilege_and_runtime.py \

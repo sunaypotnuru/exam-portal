@@ -44,7 +44,10 @@ RUN find /etc/apt -type f -exec sed -i 's|http://|https://|g' {} + \
 
 WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
-RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r /app/backend/requirements.txt
+RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r /app/backend/requirements.txt \
+    && mkdir -p /opt/uai_mpl_cache \
+    && (MPLBACKEND=Agg MPLCONFIGDIR=/opt/uai_mpl_cache python3 -c "import matplotlib.font_manager" 2>/dev/null || true) \
+    && chmod -R a+rX /opt/uai_mpl_cache
 
 COPY backend/ /app/backend/
 COPY agent/ /app/agent/

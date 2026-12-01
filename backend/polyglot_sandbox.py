@@ -827,6 +827,30 @@ def _prepare_workspace_locked(
         if _contained(wdir, sub_path.parent):
             sub_path.mkdir(mode=0o700, parents=True, exist_ok=True)
 
+    _mpl_cache = wdir / ".cache"
+    if _contained(wdir, _mpl_cache) and _mpl_cache.is_dir() and not any(_mpl_cache.glob("fontlist-*.json")):
+        for _cand_dir in (
+            Path("/opt/uai_mpl_cache"),
+            Path.home() / ".matplotlib",
+            Path.home() / ".cache" / "matplotlib",
+        ):
+            try:
+                if _cand_dir.is_dir():
+                    _fonts = list(_cand_dir.glob("fontlist-*.json"))
+                    if _fonts:
+                        for _f in _fonts:
+                            _dst = _mpl_cache / _f.name
+                            if not _dst.exists():
+                                shutil.copy2(_f, _dst)
+                                if uid is not None:
+                                    try:
+                                        os.lchown(_dst, uid, uid)
+                                    except OSError:
+                                        pass
+                        break
+            except OSError:
+                pass
+
     if uid is not None:
         _skip_owned_cache = {".build", ".cache", ".tmp"}
         for root, dirs, fnames in os.walk(wdir):
