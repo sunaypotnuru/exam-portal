@@ -298,7 +298,18 @@ class SqlEngines:
         self._provisioned: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
         self._status_cache: Dict[str, Tuple[float, bool, str]] = {}
         self._lock = threading.Lock()
+        self._key_locks: Dict[Tuple[str, str, str], threading.RLock] = {}
         self._pg_hardened = False
+
+    def _lock_for(self, key: Tuple[str, str, str]) -> threading.RLock:
+        with self._lock:
+            lk = self._key_locks.get(key)
+            if lk is None:
+                if len(self._key_locks) > 4096:
+                    self._key_locks.clear()
+                lk = threading.RLock()
+                self._key_locks[key] = lk
+            return lk
 
     # ------------------------------------------------------------------ status
     def status(self, dialect: str, force: bool = False) -> Tuple[bool, str]:
@@ -372,7 +383,10 @@ class SqlEngines:
     # ------------------------------------------------------------------ provisioning
     def provision(self, dialect: str, slot_id: str, roll: str) -> Dict[str, Any]:
         key = (dialect, slot_id, roll.upper())
-        with self._lock:
+        cached_prov = self._provisioned.get(key)
+        if cached_prov is not None:
+            return cached_prov
+        with self._lock_for(key):
             if key in self._provisioned:
                 return self._provisioned[key]
             db_name, user, password = _names(slot_id, roll)
@@ -400,24 +414,19 @@ class SqlEngines:
                             "ALTER USER %s@'%%' IDENTIFIED BY %s", (user, password)
                         )
                         try:
-                            # Use parameterized user (validated above for identifier safety)
                             cur.execute(
-                                "ALTER USER %s@'%%' WITH MAX_USER_CONNECTIONS 8 MAX_STATEMENT_TIME 15",
+                                "ALTER USER %s@'%%' WITH MAX_USER_CONNECTIONS 4",
                                 (user,),
                             )
                         except Exception:
-                            try:
-                                cur.execute(
-                                    "ALTER USER %s@'%%' WITH MAX_USER_CONNECTIONS 8",
-                                    (user,),
-                                )
-                            except Exception:
-                                pass
-                        # Database name in GRANT must be backtick-quoted (MySQL limitation)
+                            pass
+                        # Database name in GRANT must be backtick-quoted; omit EVENT to prevent background jobs
                         cur.execute(
-                            f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO %s@'%%'", (user,)
+                            f"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, "
+                            f"REFERENCES, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, "
+                            f"EXECUTE, TRIGGER ON `{db_name}`.* TO %s@'%%'",
+                            (user,),
                         )
-                        cur.execute("FLUSH PRIVILEGES")
                 finally:
                     conn.close()
                 creds = {
@@ -432,16 +441,17 @@ class SqlEngines:
                 try:
                     cur = conn.cursor()
                     if not self._pg_hardened:
-                        for maint in (POSTGRES_DB, "postgres", "template1"):
-                            try:
-                                # Validate maintenance database names
-                                if _validate_identifier(maint):
-                                    cur.execute(
-                                        f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC'
-                                    )
-                            except Exception:
-                                pass
-                        self._pg_hardened = True
+                        with self._lock_for((dialect, slot_id, roll.upper())):
+                            if not self._pg_hardened:
+                                for maint in (POSTGRES_DB, "postgres", "template1"):
+                                    try:
+                                        if _validate_identifier(maint):
+                                            cur.execute(
+                                                f'REVOKE CONNECT ON DATABASE "{maint}" FROM PUBLIC'
+                                            )
+                                    except Exception:
+                                        pass
+                                self._pg_hardened = True
                     cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (user,))
                     if cur.fetchone():
                         # CRITICAL-001 FIX: Use psycopg2's sql.Identifier for role names
@@ -449,7 +459,7 @@ class SqlEngines:
                         from psycopg2 import sql
 
                         cur.execute(
-                            sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD %s").format(
+                            sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD %s CONNECTION LIMIT 4").format(
                                 sql.Identifier(user)
                             ),
                             (password,),
@@ -459,7 +469,7 @@ class SqlEngines:
 
                         cur.execute(
                             sql.SQL(
-                                "CREATE ROLE {} WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8"
+                                "CREATE ROLE {} WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 4"
                             ).format(sql.Identifier(user)),
                             (password,),
                         )
@@ -518,7 +528,7 @@ class SqlEngines:
                 f"SQL identifier validation failed for slot={slot_id}, roll={roll}"
             )
 
-        with self._lock:
+        with self._lock_for((dialect, slot_id, roll.upper())):
             if dialect == "mysql":
                 conn = self._mysql_admin()
                 try:
@@ -763,8 +773,17 @@ class SqlEngines:
                 )
                 return res.stdout if res.returncode == 0 and res.stdout else None
             if dialect == "sqlite" and wdir is not None:
+                if wdir.is_symlink():
+                    return None
                 f = wdir / "lab_workspace.sqlite"
                 if f.is_file() and not f.is_symlink():
+                    # Open safely with O_NOFOLLOW before checkpoint/read on POSIX
+                    if os.name != "nt" and hasattr(os, "O_NOFOLLOW"):
+                        try:
+                            fd = os.open(str(f), os.O_RDONLY | os.O_NOFOLLOW)
+                            os.close(fd)
+                        except OSError:
+                            return None
                     try:
                         import sqlite3
 
@@ -773,6 +792,17 @@ class SqlEngines:
                         c.close()
                     except Exception:
                         pass
+                    if os.name != "nt" and hasattr(os, "O_NOFOLLOW"):
+                        fd = os.open(str(f), os.O_RDONLY | os.O_NOFOLLOW)
+                        try:
+                            with os.fdopen(fd, "rb") as fh:
+                                return fh.read()
+                        except Exception:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                            return None
                     return f.read_bytes()
                 return None
         except Exception as exc:
@@ -781,3 +811,25 @@ class SqlEngines:
 
 
 sql_engines = SqlEngines()
+
+
+_SQL_UNSAFE_CMD_RE = re.compile(
+    r"(?im)^[ \t]*(?:"
+    r"\\!"
+    r"|\\(?:i|ir|o|w|cd|setenv|copy|gexec)\b"
+    r"|system\b"
+    r"|source\b"
+    r"|\.(?:shell|system|read|open|save|cd|once|output|import|excel)\b"
+    r"|set\s+(?:session\s+|local\s+)?(?:max_statement_time|statement_timeout)\b"
+    r")"
+)
+
+
+def sanitize_sql_script(sql_text: str) -> str:
+    """Reject client-side shell escapes / local file commands in student SQL scripts."""
+    for lineno, line in enumerate(sql_text.splitlines(), 1):
+        if _SQL_UNSAFE_CMD_RE.match(line):
+            raise ValueError(
+                f"Disallowed SQL client directive on line {lineno}: {line.strip()[:80]}"
+            )
+    return sql_text

@@ -201,8 +201,19 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
           gap: '8px',
         }}
       >
-        <Lock size={11} color="#00e8c6" />
-        <span style={{ color: isDark ? '#94a3b8' : '#334155', fontFamily: "'JetBrains Mono', Consolas, monospace" }}>
+        <Lock size={11} color="#00e8c6" style={{ flexShrink: 0 }} />
+        <span
+          title={`http://localhost:3000/${activeFile || 'index.html'}`}
+          style={{
+            color: isDark ? '#94a3b8' : '#334155',
+            fontFamily: "'JetBrains Mono', Consolas, monospace",
+            minWidth: 0,
+            flex: 1,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
           http://localhost:3000/{activeFile || 'index.html'}
         </span>
         {isFixed && (

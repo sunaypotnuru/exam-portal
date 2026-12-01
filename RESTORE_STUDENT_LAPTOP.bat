@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions DisableDelayedExpansion
 title UAI Exam Workstation Restoration Utility
 color 0a
 
@@ -24,15 +24,18 @@ set "RESTART_EXP=1"
 set "KILL_AGENT=1"
 set "IS_ELEV=0"
 for %%A in (%*) do (
-    if /i "%%A"=="--silent" set "SILENT=1"
-    if /i "%%A"=="/silent" set "SILENT=1"
-    if /i "%%A"=="-s" set "SILENT=1"
-    if /i "%%A"=="--restart-explorer" set "RESTART_EXP=1"
-    if /i "%%A"=="/restart-explorer" set "RESTART_EXP=1"
-    if /i "%%A"=="--no-restart-explorer" set "RESTART_EXP=0"
-    if /i "%%A"=="--no-kill-agent" set "KILL_AGENT=0"
-    if /i "%%A"=="--elevated" set "IS_ELEV=1"
+    if /i "%%~A"=="--silent" set "SILENT=1"
+    if /i "%%~A"=="/silent" set "SILENT=1"
+    if /i "%%~A"=="-s" set "SILENT=1"
+    if /i "%%~A"=="--restart-explorer" set "RESTART_EXP=1"
+    if /i "%%~A"=="/restart-explorer" set "RESTART_EXP=1"
+    if /i "%%~A"=="--no-restart-explorer" set "RESTART_EXP=0"
+    if /i "%%~A"=="--no-kill-agent" set "KILL_AGENT=0"
+    if /i "%%~A"=="--elevated" set "IS_ELEV=1"
 )
+set "ELEV_SELF=%~f0"
+set "ELEV_ARGS=%*"
+setlocal EnableExtensions EnableDelayedExpansion
 
 if not "%SILENT%"=="1" cls
 if not "%SILENT%"=="1" echo ===============================================================================
@@ -80,10 +83,8 @@ if "%SILENT%"=="1" goto :after_elevation
 if "%IS_ELEV%"=="1" goto :elevation_fallback
 
 echo [ELEVATION] Requesting Administrator rights for full machine-level restoration...
-set "ELEV_SELF=%~f0"
-set "ELEV_ARGS=%*"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { $p = $env:ELEV_SELF; $a = ($env:ELEV_ARGS -replace '--elevated', '').Trim(); $c = if ($a) { '\"\"' + $p + '\" ' + $a + ' --elevated\"' } else { '\"\"' + $p + '\" --elevated\"' }; Start-Process -FilePath cmd.exe -ArgumentList @('/c', $c) -Verb RunAs } catch { exit 1 }"
+    "try { $q = [char]34; $p = $env:ELEV_SELF; $a = ($env:ELEV_ARGS -replace '(^|\s)--elevated(\s|$)', ' ').Trim(); $inner = if ($a) { $q + $p + $q + ' ' + $a + ' --elevated' } else { $q + $p + $q + ' --elevated' }; $c = $q + $inner + $q; Start-Process -FilePath cmd.exe -ArgumentList @('/c', $c) -Verb RunAs } catch { exit 1 }"
 if !errorLevel! equ 0 exit /b 0
 :elevation_fallback
 echo [NOTICE] Running user-level restoration without Administrator privileges...
@@ -166,11 +167,14 @@ for %%H in (HKLM HKCU) do (
     reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
     reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
     reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
+    reg delete "%%H\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v HideFastUserSwitching /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDesktop /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoViewContextMenu /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWindowsHotKey /f >nul 2>&1
+    reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogoff /f >nul 2>&1
+    reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v ClassicShell /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v NoWinKeys /f >nul 2>&1
     reg delete "%%H\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v NoDesktop /f >nul 2>&1
@@ -233,18 +237,6 @@ for %%R in ("HKCU\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "
     reg add %%R /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v ThreeFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v FourFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v ThreeFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add %%R /v FourFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v EnableEdgy /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R /v AllowEdgeSwipe /t REG_DWORD /d 1 /f >nul 2>&1
 )
@@ -303,15 +295,19 @@ for %%R in ("HKCU\Software\ASUS\ASUS Smart Gesture" "HKLM\Software\ASUS\ASUS Sma
 if "%SILENT%"=="0" echo [7/8] Purging HKEY_USERS overrides across all user accounts...
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     echo %%S | findstr /i "_Classes" >nul || (
+        set "SID_SAFE=%%~nxS"
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v HideFastUserSwitching /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWinKeys /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDesktop /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoViewContextMenu /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoWindowsHotKey /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogoff /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v ClassicShell /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoWinKeys /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoDesktop /f >nul 2>&1
@@ -346,20 +342,12 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSwipeEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerUpAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerDownAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerTapAction /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v EnableEdgy /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v AllowEdgeSwipe /t REG_DWORD /d 1 /f >nul 2>&1
+        if not "!SID_SAFE!"=="" (
+            if exist "%ProgramData%\ExamProctor\orig_acc_!SID_SAFE!.reg" reg import "%ProgramData%\ExamProctor\orig_acc_!SID_SAFE!.reg" >nul 2>&1
+            if exist "%ProgramData%\ExamProctor\orig_tp_!SID_SAFE!.reg" reg import "%ProgramData%\ExamProctor\orig_tp_!SID_SAFE!.reg" >nul 2>&1
+        )
         reg add "%%S\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamAutoRestore /f >nul 2>&1
@@ -391,13 +379,14 @@ net start bthserv >nul 2>&1
 sc config Audiosrv start= auto >nul 2>&1
 net start Audiosrv >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { Get-PnpDevice -Class Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' -or $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds' -or $_.Class -eq 'Bluetooth' -or $_.Class -eq 'AudioEndpoint' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
+    "try { Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 1200; Get-PnpDevice -Class AudioEndpoint, Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' -or ($_.Class -eq 'AudioEndpoint' -and $_.FriendlyName -match 'Headphone|Headset|Earphone|AirPods|Buds') } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
 
 :: Restore Windows Shell auto-restart policy & verify Shell in Winlogon
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /t REG_SZ /d "explorer.exe" /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f >nul 2>&1
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /f >nul 2>&1
 
 :: Import user's exact pre-exam accessibility & touchpad snapshots BEFORE broadcasting SPI/WM_SETTINGCHANGE
 if exist "%ProgramData%\ExamProctor\orig_accessibility.reg" reg import "%ProgramData%\ExamProctor\orig_accessibility.reg" >nul 2>&1
@@ -406,6 +395,18 @@ if exist "%ProgramData%\ExamProctor\orig_touchpad.reg" reg import "%ProgramData%
 if exist "%ProgramData%\UAIExam\orig_touchpad.reg" reg import "%ProgramData%\UAIExam\orig_touchpad.reg" >nul 2>&1
 
 set "DEFER_PURGE_STATEDIR=0"
+set "DEFER_PURGE_UAIEXAM=0"
+if "%KILL_AGENT%"=="1" (
+    powershell -NoProfile -Command "Remove-Item -Path (Join-Path $env:USERPROFILE '.uai_exam\finished*.flag') -Force -ErrorAction SilentlyContinue" >nul 2>&1
+    if exist "%ProgramData%\UAIExam" (
+        echo "%~dp0" | findstr /i "UAIExam" >nul
+        if errorlevel 1 (
+            rmdir /s /q "%ProgramData%\UAIExam" >nul 2>&1
+        ) else (
+            set "DEFER_PURGE_UAIEXAM=1"
+        )
+    )
+)
 if "%KILL_AGENT%"=="1" if exist "%ProgramData%\ExamProctor" (
     echo "%~dp0" | findstr /i "ExamProctor" >nul
     if errorlevel 1 (
@@ -434,8 +435,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 :: Restart Explorer cleanly if requested (default: enabled)
 if "!RESTART_EXP!"=="1" taskkill /F /IM explorer.exe >nul 2>&1
 if "!RESTART_EXP!"=="1" start explorer.exe
-if "!RESTART_EXP!"=="1" powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process 'C:\Windows\explorer.exe' -ErrorAction SilentlyContinue }" >nul 2>&1
+if "!RESTART_EXP!"=="1" powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Invoke-WmiMethod -Class Win32_Process -Name Create -ArgumentList 'C:\Windows\explorer.exe' -ErrorAction SilentlyContinue; Start-Process 'C:\Windows\explorer.exe' -ErrorAction SilentlyContinue }" >nul 2>&1
 if "!DEFER_PURGE_STATEDIR!"=="1" start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'ExamProctor') -Recurse -Force -ErrorAction SilentlyContinue"
+if "!DEFER_PURGE_UAIEXAM!"=="1" start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'UAIExam') -Recurse -Force -ErrorAction SilentlyContinue"
 
 if "%SILENT%"=="1" exit /b 0
 

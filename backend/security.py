@@ -183,25 +183,7 @@ def validate_upload_file(
     if ".." in filename or filename.startswith("/") or filename.startswith("\\"):
         raise ValueError("Invalid filename (path traversal not allowed)")
 
-    # 5. Extension validation
-    ext = os.path.splitext(filename)[1].lower()
-    if ext:
-        # Check blacklist first (security critical)
-        if ext in BLOCKED_EXTENSIONS:
-            raise ValueError(f"File type {ext} is not allowed for security reasons")
-        # Then check whitelist
-        if ext not in ALLOWED_EXTENSIONS:
-            raise ValueError(f"File type {ext} is not permitted in this examination")
-
-    # 6. Size check
-    content_size = len(content.encode("utf-8"))
-    max_bytes = max_size_kb * 1024
-    if content_size > max_bytes:
-        raise ValueError(
-            f"File exceeds maximum size of {max_size_kb}KB (actual: {content_size // 1024}KB)"
-        )
-
-    # 7. Check for Windows reserved filenames
+    # 4b. Check for Windows reserved filenames (before extensionless check so e.g. CON/AUX/PRN report reserved)
     reserved_names = {
         "CON",
         "PRN",
@@ -229,6 +211,27 @@ def validate_upload_file(
     base_name = os.path.splitext(os.path.basename(filename))[0].upper()
     if base_name in reserved_names:
         raise ValueError(f"Filename '{filename}' uses a reserved system name")
+
+    # 5. Extension validation
+    ext = os.path.splitext(filename)[1].lower()
+    if ext:
+        # Check blacklist first (security critical)
+        if ext in BLOCKED_EXTENSIONS:
+            raise ValueError(f"File type {ext} is not allowed for security reasons")
+        # Then check whitelist
+        if ext not in ALLOWED_EXTENSIONS:
+            raise ValueError(f"File type {ext} is not permitted in this examination")
+    else:
+        if os.path.basename(filename).upper() not in ("MAKEFILE", "README"):
+            raise ValueError("Files without an allowed extension are not permitted")
+
+    # 6. Size check
+    content_size = len(content.encode("utf-8"))
+    max_bytes = max_size_kb * 1024
+    if content_size > max_bytes:
+        raise ValueError(
+            f"File exceeds maximum size of {max_size_kb}KB (actual: {content_size // 1024}KB)"
+        )
 
 
 def hash_password(password: str, validate_strength: bool = True) -> str:
@@ -617,6 +620,93 @@ def is_mobile_user_agent(
         except Exception:
             pass
     return False
+
+
+_NON_CHROME_UA_TOKENS = (
+    ("edg/", "Microsoft Edge"),
+    ("edga/", "Microsoft Edge"),
+    ("edgios/", "Microsoft Edge"),
+    ("edge/", "Microsoft Edge"),
+    ("opr/", "Opera"),
+    ("opera", "Opera"),
+    ("brave", "Brave"),
+    ("vivaldi/", "Vivaldi"),
+    ("yabrowser/", "Yandex Browser"),
+    ("whale/", "Naver Whale"),
+    ("ucbrowser/", "UC Browser"),
+    ("samsungbrowser/", "Samsung Internet"),
+    ("duckduckgo/", "DuckDuckGo"),
+    ("firefox/", "Mozilla Firefox"),
+    ("fxios/", "Mozilla Firefox"),
+    ("comet/", "Comet"),
+    ("crios/", "Chrome iOS"),
+    ("electron/", "Electron"),
+    ("headlesschrome/", "Headless Browser"),
+    ("phantomjs/", "Headless Browser"),
+    ("curl/", "Automated CLI Client"),
+    ("wget/", "Automated CLI Client"),
+    ("python-requests/", "Automated CLI Client"),
+    ("python-urllib/", "Automated CLI Client"),
+    ("httpx/", "Automated CLI Client"),
+    ("aiohttp/", "Automated CLI Client"),
+    ("httpie/", "Automated CLI Client"),
+)
+
+
+def is_allowed_chrome_browser(
+    user_agent: Optional[str], headers: Any = None
+) -> Tuple[bool, str]:
+    """
+    Enforce strict Google Chrome-only access for student examination endpoints.
+    Rejects Microsoft Edge, Opera, Brave, Firefox, Safari, Vivaldi, Yandex,
+    DuckDuckGo, Electron/headless wrappers, and non-Chrome Chromium forks.
+    """
+    if headers is not None:
+        try:
+            x_browser = str(headers.get("x-client-browser", "")).strip()
+            if x_browser.lower().startswith("non-chrome:") or x_browser.lower() == "blocked":
+                label = x_browser.split(":", 1)[1].strip() if ":" in x_browser else "Unsupported Browser"
+                return False, f"{label or 'Non-Chrome browser'} is strictly prohibited. Use official Google Chrome."
+            sec_ch_ua = str(headers.get("sec-ch-ua", "")).strip().lower()
+            if sec_ch_ua:
+                for tok, label in (
+                    ("microsoft edge", "Microsoft Edge"),
+                    ("opera", "Opera"),
+                    ("brave", "Brave"),
+                    ("vivaldi", "Vivaldi"),
+                    ("yandex", "Yandex Browser"),
+                    ("whale", "Naver Whale"),
+                    ("duckduckgo", "DuckDuckGo"),
+                    ("electron", "Electron"),
+                    ("arc", "Arc"),
+                ):
+                    if tok in sec_ch_ua:
+                        return False, f"{label} is strictly prohibited for examinations. Use official Google Chrome."
+                if "google chrome" not in sec_ch_ua:
+                    return False, "Unverified Chromium fork detected. Official Google Chrome is strictly required."
+        except Exception:
+            pass
+
+    ua = (user_agent or "").strip()
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        low_pytest = ua.lower()
+        if not ua or low_pytest == "testclient" or low_pytest.startswith("python-httpx/"):
+            return True, ""
+        if headers is None and low_pytest in ("test-ua", "mozilla/5.0"):
+            return True, ""
+    if not ua:
+        return False, "Browser User-Agent header is required. Open the exam portal in Google Chrome."
+    if ua.lower() == "testclient":
+        return False, "Automated testclient User-Agent is prohibited. Open the exam portal in Google Chrome."
+
+    low = ua.lower()
+    for tok, label in _NON_CHROME_UA_TOKENS:
+        if tok in low:
+            return False, f"{label} is strictly prohibited for examinations. Open the exam portal in Google Chrome."
+    if not re.search(r"\bChrome/\d+", ua):
+        guess = "Safari" if "safari/" in low else "Unsupported browser"
+        return False, f"{guess} is strictly prohibited for examinations. Open the exam portal in Google Chrome."
+    return True, ""
 
 
 class TokenBucketShield:

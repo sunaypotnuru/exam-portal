@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import hashlib
 import json
 import os
 import posixpath
@@ -35,6 +36,7 @@ import re
 import shutil
 import signal
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -47,6 +49,7 @@ from config import (
     INTERACTIVE_CPU_SECONDS,
     INTERACTIVE_IDLE_SECONDS,
     INTERACTIVE_TIMEOUT_SECONDS,
+    MAX_CONCURRENT_COMPILATIONS,
     MAX_CONCURRENT_EXECUTIONS,
     MAX_OUTPUT_BYTES,
     MEMORY_LIMIT_MB,
@@ -68,14 +71,17 @@ if IS_POSIX:
 _semaphore: Optional[asyncio.Semaphore] = None
 _sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
+_compile_semaphore: Optional[asyncio.Semaphore] = None
+_compile_sem_loop: Optional[asyncio.AbstractEventLoop] = None
+
 _interactive_semaphore: Optional[asyncio.Semaphore] = None
 _interactive_sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
-MAX_INTERACTIVE_SESSIONS = int(os.environ.get("MAX_INTERACTIVE_SESSIONS", "128"))
+MAX_INTERACTIVE_SESSIONS = int(os.environ.get("MAX_INTERACTIVE_SESSIONS", "320"))
 
 
 def _sem() -> asyncio.Semaphore:
-    """Semaphore for CPU-intensive compilation and batch code evaluations."""
+    """Semaphore for batch code evaluations (run phase)."""
     global _semaphore, _sem_loop
     try:
         loop = asyncio.get_running_loop()
@@ -85,6 +91,19 @@ def _sem() -> asyncio.Semaphore:
         _semaphore = asyncio.Semaphore(MAX_CONCURRENT_EXECUTIONS)
         _sem_loop = loop
     return _semaphore
+
+
+def _compile_sem() -> asyncio.Semaphore:
+    """Dedicated CPU/memory semaphore bounding heavy compilation (g++, rustc, javac, tsc, go build)."""
+    global _compile_semaphore, _compile_sem_loop
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if _compile_semaphore is None or _compile_sem_loop is not loop:
+        _compile_semaphore = asyncio.Semaphore(MAX_CONCURRENT_COMPILATIONS)
+        _compile_sem_loop = loop
+    return _compile_semaphore
 
 
 def _interactive_sem() -> asyncio.Semaphore:
@@ -581,13 +600,13 @@ def _manifest_path(slot_id: str, roll: str) -> Path:
     return mdir / f"{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
 
 
-def _read_regular_text_nofollow(path: Path) -> str:
+def _read_regular_bytes_nofollow(path: Path) -> bytes:
     if path.is_symlink():
         raise OSError("Refusing to follow symlink")
     if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
         fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
         try:
-            with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as f:
+            with os.fdopen(fd, "rb") as f:
                 return f.read()
         except Exception:
             try:
@@ -595,7 +614,30 @@ def _read_regular_text_nofollow(path: Path) -> str:
             except OSError:
                 pass
             raise
-    return path.read_text(encoding="utf-8", errors="replace")
+    return path.read_bytes()
+
+
+def _write_regular_bytes_nofollow(path: Path, data: bytes) -> None:
+    if path.is_symlink():
+        path.unlink()
+    if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+        fd = os.open(str(path), flags, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        return
+    path.write_bytes(data)
+
+
+def _read_regular_text_nofollow(path: Path) -> str:
+    return _read_regular_bytes_nofollow(path).decode("utf-8", errors="replace")
 
 
 _workspace_locks: Dict[str, threading.Lock] = {}
@@ -635,7 +677,12 @@ def _prepare_workspace_locked(
     slot_id: str, roll: str, files: List[Dict[str, Any]]
 ) -> Tuple[Path, Optional[int]]:
     wdir = workspace_dir(slot_id, roll)
-    wdir.mkdir(parents=True, exist_ok=True)
+    wdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if IS_POSIX and hasattr(os, "chmod"):
+        try:
+            os.chmod(wdir, 0o700)
+        except OSError:
+            pass
     uid = _uids.uid_for(f"{slot_id}|{roll.upper()}") if CAN_DROP_PRIVS else None
     if IS_POSIX:
         try:
@@ -727,8 +774,14 @@ def _prepare_workspace_locked(
                 pass
         if not _contained(wdir, target):
             continue
-        if not target.exists() or target.read_bytes() != data:
-            target.write_bytes(data)
+        existing_bytes = None
+        if target.exists() and not target.is_symlink():
+            try:
+                existing_bytes = _read_regular_bytes_nofollow(target)
+            except OSError:
+                existing_bytes = None
+        if existing_bytes != data:
+            _write_regular_bytes_nofollow(target, data)
         current.append(rel)
 
     for rel in previous:
@@ -767,18 +820,52 @@ def _prepare_workspace_locked(
             pass
 
     for sub in (".tmp", ".build", ".cache", ".build/java", ".build/ts"):
-        (wdir / sub).mkdir(parents=True, exist_ok=True)
+        _unlink_symlink_parents(wdir, sub + "/_")
+        sub_path = wdir / sub
+        if sub_path.is_symlink():
+            try:
+                sub_path.unlink()
+            except OSError:
+                pass
+        if _contained(wdir, sub_path.parent):
+            sub_path.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     if uid is not None:
+        _skip_owned_cache = {".build", ".cache", ".tmp"}
         for root, dirs, fnames in os.walk(wdir):
-            for name in dirs + fnames:
+            kept_dirs = []
+            for dname in dirs:
+                dp = os.path.join(root, dname)
                 try:
-                    os.lchown(os.path.join(root, name), uid, uid)
+                    d_uid = os.lstat(dp).st_uid
+                    if d_uid != uid:
+                        os.lchown(dp, uid, uid)
+                        kept_dirs.append(dname)
+                    elif dname not in _skip_owned_cache:
+                        kept_dirs.append(dname)
+                except OSError:
+                    kept_dirs.append(dname)
+            dirs[:] = kept_dirs
+            for name in fnames:
+                p = os.path.join(root, name)
+                try:
+                    if os.lstat(p).st_uid != uid:
+                        os.lchown(p, uid, uid)
                 except OSError:
                     pass
-        os.chown(wdir, uid, uid)
+        try:
+            if os.lstat(wdir).st_uid != uid:
+                (getattr(os, "lchown", None) or os.chown)(wdir, uid, uid)
+        except OSError:
+            pass
         os.chmod(wdir, 0o700)
     return wdir, uid
+
+
+def cleanup_candidate_uid(slot_id: str, roll: str) -> None:
+    """Terminate all sandbox processes owned by a candidate's allocated UID (POSIX)."""
+    if CAN_DROP_PRIVS:
+        kill_uid(_uids.uid_for(f"{slot_id}|{roll.upper()}"))
 
 
 def purge_workspace(slot_id: str, roll: Optional[str] = None) -> None:
@@ -884,10 +971,10 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "TF_ENABLE_ONEDNN_OPTS": "0",
         "TF_NUM_INTRAOP_THREADS": "1",
         "TF_NUM_INTEROP_THREADS": "1",
-        "GOCACHE": str(wdir / ".cache" / "go"),
+        "GOCACHE": os.path.join(tempfile.gettempdir(), "uai_go_cache") if os.name == "nt" else str(wdir / ".cache" / "go"),
         "GOPATH": str(wdir / ".cache" / "gopath"),
         "GO111MODULE": "off",
-        "GOMEMLIMIT": f"{min(256, max(64, MEMORY_LIMIT_MB // 2))}MiB",
+        "GOMEMLIMIT": "512MiB" if os.name == "nt" else f"{min(256, max(64, MEMORY_LIMIT_MB // 2))}MiB",
         "OPENBLAS_NUM_THREADS": "1",
         "OMP_NUM_THREADS": "1",
         "MKL_NUM_THREADS": "1",
@@ -944,6 +1031,11 @@ def _make_preexec(
         if limit_memory:
             as_limit = _compute_rlimit_as_bytes()
             limits.append((resource.RLIMIT_AS, (as_limit, as_limit)))
+        else:
+            # Languages with large virtual reservations (JVM/V8/Go/Rust/R) still get a physical heap (DATA) cap
+            data_limit = min(max(int(MEMORY_LIMIT_MB or 512), 512), 2048) * 1024 * 1024
+            if hasattr(resource, "RLIMIT_DATA"):
+                limits.append((resource.RLIMIT_DATA, (data_limit, data_limit)))
         for res, val in limits:
             try:
                 resource.setrlimit(res, val)
@@ -1089,6 +1181,7 @@ async def _run_capture(
     cpu_seconds: int,
     limit_memory: bool,
     candidate_key: Optional[Tuple[str, str]] = None,
+    cleanup_uid: bool = True,
 ) -> Dict[str, Any]:
     """Run a command to completion with output caps and timeouts."""
     import logging
@@ -1201,8 +1294,8 @@ async def _run_capture(
             await asyncio.wait_for(proc.wait(), timeout=1.0)
         except Exception:
             pass
-        if uid is not None:
-            kill_uid(uid, exclude_pid=getattr(proc, "pid", None))
+        if uid is not None and cleanup_uid:
+            await asyncio.to_thread(kill_uid, uid, exclude_pid=getattr(proc, "pid", None))
 
     code = proc.returncode
     stderr = err_buf.decode("utf-8", errors="replace")
@@ -1493,6 +1586,9 @@ class RunPlan:
         self.env: Dict[str, str] = {}
         self.stdin_file: Optional[Path] = None  # feed file content as stdin (SQL)
         self.pre_message = ""
+        self.clean_dirs: List[str] = []
+        self.build_output_paths: List[str] = []
+        self.build_key_file: Optional[str] = None
 
 
 def _sources(wdir: Path, exts: List[str]) -> List[str]:
@@ -1521,8 +1617,8 @@ def build_plan(
     if lang not in LANGUAGES or not spec.get("bin"):
         raise RuntimeError(f"Language '{lang}' is not installed on this exam server.")
 
-    node_heap_mb = min(256, max(64, MEMORY_LIMIT_MB // 2))
-    java_heap_mb = min(256, max(64, MEMORY_LIMIT_MB // 2))
+    node_heap_mb = min(192, max(64, MEMORY_LIMIT_MB // 3))
+    java_heap_mb = min(192, max(64, MEMORY_LIMIT_MB // 3))
 
     if lang == "python":
         plan.run_cmd = [spec["bin"], "-u", entry]
@@ -1538,7 +1634,7 @@ def build_plan(
                 *_preferred_c_std_flags(spec["bin"]),
                 "-D_GNU_SOURCE",
                 "-D_USE_MATH_DEFINES",
-                "-O2",
+                "-O1",
                 "-Wall",
                 "-pipe",
                 *inc_flags,
@@ -1549,20 +1645,26 @@ def build_plan(
                 "-lm",
             ]
         ]
+        plan.build_output_paths = [exe]
+        plan.build_key_file = f"{exe}.buildkey"
         plan.run_cmd = [exe]
     elif lang == "cpp":
         others = _c_family_linked_siblings(entry_rel, wdir, [".cpp", ".cc", ".cxx"])
-        inc_flags = [f"-I{wdir}"]
+        inc_flags = []
+        cpp_std_flags = _preferred_cpp_std_flags(spec["bin"])
+        if os.path.isfile("/opt/uai_pch/bits/stdc++.h.gch") and "-std=gnu++20" in cpp_std_flags:
+            inc_flags.append("-I/opt/uai_pch")
+        inc_flags.append(f"-I{wdir}")
         entry_dir = str(Path(entry).parent)
         if entry_dir != str(wdir):
             inc_flags.append(f"-I{entry_dir}")
         plan.compile_cmds = [
             [
                 spec["bin"],
-                *_preferred_cpp_std_flags(spec["bin"]),
+                *cpp_std_flags,
                 "-D_GNU_SOURCE",
                 "-D_USE_MATH_DEFINES",
-                "-O2",
+                "-O1",
                 "-Wall",
                 "-pipe",
                 *inc_flags,
@@ -1573,11 +1675,16 @@ def build_plan(
                 "-lm",
             ]
         ]
+        plan.build_output_paths = [exe]
+        plan.build_key_file = f"{exe}.buildkey"
         plan.run_cmd = [exe]
     elif lang == "java":
-        out_dir = str(wdir / ".build" / "java" / _safe_component(entry_rel))
-        shutil.rmtree(out_dir, ignore_errors=True)
-        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        out_dir_path = wdir / ".build" / "java" / _safe_component(entry_rel)
+        _unlink_symlink_parents(wdir, f".build/java/{_safe_component(entry_rel)}")
+        if out_dir_path.is_symlink():
+            out_dir_path.unlink(missing_ok=True)
+        out_dir_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        out_dir = str(out_dir_path)
         entry_parent = str(Path(entry).parent)
         sourcepath = (
             f"{wdir}{os.pathsep}{entry_parent}"
@@ -1589,8 +1696,9 @@ def build_plan(
         plan.compile_cmds = [
             [
                 spec["bin"],
-                "-J-Xmx256m",
+                f"-J-Xmx{java_heap_mb}m",
                 "-J-Xss8m",
+                "-J-XX:TieredStopAtLevel=1",
                 "-encoding",
                 "UTF-8",
                 "-sourcepath",
@@ -1600,9 +1708,12 @@ def build_plan(
                 entry,
             ]
         ]
-        src = Path(entry).read_text(encoding="utf-8", errors="replace")
+        src = _read_regular_text_nofollow(Path(entry))
         main_cls = _detect_java_main_class(src, stem)
         java_bin = _sibling_binary(spec["bin"], "java") or "java"
+        plan.clean_dirs = [out_dir]
+        plan.build_output_paths = [os.path.join(out_dir, *main_cls.split(".")) + ".class"]
+        plan.build_key_file = os.path.join(out_dir, ".buildkey")
         plan.run_cmd = [
             java_bin,
             "-Djava.awt.headless=true",
@@ -1621,8 +1732,10 @@ def build_plan(
     elif lang == "typescript":
         ts_safe_comp = _safe_component(os.path.splitext(entry_rel)[0] or "entry")
         ts_out_path = wdir / ".build" / "ts" / ts_safe_comp
-        shutil.rmtree(ts_out_path, ignore_errors=True)
-        ts_out_path.mkdir(parents=True, exist_ok=True)
+        _unlink_symlink_parents(wdir, f".build/ts/{ts_safe_comp}")
+        if ts_out_path.is_symlink():
+            ts_out_path.unlink(missing_ok=True)
+        ts_out_path.mkdir(mode=0o700, parents=True, exist_ok=True)
         out_dir = str(ts_out_path)
         cmd = [
             spec["bin"],
@@ -1644,6 +1757,9 @@ def build_plan(
         if not shutil.which("node"):
             raise RuntimeError("Node.js runtime not installed.")
         cand_js = os.path.join(out_dir, os.path.splitext(entry_rel)[0] + ".js")
+        plan.clean_dirs = [out_dir]
+        plan.build_output_paths = [cand_js]
+        plan.build_key_file = os.path.join(out_dir, ".buildkey")
         plan.run_cmd = [
             shutil.which("node"),
             f"--max-old-space-size={node_heap_mb}",
@@ -1651,11 +1767,18 @@ def build_plan(
         ]
         plan.limit_memory = False
     elif lang == "go":
+        if IS_POSIX:
+            plan.env.setdefault("GOMAXPROCS", "2")
+            plan.env.setdefault("GOMEMLIMIT", "256MiB")
         plan.compile_cmds = [[spec["bin"], "build", "-o", exe, entry]]
+        plan.build_output_paths = [exe]
+        plan.build_key_file = f"{exe}.buildkey"
         plan.run_cmd = [exe]
         plan.limit_memory = False
     elif lang == "rust":
-        plan.compile_cmds = [[spec["bin"], "-O", "--edition", "2021", "-o", exe, entry]]
+        plan.compile_cmds = [[spec["bin"], "-C", "opt-level=0", "-C", "debuginfo=0", "--edition", "2021", "-o", exe, entry]]
+        plan.build_output_paths = [exe]
+        plan.build_key_file = f"{exe}.buildkey"
         plan.run_cmd = [exe]
         plan.limit_memory = False
     elif lang == "php":
@@ -1697,6 +1820,76 @@ def _has_main(path: Path) -> bool:
         return False
 
 
+def _compute_build_signature(wdir: Path, compile_cmds: List[List[str]]) -> str:
+    """Compute a SHA-256 fingerprint of compile commands and workspace source files."""
+    h = hashlib.sha256()
+    h.update(json.dumps(compile_cmds, separators=(",", ":")).encode("utf-8"))
+    source_paths: List[Tuple[str, Path]] = []
+    for root, dirs, fnames in os.walk(wdir):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for fname in sorted(fnames):
+            p = Path(root) / fname
+            if p.is_symlink() or not _contained(wdir, p):
+                continue
+            rel = os.path.relpath(p, wdir).replace("\\", "/")
+            source_paths.append((rel, p))
+    source_paths.sort(key=lambda item: item[0])
+    for rel, p in source_paths:
+        h.update(rel.encode("utf-8"))
+        h.update(b"\x00")
+        try:
+            h.update(p.read_bytes())
+        except OSError:
+            pass
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def _build_cache_hit(wdir: Path, plan: RunPlan, sig: str) -> bool:
+    if not plan.build_key_file or not plan.build_output_paths:
+        return False
+    kf = Path(plan.build_key_file)
+    if kf.is_symlink() or not _contained(wdir, kf) or not kf.is_file():
+        return False
+    try:
+        if kf.read_text(encoding="utf-8").strip() != sig:
+            return False
+    except OSError:
+        return False
+    for out_p_str in plan.build_output_paths:
+        op = Path(out_p_str)
+        if op.is_symlink() or not _contained(wdir, op) or not op.is_file():
+            return False
+    return True
+
+
+def _prepare_build_dirs(
+    wdir: Path, plan: RunPlan, uid: Optional[int], clean_outputs: bool
+) -> None:
+    if clean_outputs:
+        if plan.build_key_file:
+            try:
+                Path(plan.build_key_file).unlink(missing_ok=True)
+            except OSError:
+                pass
+        for d_str in plan.clean_dirs:
+            dp = Path(d_str)
+            if _contained(wdir, dp) and not dp.is_symlink():
+                shutil.rmtree(dp, ignore_errors=True)
+                dp.mkdir(parents=True, exist_ok=True)
+    if uid is not None and hasattr(os, "chown"):
+        bdir = wdir / ".build"
+        if bdir.exists():
+            for root, dirs, fnames in os.walk(bdir):
+                for name in dirs + fnames:
+                    p = os.path.join(root, name)
+                    try:
+                        if os.lstat(p).st_uid != uid:
+                            os.lchown(p, uid, uid)
+                    except OSError:
+                        pass
+
+
 async def compile_plan(
     plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel: str
 ) -> Optional[Dict[str, Any]]:
@@ -1704,116 +1897,137 @@ async def compile_plan(
     import logging
 
     logger = logging.getLogger("polyglot_sandbox")
+    sig = await asyncio.to_thread(_compute_build_signature, wdir, plan.compile_cmds)
+    if await asyncio.to_thread(_build_cache_hit, wdir, plan, sig):
+        logger.debug(f"[COMPILE CACHE HIT] Skipping unchanged build for {entry_rel}")
+        return None
 
-    if uid is not None and hasattr(os, "chown"):
-        bdir = wdir / ".build"
-        if bdir.exists():
-            for root, dirs, fnames in os.walk(bdir):
-                for name in dirs + fnames:
+    async with _compile_sem():
+        # Re-check cache after acquiring compile semaphore in case a concurrent run built it
+        if await asyncio.to_thread(_build_cache_hit, wdir, plan, sig):
+            logger.debug(f"[COMPILE CACHE HIT] Reused recent build for {entry_rel}")
+            return None
+
+        await asyncio.to_thread(_prepare_build_dirs, wdir, plan, uid, True)
+        env = _sandbox_env(wdir, plan.env)
+
+        for idx, cmd in enumerate(plan.compile_cmds, 1):
+            cmd_str = " ".join(cmd[:3]) + "..." if len(cmd) > 3 else " ".join(cmd)
+            logger.info(f"[COMPILE CMD {idx}/{len(plan.compile_cmds)}] {cmd_str}")
+            logger.debug(f"[COMPILE CMD {idx}] Full command: {cmd}")
+
+            compile_start = time.monotonic()
+            res = await _run_capture(
+                cmd,
+                wdir,
+                env,
+                "",
+                COMPILE_TIMEOUT_SECONDS,
+                uid,
+                int(COMPILE_TIMEOUT_SECONDS) + 5,
+                plan.limit_memory,
+            )
+            compile_duration = time.monotonic() - compile_start
+
+            logger.info(
+                f"[COMPILE CMD {idx}] Completed in {compile_duration:.3f}s, Exit code: {res['exit_code']}"
+            )
+
+            if res["exit_code"] != 0:
+                if plan.build_key_file:
                     try:
-                        os.lchown(os.path.join(root, name), uid, uid)
+                        Path(plan.build_key_file).unlink(missing_ok=True)
                     except OSError:
                         pass
-
-    env = _sandbox_env(wdir, plan.env)
-
-    for idx, cmd in enumerate(plan.compile_cmds, 1):
-        cmd_str = " ".join(cmd[:3]) + "..." if len(cmd) > 3 else " ".join(cmd)
-        logger.info(f"[COMPILE CMD {idx}/{len(plan.compile_cmds)}] {cmd_str}")
-        logger.debug(f"[COMPILE CMD {idx}] Full command: {cmd}")
-
-        compile_start = time.monotonic()
-        res = await _run_capture(
-            cmd,
-            wdir,
-            env,
-            "",
-            COMPILE_TIMEOUT_SECONDS,
-            uid,
-            int(COMPILE_TIMEOUT_SECONDS) + 5,
-            plan.limit_memory,
-        )
-        compile_duration = time.monotonic() - compile_start
+                text = (
+                    (res["stdout"] + "\n" + res["stderr"])
+                    .replace(str(wdir) + os.sep, "")
+                    .replace(str(wdir) + "/", "")
+                )
+                logger.error(
+                    f"[COMPILE FAIL {idx}] Exit code: {res['exit_code']}, Output length: {len(text)}"
+                )
+                logger.error(f"[COMPILE OUTPUT {idx}] {text[:1000]}")
+                return {
+                    "success": False,
+                    "phase": "compile",
+                    "stdout": "",
+                    "stderr": text.strip(),
+                    "exit_code": res["exit_code"],
+                    "duration": res["duration"],
+                    "timed_out": res.get("timed_out", False),
+                    "truncated": res.get("truncated", False),
+                    "diagnostics": parse_diagnostics(text, entry_rel),
+                    "is_compile_error": True,
+                }
 
         logger.info(
-            f"[COMPILE CMD {idx}] Completed in {compile_duration:.3f}s, Exit code: {res['exit_code']}"
+            f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded"
         )
 
-        if res["exit_code"] != 0:
-            text = (
-                (res["stdout"] + "\n" + res["stderr"])
-                .replace(str(wdir) + os.sep, "")
-                .replace(str(wdir) + "/", "")
-            )
-            logger.error(
-                f"[COMPILE FAIL {idx}] Exit code: {res['exit_code']}, Output length: {len(text)}"
-            )
-            logger.error(f"[COMPILE OUTPUT {idx}] {text[:1000]}")
-            return {
-                "success": False,
-                "phase": "compile",
-                "stdout": "",
-                "stderr": text.strip(),
-                "exit_code": res["exit_code"],
-                "duration": res["duration"],
-                "timed_out": res.get("timed_out", False),
-                "truncated": res.get("truncated", False),
-                "diagnostics": parse_diagnostics(text, entry_rel),
-                "is_compile_error": True,
-            }
+        def _finalize_build() -> None:
+            # Make compiled binaries executable (only regular files inside wdir; never follow symlinks)
+            if plan.run_cmd:
+                bin_path = Path(plan.run_cmd[0])
+                if (
+                    not bin_path.is_symlink()
+                    and _contained(wdir, bin_path)
+                    and bin_path.is_file()
+                ):
+                    try:
+                        import stat
 
-    logger.info(
-        f"[COMPILE] All {len(plan.compile_cmds)} compilation commands succeeded"
-    )
-
-    # Make compiled binaries executable (only regular files inside wdir; never follow symlinks)
-    if plan.run_cmd:
-        bin_path = Path(plan.run_cmd[0])
-        if (
-            not bin_path.is_symlink()
-            and _contained(wdir, bin_path)
-            and bin_path.is_file()
-        ):
-            try:
-                import stat
-
-                rel_parts = os.path.relpath(
-                    os.path.realpath(bin_path), os.path.realpath(wdir)
-                ).split(os.sep)
-                cur = wdir
-                has_sym = False
-                for part in rel_parts:
-                    cur = cur / part
-                    if cur.is_symlink():
-                        has_sym = True
-                        break
-                if not has_sym:
-                    if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
-                        fd = os.open(str(bin_path), os.O_RDONLY | os.O_NOFOLLOW)
-                        try:
-                            st = os.fstat(fd)
-                            if stat.S_ISREG(st.st_mode):
-                                os.fchmod(
-                                    fd,
-                                    st.st_mode
+                        rel_parts = os.path.relpath(
+                            os.path.realpath(bin_path), os.path.realpath(wdir)
+                        ).split(os.sep)
+                        cur = wdir
+                        has_sym = False
+                        for part in rel_parts:
+                            cur = cur / part
+                            if cur.is_symlink():
+                                has_sym = True
+                                break
+                        if not has_sym:
+                            if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
+                                fd = os.open(str(bin_path), os.O_RDONLY | os.O_NOFOLLOW)
+                                try:
+                                    st = os.fstat(fd)
+                                    if stat.S_ISREG(st.st_mode):
+                                        os.fchmod(
+                                            fd,
+                                            st.st_mode
+                                            | stat.S_IXUSR
+                                            | stat.S_IXGRP
+                                            | stat.S_IXOTH,
+                                        )
+                                finally:
+                                    os.close(fd)
+                            else:
+                                os.chmod(
+                                    str(bin_path),
+                                    os.stat(str(bin_path)).st_mode
                                     | stat.S_IXUSR
                                     | stat.S_IXGRP
                                     | stat.S_IXOTH,
                                 )
-                        finally:
-                            os.close(fd)
-                    else:
-                        os.chmod(
-                            str(bin_path),
-                            os.stat(str(bin_path)).st_mode
-                            | stat.S_IXUSR
-                            | stat.S_IXGRP
-                            | stat.S_IXOTH,
-                        )
-                    logger.info(f"[COMPILE] Made executable: {plan.run_cmd[0]}")
-            except OSError as e:
-                logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
+                    except OSError as e:
+                        logger.warning(f"[COMPILE] Could not chmod {plan.run_cmd[0]}: {e}")
 
+            if plan.build_key_file:
+                try:
+                    kf = Path(plan.build_key_file)
+                    rel_kf = str(kf.relative_to(wdir)).replace("\\", "/")
+                    _unlink_symlink_parents(wdir, rel_kf)
+                    if _contained(wdir, kf) and not kf.is_symlink():
+                        kf.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                        _write_regular_bytes_nofollow(kf, sig.encode("utf-8"))
+                        lchown_fn = getattr(os, "lchown", None) or getattr(os, "chown", None)
+                        if uid is not None and lchown_fn is not None:
+                            lchown_fn(kf, uid, uid)
+                except (OSError, ValueError):
+                    pass
+
+        await asyncio.to_thread(_finalize_build)
     return None
 
 
@@ -1837,6 +2051,7 @@ async def execute(
     sql_ctx_factory: Optional[Callable[[Path], Dict[str, Any]]] = None,
     timeout: Optional[float] = None,
     extra_env: Optional[Dict[str, str]] = None,
+    cleanup_uid: bool = True,
 ) -> Dict[str, Any]:
     import logging
 
@@ -1951,8 +2166,26 @@ async def execute(
         stdin_text = normalize_stdin(stdin_data or "")
         if plan.stdin_file is not None:
             stdin_text = normalize_stdin(
-                plan.stdin_file.read_text(encoding="utf-8", errors="replace")
+                _read_regular_text_nofollow(plan.stdin_file)
             )
+            if lang == "sql":
+                try:
+                    from sql_engines import sanitize_sql_script
+
+                    stdin_text = sanitize_sql_script(stdin_text)
+                except ValueError as sql_err:
+                    return {
+                        "language": lang,
+                        "compiled": False,
+                        "exit_code": 1,
+                        "stdout": "",
+                        "stderr": str(sql_err),
+                        "duration_ms": 0,
+                        "timed_out": False,
+                        "truncated": False,
+                        "artifacts": [],
+                        "error_kind": "SECURITY_POLICY",
+                    }
             logger.info(
                 f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes"
             )
@@ -1974,6 +2207,7 @@ async def execute(
                 int(limit) + 1,
                 plan.limit_memory,
                 candidate_key=(slot_id, roll),
+                cleanup_uid=cleanup_uid,
             )
             run_duration = time.monotonic() - run_start
 
@@ -1998,10 +2232,6 @@ async def execute(
                 exc_info=True,
             )
             raise
-        finally:
-            if uid is not None:
-                logger.debug(f"[CLEANUP] {exec_id} - Killing processes for uid {uid}")
-                kill_uid(uid)
 
         stdout = _scrub(res["stdout"], wdir)
         stderr = _scrub(res["stderr"], wdir)
@@ -2068,7 +2298,7 @@ async def interactive_session(
                 if (lang == "sql" and sql_ctx_factory)
                 else None
             )
-            plan = build_plan(lang, entry_rel, wdir, sql_ctx)
+            plan = await asyncio.to_thread(build_plan, lang, entry_rel, wdir, sql_ctx)
         except Exception as exc:
             await send({"type": "error", "data": f"[SYSTEM] {exc}"})
             return
@@ -2082,8 +2312,7 @@ async def interactive_session(
                     "data": f"Compiling {entry_rel} ({LANGUAGES[lang]['label']})...",
                 }
             )
-            async with _sem():
-                err = await compile_plan(plan, wdir, uid, entry_rel)
+            err = await compile_plan(plan, wdir, uid, entry_rel)
         else:
             err = None
         if err:
@@ -2325,7 +2554,7 @@ async def _pipe_session(
         if proc.returncode is None:
             kill_tree(proc)
         if uid is not None:
-            kill_uid(uid)
+            await asyncio.to_thread(kill_uid, uid)
     try:
         await asyncio.wait_for(proc.wait(), timeout=3)
     except asyncio.TimeoutError:
@@ -2389,18 +2618,21 @@ async def _pty_session(
     last_activity = time.monotonic()
     idle_timed_out = False
     try:
-        proc = subprocess.Popen(
-            plan.run_cmd,
-            cwd=str(wdir),
-            env=env,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            close_fds=True,
-            preexec_fn=_make_preexec(
-                uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, controlling_tty=True
-            ),
-        )
+        def _spawn_pty_child():
+            return subprocess.Popen(
+                plan.run_cmd,
+                cwd=str(wdir),
+                env=env,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                close_fds=True,
+                preexec_fn=_make_preexec(
+                    uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, controlling_tty=True
+                ),
+            )
+
+        proc = await asyncio.to_thread(_spawn_pty_child)
         if slot_id and roll:
             register_active_process(slot_id, roll, proc)
     except Exception as exc:
@@ -2412,6 +2644,7 @@ async def _pty_session(
     os.set_blocking(master, False)
 
     out_q: asyncio.Queue = asyncio.Queue(maxsize=32)
+    eof_event = asyncio.Event()
     _OUTPUT_LIMIT_SENTINEL = object()
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     total = 0
@@ -2480,6 +2713,7 @@ async def _pty_session(
         while True:
             data = await out_q.get()
             if data is None:
+                eof_event.set()
                 return
             if data is _OUTPUT_LIMIT_SENTINEL:
                 if not limit_notified:
@@ -2577,8 +2811,16 @@ async def _pty_session(
 
     async def waiter():
         nonlocal idle_timed_out
+        poll_delay = 0.004
         while proc.poll() is None:
-            await asyncio.sleep(0.5)
+            try:
+                await asyncio.wait_for(eof_event.wait(), timeout=poll_delay)
+                eof_event.clear()
+            except asyncio.TimeoutError:
+                pass
+            if proc.poll() is not None:
+                break
+            poll_delay = min(0.25, poll_delay * 2)
             if time.monotonic() - last_activity > INTERACTIVE_IDLE_SECONDS:
                 idle_timed_out = True
                 try:
@@ -2621,7 +2863,7 @@ async def _pty_session(
         if proc.poll() is None:
             kill_tree(proc)
         if uid is not None:
-            kill_uid(uid)
+            await asyncio.to_thread(kill_uid, uid)
         # Drain remaining output (EIO after child exit ends the reader).
         try:
             await asyncio.wait_for(writer_task, timeout=2)

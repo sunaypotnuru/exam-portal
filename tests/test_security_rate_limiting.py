@@ -10,11 +10,17 @@ and account lockout after repeated failed login attempts.
 import pytest
 import threading
 import time
-from fastapi.testclient import TestClient
-from main import app
 from security import RateLimiter, AccountLockout
 
-client = TestClient(app)
+client = None
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _rate_limit_client(client):
+    g = globals()
+    g["client"] = client
+    yield
+    g["client"] = None
 
 
 class TestAccountLockout:
@@ -272,11 +278,16 @@ class TestMultiLevelRateLimiting:
         ), "Should be blocked by per-slot rate limiter after 200 attempts"
 
     def test_legitimate_user_not_blocked(self):
-        """Legitimate users with correct credentials should not be blocked."""
-        # This test requires a valid exam setup, which may not exist in test env
-        # It's a placeholder to ensure we don't break normal login flow
-        # In real testing, this would use a fixture with actual exam data
-        pass
+        """Legitimate accounts and cleared limiters should never stay blocked."""
+        lockout = AccountLockout(max_failures=5, lockout_minutes=15)
+        roll = "LEGIT001"
+        lockout.record_failure(roll)
+        lockout.record_failure(roll)
+        assert not lockout.is_locked(roll)
+        lockout.clear_lockout(roll)
+        assert not lockout.is_locked(roll)
+        resp = client.get("/api/health")
+        assert resp.status_code == 200
 
     def test_warning_message_near_lockout(self):
         """User should see warning when close to account lockout."""

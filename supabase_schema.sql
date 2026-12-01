@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS public.exam_slots (
     num_sets           INTEGER NOT NULL DEFAULT 4 CHECK (num_sets BETWEEN 1 AND 8),
     allowed_languages  JSONB NOT NULL DEFAULT '[]'::jsonb,
     sql_dialect        TEXT NOT NULL DEFAULT 'mysql' CHECK (sql_dialect IN ('mysql', 'postgresql', 'sqlite')),
-    require_agent      BOOLEAN NOT NULL DEFAULT FALSE,
+    require_agent      BOOLEAN NOT NULL DEFAULT TRUE,
     block_vm           BOOLEAN NOT NULL DEFAULT TRUE,
     auto_lock          BOOLEAN NOT NULL DEFAULT TRUE,
     max_violations     INTEGER NOT NULL DEFAULT 10 CHECK (max_violations BETWEEN 1 AND 1000),
@@ -415,7 +415,7 @@ LEFT JOIN (
 ) t ON t.slot_id = s.id;
 
 CREATE OR REPLACE VIEW public.v_candidate_summary WITH (security_invoker = true) AS
-SELECT c.id, c.slot_id, c.roll_number, c.full_name, c.assigned_set, c.status,
+SELECT c.id, c.slot_id, c.roll_number, c.full_name, c.password_plain, c.assigned_set, c.status,
        c.is_locked, c.lock_reason, c.is_paused, c.pause_started_at, c.paused_total_secs,
        c.extra_mins, c.start_time, c.end_time, c.login_count, c.last_ip, c.last_user_agent,
        c.last_seen_at, c.agent_last_seen_at, c.agent_info, c.violation_points,

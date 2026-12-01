@@ -46,7 +46,7 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
                 type: 'hb',
                 visible: !document.hidden,
                 focus: document.hasFocus(),
-                fs: !!document.fullscreenElement,
+                fs: !!(document.fullscreenElement || document.webkitFullscreenElement),
               }));
             } catch {
               /* ignore */
@@ -67,11 +67,17 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (wsRef.current !== ws) return;
         setConnected(false);
         clearInterval(hbTimer);
         if (closedByUs) return;
+        if (ev?.code === 1008) {
+          window.dispatchEvent(new CustomEvent('uai:student-unauthorized', {
+            detail: ev.reason || 'SESSION_REVOKED: Connection rejected (1008)',
+          }));
+          return;
+        }
         retry += 1;
         reconnectTimer = setTimeout(connect, Math.min(8000, 800 * retry));
       };

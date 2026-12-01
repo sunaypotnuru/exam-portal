@@ -119,7 +119,13 @@ def stress_slot(client, fac):
         client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac).status_code
         == 200
     )
-    return slot
+    try:
+        yield slot
+    finally:
+        client.post(f"/api/faculty/slots/{slot['id']}/complete", headers=fac)
+        client.delete(f"/api/faculty/slots/{slot['id']}", headers=fac)
+        for i in range(N):
+            client.delete(f"/api/faculty/students/UAISTRESS{i:03d}", headers=fac)
 
 
 def _journey(client, i):

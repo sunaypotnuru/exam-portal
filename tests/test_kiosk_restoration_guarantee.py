@@ -91,3 +91,30 @@ def test_release_packaging_includes_restore_student_laptop():
     assert "RESTORE_STUDENT_LAPTOP.bat" in packager_src
     backend_main = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
     assert "RESTORE_STUDENT_LAPTOP.bat" in backend_main
+
+
+def test_launch_kiosk_cleans_stale_finished_flags_before_start():
+    """Verify launchers purge stale finished*.flag across ALL state dirs before starting the agent."""
+    kiosk_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    agent_start_pos = kiosk_bat.index('start "" %AGENT_CMD% --server')
+    for expected_dir in ("%STATE_DIR%", "%ProgramData%\\ExamProctor", "%ProgramData%\\UAIExam", "%USERPROFILE%\\.uai_exam"):
+        clean_snip = f'del /q "{expected_dir}\\finished*.flag"'
+        assert clean_snip in kiosk_bat, f"Missing stale flag cleanup for {expected_dir}"
+        assert kiosk_bat.index(clean_snip) < agent_start_pos
+    assert "$loopTicks -ge 4" in kiosk_bat
+
+    kiosk_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    assert '/tmp/uai_exam/finished*.flag' in kiosk_sh
+    assert '$HOME/.uai_exam"/finished*.flag' in kiosk_sh
+
+
+def test_students_directory_uses_inportal_reset_pw_modal():
+    """Verify Faculty Student Directory resets passwords via an in-portal Modal (no window.prompt)."""
+    students_src = (PROJECT_ROOT / "frontend" / "src" / "components" / "Faculty" / "pages" / "StudentsPage.jsx").read_text(encoding="utf-8")
+    assert "window.prompt" not in students_src
+    assert "dialog === 'reset-pw'" in students_src
+    assert 'f-input-icon' in students_src
+    assert 'f-pw-toggle' in students_src
+    assert 'f-btn f-btn-primary' in students_src
+    assert 'autoComplete="new-password"' in students_src
+    assert 'data-lpignore="true"' in students_src

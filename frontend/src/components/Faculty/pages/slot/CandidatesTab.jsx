@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   UserPlus, Users, Shuffle, Trash2, Search, FileSpreadsheet,
-  Upload, Key, Send, TimerReset, Printer, KeyRound,
+  Upload, Key, Send, TimerReset, Printer, KeyRound, Eye, EyeOff,
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal } from '../../common';
 import { executeWithConfirm } from '../../confirmHelper';
@@ -27,6 +27,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
   const [bulkCsv, setBulkCsv] = useState('');
   const [activeCandidate, setActiveCandidate] = useState(null);
   const [newPw, setNewPw] = useState('');
+  const [showNewPw, setShowNewPw] = useState(true);
   const [extendMins, setExtendMins] = useState('15');
   const [confirmModal, setConfirmModal] = useState(null);
 
@@ -497,7 +498,11 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
           footer={
             <>
               <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
-              <button className="f-btn f-btn-primary" onClick={() => act(() => facultyApi.addCandidate(slot.id, form), `${form.roll_number.toUpperCase()} added`)}>
+              <button
+                className="f-btn f-btn-primary"
+                disabled={!form.roll_number.trim()}
+                onClick={() => act(() => facultyApi.addCandidate(slot.id, { ...form, roll_number: form.roll_number.trim().toUpperCase(), full_name: form.full_name.trim() }), `${form.roll_number.trim().toUpperCase()} added`)}
+              >
                 Add
               </button>
             </>
@@ -505,13 +510,13 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
         >
           <div className="f-grid2">
             <Field label="Roll number *">
-              <input className="mono" value={form.roll_number} onChange={(e) => setForm({ ...form, roll_number: e.target.value.toUpperCase() })} />
+              <input className="mono" autoComplete="off" value={form.roll_number} onChange={(e) => setForm({ ...form, roll_number: e.target.value.toUpperCase() })} />
             </Field>
             <Field label="Full name">
               <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
             </Field>
             <Field label="Password" hint="Required if not in the directory">
-              <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+              <input autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
             </Field>
             <Field label="Paper set">
               <select value={form.assigned_set} onChange={(e) => setForm({ ...form, assigned_set: e.target.value })}>
@@ -625,8 +630,9 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
           width={440}
           footer={
             <>
-              <button className="f-btn" onClick={() => { setDialog(null); setActiveCandidate(null); }}>Cancel</button>
+              <button type="button" className="f-btn" onClick={() => { setDialog(null); setActiveCandidate(null); }}>Cancel</button>
               <button
+                type="button"
                 className="f-btn f-btn-primary"
                 disabled={!newPw.trim()}
                 onClick={() => act(() => facultyApi.resetCandidatePassword(slot.id, activeCandidate.roll_number, newPw.trim()), 'Password reset successfully')}
@@ -637,14 +643,38 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
           }
         >
           <Field label="New Password *">
-            <input
-              type="text"
-              className="mono"
-              autoFocus
-              value={newPw}
-              onChange={(e) => setNewPw(e.target.value)}
-              placeholder="e.g. TempPass@123"
-            />
+            <div className="f-input-icon">
+              <KeyRound size={15} />
+              <input
+                type={showNewPw ? 'text' : 'password'}
+                name="uai_cand_pw_reset"
+                className="mono"
+                style={{ paddingRight: 42 }}
+                autoFocus
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                aria-autocomplete="none"
+                spellCheck={false}
+                value={newPw}
+                onChange={(e) => setNewPw(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newPw.trim()) {
+                    act(() => facultyApi.resetCandidatePassword(slot.id, activeCandidate.roll_number, newPw.trim()), 'Password reset successfully');
+                  }
+                }}
+                placeholder="e.g. TempPass@123"
+              />
+              <button
+                type="button"
+                className="f-pw-toggle"
+                onClick={() => setShowNewPw((v) => !v)}
+                title={showNewPw ? 'Hide password' : 'Show password'}
+                aria-label={showNewPw ? 'Hide password' : 'Show password'}
+              >
+                {showNewPw ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </Field>
         </Modal>
       )}

@@ -80,13 +80,14 @@ function FacultyLogin({ onLogin }) {
         <p className="f-muted">{branding?.institution_name ? `${branding.institution_name} — Official Examination Portal` : 'Official Examination Portal'}</p>
         {error && <div className="f-alert"><AlertCircle size={16} /> {error}</div>}
         <label className="f-field"><span>Faculty email</span>
-          <div className="f-input-icon"><Mail size={15} /><input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@institution.edu" /></div>
+          <div className="f-input-icon"><Mail size={15} /><input type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@institution.edu" /></div>
         </label>
         <label className="f-field"><span>Password</span>
           <div className="f-input-icon">
             <Lock size={15} />
             <input
               type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}

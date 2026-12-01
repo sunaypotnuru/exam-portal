@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FlaskConical, FileSpreadsheet, ShieldCheck, ShieldX, Upload, Eye, Search, RotateCcw, Loader2, AlertTriangle } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast, fmtDateTime } from '../../facultyUtils';
@@ -20,6 +20,13 @@ export default function ResultsTab({ slot, editor, user }) {
   const [q, setQ] = useState('');
   const [evaluatingRoll, setEvaluatingRoll] = useState(null);
   const fileRef = useRef(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const subMap = useMemo(() => Object.fromEntries((subs.data?.submissions || []).map((s) => [s.roll_number, s])), [subs.data]);
   const rows = (data?.candidates || []).filter((c) => !q || `${c.roll_number} ${c.full_name}`.toLowerCase().includes(q.toLowerCase()));
   const submitted = rows.filter((c) => c.status === 'SUBMITTED').length;
@@ -64,15 +71,19 @@ export default function ResultsTab({ slot, editor, user }) {
     setBusy(true);
     try {
       const r = await facultyApi.evaluateAll(slot.id, true);
+      if (!mountedRef.current) return;
       if (r?.job_id || r?.status === 'PROCESSING') {
         const jobId = r.job_id;
         toast(`Evaluating ${r.total || submitted || ''} submission(s) in background…`, 'info', 4000);
         let finalJob = r;
         for (let i = 0; i < 120; i += 1) {
           await new Promise((res) => setTimeout(res, 1500));
+          if (!mountedRef.current) return;
           finalJob = await facultyApi.evaluateJob(slot.id, jobId);
+          if (!mountedRef.current) return;
           if (finalJob?.status && !['PENDING', 'PROCESSING', 'RUNNING'].includes(finalJob.status)) break;
         }
+        if (!mountedRef.current) return;
         const count = finalJob?.results ? Object.keys(finalJob.results).length : (finalJob?.done ?? r.total ?? 0);
         if (finalJob?.status === 'ERROR' || finalJob?.status === 'FAILED') {
           toast(finalJob?.error || 'Batch evaluation failed.', 'error');
@@ -85,12 +96,14 @@ export default function ResultsTab({ slot, editor, user }) {
         const count = r?.results ? Object.keys(r.results).length : 0;
         toast(`Evaluated ${count} submission(s).`, 'success');
       }
-      reload();
-      subs.reload();
+      if (mountedRef.current) {
+        reload();
+        subs.reload();
+      }
     } catch (e) {
-      toast(e.message, 'error');
+      if (mountedRef.current) toast(e.message, 'error');
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
   const saveMarks = async (c) => {

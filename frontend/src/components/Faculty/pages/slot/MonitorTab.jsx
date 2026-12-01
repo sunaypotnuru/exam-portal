@@ -88,6 +88,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
     const t = setInterval(() => {
       setBaseSnapTime(Date.now());
       setSnapTimes({});
+      setSnapErrors({});
     }, 30000);
     return () => clearInterval(t);
   }, []);
@@ -149,6 +150,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
         ...prev,
         [m.roll_number]: {
           ...(prev[m.roll_number] || {}),
+          _deltaAt: Date.now(),
           last_activity_secs: 0,
           total_draft_files: m.files?.length || prev[m.roll_number]?.total_draft_files,
         },
@@ -158,6 +160,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
         ...prev,
         [m.roll_number]: {
           ...(prev[m.roll_number] || {}),
+          _deltaAt: Date.now(),
           status: 'SUBMITTED',
           has_submitted: true,
           submit_mode: m.mode || 'MANUAL',
@@ -169,6 +172,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
         ...prev,
         [m.roll_number]: {
           ...(prev[m.roll_number] || {}),
+          _deltaAt: Date.now(),
           status: 'ACTIVE',
           has_submitted: false,
           submission_time: null,
@@ -179,6 +183,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
         ...prev,
         [m.roll_number]: {
           ...(prev[m.roll_number] || {}),
+          _deltaAt: Date.now(),
           ...(m.status ? { status: m.status } : {}),
           ...(m.is_locked !== undefined ? { is_locked: m.is_locked } : {}),
           ...(m.is_paused !== undefined ? { is_paused: m.is_paused } : {}),
@@ -188,8 +193,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       if (m.roll_number) {
         const ts = Date.now();
         setSnapTimes((prev) => ({ ...prev, [m.roll_number]: ts }));
+        setSnapErrors((prev) => (prev[m.roll_number] ? { ...prev, [m.roll_number]: false } : prev));
       } else {
         setBaseSnapTime(Date.now());
+        setSnapErrors({});
       }
     }
 

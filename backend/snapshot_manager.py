@@ -3,6 +3,7 @@ Snapshot Management System
 Handles webcam snapshot storage with automatic cleanup and first-image preservation
 """
 
+import os
 import re
 import time
 from pathlib import Path
@@ -27,6 +28,11 @@ class SnapshotManager:
     def __init__(self):
         self.snapshots_dir = DATA_DIR / "snapshots"
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+        if hasattr(os, "chmod") and os.name != "nt":
+            try:
+                os.chmod(self.snapshots_dir, 0o700)
+            except OSError:
+                pass
 
     @staticmethod
     def _sanitize_component(value: str, uppercase: bool = False) -> str:
@@ -55,11 +61,19 @@ class SnapshotManager:
         base = self.snapshots_dir.resolve()
         safe_slot = self._sanitize_component(slot_id)
         safe_roll = self._sanitize_component(roll_number, uppercase=True)
-        candidate_dir = (base / safe_slot / safe_roll).resolve()
+        slot_dir = (base / safe_slot).resolve()
+        candidate_dir = (slot_dir / safe_roll).resolve()
         if not candidate_dir.is_relative_to(base) or candidate_dir.parent == base:
             raise ValueError("Snapshot candidate path escapes base directory")
         if create:
+            slot_dir.mkdir(parents=True, exist_ok=True)
             candidate_dir.mkdir(parents=True, exist_ok=True)
+            if hasattr(os, "chmod") and os.name != "nt":
+                for d in (self.snapshots_dir, slot_dir, candidate_dir):
+                    try:
+                        os.chmod(d, 0o700)
+                    except OSError:
+                        pass
         return candidate_dir
 
     def get_first_snapshot_path(
@@ -117,12 +131,22 @@ class SnapshotManager:
         try:
             # Save current snapshot
             current_snapshot.write_bytes(image_data)
+            if hasattr(os, "chmod") and os.name != "nt":
+                try:
+                    os.chmod(current_snapshot, 0o600)
+                except OSError:
+                    pass
             result["saved"] = True
             result["size_kb"] = len(image_data) // 1024
 
             # Save first snapshot if it doesn't exist
             if not first_existed_before:
                 first_snapshot.write_bytes(image_data)
+                if hasattr(os, "chmod") and os.name != "nt":
+                    try:
+                        os.chmod(first_snapshot, 0o600)
+                    except OSError:
+                        pass
                 result["first_snapshot_created"] = True
                 result["first_snapshot_exists"] = True  # Update flag after creation
                 logger.info(f"First snapshot saved for {roll} in slot {slot_id}")

@@ -54,14 +54,24 @@ for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_
 done
 sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1
 
-# 2. browser lock-down policies
+# 2. browser lock-down policies & saved dock/trackpad state
+DOCK_STATE_FILE="$REAL_HOME/.uai_exam/dock_state.json"
+if [ -f "$DOCK_STATE_FILE" ]; then
+    for bin in "$REAL_HOME/.uai_exam/agent/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent"; do
+        if [ -x "$bin" ]; then
+            sudo "$bin" --policy restore --server "http://localhost" --state-dir "$REAL_HOME/.uai_exam" >/dev/null 2>&1 || true
+            break
+        fi
+    done
+fi
 if [ "$OS_NAME" = "Darwin" ]; then
     sudo rm -f "/Library/Managed Preferences/com.google.Chrome.plist" "/Library/Managed Preferences/com.microsoft.Edge.plist"
     sudo killall cfprefsd >/dev/null 2>&1
-    # Mission Control / hot corners / trackpad gestures (user domain)
-    for key in mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
+    # Mission Control / hot corners / Stage Manager / trackpad gestures (user domain)
+    for key in autohide mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
         run_as_user defaults delete com.apple.dock "$key" >/dev/null 2>&1
     done
+    run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
     for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
         for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
                    TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
@@ -72,7 +82,11 @@ if [ "$OS_NAME" = "Darwin" ]; then
     done
     run_as_user defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1
     run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
-    killall -u "$REAL_USER" Dock cfprefsd >/dev/null 2>&1
+    killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1
+    killall -u "$REAL_USER" Dock >/dev/null 2>&1
+    if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
+        run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
+    fi
     sudo security remove-trusted-cert -d "$REAL_HOME/.uai_exam/server_ca.crt" >/dev/null 2>&1
 else
     for d in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed \
@@ -89,6 +103,8 @@ else
         run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.shell.overrides dynamic-workspaces true >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.shell.extensions.dash-to-dock dock-fixed true >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.desktop.interface enable-hot-corners true >/dev/null 2>&1 || true
+        run_as_user gsettings reset org.gnome.mutter overlay-key >/dev/null 2>&1 || true
     fi
     if command -v xinput >/dev/null 2>&1; then
         run_as_user xinput list 2>/dev/null | grep -iE 'touchpad|synps/2|trackpad|alps|elan' | grep -o 'id=[0-9]*' | cut -d= -f2 | while read -r dev_id; do
@@ -101,9 +117,6 @@ else
     fi
     command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
     command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
-    amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
-    amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
-    amixer -c 0 set Headphone unmute 100% >/dev/null 2>&1 || true
 fi
 
 # 3. temporary exam data

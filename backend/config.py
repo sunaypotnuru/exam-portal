@@ -110,6 +110,28 @@ SQLITE_PATH = Path(
     env_str("SQLITE_PATH", str(BASE_DIR / "local_exam_store_v7.sqlite3"))
 )
 
+def _atomic_write_secret(path: Path, secret_value: str) -> None:
+    """Write a secret file atomically with owner-only permissions (0600 on POSIX)."""
+    import tempfile as _tmp
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = _tmp.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(secret_value)
+        if hasattr(os, "chmod") and os.name != "nt":
+            os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+        if hasattr(os, "chmod") and os.name != "nt":
+            os.chmod(path, 0o600)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 # ---- Security -------------------------------------------------------------------
 _hmac_secret = env_str("EXAM_HMAC_SECRET")
 if not _hmac_secret:
@@ -122,14 +144,12 @@ if not _hmac_secret:
 
         _hmac_secret = _secrets.token_urlsafe(48)
         try:
-            _hmac_file.write_text(_hmac_secret)
-            if hasattr(os, "chmod") and os.name != "nt":
-                os.chmod(_hmac_file, 0o600)
+            _atomic_write_secret(_hmac_file, _hmac_secret)
             logger.info(
                 f"Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)"
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.warning(f"Failed to persist HMAC secret to {_hmac_file}: {_exc}")
 HMAC_SECRET_KEY = _hmac_secret.encode("utf-8")
 _app_secret = env_str("APP_SECRET_KEY")
 if not _app_secret:
@@ -143,14 +163,12 @@ if not _app_secret:
 
         _app_secret = _secrets.token_urlsafe(48)
         try:
-            _secret_file.write_text(_app_secret)
-            if hasattr(os, "chmod") and os.name != "nt":
-                os.chmod(_secret_file, 0o600)
+            _atomic_write_secret(_secret_file, _app_secret)
             logger.info(
                 f"Generated new persistent APP secret in {_secret_file} (stored securely; do not share)"
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.warning(f"Failed to persist APP secret to {_secret_file}: {_exc}")
 APP_SECRET_KEY = _app_secret.encode("utf-8")
 FACULTY_TOKEN_HOURS = env_int("FACULTY_TOKEN_HOURS", 12)
 STUDENT_TOKEN_HOURS = env_int("STUDENT_TOKEN_HOURS", 30)
@@ -167,7 +185,10 @@ if not SUPER_ADMIN_PASSWORD:
         SUPER_ADMIN_PASSWORD = _admin_pw_file.read_text().strip()
     else:
         SUPER_ADMIN_PASSWORD = _pw_secrets.token_urlsafe(16)
-        _admin_pw_file.write_text(SUPER_ADMIN_PASSWORD)
+        try:
+            _atomic_write_secret(_admin_pw_file, SUPER_ADMIN_PASSWORD)
+        except Exception as _exc:
+            logger.warning(f"Failed to persist initial admin password to {_admin_pw_file}: {_exc}")
     if hasattr(os, "chmod") and os.name != "nt" and _admin_pw_file.exists():
         try:
             os.chmod(_admin_pw_file, 0o600)
@@ -195,14 +216,19 @@ ALLOW_HTTP_HOSTS = [
 
 # New exam slots require the Windows security agent (students cannot start without the kiosk launcher).
 REQUIRE_AGENT_DEFAULT = env_bool("REQUIRE_AGENT_DEFAULT", True)
-# TRUST_PROXY_HEADERS is no longer used (HTTP-only deployment, no reverse proxy).
-# Kept for backward compatibility with existing .env files, but has no effect.
+# Reverse proxy header handling (enabled only when TRUST_PROXY_HEADERS=true AND peer matches TRUSTED_PROXY_IPS).
 TRUST_PROXY_HEADERS = env_bool("TRUST_PROXY_HEADERS", False)
+TRUSTED_PROXY_IPS = [
+    ip.strip()
+    for ip in env_str("TRUSTED_PROXY_IPS", "127.0.0.1,::1").split(",")
+    if ip.strip()
+]
 
 # ---- Sandbox ------------------------------------------------------------------------
-MAX_CONCURRENT_EXECUTIONS = env_int(
-    "MAX_CONCURRENT_EXECUTIONS", env_int("MAX_CONCURRENT_COMPILATIONS", 16)
+MAX_CONCURRENT_COMPILATIONS = env_int(
+    "MAX_CONCURRENT_COMPILATIONS", max(4, min(16, (os.cpu_count() or 2) * 2))
 )
+MAX_CONCURRENT_EXECUTIONS = env_int("MAX_CONCURRENT_EXECUTIONS", 32)
 EXECUTION_TIMEOUT_SECONDS = max(30.0, env_float("EXECUTION_TIMEOUT_SECONDS", 30.0))
 COMPILE_TIMEOUT_SECONDS = max(30.0, env_float("COMPILE_TIMEOUT_SECONDS", 30.0))
 INTERACTIVE_TIMEOUT_SECONDS = env_float("INTERACTIVE_TIMEOUT_SECONDS", 300.0)

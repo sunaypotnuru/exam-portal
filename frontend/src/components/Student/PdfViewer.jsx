@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { FileText, Download, Maximize2, Minimize2, RefreshCw, Shield } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
-export default function PdfViewer({ filePath, _fileInfo, theme = 'light' }) {
+export default function PdfViewer({ filePath, fileInfo: _fileInfo, theme = 'light' }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const containerRef = useRef(null);
@@ -59,7 +59,7 @@ export default function PdfViewer({ filePath, _fileInfo, theme = 'light' }) {
           boxShadow: isDark ? '0 1px 3px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.05)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
           <div
             style={{
               display: 'flex',
@@ -70,15 +70,16 @@ export default function PdfViewer({ filePath, _fileInfo, theme = 'light' }) {
               borderRadius: '6px',
               backgroundColor: 'rgba(239, 68, 68, 0.15)',
               color: '#ef4444',
+              flexShrink: 0,
             }}
           >
             <FileText size={16} />
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <span style={{ fontWeight: 600, fontSize: '13px', letterSpacing: '-0.01em' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+            <span title={fileName} style={{ fontWeight: 600, fontSize: '13px', letterSpacing: '-0.01em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {fileName}
             </span>
-            <span style={{ fontSize: '11px', color: isDark ? '#94a3b8' : '#64748b' }}>
+            <span title={filePath} style={{ fontSize: '11px', color: isDark ? '#94a3b8' : '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {filePath}
             </span>
           </div>

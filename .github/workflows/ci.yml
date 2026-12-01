@@ -72,7 +72,7 @@ jobs:
       - name: Run linter
         working-directory: frontend
         run: |
-          npm run lint || echo "::warning::Linter reported non-blocking warnings"
+          npm run lint
 
       - name: Run frontend unit tests
         working-directory: frontend
@@ -107,6 +107,7 @@ jobs:
   backend-matrix-test:
     name: Backend Tests (${{ matrix.os }} · Python 3.12)
     runs-on: ${{ matrix.os }}
+    needs: [frontend-build-test]
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -120,10 +121,17 @@ jobs:
       REQUIRE_AGENT_DEFAULT: 'false'
       LOGIN_RATE_LIMIT: '1000'
       SUBMIT_GRACE_SECONDS: '1'
+      STRESS_STUDENTS: '15'
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download frontend dist for bundle verification tests
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
@@ -148,30 +156,18 @@ jobs:
       - name: Run cross-platform pytest suite (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
-          python -m pytest \
-            tests/test_cross_platform_agent.py \
-            tests/test_cross_platform_downloads.py \
-            tests/test_audit_fixes.py \
-            tests/test_security_validation.py \
-            tests/test_rbac_separation.py \
-            tests/test_supabase_unmigrated_resilience.py \
-            tests/test_voice_announcer_and_communication.py \
-            tests/test_backend_deep_fixes.py \
+          python -m pytest tests/ \
+            --ignore=tests/test_docker_comprehensive.py \
+            --ignore=tests/test_docker_privilege_and_runtime.py \
+            --ignore=tests/test_client_agent_and_scripts.py \
             -v --tb=short --junitxml=test-results-${{ runner.os }}.xml
 
       - name: Run comprehensive pytest suite (Windows)
         if: runner.os == 'Windows'
         run: |
-          python -m pytest `
-            tests/test_cross_platform_agent.py `
-            tests/test_client_agent_and_scripts.py `
-            tests/test_cross_platform_downloads.py `
-            tests/test_audit_fixes.py `
-            tests/test_security_validation.py `
-            tests/test_rbac_separation.py `
-            tests/test_supabase_unmigrated_resilience.py `
-            tests/test_voice_announcer_and_communication.py `
-            tests/test_backend_deep_fixes.py `
+          python -m pytest tests/ `
+            --ignore=tests/test_docker_comprehensive.py `
+            --ignore=tests/test_docker_privilege_and_runtime.py `
             -v --tb=short --junitxml=test-results-${{ runner.os }}.xml
 
       - name: Upload test results
@@ -275,12 +271,12 @@ jobs:
           docker rm examproctor-verify || true
 
   # =============================================================================
-  # 3B. NATIVE POSIX AGENT BINARY BUILDERS (Linux ELF & macOS Mach-O)
+  # 3B. NATIVE AGENT BINARY BUILDERS (Linux ELF, macOS Mach-O & Windows EXE)
   # =============================================================================
   build-posix-agents:
     name: Build Native Agent (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     needs: [backend-matrix-test]
     strategy:
       fail-fast: false
@@ -290,6 +286,8 @@ jobs:
             bin: exam_proctor_agent_linux
           - os: macos-latest
             bin: exam_proctor_agent_macos
+          - os: windows-latest
+            bin: exam_proctor_agent.exe
 
     steps:
       - name: Checkout repository
@@ -300,14 +298,22 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build native agent binary
+      - name: Build native POSIX agent binary
+        if: runner.os != 'Windows'
         run: |
           chmod +x build_agent_posix.sh
           if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            docker run --rm -v "${{ github.workspace }}:/work" -w /work ubuntu:22.04 bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq python3 python3-pip binutils >/dev/null && pip3 install --no-cache-dir -q pyinstaller && PYTHON_BIN=python3 bash build_agent_posix.sh"
+            docker run --rm -v "${{ github.workspace }}:/work" -w /work ubuntu:22.04 bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq python3 python3-pip binutils libpython3.10 >/dev/null && pip3 install --no-cache-dir -q pyinstaller && PYTHON_BIN=python3 bash build_agent_posix.sh"
           else
             bash build_agent_posix.sh
           fi
+
+      - name: Build native Windows agent binary
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          python -m pip install pyinstaller psutil
+          call build_agent_exe.bat --no-pause
 
       - name: Upload native agent binary
         uses: actions/upload-artifact@v4
@@ -334,13 +340,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Download built Linux & macOS native binaries
+      - name: Download built Windows, Linux & macOS native binaries
         uses: actions/download-artifact@v4
         with:
           pattern: agent-bin-*
           path: client_agent/dist
           merge-multiple: true
-        continue-on-error: true
 
       - name: Restore executable permissions on native binaries
         run: |
@@ -435,9 +440,12 @@ jobs:
             release-assets/launch_exam_kiosk.bat
             release-assets/launch_exam_kiosk.sh
             release-assets/launch_exam_kiosk.command
+            release-assets/launch_exam_kiosk_linux.sh
+            release-assets/launch_exam_kiosk_mac.sh
             release-assets/RESTORE_STUDENT_LAPTOP.bat
             release-assets/restore_workstation.sh
             release-assets/pre_exam_check.bat
+            release-assets/unlock.ps1
             release-assets/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -466,7 +474,7 @@ jobs:
 
           if [ "${{ needs.frontend-build-test.result }}" != "success" ] || \
              [ "${{ needs.backend-matrix-test.result }}" != "success" ] || \
-             [ "${{ needs.docker-build-verify.result }}" != "success" ] || \
+             ( [ "${{ needs.docker-build-verify.result }}" != "success" ] && [ "${{ needs.docker-build-verify.result }}" != "skipped" ] ) || \
              [ "${{ needs.package-release-assets.result }}" != "success" ]; then
             echo "❌ **One or more critical pipeline jobs failed.**" >> $GITHUB_STEP_SUMMARY
             exit 1

@@ -259,11 +259,11 @@ class SupabaseBackend:
             if self._fallback_path.exists():
                 raw = json.loads(self._fallback_path.read_text(encoding="utf-8"))
                 self._fallback_cache = raw.get("records", {})
-                self._missing_tables = set(raw.get("missing_tables", []))
-                # Do NOT preserve stale missing_columns across process restarts: when
-                # supabase_schema.sql adds columns, writes should target Postgres directly.
+                # Do NOT preserve stale missing_tables or missing_columns across process restarts:
+                # once tables/columns are provisioned in Supabase, queries must target Postgres directly.
+                self._missing_tables = set()
                 self._missing_columns = {}
-                if raw.get("missing_columns"):
+                if raw.get("missing_columns") or raw.get("missing_tables"):
                     self._fallback_dirty = True
                     self._save_fallback(force=True)
         except Exception:
@@ -298,8 +298,8 @@ class SupabaseBackend:
                     pass
                 self._fallback_dirty = False
                 self._fallback_last_save = now
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"Failed to save Supabase schema fallback cache: {exc}")
 
     @staticmethod
     def _matches_where(row: Dict[str, Any], where: Where) -> bool:
@@ -353,7 +353,7 @@ class SupabaseBackend:
         if slot_id and roll_id:
             if file_path and table == "code_drafts":
                 keys.append(f"{slot_id}:{roll_id}:{file_path}")
-            else:
+            elif table in ("candidates", "final_submissions", "v_candidate_summary"):
                 keys.append(f"{slot_id}:{roll_id}")
         if rec.get("id"):
             keys.append(str(rec["id"]))
@@ -616,6 +616,15 @@ class SupabaseBackend:
                         if col_list is not None:
                             col_list = [c for c in col_list if c != missing_col]
                             continue
+                        if allowed:
+                            col_list = [
+                                c
+                                for c in allowed
+                                if c != missing_col
+                                and c not in self._missing_columns.get(clean_table, set())
+                            ]
+                            if col_list:
+                                continue
                 break
             if resp is None or resp.status_code >= 400:
                 code = resp.status_code if resp is not None else 500
@@ -692,6 +701,7 @@ class SupabaseBackend:
         known_missing = self._missing_columns.get(clean_table, set())
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
         curr_data = []
+        pending_missing: List[Tuple[str, Dict[str, Any]]] = []
         for r in data:
             item = dict(r)
             if allowed:
@@ -704,12 +714,7 @@ class SupabaseBackend:
                     if k in known_missing or (allowed and k not in allowed)
                 }
                 if missing_vals:
-                    with self._lock:
-                        rec = self._fallback_cache.setdefault(
-                            clean_table, {}
-                        ).setdefault(rec_id, {})
-                        rec.update(missing_vals)
-                        self._fallback_dirty = True
+                    pending_missing.append((rec_id, missing_vals))
             item = {k: v for k, v in item.items() if k not in known_missing}
             curr_data.append(item)
 
@@ -726,8 +731,13 @@ class SupabaseBackend:
             )
             if resp.status_code < 400:
                 rows = resp.json()
-                if self._fallback_dirty:
-                    self._save_fallback()
+                if pending_missing:
+                    with self._lock:
+                        tbl_cache = self._fallback_cache.setdefault(clean_table, {})
+                        for rec_id, mvals in pending_missing:
+                            tbl_cache.setdefault(rec_id, {}).update(mvals)
+                        self._fallback_dirty = True
+                        self._save_fallback(force=True)
                 return self._enrich_rows(clean_table, rows)
             if "PGRST204" in resp.text:
                 m = re.search(
@@ -739,16 +749,11 @@ class SupabaseBackend:
                         self._missing_columns.setdefault(clean_table, set()).add(
                             missing_col
                         )
-                        self._fallback_dirty = True
                         for idx, r in enumerate(curr_data):
-                            rec_id = str(r.get("id") or r.get("key") or "")
-                            if missing_col in r:
-                                if rec_id:
-                                    rec = self._fallback_cache.setdefault(
-                                        clean_table, {}
-                                    ).setdefault(rec_id, {})
-                                    rec[missing_col] = r[missing_col]
-                                r.pop(missing_col, None)
+                            rec_id = str(data[idx].get("id") or data[idx].get("key") or "")
+                            if missing_col in data[idx] and rec_id:
+                                pending_missing.append((rec_id, {missing_col: data[idx][missing_col]}))
+                            r.pop(missing_col, None)
                     continue
             if "PGRST205" in resp.text:
                 with self._lock:
@@ -803,6 +808,7 @@ class SupabaseBackend:
         )
 
         curr_data = []
+        pending_missing_upsert: List[Tuple[List[str], Dict[str, Any]]] = []
         for r in data:
             item = dict(r)
             if allowed:
@@ -813,15 +819,11 @@ class SupabaseBackend:
                 if k in known_missing or (allowed and k not in allowed)
             }
             if missing_vals:
-                with self._lock:
-                    tbl_cache = self._fallback_cache.setdefault(clean_table, {})
-                    for rid in self._fallback_keys(clean_table, r, on_conflict=on_conflict):
-                        tbl_cache.setdefault(rid, {}).update(missing_vals)
-                    self._fallback_dirty = True
+                rids = self._fallback_keys(clean_table, r, on_conflict=on_conflict)
+                if rids:
+                    pending_missing_upsert.append((rids, missing_vals))
             item = {k: v for k, v in item.items() if k not in known_missing}
             curr_data.append(item)
-        if self._fallback_dirty:
-            self._save_fallback()
 
         for attempt in range(5):
             chunk = self._uniform(curr_data)
@@ -834,6 +836,14 @@ class SupabaseBackend:
             )
             if resp.status_code < 400:
                 rows = resp.json()
+                if pending_missing_upsert:
+                    with self._lock:
+                        tbl_cache = self._fallback_cache.setdefault(clean_table, {})
+                        for rids, mvals in pending_missing_upsert:
+                            for rid in rids:
+                                tbl_cache.setdefault(rid, {}).update(mvals)
+                        self._fallback_dirty = True
+                        self._save_fallback(force=True)
                 return self._enrich_rows(clean_table, rows)
             if "PGRST204" in resp.text:
                 m = re.search(
@@ -845,14 +855,11 @@ class SupabaseBackend:
                         self._missing_columns.setdefault(clean_table, set()).add(
                             missing_col
                         )
-                        tbl_cache = self._fallback_cache.setdefault(clean_table, {})
-                        for r_orig in data:
-                            if missing_col in r_orig:
-                                val = r_orig[missing_col]
-                                for rid in self._fallback_keys(clean_table, r_orig, on_conflict=on_conflict):
-                                    tbl_cache.setdefault(rid, {})[missing_col] = val
-                        self._fallback_dirty = True
-                        self._save_fallback(force=True)
+                    for r_orig in data:
+                        if missing_col in r_orig:
+                            rids = self._fallback_keys(clean_table, r_orig, on_conflict=on_conflict)
+                            if rids:
+                                pending_missing_upsert.append((rids, {missing_col: r_orig[missing_col]}))
                     for r in curr_data:
                         r.pop(missing_col, None)
                     continue
@@ -897,20 +904,30 @@ class SupabaseBackend:
         known_missing = self._missing_columns.get(clean_table, set())
         allowed = self.SUPABASE_KNOWN_TABLE_COLUMNS.get(clean_table)
         target_ids: List[str] = []
-        if isinstance(where, dict):
-            target_ids = self._fallback_keys(clean_table, where)
+        # Extract fallback keys across dict or list filters (including `in` lists)
+        filters = _normalise_where(where)
+        base_rec: Dict[str, Any] = {}
+        list_col: Optional[str] = None
+        list_vals: List[Any] = []
+        for col, op, val in filters:
+            if op == "eq" and val is not None:
+                base_rec[col] = val
+            elif op == "in" and isinstance(val, (list, tuple)):
+                list_col = col
+                list_vals = list(val)
+        if list_col and list_vals:
+            for lv in list_vals:
+                rec_probe = dict(base_rec)
+                rec_probe[list_col] = lv
+                target_ids.extend(self._fallback_keys(clean_table, rec_probe))
+        elif base_rec:
+            target_ids = self._fallback_keys(clean_table, base_rec)
+
         missing_vals = {
             k: v
             for k, v in values.items()
             if k in known_missing or (allowed and k not in allowed)
         }
-        if missing_vals and target_ids:
-            with self._lock:
-                tbl_cache = self._fallback_cache.setdefault(clean_table, {})
-                for rid in target_ids:
-                    tbl_cache.setdefault(rid, {}).update(missing_vals)
-                self._fallback_dirty = True
-                self._save_fallback()
 
         stripped_values = {k: v for k, v in values.items() if k not in known_missing}
         if allowed:
@@ -918,9 +935,27 @@ class SupabaseBackend:
         for k in stripped_values.keys():
             _check_ident(k)
 
+        def _commit_update_fallback(extra_vals: Dict[str, Any], returned_rows: Optional[List[Dict[str, Any]]] = None) -> None:
+            if not extra_vals:
+                return
+            rids = list(target_ids)
+            if returned_rows:
+                for rr in returned_rows:
+                    rids.extend(self._fallback_keys(clean_table, rr))
+            if not rids:
+                return
+            with self._lock:
+                tbl_cache = self._fallback_cache.setdefault(clean_table, {})
+                for rid in rids:
+                    tbl_cache.setdefault(rid, {}).update(extra_vals)
+                self._fallback_dirty = True
+                self._save_fallback(force=True)
+
         if not stripped_values:
+            _commit_update_fallback(missing_vals)
             return self.select(clean_table, where=where)
 
+        dynamic_missing = dict(missing_vals)
         for attempt in range(5):
             resp = self._request(
                 "PATCH",
@@ -931,6 +966,7 @@ class SupabaseBackend:
             )
             if resp.status_code < 400:
                 rows = resp.json()
+                _commit_update_fallback(dynamic_missing, returned_rows=rows)
                 return self._enrich_rows(clean_table, rows)
             if "PGRST204" in resp.text:
                 m = re.search(
@@ -942,25 +978,29 @@ class SupabaseBackend:
                         self._missing_columns.setdefault(clean_table, set()).add(
                             missing_col
                         )
-                        self._fallback_dirty = True
-                        if missing_col in stripped_values and target_ids:
-                            tbl_cache = self._fallback_cache.setdefault(
-                                clean_table, {}
-                            )
-                            for rid in target_ids:
-                                tbl_cache.setdefault(rid, {})[missing_col] = stripped_values[missing_col]
-                        self._save_fallback(force=True)
                     if missing_col in stripped_values:
-                        stripped_values.pop(missing_col, None)
+                        dynamic_missing[missing_col] = stripped_values.pop(missing_col)
                         if not stripped_values:
+                            _commit_update_fallback(dynamic_missing)
                             return self.select(clean_table, where=where)
                         continue
             if "PGRST205" in resp.text:
                 with self._lock:
                     self._missing_tables.add(clean_table)
+                    tbl_records = self._fallback_cache.setdefault(clean_table, {})
+                    updated = []
+                    for _rec_id, rec in tbl_records.items():
+                        if self._matches_where(rec, where):
+                            rec.update(values)
+                            updated.append(dict(rec))
+                    if not updated and target_ids:
+                        for rid in target_ids:
+                            rec = tbl_records.setdefault(rid, dict(base_rec))
+                            rec.update(values)
+                            updated.append(dict(rec))
                     self._fallback_dirty = True
                     self._save_fallback(force=True)
-                return [dict(values)]
+                return self._enrich_rows(clean_table, updated or [dict(values)])
             raise DatabaseError(
                 f"Supabase PATCH {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
             )
@@ -1037,23 +1077,19 @@ class SupabaseBackend:
         Atomically check and update active_session_id for a candidate.
         Returns True if the update succeeded (active_session_id matched old_session_id),
         False if another session was already set (race condition detected).
+        Propagates DatabaseError when the backend is unavailable.
         """
-        # When old_session_id is unset (first login or resumed after submit/reset),
-        # check for empty string first (as defined in supabase_schema: DEFAULT '')
         if not old_session_id:
             where_empty = [
                 ("slot_id", "eq", slot_id),
                 ("roll_number", "eq", roll_number),
                 ("active_session_id", "eq", ""),
             ]
-            try:
-                rows = self.update(
-                    "candidates", {"active_session_id": new_session_id}, where_empty
-                )
-                if len(rows) > 0:
-                    return True
-            except Exception:
-                pass
+            rows = self.update(
+                "candidates", {"active_session_id": new_session_id}, where_empty
+            )
+            if len(rows) > 0:
+                return True
 
             # Fallback: check for SQL NULL in case of legacy schema or direct NULL entries
             where_null = [
@@ -1061,26 +1097,33 @@ class SupabaseBackend:
                 ("roll_number", "eq", roll_number),
                 ("active_session_id", "is", None),
             ]
-            try:
-                rows = self.update(
-                    "candidates", {"active_session_id": new_session_id}, where_null
-                )
-                return len(rows) > 0
-            except Exception:
-                return False
+            rows = self.update(
+                "candidates", {"active_session_id": new_session_id}, where_null
+            )
+            if len(rows) > 0:
+                return True
         else:
             where_filters = [
                 ("slot_id", "eq", slot_id),
                 ("roll_number", "eq", roll_number),
                 ("active_session_id", "eq", old_session_id),
             ]
-            try:
-                rows = self.update(
-                    "candidates", {"active_session_id": new_session_id}, where_filters
-                )
-                return len(rows) > 0
-            except Exception:
-                return False
+            rows = self.update(
+                "candidates", {"active_session_id": new_session_id}, where_filters
+            )
+            if len(rows) > 0:
+                return True
+
+        # Check if a transient timeout retry actually committed new_session_id already
+        cur_rows = self.select(
+            "candidates",
+            columns="active_session_id",
+            where={"slot_id": slot_id, "roll_number": roll_number},
+            limit=1,
+        )
+        if cur_rows and cur_rows[0].get("active_session_id") == new_session_id:
+            return True
+        return False
 
 
 # =============================================================================
@@ -1199,118 +1242,91 @@ class SQLiteBackend:
     @staticmethod
     def _migrate_legacy_columns(cur):
         try:
+            def _ensure_cols(table: str, existing: set, specs: list) -> None:
+                if not existing:
+                    return
+                for col, col_def in specs:
+                    if col not in existing:
+                        cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
+
             cur.execute("PRAGMA table_info(candidates)")
-            cols = {r["name"] for r in cur.fetchall()}
-            if cols and "strike_reset_at" not in cols:
-                cur.execute("ALTER TABLE candidates ADD COLUMN strike_reset_at TEXT")
-            if cols and "mcq_responses" not in cols:
-                cur.execute(
-                    "ALTER TABLE candidates ADD COLUMN mcq_responses TEXT DEFAULT '{}'"
-                )
-            if cols and "password_plain" not in cols:
-                cur.execute("ALTER TABLE candidates ADD COLUMN password_plain TEXT DEFAULT ''")
+            _ensure_cols("candidates", {r["name"] for r in cur.fetchall()}, [
+                ("strike_reset_at", "TEXT"),
+                ("mcq_responses", "TEXT DEFAULT '{}'"),
+                ("password_plain", "TEXT DEFAULT ''"),
+                ("is_paused", "INTEGER DEFAULT 0"),
+                ("pause_started_at", "TEXT"),
+                ("paused_total_secs", "INTEGER DEFAULT 0"),
+                ("extra_mins", "INTEGER DEFAULT 0"),
+                ("active_session_id", "TEXT DEFAULT ''"),
+                ("login_count", "INTEGER DEFAULT 0"),
+                ("last_ip", "TEXT DEFAULT ''"),
+                ("last_user_agent", "TEXT DEFAULT ''"),
+                ("client_fingerprint", "TEXT DEFAULT ''"),
+                ("agent_last_seen_at", "TEXT"),
+                ("agent_info", "TEXT DEFAULT '{}'"),
+                ("keystrokes", "INTEGER DEFAULT 0"),
+            ])
 
             cur.execute("PRAGMA table_info(exam_slots)")
-            slot_cols = {r["name"] for r in cur.fetchall()}
-            if slot_cols and "block_vm" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN block_vm INTEGER DEFAULT 1"
-                )
-            if slot_cols and "allow_code_completion" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN allow_code_completion INTEGER DEFAULT 1"
-                )
-            if slot_cols and "assigned_invigilators" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN assigned_invigilators TEXT DEFAULT '[]'"
-                )
-            if slot_cols and "exam_type" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN exam_type TEXT DEFAULT 'LAB'"
-                )
-            if slot_cols and "allow_viva_pause" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN allow_viva_pause INTEGER DEFAULT 1"
-                )
-            if slot_cols and "shuffle_questions" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN shuffle_questions INTEGER DEFAULT 1"
-                )
-            if slot_cols and "shuffle_options" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN shuffle_options INTEGER DEFAULT 1"
-                )
-            if slot_cols and "negative_marking" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN negative_marking INTEGER DEFAULT 0"
-                )
-            if slot_cols and "negative_factor" not in slot_cols:
-                cur.execute(
-                    "ALTER TABLE exam_slots ADD COLUMN negative_factor REAL DEFAULT 0.25"
-                )
+            _ensure_cols("exam_slots", {r["name"] for r in cur.fetchall()}, [
+                ("require_agent", "INTEGER DEFAULT 1"),
+                ("block_vm", "INTEGER DEFAULT 1"),
+                ("allow_file_create", "INTEGER DEFAULT 1"),
+                ("allow_code_completion", "INTEGER DEFAULT 1"),
+                ("assigned_invigilators", "TEXT DEFAULT '[]'"),
+                ("late_entry_mins", "INTEGER DEFAULT 0"),
+                ("exam_type", "TEXT DEFAULT 'LAB'"),
+                ("allow_viva_pause", "INTEGER DEFAULT 1"),
+                ("shuffle_questions", "INTEGER DEFAULT 1"),
+                ("shuffle_options", "INTEGER DEFAULT 1"),
+                ("negative_marking", "INTEGER DEFAULT 0"),
+                ("negative_factor", "REAL DEFAULT 0.25"),
+                ("updated_at", "TEXT"),
+            ])
 
             cur.execute("PRAGMA table_info(question_sets)")
-            qs_cols = {r["name"] for r in cur.fetchall()}
-            if qs_cols and "questions" not in qs_cols:
-                cur.execute(
-                    "ALTER TABLE question_sets ADD COLUMN questions TEXT DEFAULT '[]'"
-                )
-            if qs_cols and "total_marks" not in qs_cols:
-                cur.execute(
-                    "ALTER TABLE question_sets ADD COLUMN total_marks REAL DEFAULT 0.0"
-                )
+            _ensure_cols("question_sets", {r["name"] for r in cur.fetchall()}, [
+                ("questions", "TEXT DEFAULT '[]'"),
+                ("total_marks", "REAL DEFAULT 0.0"),
+                ("updated_at", "TEXT"),
+            ])
 
             cur.execute("PRAGMA table_info(final_submissions)")
-            sub_cols = {r["name"] for r in cur.fetchall()}
-            if sub_cols and "faculty_marks" not in sub_cols:
-                cur.execute(
-                    "ALTER TABLE final_submissions ADD COLUMN faculty_marks REAL"
-                )
-            if sub_cols and "faculty_remarks" not in sub_cols:
-                cur.execute(
-                    "ALTER TABLE final_submissions ADD COLUMN faculty_remarks TEXT DEFAULT ''"
-                )
-            if sub_cols and "graded_at" not in sub_cols:
-                cur.execute("ALTER TABLE final_submissions ADD COLUMN graded_at TEXT")
-            if sub_cols and "graded_by" not in sub_cols:
-                cur.execute(
-                    "ALTER TABLE final_submissions ADD COLUMN graded_by TEXT DEFAULT ''"
-                )
-            if sub_cols and "updated_at" not in sub_cols:
-                cur.execute("ALTER TABLE final_submissions ADD COLUMN updated_at TEXT")
+            _ensure_cols("final_submissions", {r["name"] for r in cur.fetchall()}, [
+                ("faculty_marks", "REAL"),
+                ("faculty_remarks", "TEXT DEFAULT ''"),
+                ("graded_at", "TEXT"),
+                ("graded_by", "TEXT DEFAULT ''"),
+                ("updated_at", "TEXT"),
+            ])
 
             cur.execute("PRAGMA table_info(faculty_users)")
-            fac_cols = {r["name"] for r in cur.fetchall()}
-            if fac_cols and "designation" not in fac_cols:
-                cur.execute(
-                    "ALTER TABLE faculty_users ADD COLUMN designation TEXT DEFAULT 'Assistant Professor'"
-                )
-            if fac_cols and "password_changed_at" not in fac_cols:
-                cur.execute(
-                    "ALTER TABLE faculty_users ADD COLUMN password_changed_at TEXT"
-                )
-            if fac_cols and "updated_at" not in fac_cols:
-                cur.execute("ALTER TABLE faculty_users ADD COLUMN updated_at TEXT")
+            _ensure_cols("faculty_users", {r["name"] for r in cur.fetchall()}, [
+                ("is_active", "INTEGER DEFAULT 1"),
+                ("token_version", "INTEGER DEFAULT 1"),
+                ("created_by", "TEXT DEFAULT ''"),
+                ("last_login_at", "TEXT"),
+                ("designation", "TEXT DEFAULT 'Assistant Professor'"),
+                ("password_changed_at", "TEXT"),
+                ("updated_at", "TEXT"),
+            ])
 
             cur.execute("PRAGMA table_info(academic_students)")
-            stu_cols = {r["name"] for r in cur.fetchall()}
-            if stu_cols and "last_login_at" not in stu_cols:
-                cur.execute(
-                    "ALTER TABLE academic_students ADD COLUMN last_login_at TEXT"
-                )
-            if stu_cols and "password_changed_at" not in stu_cols:
-                cur.execute(
-                    "ALTER TABLE academic_students ADD COLUMN password_changed_at TEXT"
-                )
-            if stu_cols and "updated_at" not in stu_cols:
-                cur.execute("ALTER TABLE academic_students ADD COLUMN updated_at TEXT")
-            if stu_cols and "password_plain" not in stu_cols:
-                cur.execute("ALTER TABLE academic_students ADD COLUMN password_plain TEXT DEFAULT ''")
+            _ensure_cols("academic_students", {r["name"] for r in cur.fetchall()}, [
+                ("section", "TEXT DEFAULT ''"),
+                ("email", "TEXT DEFAULT ''"),
+                ("last_login_at", "TEXT"),
+                ("password_changed_at", "TEXT"),
+                ("updated_at", "TEXT"),
+                ("password_plain", "TEXT DEFAULT ''"),
+            ])
 
             cur.execute("PRAGMA table_info(academic_subjects)")
-            subj_cols = {r["name"] for r in cur.fetchall()}
-            if subj_cols and "updated_at" not in subj_cols:
-                cur.execute("ALTER TABLE academic_subjects ADD COLUMN updated_at TEXT")
+            _ensure_cols("academic_subjects", {r["name"] for r in cur.fetchall()}, [
+                ("department", "TEXT DEFAULT 'Computer Science & AI'"),
+                ("updated_at", "TEXT"),
+            ])
 
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS system_settings (
@@ -1319,8 +1335,8 @@ class SQLiteBackend:
                     updated_at TEXT NOT NULL
                 )
             """)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"SQLite legacy column migration warning: {exc}")
 
     def _init_schema(self):
         schema_file = PROJECT_ROOT / "supabase_schema.sql"

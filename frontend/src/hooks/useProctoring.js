@@ -201,8 +201,13 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         return;
       }
 
-      // 3b. Escape key fullscreen exit trap
+      // 3b. Escape key fullscreen exit trap (do not swallow Escape when dismissing an open modal or input)
       if (e.key === 'Escape') {
+        const hasOpenModal = !!document.querySelector('[role="dialog"], .f-modal, .f-modal-bg, .modal-bg');
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+        if (hasOpenModal || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         tryAutoFullscreen();
@@ -244,8 +249,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         return;
       }
 
-      // 7. Alt+Tab / Alt+F4 / Alt+Esc / Window Switching Combos
-      if (e.altKey && ['Tab', 'Escape', 'F4', 'ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) {
+      // 7. Alt+Tab / Alt+F4 / Alt+Esc / Chrome Menu / Address Bar / Window Switching Combos
+      if (e.altKey && (['Tab', 'Escape', 'F4', 'ArrowLeft', 'ArrowRight', 'Home'].includes(e.key) || ['d', 'e', 'f', ' '].includes(k))) {
         e.preventDefault();
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', `Blocked ${combo(e)}`);
@@ -402,15 +407,28 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       } catch { /* ignore */ }
     }
 
+    let baseDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    let lastScreenW = typeof screen !== 'undefined' ? screen.width : 0;
+
     const poll = setInterval(() => {
-      // Vector 1: Viewport dimension shrinking delta in CSS pixels when fullscreen (docked inspector)
+      // Vector 1: Viewport dimension shrinking delta compensated for browser page zoom / DPI changes
+      const curDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+      const curScreenW = typeof screen !== 'undefined' ? screen.width : 0;
+      if (curScreenW !== lastScreenW) {
+        lastScreenW = curScreenW;
+        baseDpr = curDpr;
+      }
+      const zoomFactor = baseDpr > 0 ? (curDpr / baseDpr) : 1;
       const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      const wDiff = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
-      const hDiff = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
-      const open = isFs && (wDiff > 170 || hDiff > 170);
+      const effInnerW = (window.innerWidth || 0) * zoomFactor;
+      const effInnerH = (window.innerHeight || 0) * zoomFactor;
+      const wDiff = Math.max(0, (window.outerWidth || 0) - effInnerW);
+      const hDiff = Math.max(0, (window.outerHeight || 0) - effInnerH);
+      const thresh = isFs ? 170 : 230;
+      const open = wDiff > thresh || hDiff > thresh;
       if (open && !devOpen) {
-        if (report('DEVTOOLS_OPENED', `Viewport shrunk by ${Math.round(wDiff)}x${Math.round(hDiff)}px — docked developer tools detected`)) {
-          checkStrikes('Docked DevTools detected');
+        if (report('DEVTOOLS_OPENED', `Viewport shrunk by ${Math.round(wDiff)}x${Math.round(hDiff)}px — developer tools detected`)) {
+          checkStrikes('DevTools detected');
         }
       }
       devOpen = open;
@@ -421,6 +439,19 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           console.log(consoleTrapElement);
         } catch { /* ignore */ }
       }
+
+      // Vector 3: Detect injected AI/helper browser extensions in DOM
+      try {
+        const extNode = document.querySelector(
+          'script[src^="chrome-extension://"], iframe[src^="chrome-extension://"], '
+          + '[id*="chatgpt" i], [id*="sider-" i], [id*="monica-" i], grammarly-desktop-integration'
+        );
+        if (extNode) {
+          if (report('EXTENSION_DETECTED', 'Browser extension / AI assistant overlay detected in exam DOM')) {
+            checkStrikes('Unauthorized browser extension detected');
+          }
+        }
+      } catch { /* ignore */ }
 
       // Multi-Monitor / Extended Display Detection
       const extended = !!(window.screen && window.screen.isExtended);

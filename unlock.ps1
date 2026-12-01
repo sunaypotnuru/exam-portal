@@ -1,4 +1,14 @@
 # UAI Exam - Emergency Workstation Unlock Script
+$ErrorActionPreference = 'SilentlyContinue'
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    try {
+        Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath) -Verb RunAs
+        exit 0
+    } catch {
+        Write-Host "[WARN] Continuing without Administrator elevation (only current-user policies will be cleared)." -ForegroundColor DarkYellow
+    }
+}
 Write-Host "Unlocking workstation and restoring all Windows keys and gestures..." -ForegroundColor Yellow
 
 # 1. Kill blocked processes
@@ -17,8 +27,8 @@ Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object 
     Remove-Item -Path "Registry::$sub\SOFTWARE\Policies\Microsoft\Edge" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "Registry::$sub\SOFTWARE\Policies\Google\Chrome" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "Registry::$sub\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\Policies\System" -Name 'DisableTaskMgr', 'DisableLockWorkstation', 'DisableChangePassword', 'DisableRegistryTools' -Force -ErrorAction SilentlyContinue
-    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" -Name 'NoWinKeys', 'DisabledHotkeys', 'NoDesktop', 'NoTrayContextMenu', 'NoViewContextMenu', 'NoWindowsHotKey', 'DisableVirtualDesktopManager', 'ClassicShell' -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\Policies\System" -Name 'DisableTaskMgr', 'DisableLockWorkstation', 'DisableChangePassword', 'DisableRegistryTools', 'HideFastUserSwitching' -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" -Name 'NoWinKeys', 'DisabledHotkeys', 'NoDesktop', 'NoTrayContextMenu', 'NoViewContextMenu', 'NoWindowsHotKey', 'DisableVirtualDesktopManager', 'ClassicShell', 'NoLogoff', 'NoClose' -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path "Registry::$sub\Software\Policies\Microsoft\Windows\Explorer" -Name 'NoWinKeys', 'DisabledHotkeys', 'NoDesktop', 'NoTrayContextMenu', 'NoViewContextMenu', 'NoWindowsHotKey', 'DisableVirtualDesktopManager', 'ClassicShell' -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path "Registry::$sub\SOFTWARE\Policies\Microsoft\Windows\System" -Name 'AllowClipboardHistory' -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path "Registry::$sub\Software\Microsoft\Windows\CurrentVersion\RunOnce" -Name 'UAIExamAutoRestore', 'UAIExamCrashRecovery' -Force -ErrorAction SilentlyContinue
@@ -37,7 +47,7 @@ $expKeys = @(
 )
 foreach ($k in $expKeys) {
     if (Test-Path $k) {
-        Remove-ItemProperty -Path $k -Name 'NoWinKeys', 'DisabledHotkeys', 'NoDesktop', 'NoTrayContextMenu', 'NoViewContextMenu', 'NoWindowsHotKey', 'DisableVirtualDesktopManager', 'ClassicShell' -Force -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $k -Name 'NoWinKeys', 'DisabledHotkeys', 'NoDesktop', 'NoTrayContextMenu', 'NoViewContextMenu', 'NoWindowsHotKey', 'DisableVirtualDesktopManager', 'ClassicShell', 'NoLogoff', 'NoClose' -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -52,7 +62,7 @@ $sysKeys = @(
 )
 foreach ($k in $sysKeys) {
     if (Test-Path $k) {
-        Remove-ItemProperty -Path $k -Name 'DisableTaskMgr', 'DisableLockWorkstation', 'DisableChangePassword', 'DisableRegistryTools' -Force -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $k -Name 'DisableTaskMgr', 'DisableLockWorkstation', 'DisableChangePassword', 'DisableRegistryTools', 'HideFastUserSwitching' -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -184,13 +194,15 @@ sc.exe config bthserv start= auto 2>$null | Out-Null
 net start bthserv 2>$null | Out-Null
 sc.exe config Audiosrv start= auto 2>$null | Out-Null
 net start Audiosrv 2>$null | Out-Null
-Get-PnpDevice -Class Bluetooth, AudioEndpoint, Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue
+Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 1200
+Get-PnpDevice -Class AudioEndpoint, Mouse, HIDClass -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue
 
 # 7. Restore Precision Touchpad & vendor multi-finger gestures (ELAN, Synaptics, ALPS, ASUS)
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'TouchGestureSetting' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
 foreach ($p in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad')) {
     if (-not (Test-Path $p)) { New-Item -Path $p -Force -ErrorAction SilentlyContinue | Out-Null }
-    foreach ($v in @('ThreeFingerSlideEnabled', 'FourFingerSlideEnabled', 'ThreeFingerTapEnabled', 'FourFingerTapEnabled', 'ThreeFingerSwipeEnabled', 'FourFingerSwipeEnabled', 'ThreeFingerSlideHorzAction', 'ThreeFingerSlideVertAction', 'FourFingerSlideHorzAction', 'FourFingerSlideVertAction', 'ThreeFingerHorzAction', 'ThreeFingerUpAction', 'ThreeFingerDownAction', 'ThreeFingerTapAction', 'FourFingerHorzAction', 'FourFingerUpAction', 'FourFingerDownAction', 'FourFingerTapAction', 'EnableEdgy', 'AllowEdgeSwipe')) {
+    foreach ($v in @('ThreeFingerSlideEnabled', 'FourFingerSlideEnabled', 'ThreeFingerTapEnabled', 'FourFingerTapEnabled', 'ThreeFingerSwipeEnabled', 'FourFingerSwipeEnabled', 'EnableEdgy', 'AllowEdgeSwipe')) {
         Set-ItemProperty -Path $p -Name $v -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
     }
 }

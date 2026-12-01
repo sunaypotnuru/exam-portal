@@ -37,11 +37,12 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   const updFile = (path, patch) => upd({ files: draft.files.map((f) => (f.file_path === path ? { ...f, ...patch } : f)) });
   const updTest = (i, patch) => upd({ test_cases: draft.test_cases.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
   const addFile = () => {
-    const name = window.prompt('Starter file name (e.g. solution.py, Main.java, queries.sql):');
-    if (!name) return;
-    if (draft.files.some((f) => f.file_path === name)) { toast('File exists', 'error'); return; }
-    upd({ files: [...draft.files, { file_path: name.trim(), file_content: '', read_only: false }] });
-    setFile(name.trim());
+    const raw = window.prompt('Starter file name (e.g. solution.py, Main.java, queries.sql):');
+    const clean = (raw || '').trim();
+    if (!clean) return;
+    if (draft.files.some((f) => f.file_path === clean)) { toast('File exists', 'error'); return; }
+    upd({ files: [...draft.files, { file_path: clean, file_content: '', read_only: false }] });
+    setFile(clean);
   };
   const removeFile = (p) => {
     executeWithConfirm({
@@ -926,7 +927,7 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
           />
         ) : (
           <PaperSetEditor
-            key={`${slot.id}-${active}-${currentSet?.updated_at || 'v1'}`}
+            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}-${currentSet?.updated_at || 'v1'}`}
             slot={slot}
             active={active}
             initialSet={currentSet}

@@ -1,22 +1,17 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { BarChart2, Globe, FileText, RefreshCw, Download, ExternalLink, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2 } from 'lucide-react';
+import { BarChart2, FileText, RefreshCw, Download, Eye, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Trash2 } from 'lucide-react';
 import { studentApi } from '../../services/api';
-import { bundle } from '../../services/webviewUtils';
 import ConfirmModal from './ConfirmModal';
 
 export default function VisualizerPanel({
-  files = [],
-  contents = {},
   onOpenFile,
-  onOpenSplitPreview,
   refreshTrigger = 0,
   theme = 'light',
 }) {
-  const [tab, setTab] = useState('plots'); // 'plots' | 'web'
+  const [tab, setTab] = useState('plots'); // 'plots' | 'docs'
   const [artifacts, setArtifacts] = useState([]);
   const [confirmClear, setConfirmClear] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [selectedHtml, setSelectedHtml] = useState(null);
   const [expandedPlot, setExpandedPlot] = useState(null);
   const [plotZoom, setPlotZoom] = useState(100);
 
@@ -52,24 +47,6 @@ export default function VisualizerPanel({
   const isPdfFile = (p) => /\.pdf$/i.test(p || '');
   const plots = useMemo(() => artifacts.filter((a) => a.type === 'image' || isImageFile(a.path)), [artifacts]);
   const pdfDocs = useMemo(() => artifacts.filter((a) => a.type === 'pdf' || isPdfFile(a.path)), [artifacts]);
-  const htmlFiles = useMemo(() => files.filter((f) => {
-    const ext = (f.file_path || '').split('.').pop().toLowerCase();
-    return ext === 'html' || ext === 'htm';
-  }), [files]);
-
-  const activeHtmlPath = useMemo(() => {
-    if (selectedHtml && htmlFiles.some((f) => f.file_path === selectedHtml)) {
-      return selectedHtml;
-    }
-    return htmlFiles[0]?.file_path || null;
-  }, [selectedHtml, htmlFiles]);
-
-  const doc = useMemo(() => {
-    if (!activeHtmlPath || contents[activeHtmlPath] === undefined) {
-      return `<p style="font-family:sans-serif;color:${theme === 'dark' ? '#94a3b8' : '#64748b'};padding:20px;text-align:center;">Loading preview...</p>`;
-    }
-    return bundle(contents[activeHtmlPath], contents, theme);
-  }, [activeHtmlPath, contents, theme]);
 
   const handleDownload = (e, art) => {
     e.stopPropagation();
@@ -205,6 +182,7 @@ export default function VisualizerPanel({
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             gap: '4px',
             backgroundColor: isDark ? '#050a14' : '#f1f5f9',
             padding: '3px',
@@ -215,25 +193,27 @@ export default function VisualizerPanel({
           <button
             onClick={() => setTab('plots')}
             style={{
-              flex: 1,
+              flex: '1 1 110px',
+              minWidth: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '6px',
-              padding: '6px 10px',
-              fontSize: '12px',
+              gap: '5px',
+              padding: '6px 8px',
+              fontSize: '11.5px',
               fontWeight: 600,
               borderRadius: '4px',
               border: 'none',
               cursor: 'pointer',
+              whiteSpace: 'nowrap',
               backgroundColor: tab === 'plots' ? (isDark ? '#232541' : '#ffffff') : 'transparent',
               color: tab === 'plots' ? (isDark ? '#00e8c6' : '#0284c7') : (isDark ? '#94a3b8' : '#64748b'),
               boxShadow: tab === 'plots' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
               transition: 'all 0.15s ease',
             }}
           >
-            <BarChart2 size={14} />
-            Plots & Charts
+            <BarChart2 size={14} style={{ flexShrink: 0 }} />
+            <span>Plots & Charts</span>
             {plots.length > 0 && (
               <span
                 style={{
@@ -243,6 +223,7 @@ export default function VisualizerPanel({
                   padding: '1px 5px',
                   borderRadius: '10px',
                   fontWeight: 700,
+                  flexShrink: 0,
                 }}
               >
                 {plots.length}
@@ -251,57 +232,21 @@ export default function VisualizerPanel({
           </button>
 
           <button
-            onClick={() => setTab('web')}
-            style={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              padding: '6px 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              borderRadius: '4px',
-              border: 'none',
-              cursor: 'pointer',
-              backgroundColor: tab === 'web' ? (isDark ? '#232541' : '#ffffff') : 'transparent',
-              color: tab === 'web' ? (isDark ? '#00e8c6' : '#0284c7') : (isDark ? '#94a3b8' : '#64748b'),
-              boxShadow: tab === 'web' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <Globe size={14} />
-            Web & HTML
-            {htmlFiles.length > 0 && (
-              <span
-                style={{
-                  fontSize: '10px',
-                  backgroundColor: isDark ? '#334155' : '#cbd5e1',
-                  color: isDark ? '#ffffff' : '#0f172a',
-                  padding: '1px 5px',
-                  borderRadius: '10px',
-                  fontWeight: 700,
-                }}
-              >
-                {htmlFiles.length}
-              </span>
-            )}
-          </button>
-
-          <button
             onClick={() => setTab('docs')}
             style={{
-              flex: 1,
+              flex: '1 1 95px',
+              minWidth: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '6px',
-              padding: '6px 10px',
-              fontSize: '12px',
+              gap: '5px',
+              padding: '6px 8px',
+              fontSize: '11.5px',
               fontWeight: 600,
               borderRadius: '4px',
               border: 'none',
               cursor: 'pointer',
+              whiteSpace: 'nowrap',
               backgroundColor: tab === 'docs' ? (isDark ? '#232541' : '#ffffff') : 'transparent',
               color: tab === 'docs' ? (isDark ? '#00e8c6' : '#0284c7') : (isDark ? '#94a3b8' : '#64748b'),
               boxShadow: tab === 'docs' && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
@@ -330,7 +275,7 @@ export default function VisualizerPanel({
 
       {/* Tab 1: Plots & Charts */}
       {tab === 'plots' && (
-        <div style={{ flex: 1, overflowY: 'auto', padding: '12px' }}>
+        <div style={{ flex: 1, overflow: 'auto', padding: '12px', minWidth: 0 }}>
           {plots.length === 0 ? (
             <div
               style={{
@@ -377,6 +322,8 @@ export default function VisualizerPanel({
                   fontSize: '11px',
                   fontFamily: "'JetBrains Mono', Consolas, monospace",
                   color: isDark ? '#94a3b8' : '#475569',
+                  overflowX: 'auto',
+                  whiteSpace: 'pre',
                 }}
               >
                 <div style={{ color: '#64748b', marginBottom: '4px' }}># Quick Example:</div>
@@ -441,31 +388,32 @@ export default function VisualizerPanel({
                       style={{
                         padding: '8px 10px',
                         display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
+                        flexDirection: 'column',
+                        gap: '6px',
                         borderTop: `1px solid ${isDark ? '#232541' : '#e2e8f0'}`,
                         backgroundColor: isDark ? '#17182b' : '#f8fafc',
                       }}
                     >
-                      <div style={{ overflow: 'hidden', flex: 1 }}>
+                      <div style={{ minWidth: 0 }}>
                         <div
+                          title={art.name}
                           style={{
                             fontSize: '12px',
                             fontWeight: 600,
                             color: isDark ? '#f1f5f9' : '#0f172a',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
+                            wordBreak: 'break-word',
+                            overflowWrap: 'anywhere',
+                            lineHeight: 1.35,
                           }}
                         >
                           {art.name}
                         </div>
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
                           {(art.size / 1024).toFixed(1)} KB • {new Date(art.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '4px' }}>
+                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                         <button
                           onClick={() => setExpandedPlot(isExpanded ? null : art.path)}
                           title={isExpanded ? "Collapse View" : "Expand View"}
@@ -527,93 +475,9 @@ export default function VisualizerPanel({
         </div>
       )}
 
-      {/* Tab 2: Web & HTML */}
-      {tab === 'web' && (
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '12px', overflow: 'hidden' }}>
-          {htmlFiles.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '24px 12px', color: '#64748b' }}>
-              <Globe size={24} style={{ marginBottom: '8px', color: '#0284c7' }} />
-              <h4 style={{ color: isDark ? '#cbd5e1' : '#1e293b', fontSize: '13px', marginBottom: '6px' }}>No HTML Files</h4>
-              <p style={{ fontSize: '12px', lineHeight: '1.5' }}>Create an <code style={{ color: '#0284c7' }}>index.html</code> file to preview live web applications.</p>
-            </div>
-          ) : (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                <select
-                  value={activeHtmlPath || ''}
-                  onChange={(e) => setSelectedHtml(e.target.value)}
-                  style={{
-                    flex: 1,
-                    backgroundColor: isDark ? '#17182b' : '#ffffff',
-                    color: isDark ? '#f1f5f9' : '#0f172a',
-                    border: `1px solid ${isDark ? '#232541' : '#cbd5e1'}`,
-                    borderRadius: '6px',
-                    padding: '6px 8px',
-                    fontSize: '12px',
-                    fontFamily: "'JetBrains Mono', Consolas, monospace",
-                  }}
-                >
-                  {htmlFiles.map((f) => (
-                    <option key={f.file_path} value={f.file_path}>
-                      {f.file_path}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={onOpenSplitPreview}
-                  title="Open in Side-by-Side Split View"
-                  style={{
-                    marginLeft: '8px',
-                    backgroundColor: '#0284c7',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '6px',
-                    padding: '6px 10px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  <ExternalLink size={12} /> Split View
-                </button>
-              </div>
-
-              {/* Sandboxed Mini Preview Container */}
-              <div
-                style={{
-                  flex: 1,
-                  border: `1px solid ${isDark ? '#232541' : '#cbd5e1'}`,
-                  borderRadius: '6px',
-                  overflow: 'hidden',
-                  backgroundColor: isDark ? '#131421' : '#ffffff',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                <iframe
-                  title="Mini HTML Preview"
-                  sandbox="allow-scripts"
-                  srcDoc={doc}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    border: 'none',
-                    backgroundColor: isDark ? '#0b0f19' : '#ffffff',
-                  }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tab 3: PDF & Reference Documents */}
+      {/* Tab 2: PDF & Reference Documents */}
       {tab === 'docs' && (
-        <div style={{ flex: 1, overflowY: 'auto', padding: '12px' }}>
+        <div style={{ flex: 1, overflow: 'auto', padding: '12px', minWidth: 0 }}>
           {pdfDocs.length === 0 ? (
             <div
               style={{
@@ -661,19 +525,28 @@ export default function VisualizerPanel({
                     boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
-                      <FileText size={18} color="#ef4444" style={{ flexShrink: 0 }} />
-                      <div style={{ overflow: 'hidden' }}>
-                        <div style={{ fontSize: '13px', fontWeight: 600, textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', minWidth: 0 }}>
+                      <FileText size={18} color="#ef4444" style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          title={docItem.name}
+                          style={{
+                            fontSize: '13px',
+                            fontWeight: 600,
+                            wordBreak: 'break-word',
+                            overflowWrap: 'anywhere',
+                            lineHeight: 1.35,
+                          }}
+                        >
                           {docItem.name}
                         </div>
-                        <div style={{ fontSize: '11px', color: isDark ? '#94a3b8' : '#64748b' }}>
+                        <div style={{ fontSize: '11px', color: isDark ? '#94a3b8' : '#64748b', marginTop: '2px' }}>
                           {docItem.size ? `${(docItem.size / 1024).toFixed(1)} KB` : 'Reference Document'}
                         </div>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' }}>
                       <button
                         onClick={() => onOpenFile && onOpenFile(docItem.path)}
                         title="Open in Code Editor Tab"
@@ -733,7 +606,7 @@ export default function VisualizerPanel({
           confirmText="Clear Panel"
           confirmStyle="danger"
           icon="trash"
-          onConfirm={() => setArtifacts([])}
+          onConfirm={() => { setArtifacts([]); setConfirmClear(false); }}
           onClose={() => setConfirmClear(false)}
         />
       )}

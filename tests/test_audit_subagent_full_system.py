@@ -252,7 +252,9 @@ def test_polyglot_artifacts_detection_and_viewer(client, fac, audit_system_env):
             entry=env["entry_pw"],
         )
     )
-    token = client.post("/api/student/state", headers=h)  # check session active
+    # Artifacts are blocked before the exam is started
+    assert client.get("/api/student/artifacts", headers=h).status_code == 403
+    assert client.post("/api/student/start", headers=h).status_code == 200
 
     slot_id = env["slot_id"]
     roll = env["roll"]

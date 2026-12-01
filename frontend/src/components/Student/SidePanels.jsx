@@ -202,9 +202,9 @@ export function PreviewPanel({ files = [], activeFile, onOpenPreview, isDark = t
                 onClick={() => onOpenPreview(p)}
                 title={`Open preview for ${p}`}
               >
-                <span style={{ fontSize: '13px' }}>{isReact ? '⚛️' : '🌐'}</span>
-                <span className="mono" style={{ flex: 1 }}>{p}</span>
-                <span style={{ fontSize: '10px', color: isDark ? '#38bdf8' : '#0284c7', background: isDark ? '#0f172a' : '#e0f2fe', padding: '1px 5px', borderRadius: '3px' }}>
+                <span style={{ fontSize: '13px', flexShrink: 0 }}>{isReact ? '⚛️' : '🌐'}</span>
+                <span className="mono">{p}</span>
+                <span style={{ flexShrink: 0, marginLeft: 'auto', fontSize: '10px', color: isDark ? '#38bdf8' : '#0284c7', background: isDark ? '#0f172a' : '#e0f2fe', padding: '1px 5px', borderRadius: '3px' }}>
                   {isReact ? 'React' : 'HTML'}
                 </span>
               </div>

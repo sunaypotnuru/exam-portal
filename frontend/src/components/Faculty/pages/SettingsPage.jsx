@@ -210,9 +210,9 @@ function Security({ onLogout }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <form className="f-card" onSubmit={submit} style={{ maxWidth: 520 }}>
         <div className="f-card-head"><h3>Change password</h3></div>
-        <Field label="Current password"><input type="password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
-        <Field label="New password" hint="At least 8 characters. All your other sessions are signed out."><input type="password" required minLength={8} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></Field>
-        <Field label="Confirm new password"><input type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
+        <Field label="Current password"><input type="password" autoComplete="current-password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
+        <Field label="New password" hint="At least 8 characters. All your other sessions are signed out."><input type="password" autoComplete="new-password" required minLength={8} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></Field>
+        <Field label="Confirm new password"><input type="password" autoComplete="new-password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
         <button className="f-btn f-btn-primary">Update password</button>
       </form>
 
@@ -459,7 +459,7 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
       toast('Full name is required', 'error');
       return;
     }
-    const formattedName = cleanName.startsWith(prefix) ? cleanName : `${prefix} ${cleanName}`;
+    const formattedName = cleanName.startsWith(prefix + ' ') ? cleanName : `${prefix} ${cleanName}`;
     setSaving(true);
     try {
       const payload = {
@@ -775,7 +775,7 @@ function Access({ user, setUser }) {
   const add = async (e) => {
     e.preventDefault();
     const cleanName = f.full_name.trim();
-    const formattedName = cleanName.startsWith(prefix) ? cleanName : `${prefix} ${cleanName}`;
+    const formattedName = cleanName.startsWith(prefix + ' ') ? cleanName : `${prefix} ${cleanName}`;
     try {
       setData(await facultyApi.addUser({
         ...f,

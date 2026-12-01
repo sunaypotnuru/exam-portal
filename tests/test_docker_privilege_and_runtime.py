@@ -84,12 +84,13 @@ async def test_polyglot_privilege_dropping_and_permissions():
                 mode == 0o700
             ), f"Workspace permissions must be 0o700, found {oct(mode)}"
 
-            manifest = wdir / ".manifest.json"
-            if manifest.exists():
-                m_mode = stat.S_IMODE(os.stat(manifest).st_mode)
-                assert (
-                    m_mode == 0o600
-                ), f"Manifest file must be 0o600, found {oct(m_mode)}"
+            assert not (wdir / ".manifest.json").exists(), "Manifest must not reside inside student-writable directory"
+            manifest = ps._manifest_path(slot_id, roll)
+            assert manifest.exists(), f"External manifest file missing at {manifest}"
+            m_mode = stat.S_IMODE(os.stat(manifest).st_mode)
+            assert (
+                m_mode == 0o600
+            ), f"Manifest file must be 0o600, found {oct(m_mode)}"
 
         res = await ps.execute(slot_id, roll, files, "audit.py")
         assert res["exit_code"] == 0, f"Execution failed: {res}"

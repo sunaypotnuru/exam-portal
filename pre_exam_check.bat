@@ -75,7 +75,9 @@ if errorlevel 1 (
 
 set "EXAM_PORT=8080"
 if exist "%~dp0.env" (
-    for /f "usebackq tokens=2 delims==" %%p in (`findstr /b "HOST_PORT=" "%~dp0.env"`) do set "EXAM_PORT=%%p"
+    for /f "usebackq tokens=1* delims==" %%a in (`findstr /b "HOST_PORT=" "%~dp0.env"`) do (
+        for /f "tokens=1 delims=# " %%p in ("%%~b") do if not "%%p"=="" set "EXAM_PORT=%%p"
+    )
 )
 
 :: Check 3: API health endpoint
@@ -153,7 +155,7 @@ if errorlevel 1 (
 echo [CHECK 8/%TOTAL_CHECKS%] Network connectivity...
 echo [CHECK 8/%TOTAL_CHECKS%] Network connectivity... >> "%LOG_FILE%"
 set "SERVER_IP="
-for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "SERVER_IP=%%i"
+for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.AddressState -eq 'Preferred' -and $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker|VMware|VirtualBox|WireGuard|Tailscale|ZeroTier' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "SERVER_IP=%%i"
 if defined SERVER_IP (
     echo   [PASS] ✅ Server IP detected: %SERVER_IP%
     echo   [PASS] Server IP detected: %SERVER_IP% >> "%LOG_FILE%"

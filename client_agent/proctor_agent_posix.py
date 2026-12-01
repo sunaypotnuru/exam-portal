@@ -123,6 +123,12 @@ BLACKLIST_POSIX = {
     "mathematica", "wolfram mathematica",
     "geogebra", "photomath",
     # ---------------------------------------------------------------------------
+    # Other browsers (non-Chrome forks / channels also blocked)
+    # ---------------------------------------------------------------------------
+    "google chrome beta", "google chrome dev", "google chrome canary",
+    "chromium", "chromium-browser", "ungoogled-chromium", "floorp",
+    "firefox", "firefox-esr", "firefox-developer-edition", "safari",
+    # ---------------------------------------------------------------------------
     # Remote access / screen sharing
     # ---------------------------------------------------------------------------
     "anydesk", "teamviewer", "teamviewerd", "tvnserver", "rustdesk", "parsec", "remmina", "vncviewer",
@@ -352,8 +358,9 @@ BLACKLIST_POSIX = {
 # executable name (so a coreutils `paste` or a daemon called `tor` can never be hit on Linux).
 # v7.4: significantly expanded from 23 → 60+ entries
 BLACKLIST_MAC_APPS = {
-    # browsers
-    "microsoft edge", "opera", "opera gx", "brave", "vivaldi", "arc", "chromium", "zen", "orion", "comet", "dia", "caret", "yandex", "maxthon", "colibri",
+    # browsers (non-Chrome Chromium forks also prohibited)
+    "microsoft edge", "opera", "opera gx", "brave", "vivaldi", "arc", "chromium", "chromium-browser",
+    "google chrome beta", "google chrome dev", "google chrome canary", "ungoogled-chromium", "floorp", "zen", "orion", "comet", "dia", "caret", "yandex", "maxthon", "colibri",
     # AI tools (macOS-specific app bundles)
     "chatgpt", "claude", "copilot", "gemini", "perplexity", "ollama",
     "cursor", "windsurf", "jan", "lm studio", "gpt4all", "cody", "supermaven", "continue",
@@ -562,7 +569,9 @@ def is_blacklisted_posix(name: str, path: str = "") -> bool:
     low = (name or "").strip().lower()
     base = os.path.basename(path).lower() if path else low
     bundle = app_bundle_name(path)
-    if bundle in EXAM_BROWSERS or {low, base, bundle} & PROTECTED:
+    low_path = (path or "").lower()
+    is_tmp_rename = low_path.startswith(("/tmp/", "/var/tmp/", "/dev/shm/"))
+    if (bundle in EXAM_BROWSERS and not is_tmp_rename) or ({low, base, bundle} & PROTECTED and not is_tmp_rename):
         return False
     # Never kill Apple system background extension workers (.appex) — they are spawned by macOS,
     # are harmless from a cheating perspective, and auto-restart anyway. This avoids false-positive
@@ -573,7 +582,7 @@ def is_blacklisted_posix(name: str, path: str = "") -> bool:
         return False
     if bundle and (bundle in BLACKLIST_MAC_APPS or bundle in BLACKLIST_POSIX):
         return True
-    if bool({low, base} - {""} & BLACKLIST_POSIX):
+    if bool(({low, base} - {""}) & BLACKLIST_POSIX):
         return True
     no_punct = low.replace(" ", "").replace("-", "").replace("_", "")
     if no_punct in BLACKLIST_POSIX:
@@ -638,8 +647,10 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     if code in _MAC_FKEYS_BLOCKED:
         return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     # browser navigation / dialogs
-    if cmd and code in (K["T"], K["N"]):
-        return (_BLK, "Cmd+T/N blocked", "That shortcut is disabled.")
+    if ctrl and code == K["TAB"]:
+        return (_BLK, "Ctrl+Tab (tab switch) blocked", "Switching tabs is not allowed.")
+    if cmd and code in (K["T"], K["N"], K["Y"]):
+        return (_BLK, "Cmd+T/N/Y blocked", "That shortcut is disabled.")
     if cmd and shift and code in (K["T"], K["N"], K["W"], K["B"]):
         return (_BLK, "Cmd+Shift+browser shortcut blocked", "That shortcut is disabled.")
     if cmd and code in _MAC_DIGITS:
@@ -669,7 +680,7 @@ LX = {
 }
 LX_DIGITS = set(range(2, 12))  # KEY_1 .. KEY_0
 LX_SPECIAL = ({113, 114, 115, 116, 142, 143, 150, 152, 155, 156, 158, 159, 163, 164, 165, 166, 172, 173, 217,
-               224, 225, 227, 228, 229, 230, 231, 232, 233} | set(range(240, 256)))
+               224, 225, 227, 228, 229, 230, 231, 232, 233} | set(range(183, 195)) | set(range(240, 256)))
 LX_MODIFIERS = {LX["LCTRL"], LX["RCTRL"], LX["LSHIFT"], LX["RSHIFT"], LX["LALT"], LX["RALT"], LX["LMETA"], LX["RMETA"]}
 
 
@@ -764,6 +775,11 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "GenAiDefaultSettings": 2,
         "GeminiSettings": 1,
         "AIModeSettings": 1,
+        "HelpMeWriteSettings": 2,
+        "TabOrganizerSettings": 2,
+        "CreateThemesSettings": 2,
+        "AutofillPredictionImprovements": 2,
+        "LensOverlaySettings": 1,
         "HubsSidebarEnabled": False,
         "CopilotPageContext": False,
         "EdgeCopilotEnabled": False,
@@ -800,6 +816,7 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "wb") as fh:
                 plistlib.dump(policy, fh)
+            os.chmod(path, 0o644)
             written.append(path)
         _run(["killall", "cfprefsd"])
     else:
@@ -980,9 +997,12 @@ def is_kiosk_chrome_process(pid: int, server_host: str = "") -> bool:
     cmd = get_process_cmdline(pid).lower()
     if not cmd:
         return True  # Fail safe if cmdline cannot be read
-    if "--kiosk" in cmd or "kiosk_profile" in cmd or "kiosk" in cmd:
+    tokens = cmd.split()
+    if "--kiosk" in tokens or any(t.startswith("--kiosk=") for t in tokens):
         return True
-    if server_host and server_host.lower() in cmd:
+    if any(t.startswith("--user-data-dir=") and "kiosk_profile" in t for t in tokens):
+        return True
+    if server_host and server_host.lower() in cmd and ("--kiosk" in cmd or "kiosk=1" in cmd):
         return True
     return False
 
@@ -1246,6 +1266,84 @@ def detect_remote_session() -> str:
         _rc, out = _run(["loginctl", "show-session", os.environ["XDG_SESSION_ID"], "-p", "Remote", "--value"])
         if out.strip().lower() == "yes":
             return "Remote login session (xrdp/VNC)"
+    try:
+        for _p, _pp, name, path in process_snapshot():
+            low = (name or "").strip().lower()
+            base = os.path.basename(path or "").strip().lower()
+            names = {n for n in (low, base) if n}
+            if IS_MAC and names & {"screensharingd", "screensharingagent", "ardagent", "applevncserver", "anydesk", "teamviewerd", "rustdesk"}:
+                matched = sorted(names & {"screensharingd", "screensharingagent", "ardagent", "applevncserver", "anydesk", "teamviewerd", "rustdesk"})[0]
+                return f"macOS Remote Desktop / Screen Sharing ({matched})"
+            if IS_LINUX and (
+                names & {"xrdp", "xrdp-sesman", "x11vnc", "wayvnc", "gnome-remote-desktop-daemon", "gnome-remote-d", "anydesk", "teamviewerd", "rustdesk"}
+                or low.startswith("gnome-remote-d")
+            ):
+                matched = base or low
+                return f"Linux Remote Desktop / VNC ({matched})"
+    except Exception:
+        pass
+    return ""
+
+
+def detect_virtual_camera_posix() -> str:
+    """Detect virtual webcam drivers (OBS Virtual Cam, v4l2loopback, Snap/ManyCam)."""
+    if IS_LINUX:
+        v4l_dir = "/sys/class/video4linux"
+        if os.path.isdir(v4l_dir):
+            try:
+                for dev in os.listdir(v4l_dir):
+                    name_path = os.path.join(v4l_dir, dev, "name")
+                    if os.path.isfile(name_path):
+                        with open(name_path, encoding="utf-8", errors="ignore") as fh:
+                            label = fh.read().strip()
+                        low = label.lower()
+                        if any(k in low for k in ("obs", "v4l2loopback", "virtual", "dummy", "manycam", "droidcam", "iriun")):
+                            return label
+            except OSError:
+                pass
+    elif IS_MAC:
+        for plugin_dir in (
+            "/Library/CoreMediaIO/Plug-Ins/DAL",
+            os.path.expanduser("~/Library/CoreMediaIO/Plug-Ins/DAL"),
+        ):
+            if os.path.isdir(plugin_dir):
+                try:
+                    for item in os.listdir(plugin_dir):
+                        low = item.lower()
+                        if any(k in low for k in ("obs", "virtual", "manycam", "snap", "camtwist", "mmhmm", "iriun", "droidcam")):
+                            return item
+                except OSError:
+                    pass
+    return ""
+
+
+def detect_hosts_tampering(server_host: str = "") -> str:
+    """Detect suspicious /etc/hosts overrides targeting exam hosts, localhost, or known AI proxies."""
+    try:
+        with open("/etc/hosts", encoding="utf-8", errors="ignore") as fh:
+            lines = fh.readlines()
+        sh = (server_host or "").split(":", 1)[0].strip().lower()
+        ai_domains = {
+            "chatgpt.com", "chat.openai.com", "api.openai.com", "claude.ai",
+            "api.anthropic.com", "gemini.google.com", "perplexity.ai", "copilot.microsoft.com",
+        }
+        for raw in lines:
+            line = raw.split("#", 1)[0].strip().lower()
+            if not line:
+                continue
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            ip_tok, names = parts[0], set(parts[1:])
+            if sh and sh not in ("localhost", "127.0.0.1", "::1") and sh in names:
+                return f"/etc/hosts overrides exam server '{sh}' -> {ip_tok}"
+            if "localhost" in names and ip_tok not in ("127.0.0.1", "::1", "0.0.0.0"):
+                return f"/etc/hosts overrides localhost -> {ip_tok}"
+            susp = names & ai_domains
+            if susp and ip_tok not in ("127.0.0.1", "::1", "0.0.0.0"):
+                return f"/etc/hosts overrides {sorted(susp)[0]} -> {ip_tok}"
+    except OSError:
+        pass
     return ""
 
 
@@ -1450,12 +1548,15 @@ class MacEventTap:
     TAP_DISABLED_TIMEOUT, TAP_DISABLED_USER = 0xFFFFFFFE, 0xFFFFFFFF
 
     def __init__(self, on_block, is_browser_fg):
+        import queue
         self.on_block, self.is_browser_fg = on_block, is_browser_fg
         self.ok = False
         self._tap = None
         self._loop = None
         self._cf = None
         self._cb = None
+        self._block_q: "queue.SimpleQueue[Any]" = queue.SimpleQueue()
+        self._worker: Optional[threading.Thread] = None
 
     @staticmethod
     def trusted() -> bool:
@@ -1493,24 +1594,36 @@ class MacEventTap:
         modes = ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes")
         keycode_field = 9  # kCGKeyboardEventKeycode
 
+        def _drain_blocks():
+            while True:
+                item = self._block_q.get()
+                if item is None:
+                    break
+                try:
+                    self.on_block(item)
+                except Exception:
+                    pass
+
         def tap_cb(_proxy, etype, event, _refcon):
             try:
                 if etype in (self.TAP_DISABLED_TIMEOUT, self.TAP_DISABLED_USER):
                     cg.CGEventTapEnable(self._tap, True)
                     return event
                 if etype == self.EVENT_SYSTEM_DEFINED:
-                    self.on_block(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
+                    self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
                     return None
                 if etype == self.EVENT_KEY_DOWN:
                     code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
                     res = mac_key_policy(code, int(cg.CGEventGetFlags(event)), self.is_browser_fg())
                     if res:
-                        self.on_block(res)
+                        self._block_q.put(res)
                         return None
             except Exception:
                 pass
             return event
 
+        self._worker = threading.Thread(target=_drain_blocks, daemon=True, name="mac-tap-reporter")
+        self._worker.start()
         self._cb = callback_t(tap_cb)
         mask = (1 << self.EVENT_KEY_DOWN) | (1 << self.EVENT_SYSTEM_DEFINED)
         # kCGSessionEventTap=1, kCGHeadInsertEventTap=0, kCGEventTapOptionDefault=0 (active: may swallow events)
@@ -1535,6 +1648,10 @@ class MacEventTap:
 
     def close(self) -> None:
         self.ok = False
+        try:
+            self._block_q.put(None)
+        except Exception:
+            pass
         if self._tap:
             try:
                 cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
@@ -1755,7 +1872,7 @@ def _make_watchdog_class():
             self.vm_hint = self._vm
             self._remote_active_reason = ""
             self._fg_name = ""
-            self._fg_supported = IS_MAC and _have("lsappinfo") or (IS_LINUX and _have("xdotool") and bool(os.environ.get("DISPLAY")) and os.environ.get("XDG_SESSION_TYPE") != "wayland")
+            self._fg_supported = (IS_MAC and _have("lsappinfo")) or (IS_LINUX and _have("xdotool") and bool(os.environ.get("DISPLAY")))
             self._kbd_ok = False
             self._kbd_error = ""
             self._speech_last = 0.0
@@ -1763,6 +1880,8 @@ def _make_watchdog_class():
             self._tap: Optional[MacEventTap] = None
             self._guard: Optional[LinuxKeyboardGuard] = None
             self._dock_saved: Dict[str, Optional[str]] = {}
+            self._stop_lock = threading.Lock()
+            self._stopped = False
             try:
                 if self._pos_audio.available():
                     self._pos_vol = self._pos_audio.get()
@@ -1982,7 +2101,9 @@ def _make_watchdog_class():
                                     set wu to (URL of active tab of w) as text
                                 end try
                                 set isExam to false
-                                if wt is "" or wt is "Untitled" or wt contains "Loading" then
+                                if wt contains "chatgpt" or wt contains "claude" or wt contains "perplexity" or wt contains "copilot" or wt contains "gemini" or wt contains "devtools" then
+                                    set isExam to false
+                                else if wt is "" or wt is "Untitled" or wt contains "Loading" then
                                     set isExam to true
                                 else if wt contains "UAI Lab" or wt contains "Exam" or wt contains "Lockdown" or wt contains "Examination" then
                                     set isExam to true
@@ -2017,6 +2138,8 @@ def _make_watchdog_class():
                     continue
                 low_name = name.lower()
                 base_path = os.path.basename(path).lower() if path else low_name
+                if base_path in ("chrome_crashpad_handler", "google chrome helper", "google chrome helper (renderer)", "google chrome helper (gpu)", "google chrome helper (plugin)"):
+                    continue
                 bundle = app_bundle_name(path)
                 if any(cand in ("chrome", "google-chrome", "google-chrome-stable", "google chrome") for cand in (low_name, base_path, bundle)):
                     if not is_kiosk_chrome_process(pid, self._server_host):
@@ -2068,7 +2191,7 @@ def _make_watchdog_class():
                     if IS_MAC:
                         bid = _mac_frontmost_bundle_id()
                         if bid and bid != "com.google.Chrome":
-                            if bid not in ("com.apple.controlcenter", "com.apple.notificationcenterui", "com.apple.loginwindow", "com.apple.dock"):
+                            if bid not in ("com.apple.loginwindow", "com.apple.SecurityAgent"):
                                 _mac_instant_activate()
                                 now = time.time()
                                 if now - getattr(self, "_last_snapback_warn", 0.0) > 4.0:
@@ -2157,8 +2280,10 @@ def _make_watchdog_class():
         def watchdog_loop(self) -> None:
             if self._vm:
                 self.report("VIRTUAL_MACHINE_DETECTED", f"Workstation appears to be a virtual machine: {self._vm}", throttle_s=600)
+            tick = 0
             while self.running:
                 try:
+                    tick += 1
                     monitors = count_displays()
                     if monitors > 1:
                         self.report("MULTIPLE_MONITORS_DETECTED", f"{monitors} displays connected", throttle_s=20)
@@ -2166,12 +2291,34 @@ def _make_watchdog_class():
                     remote = detect_remote_session()
                     if remote:
                         self.report("REMOTE_SESSION_DETECTED", f"Running inside a remote session: {remote}", throttle_s=60)
+                    if tick == 1 or tick % 20 == 0:
+                        vcam = detect_virtual_camera_posix()
+                        if vcam:
+                            self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device detected: {vcam}", throttle_s=120)
+                        hosts_tamper = detect_hosts_tampering(self._server_host)
+                        if hosts_tamper:
+                            self.report("HOSTS_TAMPERING_DETECTED", hosts_tamper, throttle_s=120)
+                        if IS_MAC:
+                            try:
+                                as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+                                as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
+                                if not as_lib.AXIsProcessTrusted():
+                                    self.report("ACCESSIBILITY_REVOKED", "macOS Accessibility permission was revoked during the exam; closing kiosk.", throttle_s=30)
+                                    self.running = False
+                                    break
+                            except Exception:
+                                pass
                     procs = process_snapshot()
                     self._scan_processes(procs)
                     if IS_MAC and any(n.lower() in ("screensharingd", "screensharingagent", "ardagent", "applevncserver") for _p, _pp, n, _x in procs):
                         self._remote_active_reason = "macOS Screen Sharing / Remote Management is active"
                         self.report("REMOTE_SESSION_DETECTED", self._remote_active_reason, throttle_s=60)
-                    elif IS_LINUX and any(n.lower() in ("xrdp", "xrdp-sesman", "x11vnc", "wayvnc", "gnome-remote-desktop-daemon") for _p, _pp, n, _x in procs):
+                    elif IS_LINUX and any(
+                        os.path.basename(_x or "").lower() in ("xrdp", "xrdp-sesman", "x11vnc", "wayvnc", "gnome-remote-desktop-daemon")
+                        or n.lower() in ("xrdp", "xrdp-sesman", "x11vnc", "wayvnc", "gnome-remote-desktop-daemon")
+                        or n.lower().startswith("gnome-remote-d")
+                        for _p, _pp, n, _x in procs
+                    ):
                         self._remote_active_reason = "Linux Remote Desktop / VNC server active"
                         self.report("REMOTE_SESSION_DETECTED", self._remote_active_reason, throttle_s=60)
                     else:
@@ -2250,13 +2397,20 @@ def _make_watchdog_class():
                         self._dock_saved[f"{dom}:{k}"] = val if rc == 0 else None
                         _run(["defaults", "write", dom, k, "-int", "0"], as_user=True)
 
-                # 3. Global swipe history navigation
+                # 3. Global swipe history navigation & Stage Manager
                 rc, val = _run(["defaults", "read", "-g", "AppleEnableSwipeNavigateWithScrolls"], as_user=True)
                 self._dock_saved["global:AppleEnableSwipeNavigateWithScrolls"] = val if rc == 0 else None
                 _run(["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"], as_user=True)
 
-                _run(["killall", "Dock"], as_user=True)
+                rc_sm, val_sm = _run(["defaults", "read", "com.apple.WindowManager", "GloballyEnabled"], as_user=True)
+                self._dock_saved["wm:GloballyEnabled"] = val_sm if rc_sm == 0 else None
+                _run(["defaults", "write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "false"], as_user=True)
+
                 _run(["killall", "cfprefsd"], as_user=True)
+                _run(["killall", "Dock"], as_user=True)
+                act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+                if os.path.exists(act_settings):
+                    _run([act_settings, "-u"], as_user=True)
             elif IS_LINUX:
                 # Linux panel / dock / gesture suppression:
                 # 1. GNOME / Ubuntu Dash-to-Dock
@@ -2271,7 +2425,7 @@ def _make_watchdog_class():
                         _run(["gsettings", "set", schema, "autohide", "true"], as_user=True)
                         _run(["gsettings", "set", schema, "intellihide", "true"], as_user=True)
 
-                    # 2. GNOME Workspace and Gesture Lockdown:
+                    # 2. GNOME Workspace, Hot Corners, and Overview Gesture Lockdown:
                     # By locking workspaces to 1, all multi-finger workspace switching gestures become no-ops!
                     wm_pref = "org.gnome.desktop.wm.preferences"
                     rc_w, val_w = _run(["gsettings", "get", wm_pref, "num-workspaces"], as_user=True)
@@ -2284,6 +2438,18 @@ def _make_watchdog_class():
                     if rc_o == 0:
                         self._dock_saved[f"gsettings:{shell_overrides}:dynamic-workspaces"] = val_o.strip()
                         _run(["gsettings", "set", shell_overrides, "dynamic-workspaces", "false"], as_user=True)
+
+                    iface_schema = "org.gnome.desktop.interface"
+                    rc_hc, val_hc = _run(["gsettings", "get", iface_schema, "enable-hot-corners"], as_user=True)
+                    if rc_hc == 0:
+                        self._dock_saved[f"gsettings:{iface_schema}:enable-hot-corners"] = val_hc.strip()
+                        _run(["gsettings", "set", iface_schema, "enable-hot-corners", "false"], as_user=True)
+
+                    mutter_schema = "org.gnome.mutter"
+                    rc_ov, val_ov = _run(["gsettings", "get", mutter_schema, "overlay-key"], as_user=True)
+                    if rc_ov == 0:
+                        self._dock_saved[f"gsettings:{mutter_schema}:overlay-key"] = val_ov.strip()
+                        _run(["gsettings", "set", mutter_schema, "overlay-key", "''"], as_user=True)
 
                     # 3. GNOME Touchpad typing lock and natural scroll / event suppression
                     tp_schema = "org.gnome.desktop.peripherals.touchpad"
@@ -2397,9 +2563,17 @@ def _make_watchdog_class():
                             _run(["defaults", "delete", "-g", k], as_user=True)
                         else:
                             _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+                    elif prefix == "wm":
+                        if v is None:
+                            _run(["defaults", "delete", "com.apple.WindowManager", k], as_user=True)
+                        else:
+                            _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
 
-                _run(["killall", "Dock"], as_user=True)
                 _run(["killall", "cfprefsd"], as_user=True)
+                _run(["killall", "Dock"], as_user=True)
+                act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+                if os.path.exists(act_settings):
+                    _run([act_settings, "-u"], as_user=True)
             elif IS_LINUX:
                 for entry, v in saved.items():
                     if entry.startswith("gsettings:"):
@@ -2439,22 +2613,22 @@ def _make_watchdog_class():
             super().start()
 
         def stop(self) -> None:
-            if self._guard:
-                self._guard.close()
-            if getattr(self, "_tap", None):
-                self._tap.close()
-            if self._pos_vol is not None:
-                try:
-                    self._pos_audio.set(*self._pos_vol)
-                except Exception:
-                    pass
-                self._pos_vol = None
-            if IS_LINUX:
-                _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
-                _run(["amixer", "-c", "0", "set", "Speaker", "unmute", "100%"])
-                _run(["amixer", "-c", "0", "set", "Master", "unmute", "100%"])
-            self._dock_restore()
-            super().stop()
+            with self._stop_lock:
+                if self._stopped:
+                    return
+                self._stopped = True
+                if self._guard:
+                    self._guard.close()
+                if getattr(self, "_tap", None):
+                    self._tap.close()
+                if self._pos_vol is not None:
+                    try:
+                        self._pos_audio.set(*self._pos_vol)
+                    except Exception:
+                        pass
+                    self._pos_vol = None
+                self._dock_restore()
+                super().stop()
 
     return PosixWatchdog
 

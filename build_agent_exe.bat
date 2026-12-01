@@ -81,7 +81,15 @@ python -m PyInstaller ^
     --hidden-import atexit ^
     --hidden-import collections ^
     --hidden-import time ^
+    --hidden-import secrets ^
     --hidden-import psutil ^
+    --exclude-module cv2 ^
+    --exclude-module numpy ^
+    --exclude-module scipy ^
+    --exclude-module pandas ^
+    --exclude-module matplotlib ^
+    --exclude-module tkinter ^
+    --exclude-module torch ^
     %ICON_PARAM% ^
     "%~dp0client_agent\proctor_agent.py"
 

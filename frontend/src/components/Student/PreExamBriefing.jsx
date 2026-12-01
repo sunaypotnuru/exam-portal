@@ -17,19 +17,19 @@ const AGENT_BLURB = {
 /** Step-by-step instructions per operating system. */
 const stepsFor = (os, roll, isDark) => ({
   windows: [
-    <><b>Download and Extract:</b> Click <b>Download .zip</b> above. Once downloaded, right-click the zip file and choose <b>Extract All…</b> (do not run directly from inside the archive). Supported browsers: Google Chrome or Microsoft Edge.</>,
+    <><b>Download and Extract:</b> Click <b>Download .zip</b> above. Once downloaded, right-click the zip file and choose <b>Extract All…</b> (do not run directly from inside the archive). Uses the bundled standalone executable with <b>Google Chrome only</b> (Edge, Opera, Brave, and Firefox are blocked).</>,
     <><b>Run as Administrator:</b> Open the extracted folder, right-click <code>UAI_Exam_Kiosk_{roll}.bat</code> and select <b>Run as administrator</b>.</>,
     <><b>Windows SmartScreen:</b> If a blue popup says <i>"Windows protected your PC"</i>, click <b><u>More info</u></b> then click <b>Run anyway</b>.</>,
     <><b>Workstation Lock:</b> The kiosk agent will start, verify connectivity, and the badge above will turn <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>. You can then click the button below to start the examination.</>,
   ],
   macos: [
-    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it (Python 3 and Google Chrome, Microsoft Edge, or Chromium are required; run <code>xcode-select --install</code> once if Python 3 is missing).</>,
+    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it. Includes the compiled macOS binary and requires <b>Google Chrome only</b> (Safari, Edge, Opera, Brave, Firefox, and Chromium are blocked).</>,
     <><b>Run the Launcher:</b> Open Terminal in the extracted folder and run: <code>bash ./launch_exam_kiosk.sh</code> (or right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b>). Enter your Mac password when prompted — only system policy hooks elevate, never the browser itself.</>,
-    <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> under <b>Accessibility</b> and <b>Input Monitoring</b>. The launcher opens this page for you.</>,
+    <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> and <b>exam_proctor_agent</b> under <b>Accessibility</b> and <b>Input Monitoring</b>. The launcher opens this page for you.</>,
     <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
   ],
   linux: [
-    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and extract it. Python 3.8+ and Google Chrome, Chromium, or Microsoft Edge are required (recommended: <code>sudo apt install xdotool xsel</code>).</>,
+    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and extract it. Includes the compiled Linux binary and requires <b>Google Chrome only</b> (Chromium, Firefox, Brave, Edge, and Opera are blocked; recommended tools: <code>sudo apt install xdotool xsel</code>).</>,
     <><b>Run the launcher:</b> Open a terminal in the extracted folder and run <code>bash ./launch_exam_kiosk.sh</code> (or <code>bash ./UAI_Exam_Kiosk_{roll}.sh</code>). Enter your password when prompted — only system policy hooks elevate, keeping the browser unprivileged.</>,
     <><b>Session type:</b> Use an <b>Xorg</b> login for full window-focus enforcement. On Wayland the keyboard lock still works, but focus checks are unavailable.</>,
     <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
@@ -89,9 +89,10 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
       setError(`Download failed: ${e.message}. You can try downloading directly via the link below.`);
       // Fallback: open direct URL
       const fallbackUrl = type === 'zip' ? studentApi.kioskZipUrl(os) : studentApi.kioskUrl(os);
+      const osZipSuffix = os === 'windows' ? '' : `_${os}`;
       const a = document.createElement('a');
       a.href = fallbackUrl;
-      a.download = `UAI_Exam_Kiosk_${state.roll_number}.${type === 'zip' ? 'zip' : launcherExt}`;
+      a.download = `UAI_Exam_Kiosk_${state.roll_number}${type === 'zip' ? `${osZipSuffix}.zip` : `.${launcherExt}`}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

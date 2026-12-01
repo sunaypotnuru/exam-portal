@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions DisableDelayedExpansion
 title UAI Lab Examinations - Secure Kiosk Launcher
 color 0b
 
@@ -21,19 +21,21 @@ if "%ROLL:~0,2%"=="__" set "ROLL="
 if "%SLOT_ID:~0,2%"=="__" set "SLOT_ID="
 if "%AGENT_KEY:~0,2%"=="__" set "AGENT_KEY="
 if not "%~1"=="" set "SERVER_URL=%~1"
-if not "%SERVER_URL:~0,7%"=="http://" if not "%SERVER_URL:~0,8%"=="https://" set "SERVER_URL=http://%SERVER_URL%"
+if /i not "%SERVER_URL:~0,7%"=="http://" if /i not "%SERVER_URL:~0,8%"=="https://" set "SERVER_URL=http://%SERVER_URL%"
 if not "%SERVER_URL:~-1%"=="/" set "SERVER_URL=%SERVER_URL%/"
 
 :: ---- 1. Administrator elevation ---------------------------------------------
 net session >nul 2>&1
 if %errorLevel% equ 0 goto :is_elevated
-for %%A in (%*) do if /i "%%A"=="--elevated" goto :elevation_failed
-echo [ELEVATION] Administrator rights are required to lock this workstation...
 set "ELEV_BATCH=%~f0"
 set "ELEV_ARGS=%*"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "try { $p = $env:ELEV_BATCH; $a = ($env:ELEV_ARGS -replace '--elevated', '').Trim(); $c = if ($a) { '\"\"' + $p + '\" ' + $a + ' --elevated\"' } else { '\"\"' + $p + '\" --elevated\"' }; Start-Process -FilePath cmd.exe -ArgumentList @('/c', $c) -Verb RunAs } catch { exit 1 }"
-if !errorLevel! equ 0 exit /b 0
+    "if ($env:ELEV_ARGS -match '(^|\s)--elevated(\s|$)') { exit 2 }; exit 0" >nul 2>&1
+if %errorLevel% equ 2 goto :elevation_failed
+echo [ELEVATION] Administrator rights are required to lock this workstation...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "try { $q = [char]34; $p = $env:ELEV_BATCH; $a = ($env:ELEV_ARGS -replace '(^|\s)--elevated(\s|$)', ' ').Trim(); $inner = if ($a) { $q + $p + $q + ' ' + $a + ' --elevated' } else { $q + $p + $q + ' --elevated' }; $c = $q + $inner + $q; Start-Process -FilePath cmd.exe -ArgumentList @('/c', $c) -Verb RunAs } catch { exit 1 }"
+if %errorLevel% equ 0 exit /b 0
 :elevation_failed
 echo.
 echo [ERROR] Administrator rights were not granted. Cannot start locked kiosk.
@@ -42,7 +44,10 @@ echo.
 pause
 exit /b 1
 :is_elevated
-cd /d "%~dp0"
+set "SELF_BAT=%~f0"
+set "SELF_DIR=%~dp0"
+cd /d "%SELF_DIR%"
+setlocal EnableExtensions EnableDelayedExpansion
 
 :: ---- 1b. Suspend Chrome Remote Desktop background service during exam --------
 sc stop chromoting >nul 2>&1
@@ -62,20 +67,17 @@ if "%SERVER_URL%"=="http://localhost:8080/" (
     set /p "INPUT_IP=Enter Exam Server IP (e.g. 10.0.22.246 or press Enter to keep default): "
     if defined INPUT_IP (
         set "SERVER_URL=!INPUT_IP!"
-        if not "!SERVER_URL:~0,7!"=="http://" if not "!SERVER_URL:~0,8!"=="https://" set "SERVER_URL=http://!SERVER_URL!"
+        if /i not "!SERVER_URL:~0,7!"=="http://" if /i not "!SERVER_URL:~0,8!"=="https://" set "SERVER_URL=http://!SERVER_URL!"
         echo !SERVER_URL! | findstr /R ":[0-9]" >nul || (
-            set "PROBED_PORT="
-            for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "try { $u = '!SERVER_URL!'; if ($u.EndsWith('/')) { $u = $u.Substring(0, $u.Length-1) }; try { $r8080 = Invoke-WebRequest -Uri ($u + ':8080/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r8080.StatusCode -eq 200) { '8080'; exit } } catch {}; try { $r80 = Invoke-WebRequest -Uri ($u + '/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r80.StatusCode -eq 200) { '80'; exit } } catch {}; try { $r8000 = Invoke-WebRequest -Uri ($u + ':8000/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue; if ($r8000.StatusCode -eq 200) { '8000'; exit } } catch {}; '8080' } catch { '8080' }"`) do set "PROBED_PORT=%%P"
-            if "!PROBED_PORT!"=="80" (
-                if "!SERVER_URL:~-1!"=="/" (
-                    set "SERVER_URL=!SERVER_URL!"
-                ) else (
-                    set "SERVER_URL=!SERVER_URL!/"
-                )
+            if /i "!SERVER_URL:~0,8!"=="https://" (
+                if not "!SERVER_URL:~-1!"=="/" set "SERVER_URL=!SERVER_URL!/"
             ) else (
-                if "!SERVER_URL:~-1!"=="/" (
-                    set "SERVER_URL=!SERVER_URL:~0,-1!:!PROBED_PORT!/"
+                set "PROBED_PORT="
+                for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "try { $u = $env:SERVER_URL.TrimEnd('/'); foreach ($pt in @(':8080', '', ':8000')) { try { $r = Invoke-WebRequest -Uri ($u + $pt + '/api/health') -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop; if ($r.StatusCode -eq 200) { if ($pt -eq '') { '80' } else { $pt.TrimStart(':') }; exit } } catch {} }; '8080' } catch { '8080' }"`) do set "PROBED_PORT=%%P"
+                if "!PROBED_PORT!"=="80" (
+                    if not "!SERVER_URL:~-1!"=="/" set "SERVER_URL=!SERVER_URL!/"
                 ) else (
+                    if "!SERVER_URL:~-1!"=="/" set "SERVER_URL=!SERVER_URL:~0,-1!"
                     set "SERVER_URL=!SERVER_URL!:!PROBED_PORT!/"
                 )
             )
@@ -112,10 +114,20 @@ if exist "%~dp0server_ca.crt" (
     certutil -addstore -f Root "%~dp0server_ca.crt" >nul 2>&1
     copy /y "%~dp0server_ca.crt" "%STATE_DIR%\server_ca.crt" >nul 2>&1
 )
+if /i "%SERVER_URL:~0,8%"=="https://" if not exist "%STATE_DIR%\server_ca.crt" (
+    curl -s -f -k "%SERVER_URL%api/kiosk/server_ca.crt" -o "%STATE_DIR%\server_ca.crt" >nul 2>&1
+    if exist "%STATE_DIR%\server_ca.crt" (
+        for %%C in ("%STATE_DIR%\server_ca.crt") do if %%~zC gtr 64 (
+            certutil -addstore -f Root "%STATE_DIR%\server_ca.crt" >nul 2>&1
+        ) else (
+            del /q "%STATE_DIR%\server_ca.crt" >nul 2>&1
+        )
+    )
+)
 set "CURL_CA_FLAG="
 if exist "%STATE_DIR%\server_ca.crt" set "CURL_CA_FLAG=--cacert "%STATE_DIR%\server_ca.crt""
 if not defined CURL_CA_FLAG if exist "%~dp0server_ca.crt" set "CURL_CA_FLAG=--cacert "%~dp0server_ca.crt""
-if "%SERVER_URL:~0,7%"=="http://" set "CURL_CA_FLAG="
+if /i "%SERVER_URL:~0,7%"=="http://" set "CURL_CA_FLAG="
 
 echo [SETUP] Verifying security agent binary...
 if exist "%~dp0exam_proctor_agent.exe" (
@@ -131,15 +143,13 @@ if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
     if not exist "%ProgramData%\UAIExam" mkdir "%ProgramData%\UAIExam" 2>nul
     copy /y "%~dp0RESTORE_STUDENT_LAPTOP.bat" "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" >nul 2>&1
 )
-if exist "%STATE_DIR%\exam_proctor_agent.exe" (
-    for %%F in ("%STATE_DIR%\exam_proctor_agent.exe") do if %%~zF gtr 1000000 set "AGENT_CMD="%STATE_DIR%\exam_proctor_agent.exe""
+set "AGENT_EXE_PATH=%STATE_DIR%\exam_proctor_agent.exe"
+if exist "%AGENT_EXE_PATH%" for %%F in ("%AGENT_EXE_PATH%") do if %%~zF gtr 1000000 set "AGENT_CMD="%AGENT_EXE_PATH%""
+if not defined AGENT_CMD if exist "%~dp0proctor_agent.py" (
+    where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0proctor_agent.py""
 )
-if not defined AGENT_CMD (
-    if exist "%~dp0proctor_agent.py" (
-        where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0proctor_agent.py""
-    ) else if exist "%~dp0client_agent\proctor_agent.py" (
-        where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0client_agent\proctor_agent.py""
-    )
+if not defined AGENT_CMD if exist "%~dp0client_agent\proctor_agent.py" (
+    where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0client_agent\proctor_agent.py""
 )
 if not defined AGENT_CMD (
     echo [ERROR] The Exam Proctor Agent binary could not be verified.
@@ -150,11 +160,26 @@ if not defined AGENT_CMD (
 :agent_ready
 
 set "REMOTE_HINT="
-if exist "%STATE_DIR%\remote_check.txt" del /q "%STATE_DIR%\remote_check.txt" >nul 2>&1
-cmd /c %AGENT_CMD% --check-remote > "%STATE_DIR%\remote_check.txt" 2>nul
-if exist "%STATE_DIR%\remote_check.txt" (
-    set /p REMOTE_HINT=<"%STATE_DIR%\remote_check.txt"
-    del /q "%STATE_DIR%\remote_check.txt" >nul 2>&1
+set "VM_HINT="
+if exist "%STATE_DIR%\preflight_check.txt" del /q "%STATE_DIR%\preflight_check.txt" >nul 2>&1
+cmd /c %AGENT_CMD% --preflight-check > "%STATE_DIR%\preflight_check.txt" 2>nul
+set "PREFLIGHT_EC=!errorLevel!"
+if exist "%STATE_DIR%\preflight_check.txt" (
+    if "!PREFLIGHT_EC!"=="43" (
+        set /p REMOTE_HINT=<"%STATE_DIR%\preflight_check.txt"
+    ) else if "!PREFLIGHT_EC!"=="42" (
+        set /p VM_HINT=<"%STATE_DIR%\preflight_check.txt"
+    ) else (
+        set /p _PRE_LINE=<"%STATE_DIR%\preflight_check.txt"
+        if defined _PRE_LINE (
+            echo !_PRE_LINE! | findstr /I "Remote RDP TeamViewer AnyDesk VNC RustDesk Parsec Splashtop" >nul && (
+                set "REMOTE_HINT=!_PRE_LINE!"
+            ) || (
+                set "VM_HINT=!_PRE_LINE!"
+            )
+        )
+    )
+    del /q "%STATE_DIR%\preflight_check.txt" >nul 2>&1
 )
 if defined REMOTE_HINT (
     color 0c
@@ -167,14 +192,6 @@ if defined REMOTE_HINT (
     echo ===============================================================================
     pause
     exit /b 1
-)
-
-set "VM_HINT="
-if exist "%STATE_DIR%\vm_check.txt" del /q "%STATE_DIR%\vm_check.txt" >nul 2>&1
-cmd /c %AGENT_CMD% --check-vm > "%STATE_DIR%\vm_check.txt" 2>nul
-if exist "%STATE_DIR%\vm_check.txt" (
-    set /p VM_HINT=<"%STATE_DIR%\vm_check.txt"
-    del /q "%STATE_DIR%\vm_check.txt" >nul 2>&1
 )
 
 if not defined ROLL (
@@ -246,6 +263,10 @@ if defined VM_HINT (
     )
 )
 del /q "%STATE_DIR%\finished_%ROLL%.flag" >nul 2>&1
+del /q "%STATE_DIR%\finished*.flag" >nul 2>&1
+del /q "%ProgramData%\ExamProctor\finished*.flag" >nul 2>&1
+del /q "%ProgramData%\UAIExam\finished*.flag" >nul 2>&1
+del /q "%USERPROFILE%\.uai_exam\finished*.flag" >nul 2>&1
 
 :: ---- 3. Close prohibited applications ---------------------------------------
 echo [SECURITY] Terminating unauthorized background applications...
@@ -264,11 +285,18 @@ echo [SECURITY] Enforcing strict exam security policies...
 :: Strip trailing slash for URL policy whitelist (Chromium strictly forbids wildcards or trailing slashes in path filters)
 set "CLEAN_SERVER_URL=%SERVER_URL%"
 if "%CLEAN_SERVER_URL:~-1%"=="/" set "CLEAN_SERVER_URL=%CLEAN_SERVER_URL:~0,-1%"
-
-set "SERVER_HOST_PORT=%CLEAN_SERVER_URL%"
-if "%SERVER_HOST_PORT:~0,7%"=="http://" set "SERVER_HOST_PORT=%SERVER_HOST_PORT:~7%"
-if "%SERVER_HOST_PORT:~0,8%"=="https://" set "SERVER_HOST_PORT=%SERVER_HOST_PORT:~8%"
-for /f "delims=: tokens=1" %%H in ("!SERVER_HOST_PORT!") do set "SERVER_HOST_ONLY=%%H"
+set "SERVER_HOST_PORT="
+set "SERVER_HOST_ONLY="
+for /f "usebackq tokens=1,2 delims=|" %%A in (`powershell -NoProfile -Command "try { $u = [uri]$env:CLEAN_SERVER_URL; $h = $u.Host; $hp = if ($u.IsDefaultPort) { $h } else { if ($h -match ':') { '[' + $h + ']:' + $u.Port } else { $h + ':' + $u.Port } }; Write-Output ($hp + '|' + $h) } catch { $s = $env:CLEAN_SERVER_URL -replace '^(?i)https?://',''; $s = ($s -split '/')[0]; $h = ($s -split ':')[0]; Write-Output ($s + '|' + $h) }"`) do (
+    set "SERVER_HOST_PORT=%%A"
+    set "SERVER_HOST_ONLY=%%B"
+)
+if not defined SERVER_HOST_PORT set "SERVER_HOST_PORT=localhost:8080"
+if not defined SERVER_HOST_ONLY set "SERVER_HOST_ONLY=localhost"
+set "ALLOW_LOCAL_LOOPBACK=0"
+if /i "%SERVER_HOST_ONLY%"=="localhost" set "ALLOW_LOCAL_LOOPBACK=1"
+if /i "%SERVER_HOST_ONLY%"=="127.0.0.1" set "ALLOW_LOCAL_LOOPBACK=1"
+if /i "%SERVER_HOST_ONLY%"=="::1" set "ALLOW_LOCAL_LOOPBACK=1"
 
 :: Chrome Policies (HKLM and HKCU)
 for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Google\Chrome") do (
@@ -302,6 +330,7 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
+    reg delete %%R\URLAllowlist /f >nul 2>&1
     reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!/*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "*://!SERVER_HOST_PORT!/*" /f >nul 2>&1
@@ -311,13 +340,15 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "!SERVER_HOST_ONLY!" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "blob:*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "data:*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "*://localhost:*/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 11 /t REG_SZ /d "*://127.0.0.1:*/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 12 /t REG_SZ /d "localhost" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 13 /t REG_SZ /d "127.0.0.1" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 14 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 15 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 16 /t REG_SZ /d "chrome-search://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 11 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 12 /t REG_SZ /d "chrome-search://*" /f >nul 2>&1
+    if "!ALLOW_LOCAL_LOOPBACK!"=="1" (
+        reg add %%R\URLAllowlist /v 13 /t REG_SZ /d "*://localhost:*/*" /f >nul 2>&1
+        reg add %%R\URLAllowlist /v 14 /t REG_SZ /d "*://127.0.0.1:*/*" /f >nul 2>&1
+        reg add %%R\URLAllowlist /v 15 /t REG_SZ /d "localhost" /f >nul 2>&1
+        reg add %%R\URLAllowlist /v 16 /t REG_SZ /d "127.0.0.1" /f >nul 2>&1
+    )
 )
 
 :: Edge Policies (HKLM and HKCU)
@@ -355,6 +386,7 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg add %%R /v PreventSmartScreenPrompt /t REG_DWORD /d 1 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
     reg add %%R\URLBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
+    reg delete %%R\URLAllowlist /f >nul 2>&1
     reg add %%R\URLAllowlist /v 1 /t REG_SZ /d "!CLEAN_SERVER_URL!/*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 2 /t REG_SZ /d "!CLEAN_SERVER_URL!" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 3 /t REG_SZ /d "*://!SERVER_HOST_PORT!/*" /f >nul 2>&1
@@ -364,35 +396,44 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg add %%R\URLAllowlist /v 7 /t REG_SZ /d "!SERVER_HOST_ONLY!" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 8 /t REG_SZ /d "blob:*" /f >nul 2>&1
     reg add %%R\URLAllowlist /v 9 /t REG_SZ /d "data:*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "*://localhost:*/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 11 /t REG_SZ /d "*://127.0.0.1:*/*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 12 /t REG_SZ /d "localhost" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 13 /t REG_SZ /d "127.0.0.1" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 14 /t REG_SZ /d "edge://net-error" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 15 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 16 /t REG_SZ /d "edge-error://*" /f >nul 2>&1
-    reg add %%R\URLAllowlist /v 17 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 10 /t REG_SZ /d "edge://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 11 /t REG_SZ /d "chrome://net-error" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 12 /t REG_SZ /d "edge-error://*" /f >nul 2>&1
+    reg add %%R\URLAllowlist /v 13 /t REG_SZ /d "chrome-error://*" /f >nul 2>&1
+    if "!ALLOW_LOCAL_LOOPBACK!"=="1" (
+        reg add %%R\URLAllowlist /v 14 /t REG_SZ /d "*://localhost:*/*" /f >nul 2>&1
+        reg add %%R\URLAllowlist /v 15 /t REG_SZ /d "*://127.0.0.1:*/*" /f >nul 2>&1
+        reg add %%R\URLAllowlist /v 16 /t REG_SZ /d "localhost" /f >nul 2>&1
+        reg add %%R\URLAllowlist /v 17 /t REG_SZ /d "127.0.0.1" /f >nul 2>&1
+    )
 )
 
-:: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit (HKLM, HKCU, HKU)
+:: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit, Switch User, Logoff (HKLM, HKCU, HKU)
 :: Set a fail-safe RunOnce key: if laptop crashes or powers off, Windows automatically restores upon next login
 if exist "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" (
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"\"%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat\" --silent\"" /f >nul 2>&1
+    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat\" --silent\""
 ) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"\"%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat\" --silent\"" /f >nul 2>&1
+    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat\" --silent\""
 ) else (
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "cmd.exe /c \"\"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --silent\"" /f >nul 2>&1
+    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --silent\""
 )
+reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "!CRASH_RESTORE_CMD!" /f >nul 2>&1
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "!CRASH_RESTORE_CMD!" /f >nul 2>&1
 
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v HideFastUserSwitching /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogoff /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /t REG_DWORD /d 1 /f >nul 2>&1
 
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogoff /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >nul 2>&1
 
 :: Accessibility Shortcuts Lockdown (Prevent popup dialogs during exam)
@@ -400,6 +441,7 @@ if not exist "%STATE_DIR%\orig_accessibility.reg" (
     reg export "HKCU\Control Panel\Accessibility" "%STATE_DIR%\orig_accessibility.reg" /y >nul 2>&1
 )
 reg add "HKCU\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 506 /f >nul 2>&1
+reg add "HKCU\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 122 /f >nul 2>&1
 reg add "HKCU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 58 /f >nul 2>&1
 
 :: Multi-finger Trackpad Gestures and Edge Swipes Lockdown (Blocks 3/4 finger window/tab switching)
@@ -472,14 +514,23 @@ reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitasking
 reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v TurnOffMultitaskingGestures /t REG_DWORD /d 1 /f >nul 2>&1
 :: Note: Do not taskkill ETDCtrl.exe or SynTPEnh.exe (driver stability)
 
-:: Enforce across all loaded user profiles in HKU
+:: Enforce across all loaded user profiles in HKU (supports standard-user UAC elevation)
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     echo %%S | findstr /i "_Classes" >nul || (
+        set "SID_SAFE=%%~nxS"
+        if not "!SID_SAFE!"=="" if /i not "!SID_SAFE!"==".DEFAULT" (
+            if not exist "%STATE_DIR%\orig_acc_!SID_SAFE!.reg" reg export "%%S\Control Panel\Accessibility" "%STATE_DIR%\orig_acc_!SID_SAFE!.reg" /y >nul 2>&1
+            if not exist "%STATE_DIR%\orig_tp_!SID_SAFE!.reg" reg export "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" "%STATE_DIR%\orig_tp_!SID_SAFE!.reg" /y >nul 2>&1
+        )
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "!CRASH_RESTORE_CMD!" /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableRegistryTools /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogoff /t REG_DWORD /d 1 /f >nul 2>&1
+        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\StickyKeys" /v Flags /t REG_SZ /d 506 /f >nul 2>&1
+        reg add "%%S\Control Panel\Accessibility\Keyboard Response" /v Flags /t REG_SZ /d 122 /f >nul 2>&1
         reg add "%%S\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 58 /f >nul 2>&1
         reg add "%%S\Control Panel\Desktop" /v TouchGestureSetting /t REG_DWORD /d 0 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideEnabled /t REG_DWORD /d 0 /f >nul 2>&1
@@ -521,10 +572,25 @@ echo [AGENT] Initializing proctoring agent and keyboard hooks...
 set "AGENT_EXTRA_ARGS="
 if exist "%STATE_DIR%\server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%STATE_DIR%\server_ca.crt""
 if not defined AGENT_EXTRA_ARGS if exist "%~dp0server_ca.crt" set "AGENT_EXTRA_ARGS=--ca-cert "%~dp0server_ca.crt""
-if "%SERVER_URL:~0,7%"=="http://" set "AGENT_EXTRA_ARGS="
+if /i "%SERVER_URL:~0,7%"=="http://" set "AGENT_EXTRA_ARGS="
 set "EXAM_LAUNCHER_HANDLES_RESTORE=1"
+set "UAI_FINISH_TOKEN=FIN_%RANDOM%_%RANDOM%_%RANDOM%"
 start "" %AGENT_CMD% --server "%SERVER_URL%" --roll "%ROLL%" --slot "%SLOT_ID%" --key "%AGENT_KEY%" --state-dir "%STATE_DIR%" %AGENT_EXTRA_ARGS%
 timeout /t 2 >nul
+powershell -NoProfile -Command "$a = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }; if ($a) { exit 0 } else { exit 1 }"
+if errorlevel 1 (
+    echo [ERROR] Security agent exited unexpectedly on startup. Aborting launch without deleting installer files.
+    if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
+        call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent
+    ) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
+        call "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent
+    ) else (
+        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoRestartShell /t REG_DWORD /d 1 /f >nul 2>&1
+        start explorer.exe >nul 2>&1
+    )
+    pause
+    exit /b 1
+)
 
 :: ---- 6. Locate Google Chrome Browser ----------------------------------------
 set "BROWSER="
@@ -560,44 +626,52 @@ start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no
 :: If the candidate submitted, kills the kiosk browser to unlock the profile and exits immediately.
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$p = $env:PROFILE_DIR.ToLower(); " ^
-    "function BrowserRunning { [bool](Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) }) }; " ^
+    "$ftok = $env:UAI_FINISH_TOKEN; " ^
+    "function BrowserRunning { [bool](Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'chrome.exe' -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) -and -not ($_.CommandLine -match '--type=') }) }; " ^
     "function HasFinishedFlag { " ^
-    "    $dirs = @($env:STATE_DIR, \"$env:ProgramData\ExamProctor\", \"$env:ProgramData\UAIExam\", \"$env:USERPROFILE\.uai_exam\"); " ^
-    "    foreach ($d in $dirs) { if (Test-Path -LiteralPath $d) { if (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue) { return $true } } }; " ^
+    "    $dirs = @($env:STATE_DIR, (Join-Path $env:ProgramData 'ExamProctor'), (Join-Path $env:ProgramData 'UAIExam'), (Join-Path $env:USERPROFILE '.uai_exam')); " ^
+    "    foreach ($d in $dirs) { " ^
+    "        if ($d -and (Test-Path -LiteralPath $d)) { " ^
+    "            foreach ($f in (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue)) { " ^
+    "                if (-not $ftok) { return $true }; " ^
+    "                $txt = (Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue); " ^
+    "                if ($txt -and $txt.Contains($ftok)) { return $true }; " ^
+    "            } " ^
+    "        } " ^
+    "    }; " ^
     "    return $false; " ^
     "}; " ^
     "for ($i = 0; $i -lt 15 -and -not (BrowserRunning); $i++) { Start-Sleep 1 }; " ^
+    "$loopTicks = 0; " ^
     "while (BrowserRunning) { " ^
-    "    $agentAlive = [bool](Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.Contains('proctor_agent.py')) }); " ^
+    "    $loopTicks++; " ^
+    "    $agentAlive = [bool](Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }); " ^
     "    $isFinished = HasFinishedFlag; " ^
-    "    if ($isFinished -or -not $agentAlive) { " ^
-    "        Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
+    "    if ($isFinished -or (-not $agentAlive -and $loopTicks -ge 4)) { " ^
+    "        Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'chrome.exe' -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($p) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
     "        break; " ^
     "    }; " ^
     "    Start-Sleep -Seconds 2; " ^
     "}"
 
-:: Check for finished flag (case-insensitive and wildcard safe) across all state directories
+:: Check for verified finished flag across all state directories
 set "IS_FINISHED=0"
-if exist "%STATE_DIR%\finished*.flag" set "IS_FINISHED=1"
-if exist "%ProgramData%\ExamProctor\finished*.flag" set "IS_FINISHED=1"
-if exist "%ProgramData%\UAIExam\finished*.flag" set "IS_FINISHED=1"
-if exist "%USERPROFILE%\.uai_exam\finished*.flag" set "IS_FINISHED=1"
+for /f "usebackq tokens=*" %%F in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$ftok = $env:UAI_FINISH_TOKEN; $dirs = @($env:STATE_DIR, (Join-Path $env:ProgramData 'ExamProctor'), (Join-Path $env:ProgramData 'UAIExam'), (Join-Path $env:USERPROFILE '.uai_exam')); $ok = '0'; foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath $d)) { foreach ($f in (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue)) { $txt = (Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue); if (-not $ftok -or ($txt -and $txt.Contains($ftok))) { $ok = '1'; break } } } if ($ok -eq '1') { break } }; $ok"`) do set "IS_FINISHED=%%F"
+if "!IS_FINISHED!"=="0" timeout /t 2 >nul
 if "!IS_FINISHED!"=="0" (
-    for /l %%G in (1,1,4) do (
-        if exist "%STATE_DIR%\finished*.flag" set "IS_FINISHED=1"
-        if exist "%ProgramData%\ExamProctor\finished*.flag" set "IS_FINISHED=1"
-        if exist "%ProgramData%\UAIExam\finished*.flag" set "IS_FINISHED=1"
-        if "!IS_FINISHED!"=="0" timeout /t 1 >nul
-    )
+    for /f "usebackq tokens=*" %%F in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$ftok = $env:UAI_FINISH_TOKEN; $dirs = @($env:STATE_DIR, (Join-Path $env:ProgramData 'ExamProctor'), (Join-Path $env:ProgramData 'UAIExam'), (Join-Path $env:USERPROFILE '.uai_exam')); $ok = '0'; foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath $d)) { foreach ($f in (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue)) { $txt = (Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue); if (-not $ftok -or ($txt -and $txt.Contains($ftok))) { $ok = '1'; break } } } if ($ok -eq '1') { break } }; $ok"`) do set "IS_FINISHED=%%F"
 )
 :: If finished flag found OR if proctor agent process is no longer running, proceed to cleanup and restore
 powershell -NoProfile -Command ^
-    "$agent = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.Contains('proctor_agent.py')) }; if (-not $agent) { exit 0 } else { exit 1 }"
+    "$agent = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }; if (-not $agent) { exit 0 } else { exit 1 }"
 if errorlevel 1 (
     if "!IS_FINISHED!"=="0" (
-        echo [KIOSK] Exam display was closed unexpectedly while agent is active. Re-launching locked display...
-        goto :launch
+        if !LAUNCHES! lss 6 (
+            echo [KIOSK] Exam display was closed unexpectedly while agent is active. Re-launching locked display...
+            goto :launch
+        ) else (
+            echo [ERROR] Browser closed repeatedly. Proceeding to safe restoration...
+        )
     )
 )
 goto :cleanup
@@ -608,7 +682,8 @@ echo ===========================================================================
 echo [RESTORE] Examination concluded. Restoring workstation policies...
 echo ===============================================================================
 
-:: 0. Terminate security agent & kiosk browser FIRST so hooks/files cannot block restoration
+:: 0. Wait up to 12s for security agent to restore volume/policies gracefully on finished exit before force-killing
+powershell -NoProfile -Command "for ($w=0; $w -lt 24; $w++) { $a = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }; if (-not $a) { break }; Start-Sleep -Milliseconds 500 }" >nul 2>&1
 taskkill /F /T /IM exam_proctor_agent.exe >nul 2>&1
 taskkill /F /T /IM uai_proctor_agent.exe >nul 2>&1
 powershell -NoProfile -Command ^
@@ -820,6 +895,8 @@ taskkill /F /IM OmenCommandCenter.exe /IM OmenGamingHub.exe /IM OmenCap.exe /IM 
 :: Restore across all loaded user profiles in HKU
 for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
     echo %%S | findstr /i "_Classes" >nul || (
+        set "SID_SAFE=%%~nxS"
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /f >nul 2>&1
@@ -828,6 +905,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDesktop /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /f >nul 2>&1
         reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoViewContextMenu /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogoff /f >nul 2>&1
+        reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoWinKeys /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoDesktop /f >nul 2>&1
         reg delete "%%S\Software\Policies\Microsoft\Windows\Explorer" /v NoTrayContextMenu /f >nul 2>&1
@@ -851,15 +930,16 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
         reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerTapEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v ThreeFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideHorzAction /t REG_DWORD /d 1 /f >nul 2>&1
-        reg add "%%S\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad" /v FourFingerSlideVertAction /t REG_DWORD /d 1 /f >nul 2>&1
+        if not "!SID_SAFE!"=="" (
+            if exist "%STATE_DIR%\orig_acc_!SID_SAFE!.reg" reg import "%STATE_DIR%\orig_acc_!SID_SAFE!.reg" >nul 2>&1
+            if exist "%STATE_DIR%\orig_tp_!SID_SAFE!.reg" reg import "%STATE_DIR%\orig_tp_!SID_SAFE!.reg" >nul 2>&1
+        )
         reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /v AllowEdgeSwipe /f >nul 2>&1
         reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" /f >nul 2>&1
         reg delete "%%S\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
     )
 )
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHistory /f >nul 2>&1
 
@@ -877,9 +957,11 @@ powershell -NoProfile -Command "Start-Sleep -Milliseconds 600; if (-not (Get-Pro
 :cleanup_after_restore
 :: Ensure state directories are removed AFTER full restoration & snapshot import complete
 ping -n 3 127.0.0.1 >nul
-powershell -NoProfile -Command "Remove-Item -LiteralPath $env:STATE_DIR -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'UAIExam') -Recurse -Force -ErrorAction SilentlyContinue" >nul 2>&1
+powershell -NoProfile -Command "Remove-Item -LiteralPath $env:STATE_DIR -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'ExamProctor') -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'UAIExam') -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -Path (Join-Path $env:USERPROFILE '.uai_exam\finished*.flag') -Force -ErrorAction SilentlyContinue" >nul 2>&1
 if exist "%STATE_DIR%" rmdir /s /q "%STATE_DIR%" >nul 2>&1
+if exist "%ProgramData%\ExamProctor" rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1
 if exist "%ProgramData%\UAIExam" rmdir /s /q "%ProgramData%\UAIExam" >nul 2>&1
+if exist "%USERPROFILE%\.uai_exam\finished*.flag" del /f /q "%USERPROFILE%\.uai_exam\finished*.flag" >nul 2>&1
 
 :: Clean up extracted files, downloaded ZIPs, and extracted folder (safe guard: never touch development repository)
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
@@ -917,7 +999,7 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
     if "!IS_SPECIAL_DIR!"=="1" (
         start "" /b powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue"
     ) else (
-        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue; $f = $env:SELF_FOLDER; $bn = Split-Path -Leaf $f; if ($bn -match '^(UAI_Exam|Exam_Kiosk|ExamProctor)' -or ((Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0)) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }"
+        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue; $f = $env:SELF_FOLDER; $bn = Split-Path -Leaf $f; if ($f -and ((Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) -or ($bn -match '^(UAI_Exam_Kiosk|Exam_Kiosk_)' -and (Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(remote_check|preflight_check|vm_check|finished.*|.*\.log|.*\.txt)$' } | Measure-Object).Count -eq 0)) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }"
     )
     exit /b
 )

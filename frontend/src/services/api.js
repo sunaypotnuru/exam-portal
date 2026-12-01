@@ -106,6 +106,78 @@ export function detectPlatform() {
 export const isMac = () => detectPlatform() === 'macos';
 
 /**
+ * Enforce Google Chrome only on the Student Portal.
+ * Blocks Edge, Opera, Brave, Firefox, Safari, Vivaldi, Yandex, DuckDuckGo, Arc, Electron,
+ * and unbranded Chromium builds (including UA-spoofed clients caught via User-Agent Client Hints
+ * or runtime browser APIs like `navigator.brave`).
+ */
+export function detectBrowser() {
+  if (typeof navigator === 'undefined') return { allowed: true, name: 'Google Chrome', reason: '' };
+  const ua = navigator.userAgent || '';
+  const chBrands = Array.isArray(navigator.userAgentData?.brands)
+    ? navigator.userAgentData.brands.map((b) => String(b?.brand || '').toLowerCase())
+    : [];
+
+  if (typeof navigator.brave === 'object' && navigator.brave !== null) {
+    return { allowed: false, name: 'Brave', reason: 'Brave browser is not permitted.' };
+  }
+  const forbiddenUaTokens = [
+    ['Edg/', 'Microsoft Edge'],
+    ['EdgA/', 'Microsoft Edge'],
+    ['EdgiOS/', 'Microsoft Edge'],
+    ['OPR/', 'Opera'],
+    ['Opera', 'Opera'],
+    ['OPGX/', 'Opera GX'],
+    ['Firefox/', 'Mozilla Firefox'],
+    ['FxiOS/', 'Mozilla Firefox'],
+    ['Vivaldi/', 'Vivaldi'],
+    ['YaBrowser/', 'Yandex Browser'],
+    ['DuckDuckGo/', 'DuckDuckGo'],
+    ['SamsungBrowser/', 'Samsung Internet'],
+    ['UCBrowser/', 'UC Browser'],
+    ['Whale/', 'Naver Whale'],
+    ['CocCoc/', 'CocCoc'],
+    ['Comet/', 'Comet'],
+    ['Electron/', 'Electron'],
+    ['HeadlessChrome/', 'Headless Browser'],
+    ['PhantomJS/', 'Headless Browser'],
+  ];
+  for (const [tok, label] of forbiddenUaTokens) {
+    if (ua.includes(tok)) {
+      return { allowed: false, name: label, reason: `${label} is not permitted for examinations.` };
+    }
+  }
+  if (chBrands.length > 0) {
+    for (const [needle, label] of [
+      ['edge', 'Microsoft Edge'],
+      ['opera', 'Opera'],
+      ['brave', 'Brave'],
+      ['vivaldi', 'Vivaldi'],
+      ['yandex', 'Yandex Browser'],
+      ['whale', 'Naver Whale'],
+      ['duckduckgo', 'DuckDuckGo'],
+      ['electron', 'Electron'],
+    ]) {
+      if (chBrands.some((b) => b.includes(needle))) {
+        return { allowed: false, name: label, reason: `${label} is not permitted (detected via browser client hints).` };
+      }
+    }
+    const hasGoogleChrome = chBrands.some((b) => b.includes('google chrome'));
+    if (!hasGoogleChrome) {
+      return { allowed: false, name: 'Non-Chrome Chromium', reason: 'Unverified Chromium fork detected. Official Google Chrome is required.' };
+    }
+  }
+  if (!/Chrome\/\d+/.test(ua) || !ua.includes('AppleWebKit/')) {
+    const guess = ua.includes('Safari/') ? 'Safari' : 'Unsupported Browser';
+    return { allowed: false, name: guess, reason: `${guess} is not permitted. Only Google Chrome is allowed.` };
+  }
+  if (typeof window !== 'undefined' && typeof window.chrome === 'undefined') {
+    return { allowed: false, name: 'Non-Chrome Browser', reason: 'Spoofed or non-Chrome browser runtime detected. Open this portal in Google Chrome.' };
+  }
+  return { allowed: true, name: 'Google Chrome', reason: '' };
+}
+
+/**
  * Inspects WebGL renderer/vendor strings and userAgent tokens for hypervisor
  * virtual graphics adapters (VMware SVGA, VirtualBox, virgl/QXL, Parallels, llvmpipe).
  * Does NOT flag bare-metal GPUs or headless SwiftShader.
@@ -169,6 +241,10 @@ async function request(kind, method, path, body, opts = {}) {
   const headers = {};
   if (detectPlatform() === 'unsupported') {
     headers['X-Client-Device'] = 'mobile';
+  }
+  if (kind === 'student' || path === '/student/login') {
+    const br = detectBrowser();
+    headers['X-Client-Browser'] = br.allowed ? 'chrome' : `blocked:${br.name}`;
   }
   if (token) headers.Authorization = `Bearer ${token}`;
   let payload;

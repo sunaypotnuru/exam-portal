@@ -10,40 +10,31 @@ import {
   PY_MEMBERS,
   PY_BUILTINS,
   PY_KEYWORDS,
-  PY_SNIPPETS
 } from './pythonData.js';
 import {
   C_HEADERS,
   C_FUNCTIONS,
   C_TYPES_AND_MACROS,
   C_KEYWORDS,
-  C_SNIPPETS,
   CPP_HEADERS,
   CPP_CONTAINER_MEMBERS,
   CPP_STD_ITEMS,
   CPP_KEYWORDS,
-  CPP_SNIPPETS
 } from './cCppData.js';
 import {
   JAVA_IMPORTS,
   JAVA_CLASS_MEMBERS,
   JAVA_BUILTINS,
   JAVA_KEYWORDS,
-  JAVA_SNIPPETS,
-  JS_TS_SUPPLEMENTAL,
   SQL_KEYWORDS,
   SQL_FUNCTIONS,
-  SQL_SNIPPETS,
   GO_PACKAGES,
   GO_BUILTINS,
   GO_KEYWORDS,
-  GO_SNIPPETS,
   RUST_METHODS,
   RUST_BUILTINS,
   RUST_KEYWORDS,
-  RUST_SNIPPETS,
   PHP_BUILTINS,
-  PHP_SNIPPETS,
   RUBY_ITEMS,
   R_ITEMS,
   SHELL_ITEMS
@@ -429,8 +420,9 @@ export function registerPolyglotCompletions(monaco, getOptions) {
       const rank = computeMatchRank(query, matchTarget, opts.isLocalScope || raw.isLocalScope);
       if (!rank.matched) continue;
       seen.add(raw.label);
-      const item = mkItem(raw.label, raw.kind || Kind.Text, raw.insert ?? raw.insertText ?? raw.label, raw.doc, range, {
-        isSnippet: Boolean(raw.isSnippet),
+      const rawInsert = raw.allowCustomInsert ? (raw.insert ?? raw.insertText ?? raw.label) : raw.label;
+      const item = mkItem(raw.label, raw.kind || Kind.Text, rawInsert, raw.doc, range, {
+        isSnippet: Boolean(raw.allowCustomInsert && raw.isSnippet),
         detail: raw.detail || raw.signature,
         query,
         isLocalScope: Boolean(opts.isLocalScope || raw.isLocalScope),
@@ -550,17 +542,14 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                     doc: a.type ? `Attribute (${a.type}) of ${bestClass.name}` : `Attribute of ${bestClass.name}`,
                     isLocalScope: true
                   })),
-                  ...bestClass.methods.map((m) => {
-                    const userParams = (m.params || []).filter((p) => !p.startsWith('self') && !p.startsWith('cls'));
-                    return {
-                      label: m.name,
-                      kind: Kind.Method,
-                      insert: userParams.length > 0 ? `${m.name}(\${1})` : `${m.name}()`,
-                      isSnippet: userParams.length > 0,
-                      doc: m.doc || `def ${m.name}(${m.rawParams})`,
-                      isLocalScope: true
-                    };
-                  })
+                  ...bestClass.methods.map((m) => ({
+                    label: m.name,
+                    kind: Kind.Method,
+                    insert: m.name,
+                    detail: `def ${m.name}(${m.rawParams})`,
+                    doc: m.doc || `Method of ${bestClass.name}`,
+                    isLocalScope: true
+                  }))
                 ];
               }
             }
@@ -592,9 +581,9 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                   ...cls.methods.filter((m) => m.name !== '__init__').map((m) => ({
                     label: m.name,
                     kind: Kind.Method,
-                    insert: m.params.filter((p) => p !== 'self').length ? `${m.name}(\${1})` : `${m.name}()`,
-                    isSnippet: m.params.filter((p) => p !== 'self').length > 0,
-                    doc: m.doc || `def ${m.name}(${m.rawParams})`,
+                    insert: m.name,
+                    detail: `def ${m.name}(${m.rawParams})`,
+                    doc: m.doc || `Method of ${vType}`,
                     isLocalScope: true
                   }))
                 ];
@@ -626,28 +615,20 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           }
           for (const [alias, info] of Object.entries(syms.fromImports)) {
             const origMember = PY_MEMBERS[info.module]?.find((m) => m.label === info.symbol);
-            const insert = origMember?.insert && origMember.insert.startsWith(info.symbol)
-              ? `${alias}${origMember.insert.slice(info.symbol.length)}`
-              : alias;
             candidates.push({
               label: alias,
               kind: origMember?.kind || Kind.Function,
-              insert,
-              isSnippet: Boolean(origMember?.isSnippet && insert !== alias),
+              insert: alias,
               detail: origMember?.signature,
               doc: origMember?.doc || `Imported from ${info.module}: ${info.symbol}`,
               isLocalScope: true
             });
           }
           for (const fn of syms.functions) {
-            const paramSnippet = fn.params.length
-              ? `${fn.name}(${fn.params.map((p, i) => `\${${i + 1}:${p.split(':')[0].split('=')[0].trim()}}`).join(', ')})`
-              : `${fn.name}()`;
             candidates.push({
               label: fn.name,
               kind: Kind.Function,
-              insert: paramSnippet,
-              isSnippet: fn.params.length > 0,
+              insert: fn.name,
               detail: `def ${fn.name}(${fn.rawParams})${fn.returnType ? ` -> ${fn.returnType}` : ''}`,
               doc: fn.doc || `User-defined function \`${fn.name}\``,
               isLocalScope: true
@@ -657,8 +638,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             candidates.push({
               label: cls.name,
               kind: Kind.Class,
-              insert: `${cls.name}(\${1})`,
-              isSnippet: true,
+              insert: cls.name,
               doc: cls.doc || `User-defined class \`${cls.name}\``,
               isLocalScope: true
             });
@@ -679,7 +659,6 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         for (const kw of PY_KEYWORDS) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Python keyword \`${kw}\`` });
         }
-        candidates.push(...PY_SNIPPETS.map((s) => ({ ...s, isSnippet: true })));
 
         return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
       }
@@ -719,6 +698,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             filterText: h.name,
             kind: Kind.Module,
             insert: `${h.name}>`,
+            allowCustomInsert: true,
             doc: h.doc
           }));
           return { suggestions: rankAndMap(items, typed, replaceRange) };
@@ -776,8 +756,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             candidates.push({
               label: fn.name,
               kind: Kind.Function,
-              insert: fn.params.length ? `${fn.name}(\${1})` : `${fn.name}()`,
-              isSnippet: fn.params.length > 0,
+              insert: fn.name,
               detail: `${fn.returnType} ${fn.name}(${fn.rawParams})`,
               doc: `User function \`${fn.returnType} ${fn.name}(${fn.rawParams})\``,
               isLocalScope: true
@@ -787,8 +766,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             candidates.push({
               label: mc.name,
               kind: Kind.Constant,
-              insert: mc.params ? `${mc.name}(\${1})` : mc.name,
-              isSnippet: Boolean(mc.params),
+              insert: mc.name,
               doc: `#define ${mc.name} ${mc.value}`,
               isLocalScope: true
             });
@@ -817,7 +795,6 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         for (const kw of C_KEYWORDS) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `C keyword \`${kw}\`` });
         }
-        candidates.push(...C_SNIPPETS.map((s) => ({ ...s, isSnippet: true })));
 
         return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
       }
@@ -857,6 +834,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             filterText: h,
             kind: Kind.Module,
             insert: `${h}>`,
+            allowCustomInsert: true,
             doc: `C++ Standard Library Header <${h}>`
           }));
           return { suggestions: rankAndMap(items, typed, replaceRange) };
@@ -897,7 +875,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                   allMembers.push({ label: f.name, kind: Kind.Field, insert: f.name, detail: f.type, doc: `Member field of ${cls.name}`, isLocalScope: true });
                 }
                 for (const m of cls.methods) {
-                  allMembers.push({ label: m.name, kind: Kind.Method, insert: m.rawParams ? `${m.name}(\${1})` : `${m.name}()`, isSnippet: Boolean(m.rawParams), doc: `Method of ${cls.name}`, isLocalScope: true });
+                  allMembers.push({ label: m.name, kind: Kind.Method, insert: m.name, doc: `Method of ${cls.name}`, isLocalScope: true });
                 }
               }
               if (allMembers.length > 0) {
@@ -914,7 +892,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                   const cls = syms.classes[innerClean];
                   const items = [
                     ...cls.fields.map((f) => ({ label: f.name, kind: Kind.Field, insert: f.name, detail: f.type, doc: `Field of ${innerClean}`, isLocalScope: true })),
-                    ...cls.methods.map((m) => ({ label: m.name, kind: Kind.Method, insert: m.rawParams ? `${m.name}(\${1})` : `${m.name}()`, isSnippet: Boolean(m.rawParams), doc: `Method of ${innerClean}`, isLocalScope: true }))
+                    ...cls.methods.map((m) => ({ label: m.name, kind: Kind.Method, insert: m.name, doc: `Method of ${innerClean}`, isLocalScope: true }))
                   ];
                   return { suggestions: rankAndMap(items, propPrefix, memRange, { isLocalScope: true }) };
                 }
@@ -928,7 +906,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                 const cls = syms.classes[vInfo.userClass];
                 const items = [
                   ...cls.fields.map((f) => ({ label: f.name, kind: Kind.Field, insert: f.name, detail: f.type, doc: `Field of ${vInfo.userClass}`, isLocalScope: true })),
-                  ...cls.methods.map((m) => ({ label: m.name, kind: Kind.Method, insert: m.rawParams ? `${m.name}(\${1})` : `${m.name}()`, isSnippet: Boolean(m.rawParams), doc: `Method of ${vInfo.userClass}`, isLocalScope: true }))
+                  ...cls.methods.map((m) => ({ label: m.name, kind: Kind.Method, insert: m.name, doc: `Method of ${vInfo.userClass}`, isLocalScope: true }))
                 ];
                 return { suggestions: rankAndMap(items, propPrefix, memRange, { isLocalScope: true }) };
               }
@@ -951,8 +929,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             candidates.push({
               label: fn.name,
               kind: Kind.Function,
-              insert: fn.params.length ? `${fn.name}(\${1})` : `${fn.name}()`,
-              isSnippet: fn.params.length > 0,
+              insert: fn.name,
               detail: `${fn.returnType} ${fn.name}(${fn.rawParams})`,
               doc: `User function \`${fn.returnType} ${fn.name}(${fn.rawParams})\``,
               isLocalScope: true
@@ -978,7 +955,6 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         for (const kw of CPP_KEYWORDS) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `C++ keyword \`${kw}\`` });
         }
-        candidates.push(...CPP_SNIPPETS.map((s) => ({ ...s, isSnippet: true })));
 
         return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
       }
@@ -1045,7 +1021,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         const candidates = [];
         if (syms) {
           for (const m of syms.methods) {
-            candidates.push({ label: m.name, kind: Kind.Method, insert: m.rawParams ? `${m.name}(\${1})` : `${m.name}()`, isSnippet: Boolean(m.rawParams), doc: `${m.returnType} ${m.name}(${m.rawParams})`, isLocalScope: true });
+            candidates.push({ label: m.name, kind: Kind.Method, insert: m.name, doc: `${m.returnType} ${m.name}(${m.rawParams})`, isLocalScope: true });
           }
           for (const [v, t] of Object.entries(syms.variables)) {
             candidates.push({ label: v, kind: Kind.Variable, insert: v, doc: `Variable (${t})`, isLocalScope: true });
@@ -1055,7 +1031,6 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         for (const kw of JAVA_KEYWORDS) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Java keyword \`${kw}\`` });
         }
-        candidates.push(...JAVA_SNIPPETS.map((s) => ({ ...s, isSnippet: true })));
 
         return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
       }
@@ -1063,32 +1038,10 @@ export function registerPolyglotCompletions(monaco, getOptions) {
   );
 
   // ---------------------------------------------------------------------------
-  // 5. JAVASCRIPT / TYPESCRIPT SUPPLEMENTAL PROVIDER (TsWorker owns types & .)
+  // 5. JAVASCRIPT / TYPESCRIPT (TsWorker owns types & .)
   // ---------------------------------------------------------------------------
-  const jsTsProvider = {
-    triggerCharacters: [' '],
-    provideCompletionItems: (model, position) => {
-      if (!getOptions().isCompletionEnabled()) return { suggestions: [] };
-      const ctx = getCursorTokenContext(monaco, model, position);
-      if (ctx.shouldSuppress) return { suggestions: [] };
-
-      const line = model.getLineContent(position.lineNumber);
-      const lineUntilCursor = line.substring(0, position.column - 1);
-      // Never hijack `.` completions — let Monaco's real TsWorker handle all member access!
-      if (/\.\w*$/.test(lineUntilCursor)) return { suggestions: [] };
-
-      const { range, word } = wordRangeAt(model, position);
-      return {
-        suggestions: rankAndMap(
-          JS_TS_SUPPLEMENTAL.map((s) => ({ ...s, isSnippet: true })),
-          word,
-          range
-        )
-      };
-    }
-  };
-  disposables.push(monaco.languages.registerCompletionItemProvider('javascript', jsTsProvider));
-  disposables.push(monaco.languages.registerCompletionItemProvider('typescript', jsTsProvider));
+  // Intentionally do not inject multi-line React/Express/Fetch solution snippets
+  // in exam mode; Monaco's built-in TsWorker provides identifier syntax completions.
 
   // ---------------------------------------------------------------------------
   // 6. SQL PROVIDER
@@ -1144,9 +1097,8 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `SQL keyword: ${kw}` });
         }
         for (const fn of SQL_FUNCTIONS) {
-          candidates.push({ ...fn, kind: Kind.Function, isSnippet: true });
+          candidates.push({ ...fn, kind: Kind.Function });
         }
-        candidates.push(...SQL_SNIPPETS.map((s) => ({ ...s, isSnippet: true })));
 
         return { suggestions: rankAndMap(candidates, word, range) };
       }
@@ -1190,7 +1142,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         const candidates = [];
         if (syms) {
           for (const fn of syms.functions) {
-            candidates.push({ label: fn.name, kind: Kind.Function, insert: fn.rawParams ? `${fn.name}(\${1})` : `${fn.name}()`, isSnippet: Boolean(fn.rawParams), doc: `func ${fn.name}(${fn.rawParams})`, isLocalScope: true });
+            candidates.push({ label: fn.name, kind: Kind.Function, insert: fn.name, doc: `func ${fn.name}(${fn.rawParams})`, isLocalScope: true });
           }
           for (const v of syms.variables) {
             candidates.push({ label: v, kind: Kind.Variable, insert: v, doc: 'Local Go variable', isLocalScope: true });
@@ -1203,7 +1155,6 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         for (const kw of GO_KEYWORDS) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Go keyword \`${kw}\`` });
         }
-        candidates.push(...GO_SNIPPETS.map((s) => ({ ...s, isSnippet: true })));
 
         return { suggestions: rankAndMap(candidates, word, range) };
       }
@@ -1243,7 +1194,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         const candidates = [];
         if (syms) {
           for (const fn of syms.functions) {
-            candidates.push({ label: fn.name, kind: Kind.Function, insert: fn.rawParams ? `${fn.name}(\${1})` : `${fn.name}()`, isSnippet: Boolean(fn.rawParams), doc: `fn ${fn.name}(${fn.rawParams})`, isLocalScope: true });
+            candidates.push({ label: fn.name, kind: Kind.Function, insert: fn.name, doc: `fn ${fn.name}(${fn.rawParams})`, isLocalScope: true });
           }
           for (const v of syms.variables) {
             candidates.push({ label: v, kind: Kind.Variable, insert: v, doc: 'Local Rust binding', isLocalScope: true });
@@ -1253,7 +1204,6 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         for (const kw of RUST_KEYWORDS) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Rust keyword/type \`${kw}\`` });
         }
-        candidates.push(...RUST_SNIPPETS.map((s) => ({ ...s, isSnippet: true })));
 
         return { suggestions: rankAndMap(candidates, word, range) };
       }
@@ -1277,20 +1227,20 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           const candidates = [];
           if (syms) {
             for (const fn of syms.functions) {
-              candidates.push({ label: fn.name, kind: Kind.Function, insert: fn.rawParams ? `${fn.name}(\${1})` : `${fn.name}()`, isSnippet: Boolean(fn.rawParams), doc: `User function ${fn.name}(${fn.rawParams})`, isLocalScope: true });
+              candidates.push({ label: fn.name, kind: Kind.Function, insert: fn.name, doc: `User function ${fn.name}(${fn.rawParams})`, isLocalScope: true });
             }
             for (const v of syms.variables) {
               candidates.push({ label: v, kind: Kind.Variable, insert: v, doc: `Local variable ${v}`, isLocalScope: true });
             }
           }
-          candidates.push(...staticItems);
+          candidates.push(...staticItems.filter((x) => x.kind !== 'Snippet'));
           return { suggestions: rankAndMap(candidates, word, range) };
         }
       })
     );
   };
 
-  registerSimplePolyglot('php', ['$', '-', '>', '(', ' '], [...PHP_BUILTINS, ...PHP_SNIPPETS.map((s) => ({ ...s, isSnippet: true }))]);
+  registerSimplePolyglot('php', ['$', '-', '>', '(', ' '], PHP_BUILTINS);
   registerSimplePolyglot('ruby', ['.', ':', ' '], RUBY_ITEMS);
   registerSimplePolyglot('r', ['$', '(', ' ', '.'], R_ITEMS);
   registerSimplePolyglot('shell', ['$', ' ', '-'], SHELL_ITEMS);

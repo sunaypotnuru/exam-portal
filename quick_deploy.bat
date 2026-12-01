@@ -36,7 +36,7 @@ if not exist ".env" (
 echo [STEP 1/5] Detecting server IP address...
 :: Get primary LAN IPv4 address (excluding Loopback, vEthernet, WSL, Docker)
 set "IP="
-for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "IP=%%i"
+for /f "usebackq tokens=*" %%i in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.AddressState -eq 'Preferred' -and $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Docker|VMware|VirtualBox|WireGuard|Tailscale|ZeroTier' -and $_.IPAddress -notlike '169.254*' } | Select-Object -ExpandProperty IPAddress | Select-Object -First 1)" 2^>nul`) do set "IP=%%i"
 if not defined IP (
     for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4 Address" ^| findstr /v "127.0.0.1"') do (
         set "IP=%%a"
@@ -55,7 +55,9 @@ if not defined IP (
 
 set "EXAM_PORT=8080"
 if exist "%~dp0.env" (
-    for /f "usebackq tokens=2 delims==" %%p in (`findstr /b "HOST_PORT=" "%~dp0.env"`) do set "EXAM_PORT=%%p"
+    for /f "usebackq tokens=1* delims==" %%a in (`findstr /b "HOST_PORT=" "%~dp0.env"`) do (
+        for /f "tokens=1 delims=# " %%p in ("%%~b") do if not "%%p"=="" set "EXAM_PORT=%%p"
+    )
 )
 
 echo.
@@ -121,7 +123,10 @@ if errorlevel 1 (
 )
 echo [SUCCESS] Server is healthy!
 
-:: Get admin credentials from .env (preserve '=' characters inside password)
+:: Get admin credentials from .env cleanly (preserve '!' and '=' characters inside password)
+setlocal DisableDelayedExpansion
+set "ADMIN_EMAIL="
+set "ADMIN_PASSWORD="
 for /f "tokens=1* delims==" %%a in ('findstr /b "SUPER_ADMIN_EMAIL=" .env') do set "ADMIN_EMAIL=%%b"
 for /f "tokens=1* delims==" %%a in ('findstr /b "SUPER_ADMIN_PASSWORD=" .env') do set "ADMIN_PASSWORD=%%b"
 
@@ -137,8 +142,7 @@ echo   Admin Portal: http://localhost:%EXAM_PORT%/
 echo   Network Access: http://%IP%:%EXAM_PORT%/
 echo.
 echo   Admin Credentials:
-echo   Email: %ADMIN_EMAIL%
-echo   Password: %ADMIN_PASSWORD%
+powershell -NoProfile -Command "Write-Host ('  Email:    ' + $env:ADMIN_EMAIL); Write-Host ('  Password: ' + $env:ADMIN_PASSWORD)"
 echo ===============================================================================
 echo   All systems operational! Faculty portal opened in browser.
 echo   Next Steps:
@@ -147,6 +151,7 @@ echo   2. Create exam slot in faculty portal
 echo   3. Students access: http://%IP%:%EXAM_PORT%/
 echo ===============================================================================
 echo.
+endlocal
 
 :: Open browser
 start http://localhost:%EXAM_PORT%/

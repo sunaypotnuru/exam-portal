@@ -35,7 +35,11 @@ case "$OS_NAME" in
     *) echo "[ERROR] Unsupported operating system: $OS_NAME (supported: macOS, Linux, Windows)."; exit 1 ;;
 esac
 
-REAL_USER="${SUDO_USER:-$(whoami)}"
+REAL_USER="${SUDO_USER:-}"
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+    REAL_USER="$(logname 2>/dev/null || whoami)"
+fi
+REAL_HOME="$(eval echo "~${REAL_USER}" 2>/dev/null || echo "$HOME")"
 run_as_user() {
     if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
         if [ "$PLATFORM" = "macos" ]; then
@@ -47,18 +51,28 @@ run_as_user() {
                 sudo -u "$REAL_USER" "$@"
             fi
         else
-            local env_args=""
-            [ -n "${DISPLAY:-}" ] && env_args="$env_args DISPLAY=$DISPLAY"
-            [ -n "${WAYLAND_DISPLAY:-}" ] && env_args="$env_args WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
-            [ -n "${XAUTHORITY:-}" ] && env_args="$env_args XAUTHORITY=$XAUTHORITY"
-            if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-                local uid
-                uid="$(id -u "$REAL_USER" 2>/dev/null)"
-                [ -n "$uid" ] && [ -S "/run/user/$uid/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+            local -a env_args=()
+            local uid disp xauth
+            uid="$(id -u "$REAL_USER" 2>/dev/null || echo "")"
+            disp="${DISPLAY:-}"
+            if [ -z "$disp" ] && [ -d /tmp/.X11-unix ]; then
+                for sock in /tmp/.X11-unix/X*; do
+                    [ -S "$sock" ] && { disp=":${sock##*/X}"; break; }
+                done
             fi
-            [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && env_args="$env_args DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
-            # shellcheck disable=SC2086
-            sudo -u "$REAL_USER" env $env_args "$@"
+            [ -n "$disp" ] && env_args+=("DISPLAY=$disp")
+            [ -n "${WAYLAND_DISPLAY:-}" ] && env_args+=("WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
+            xauth="${XAUTHORITY:-$REAL_HOME/.Xauthority}"
+            [ -e "$xauth" ] && env_args+=("XAUTHORITY=$xauth")
+            if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$uid" ] && [ -d "/run/user/$uid" ]; then
+                XDG_RUNTIME_DIR="/run/user/$uid"
+            fi
+            [ -n "${XDG_RUNTIME_DIR:-}" ] && env_args+=("XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR")
+            if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$uid" ] && [ -S "/run/user/$uid/bus" ]; then
+                DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+            fi
+            [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && env_args+=("DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
+            sudo -u "$REAL_USER" env "${env_args[@]+"${env_args[@]}"}" "$@"
         fi
     else
         "$@"
@@ -90,19 +104,32 @@ if [ -z "$PY" ]; then
 fi
 command -v curl >/dev/null 2>&1 || fail "curl is required but was not found."
 
-STATE_DIR="$HOME/.uai_exam"
+STATE_DIR="$REAL_HOME/.uai_exam"
 PROFILE_DIR="$STATE_DIR/kiosk_profile"
-mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+run_as_user mkdir -p "$STATE_DIR" 2>/dev/null || mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
 
 CA_SRC=""
 [ -f "$HERE/server_ca.crt" ] && CA_SRC="$HERE/server_ca.crt"
 CA_FILE=""
 if [ -n "$CA_SRC" ]; then cp -f "$CA_SRC" "$STATE_DIR/server_ca.crt" && CA_FILE="$STATE_DIR/server_ca.crt"; fi
+if [ -z "$CA_FILE" ]; then
+    case "$SERVER_URL" in
+        https://*)
+            if curl -s -f -k --max-time 8 "${SERVER_URL}api/kiosk/server_ca.crt" -o "$STATE_DIR/server_ca.crt" 2>/dev/null && [ -s "$STATE_DIR/server_ca.crt" ]; then
+                CA_FILE="$STATE_DIR/server_ca.crt"
+                CA_SRC="$CA_FILE"
+            else
+                rm -f "$STATE_DIR/server_ca.crt" >/dev/null 2>&1 || true
+            fi
+            ;;
+    esac
+fi
 
 curlx() {
     case "$SERVER_URL" in
-        https://*) if [ -n "$CA_FILE" ]; then curl -s -f --cacert "$CA_FILE" "$@"; else curl -s -f "$@"; fi ;;
-        *) curl -s -f "$@" ;;
+        https://*) if [ -n "$CA_FILE" ]; then curl -s -f -A "UAIExamLauncher/${PLATFORM}" --cacert "$CA_FILE" "$@"; else curl -s -f -A "UAIExamLauncher/${PLATFORM}" "$@"; fi ;;
+        *) curl -s -f -A "UAIExamLauncher/${PLATFORM}" "$@" ;;
     esac
 }
 
@@ -115,7 +142,7 @@ SUDO_KEEPALIVE_PID=$!
 
 # ---- 3. agent files (prefer compiled native binary; fall back to Python agent if absent) ---
 AGENT_DIR="$STATE_DIR/agent"
-mkdir -p "$AGENT_DIR"
+run_as_user mkdir -p "$AGENT_DIR" 2>/dev/null || mkdir -p "$AGENT_DIR"
 AGENT_BIN=""
 AGENT=""
 BIN_CANDIDATE="$AGENT_DIR/exam_proctor_agent"
@@ -140,6 +167,9 @@ else
     done
     AGENT="$AGENT_DIR/proctor_agent.py"
 fi
+if [ "$PLATFORM" = "macos" ] && [ -n "$AGENT_BIN" ]; then
+    xattr -d com.apple.quarantine "$AGENT_BIN" >/dev/null 2>&1 || true
+fi
 
 run_agent() {
     if [ -n "$AGENT_BIN" ]; then
@@ -150,8 +180,17 @@ run_agent() {
 }
 
 AGENT_PROC_MATCH="${AGENT_BIN:-$AGENT}"
-VM_HINT="$(run_agent --check-vm 2>/dev/null || true)"
-REMOTE_HINT="$(run_agent --check-remote 2>/dev/null || true)"
+VM_HINT=""
+REMOTE_HINT=""
+PREFLIGHT_OUT="$(run_agent --preflight-check 2>/dev/null)" ; PREFLIGHT_RC=$?
+if [ "$PREFLIGHT_RC" -eq 43 ]; then
+    REMOTE_HINT="$PREFLIGHT_OUT"
+elif [ "$PREFLIGHT_RC" -eq 42 ]; then
+    VM_HINT="$PREFLIGHT_OUT"
+elif [ "$PREFLIGHT_RC" -ne 0 ] && [ -z "$PREFLIGHT_OUT" ]; then
+    VM_HINT="$(run_agent --check-vm 2>/dev/null || true)"
+    REMOTE_HINT="$(run_agent --check-remote 2>/dev/null || true)"
+fi
 if [ -n "$REMOTE_HINT" ]; then
     fail "Remote desktop / SSH / VNC session detected ($REMOTE_HINT). Examinations must be taken directly on your physical console display."
 fi
@@ -165,9 +204,9 @@ trust_ca() {
         sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$CA_SRC" >/dev/null 2>&1 && CA_TRUSTED="mac"
     else
         if command -v certutil >/dev/null 2>&1; then
-            mkdir -p "$HOME/.pki/nssdb"
-            [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password >/dev/null 2>&1
-            certutil -d "sql:$HOME/.pki/nssdb" -A -t "C,," -n "UAI-Exam-CA" -i "$CA_SRC" >/dev/null 2>&1 && CA_TRUSTED="nss"
+            run_as_user mkdir -p "$REAL_HOME/.pki/nssdb" 2>/dev/null || mkdir -p "$REAL_HOME/.pki/nssdb"
+            [ -f "$REAL_HOME/.pki/nssdb/cert9.db" ] || run_as_user certutil -d "sql:$REAL_HOME/.pki/nssdb" -N --empty-password >/dev/null 2>&1
+            run_as_user certutil -d "sql:$REAL_HOME/.pki/nssdb" -A -t "C,," -n "UAI-Exam-CA" -i "$CA_SRC" >/dev/null 2>&1 && CA_TRUSTED="nss"
         fi
         if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
             sudo cp -f "$CA_SRC" /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates >/dev/null 2>&1
@@ -180,7 +219,7 @@ untrust_ca() {
     if [ "$PLATFORM" = "macos" ]; then
         [ "$CA_TRUSTED" = "mac" ] && sudo security remove-trusted-cert -d "$CA_SRC" >/dev/null 2>&1
     else
-        command -v certutil >/dev/null 2>&1 && certutil -d "sql:$HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
+        command -v certutil >/dev/null 2>&1 && run_as_user certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
         if [ -f /usr/local/share/ca-certificates/uai-exam-ca.crt ]; then
             sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
         fi
@@ -200,7 +239,8 @@ if [ -z "$AGENT_KEY" ]; then
     TRIES=0
     while [ -z "$AGENT_KEY" ]; do
         TRIES=$((TRIES + 1))
-        printf 'Exam entry password (announced by invigilator): '; read -r -s ENTRY_PW; echo
+        ENTRY_PW=""
+        printf 'Exam entry password (announced by invigilator): '; read -r -s ENTRY_PW || true; echo
         BODY="$(LAB_ID="$LAB_ID" ENTRY_PW="$ENTRY_PW" ROLL="$ROLL" VM_HINT="$VM_HINT" "$PY" -c 'import json,os; print(json.dumps({"exam_lab_id": os.environ["LAB_ID"], "entry_password": os.environ["ENTRY_PW"], "roll_number": os.environ["ROLL"], "vm_hint": os.environ.get("VM_HINT", "")}))')"
         ENTRY_PW=""
         REG_CODE="000"
@@ -244,8 +284,21 @@ if [ -n "$VM_HINT" ]; then
     fi
 fi
 
+UAI_FINISH_TOKEN="$("$PY" -c 'import secrets; print(secrets.token_hex(16))' 2>/dev/null || echo "FIN_$(date +%s)_$$")"
+export UAI_FINISH_TOKEN
 FLAG="$STATE_DIR/finished_${ROLL}.flag"
-rm -f "$FLAG"
+rm -f "$FLAG" "$STATE_DIR"/finished*.flag /tmp/uai_exam/finished*.flag "$HOME/.uai_exam"/finished*.flag >/dev/null 2>&1 || true
+
+has_valid_finish_flag() {
+    local f
+    for f in "$FLAG" "$STATE_DIR"/finished*.flag /tmp/uai_exam/finished*.flag "$HOME/.uai_exam"/finished*.flag; do
+        [ -f "$f" ] || continue
+        if [ -z "${UAI_FINISH_TOKEN:-}" ] || grep -qF "$UAI_FINISH_TOKEN" "$f" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 # ---- 6. platform notes shown before lock-down -------------------------------------------------
 if [ "$PLATFORM" = "macos" ]; then
@@ -264,25 +317,36 @@ else
     fi
 fi
 
-# ---- 7. locate the browser ------------------------------------------------------------------------
+# ---- 7. locate Google Chrome (strictly Chrome only) & close pre-existing unauthorized apps ----
+if [ "$PLATFORM" = "macos" ]; then
+    for app_proc in "Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "ChatGPT" "Claude" "Cursor" "Windsurf" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "zoom.us" "OBS"; do
+        pkill -9 -x "$app_proc" >/dev/null 2>&1 || true
+    done
+else
+    for app_proc in google-chrome chrome chromium chromium-browser microsoft-edge msedge brave firefox opera vivaldi discord slack telegram whatsapp chatgpt claude cursor windsurf anydesk teamviewer rustdesk obs code; do
+        pkill -9 -x "$app_proc" >/dev/null 2>&1 || true
+    done
+fi
 BROWSER=""
 if [ "$PLATFORM" = "macos" ]; then
     for b in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+             "$REAL_HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
              "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
         if [ -x "$b" ]; then BROWSER="$b"; break; fi
     done
 else
-    for b in google-chrome google-chrome-stable chromium chromium-browser; do
+    for b in google-chrome google-chrome-stable /opt/google/chrome/chrome; do
         if command -v "$b" >/dev/null 2>&1; then BROWSER="$(command -v "$b")"; break; fi
+        [ -x "$b" ] && { BROWSER="$b"; break; }
     done
-    [ -z "$BROWSER" ] && [ -x /snap/bin/chromium ] && BROWSER="/snap/bin/chromium"
 fi
-[ -n "$BROWSER" ] || fail "Google Chrome or Chromium was not found. Install Google Chrome and run this launcher again."
+[ -n "$BROWSER" ] || fail "Official Google Chrome was not found. Edge, Brave, Opera, Firefox, and Chromium are blocked. Install Google Chrome and run this launcher again."
 
 # ---- 8. cleanup (always runs: normal end, Ctrl+C, closed terminal) -----------------------------------
 BROWSER_PID=""
 AGENT_PID=""
 CLEANED=""
+EXAM_LAUNCHED=0
 cleanup() {
     [ -n "$CLEANED" ] && return 0
     CLEANED=1
@@ -293,12 +357,14 @@ cleanup() {
     [ -n "${BROWSER_PID:-}" ] && kill "$BROWSER_PID" >/dev/null 2>&1
     pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
     # stop the agent: SIGTERM lets it release the keyboard, volume, and Dock/trackpad settings itself
-    if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
-    sleep 4
-    if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
+    if [ -n "${AGENT_PROC_MATCH:-}" ]; then
+        if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
+        sleep 4
+        if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
+    fi
     if [ -n "$AGENT_BIN" ]; then
         sudo "$AGENT_BIN" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
-    else
+    elif [ -n "$AGENT" ]; then
         sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
     fi
     if [ -f "$STATE_DIR/dock_state.json" ]; then
@@ -311,31 +377,28 @@ cleanup() {
     else
         command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
         command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
-        amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
-        amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
-        amixer -c 0 set Headphone unmute 100% >/dev/null 2>&1 || true
     fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
-    rm -rf "$STATE_DIR" >/dev/null 2>&1
-    for zdir in "$REAL_HOME/Downloads" "$REAL_HOME/Desktop" "$REAL_HOME/Documents" "$HERE" "$(dirname "$HERE")"; do
-        [ -d "$zdir" ] && rm -f "$zdir"/UAI_Exam_Kiosk*.zip "$zdir"/Exam_Kiosk*.zip >/dev/null 2>&1 || true
-    done
-    if [ ! -d "$HERE/.git" ] && [ ! -d "$HERE/backend" ] && [ ! -d "$HERE/client_agent" ] && [ ! -d "$HERE/tests" ]; then
-        cd /tmp >/dev/null 2>&1 || true
-        case "$HERE" in
-            "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
-                rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
-                ;;
-            *)
-                rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
-                HERE_BASE="$(basename "$HERE")"
-                case "$HERE_BASE" in
-                    UAI_Exam*|Exam_Kiosk*|ExamProctor*) rm -rf "$HERE" >/dev/null 2>&1 || true ;;
-                    *) rmdir "$HERE" >/dev/null 2>&1 || true ;;
-                esac
-                ;;
-        esac
+    if [ "$EXAM_LAUNCHED" -eq 1 ]; then
+        sudo rm -rf "$STATE_DIR" >/dev/null 2>&1 || rm -rf "$STATE_DIR" >/dev/null 2>&1
+        for zdir in "$REAL_HOME/Downloads" "$REAL_HOME/Desktop" "$REAL_HOME/Documents" "$HERE" "$(dirname "$HERE")"; do
+            [ -d "$zdir" ] && rm -f "$zdir"/UAI_Exam_Kiosk*.zip "$zdir"/Exam_Kiosk*.zip >/dev/null 2>&1 || true
+        done
+        if [ ! -d "$HERE/.git" ] && [ ! -d "$HERE/backend" ] && [ ! -d "$HERE/client_agent" ] && [ ! -d "$HERE/tests" ]; then
+            cd /tmp >/dev/null 2>&1 || true
+            case "$HERE" in
+                "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
+                    rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                    ;;
+                *)
+                    rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                    rmdir "$HERE" >/dev/null 2>&1 || true
+                    ;;
+            esac
+        fi
+    else
+        echo "[INFO] Preserving installer files and agent log ($STATE_DIR/agent.log) for troubleshooting."
     fi
     echo "[DONE] Workstation unlocked and cleaned up successfully."
 }
@@ -364,15 +427,9 @@ else
 fi
 
 if [ "$PLATFORM" = "macos" ]; then
-    IS_TRUSTED="$("$PY" -c '
-import ctypes
-try:
-    as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
-    as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
-    print("1" if as_lib.AXIsProcessTrusted() else "0")
-except Exception:
-    print("0")
-' 2>/dev/null || echo "0")"
+    trap - INT
+    IS_TRUSTED="0"
+    run_agent --check-ax >/dev/null 2>&1 && IS_TRUSTED="1"
     while [ "$IS_TRUSTED" != "1" ]; do
         echo
         echo "==============================================================================="
@@ -381,20 +438,14 @@ except Exception:
         echo "==============================================================================="
         open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
         printf "  Press Enter after granting Accessibility permission (or Ctrl+C to abort)... "
-        read -r _
-        IS_TRUSTED="$("$PY" -c '
-import ctypes
-try:
-    as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
-    as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
-    print("1" if as_lib.AXIsProcessTrusted() else "0")
-except Exception:
-    print("0")
-' 2>/dev/null || echo "0")"
+        read -r _ || exit 130
+        IS_TRUSTED="0"
+        run_agent --check-ax >/dev/null 2>&1 && IS_TRUSTED="1"
         if [ "$IS_TRUSTED" != "1" ]; then
             echo "[ERROR] Accessibility permission is still NOT granted. Keyboard lock cannot be enforced."
         fi
     done
+    trap '' INT TSTP QUIT
     echo "[SECURITY] Accessibility permission verified."
 fi
 
@@ -408,21 +459,23 @@ if [ "$PLATFORM" = "linux" ]; then
     [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$REAL_UID" ] && [ -d "/run/user/$REAL_UID" ] && XDG_RUNTIME_DIR="/run/user/$REAL_UID"
     [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$REAL_UID" ] && [ -S "/run/user/$REAL_UID/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$REAL_UID/bus"
     if [ -n "$AGENT_BIN" ]; then
-        sudo env "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
+        sudo env "SUDO_USER=${REAL_USER}" "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$REAL_HOME/.Xauthority}" \
             "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
             "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
-            "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+            "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
+            "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
     else
-        sudo env PYTHONDONTWRITEBYTECODE=1 "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" \
+        sudo env PYTHONDONTWRITEBYTECODE=1 "SUDO_USER=${REAL_USER}" "DISPLAY=${DISPLAY:-}" "XAUTHORITY=${XAUTHORITY:-$REAL_HOME/.Xauthority}" \
             "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}" \
             "XDG_SESSION_ID=${XDG_SESSION_ID:-}" "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
-            "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+            "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
+            "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
     fi
 else
     if [ -n "$AGENT_BIN" ]; then
-        "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+        "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
     else
-        PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" "${CA_ARGS[@]}" >"$STATE_DIR/agent.log" 2>&1 &
+        PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
     fi
 fi
 AGENT_PID=$!
@@ -433,12 +486,14 @@ if ! kill -0 "$AGENT_PID" 2>/dev/null; then
 fi
 
 # ---- 10. kiosk browser loop ----------------------------------------------------------------------------------------
+EXAM_LAUNCHED=1
 KIOSK_URL="${SERVER_URL}?kiosk=1&lab=${LAB_ID}&roll=${ROLL}"
 rm -rf "$PROFILE_DIR" >/dev/null 2>&1
-mkdir -p "$PROFILE_DIR"
+run_as_user mkdir -p "$PROFILE_DIR" 2>/dev/null || mkdir -p "$PROFILE_DIR"
 EXTRA_FLAGS=""
 [ "$PLATFORM" = "macos" ] && EXTRA_FLAGS="--use-mock-keychain --password-store=basic"
-[ "$PLATFORM" = "linux" ] && EXTRA_FLAGS="--password-store=basic --ozone-platform-hint=auto"
+[ "$PLATFORM" = "linux" ] && EXTRA_FLAGS="--password-store=basic ${DISPLAY:+--ozone-platform=x11}"
+[ "$PLATFORM" = "linux" ] && [ -z "${DISPLAY:-}" ] && EXTRA_FLAGS="--password-store=basic --ozone-platform-hint=auto"
 
 FAST_FAILS=0
 while :; do
@@ -454,14 +509,14 @@ while :; do
         --disable-component-update --disable-speech-api $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
     BROWSER_PID=$!
     while kill -0 "$BROWSER_PID" 2>/dev/null; do
-        if [ -f "$FLAG" ]; then
+        if has_valid_finish_flag || ! kill -0 "$AGENT_PID" 2>/dev/null; then
             kill "$BROWSER_PID" >/dev/null 2>&1
             pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
             break
         fi
         sleep 2
     done
-    [ -f "$FLAG" ] && break
+    has_valid_finish_flag && break
     if ! kill -0 "$AGENT_PID" 2>/dev/null; then
         echo "[ERROR] The security agent stopped unexpectedly."; break
     fi

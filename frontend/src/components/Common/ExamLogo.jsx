@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { useBranding } from '../../hooks/useBranding';
 import { DEFAULT_BRANDING } from '../../context/brandingConstants';
 
 function DefaultCrestSvg({ size }) {
+  const gradId = useId();
   return (
     <svg
       viewBox="0 0 100 100"
@@ -12,12 +13,12 @@ function DefaultCrestSvg({ size }) {
       style={{ display: 'block' }}
     >
       <defs>
-        <linearGradient id="exam-crest-bg" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#1d4ed8" />
           <stop offset="100%" stopColor="#059669" />
         </linearGradient>
       </defs>
-      <rect width="100" height="100" rx={size > 40 ? '20' : '22'} fill="url(#exam-crest-bg)" />
+      <rect width="100" height="100" rx={size > 40 ? '20' : '22'} fill={`url(#${gradId})`} />
       <path
         d="M50 18 L76 28 V49 C76 66 64.5 78.5 50 84 C35.5 78.5 24 66 24 49 V28 Z"
         fill="none"

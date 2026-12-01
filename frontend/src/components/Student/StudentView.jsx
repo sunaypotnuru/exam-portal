@@ -4,7 +4,7 @@ import {
   BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
   HelpCircle, Sparkles, Sun, Moon, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2,
-  Folder, FolderPlus, FolderOpen, EyeOff,
+  Folder, FolderPlus, FolderOpen, EyeOff, WrapText,
 } from 'lucide-react';
 import TerminalPanel from './TerminalPanel';
 import WebviewPreview from './WebviewPreview';
@@ -121,7 +121,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [questionZoom, setQuestionZoom] = useState(100);
   const [isDraggingQ, setIsDraggingQ] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isDraggingSide, setIsDraggingSide] = useState(false);
+  const [wordWrap, setWordWrap] = useState(false);
   const [fontSize, setFontSize] = useState(14);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null);
@@ -278,12 +280,17 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     e.preventDefault();
     setIsDraggingSide(true);
     const startX = e.clientX;
-    const startW = sidebarWidth;
+    const initialWidth = sidebarCollapsed ? 0 : sidebarWidth;
 
     const onMouseMove = (moveEvent) => {
       const deltaX = moveEvent.clientX - startX;
-      const newW = Math.min(500, Math.max(180, startW + deltaX));
-      setSidebarWidth(Math.round(newW));
+      const rawW = initialWidth + deltaX;
+      if (rawW < 150) {
+        setSidebarCollapsed(true);
+      } else {
+        setSidebarCollapsed(false);
+        setSidebarWidth(Math.round(Math.min(540, Math.max(200, rawW))));
+      }
     };
 
     const onMouseUp = () => {
@@ -296,7 +303,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('blur', onMouseUp);
-  }, [sidebarWidth]);
+  }, [sidebarWidth, sidebarCollapsed]);
 
   const workable = state.status === 'ACTIVE' && !state.is_locked && !state.is_paused && state.slot?.status === 'LAUNCHED';
 
@@ -368,7 +375,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         let restoredDirty = {};
         try {
           const backup = JSON.parse(draftStore.get(backupKey) || '{}');
-          Object.entries(backup).forEach(([p, c]) => { if (map[p] !== c) { map[p] = c; restoredDirty[p] = true; } });
+          Object.entries(backup).forEach(([p, c]) => { if ((p in map) && map[p] !== c) { map[p] = c; restoredDirty[p] = true; } });
         } catch { restoredDirty = {}; }
         const filePaths = new Set(Object.keys(map));
         const artifacts = (artRes?.artifacts || []).filter((a) => a.type === 'image' || isImage(a.path));
@@ -566,11 +573,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       if (!text) return;
       internalEditRef.current = true;
       if (typeof window !== 'undefined') window.__uai_pasting_internal = true;
-      editor.executeEdits('uai-paste', editor.getSelections().map((s) => ({ range: s, text, forceMoveMarkers: true })));
-      setTimeout(() => {
+      try {
+        editor.executeEdits('uai-paste', editor.getSelections().map((s) => ({ range: s, text, forceMoveMarkers: true })));
+      } finally {
         internalEditRef.current = false;
-        if (typeof window !== 'undefined') window.__uai_pasting_internal = false;
-      }, 50);
+        setTimeout(() => {
+          if (typeof window !== 'undefined') window.__uai_pasting_internal = false;
+        }, 0);
+      }
     });
     editor.addCommand(K | monaco.KeyCode.KeyS, () => { saveAllRef.current?.().catch(() => {}); });
     editor.addCommand(K | monaco.KeyCode.Enter, () => termRef.current && termRef.current.run());
@@ -912,7 +922,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 style={{ paddingLeft: `${8 + level * 14}px`, userSelect: 'none' }}
                 onClick={() => toggleFolder(childNode.path)}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', marginRight: 4, color: 'var(--muted, #9ca3af)' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginRight: 4, color: 'var(--muted, #9ca3af)' }}>
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                 </span>
                 {isCollapsed ? <Folder size={14} color="#60a5fa" /> : <FolderOpen size={14} color="#93c5fd" />}
@@ -938,8 +948,8 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                         setConfirmModal({
                           title: 'Delete folder',
                           message: `Delete folder "${childNode.path}" and all files inside it?`,
-                          confirmLabel: 'Delete folder',
-                          danger: true,
+                          confirmText: 'Delete folder',
+                          confirmStyle: 'danger',
                           onConfirm: () => {
                             setConfirmModal(null);
                             deleteFolder(childNode.path);
@@ -1282,6 +1292,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
             {theme === 'dark' ? <Moon size={13} color="#60a5fa" /> : <Sun size={13} color="#f59e0b" />}
             {' '}{theme === 'dark' ? 'Dark' : 'Light'}
           </button>
+          <button
+            className={`stu-btn sm ${wordWrap ? 'stu-btn-primary' : 'stu-btn-ghost'}`}
+            onClick={() => setWordWrap((w) => !w)}
+            disabled={isBinary(activeFile)}
+            title={wordWrap ? 'Word wrap ON (click for horizontal code scrolling)' : 'Horizontal scroll ON (click to wrap long lines)'}
+          >
+            <WrapText size={13} /> Wrap
+          </button>
           <button className="stu-btn stu-btn-ghost sm" onClick={formatCode} disabled={!workable || !activeFile || isBinary(activeFile)} title="Format Document (Alt+Shift+F)"><Sparkles size={13} /> Format</button>
           <button className="stu-btn stu-btn-ghost sm" onClick={reenterFs} title="Fullscreen"><Maximize2 size={14} /></button>
           <div className="ide-user"><b>{state.full_name}</b><span className="mono">{roll}</span></div>
@@ -1293,7 +1311,19 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         {/* ---------- activity bar ---------- */}
         <nav className="ide-activity">
           {activities.map(([key, Icon, label]) => (
-            <button key={key} className={side === key ? 'on' : ''} onClick={() => setSide(key)} title={label}>
+            <button
+              key={key}
+              className={!sidebarCollapsed && side === key ? 'on' : ''}
+              onClick={() => {
+                if (side === key) {
+                  setSidebarCollapsed((c) => !c);
+                } else {
+                  setSide(key);
+                  setSidebarCollapsed(false);
+                }
+              }}
+              title={!sidebarCollapsed && side === key ? `${label} (click to hide sidebar)` : label}
+            >
               <Icon size={20} />
               {key === 'messages' && unreadMsgs > 0 && <i className="ide-badge">{unreadMsgs}</i>}
             </button>
@@ -1301,6 +1331,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
         </nav>
 
         {/* ---------- side panel ---------- */}
+        {!sidebarCollapsed && (
         <aside className="ide-side" style={{ width: `${sidebarWidth}px` }}>
           {side === 'files' && (
             <div className="side-scroll">
@@ -1366,23 +1397,21 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           {side === 'db' && <DatabasePanel dialect={state.slot?.sql_dialect} />}
           {side === 'visualizer' && (
             <VisualizerPanel
-              files={files}
-              contents={contents}
               onOpenFile={(p) => openFile(p)}
-              onOpenSplitPreview={() => openPreview()}
               refreshTrigger={visualizerRefresh}
               theme={theme}
             />
           )}
           {side === 'messages' && <MessagesPanel messages={messages} />}
         </aside>
+        )}
 
         {/* Vertical Splitter between Sidebar and Center */}
         <div
           className={`split-handle-v sidebar-split-handle ${isDraggingSide ? 'active' : ''}`}
           onMouseDown={startDragSide}
-          onDoubleClick={() => setSidebarWidth(260)}
-          title="Drag to resize sidebar (Double-click to reset to 260px)"
+          onDoubleClick={() => { setSidebarCollapsed(false); setSidebarWidth(260); }}
+          title="Drag to resize sidebar (drag narrow to hide, double-click to reset to 260px)"
         />
 
         {/* ---------- editor + terminal ---------- */}
@@ -1605,6 +1634,13 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                     <ImageViewer key={`${activeFile}:${files.find((f) => f.file_path === activeFile)?.updated_at || ''}`} filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
                   ) : isPdf(activeFile) ? (
                     <PdfViewer key={activeFile} filePath={activeFile} fileInfo={files.find((f) => f.file_path === activeFile)} theme={theme} />
+                  ) : isDoc(activeFile) ? (
+                    <div className="side-empty" style={{ padding: 24, textAlign: 'center' }}>
+                      <div>
+                        <p style={{ fontWeight: 600, marginBottom: 8 }}>Binary document: <code>{activeFile}</code></p>
+                        <p style={{ opacity: 0.75, fontSize: '.86rem' }}>Word (.doc/.docx) files cannot be edited as plain text in the code editor.</p>
+                      </div>
+                    </div>
                   ) : (
                     <Editor
                       path={activeFile}
@@ -1618,7 +1654,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                       options={{
                         fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace", fontLigatures: true, minimap: { enabled: true },
                         bracketPairColorization: { enabled: true }, guides: { indentation: true, bracketPairs: true }, tabSize: 4, automaticLayout: true,
-                        scrollBeyondLastLine: false, wordWrap: 'on', dragAndDrop: false, dropIntoEditor: { enabled: false }, contextmenu: false,
+                        scrollBeyondLastLine: false, wordWrap: wordWrap ? 'on' : 'off', scrollbar: { vertical: 'auto', horizontal: 'auto', verticalScrollbarSize: 10, horizontalScrollbarSize: 10 }, dragAndDrop: false, dropIntoEditor: { enabled: false }, contextmenu: false,
                         pasteAs: { enabled: false }, readOnly: !workable || readOnly.includes(activeFile), formatOnPaste: false, copyWithSyntaxHighlighting: false,
                         quickSuggestions: allowCodeCompletion ? { other: true, comments: false, strings: false } : false,
                         suggestOnTriggerCharacters: allowCodeCompletion,
@@ -1626,11 +1662,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                         inlineSuggest: { enabled: allowCodeCompletion },
                         parameterHints: { enabled: allowCodeCompletion },
                         wordBasedSuggestions: allowCodeCompletion ? 'currentDocument' : 'off',
-                        snippetSuggestions: allowCodeCompletion ? 'inline' : 'none',
+                        snippetSuggestions: 'none',
                         tabCompletion: allowCodeCompletion ? 'on' : 'off',
                         suggest: {
                           showWords: allowCodeCompletion,
-                          showSnippets: allowCodeCompletion,
+                          showSnippets: false,
                           showFunctions: allowCodeCompletion,
                           showMethods: allowCodeCompletion,
                           showKeywords: allowCodeCompletion,
@@ -1716,14 +1752,14 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           </span>
           <span title="Editor Font Size" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <button
-              style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
+              style={{ background: 'transparent', border: '1px solid var(--d-border, rgba(148,163,184,0.35))', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
               onClick={() => setFontSize((s) => Math.max(11, s - 1))}
             >
               A-
             </button>
             <span style={{ minWidth: '28px', textAlign: 'center' }}>{fontSize}px</span>
             <button
-              style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
+              style={{ background: 'transparent', border: '1px solid var(--d-border, rgba(148,163,184,0.35))', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
               onClick={() => setFontSize((s) => Math.min(22, s + 1))}
             >
               A+

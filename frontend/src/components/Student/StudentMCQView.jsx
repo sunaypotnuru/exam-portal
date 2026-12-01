@@ -213,6 +213,7 @@ export default function StudentMCQView({
     attemptAutoSubmit();
     return () => {
       cancelled = true;
+      autoSubmitRef.current = false;
       if (autoSubmitTimerRef.current) {
         clearTimeout(autoSubmitTimerRef.current);
         autoSubmitTimerRef.current = null;
@@ -311,6 +312,8 @@ export default function StudentMCQView({
       await studentApi.mcqResponse(currentQ.id, selectedVal, nextReview);
     } catch (err) {
       console.error('Failed to save review status:', err);
+      responsesRef.current = prevResponses;
+      setResponses(prevResponses);
     }
   }, [currentQ, state.is_locked, timeOver]);
 
@@ -338,6 +341,8 @@ export default function StudentMCQView({
       await studentApi.mcqResponse(currentQ.id, clearVal, isMarked);
     } catch (err) {
       console.error('Failed to clear response:', err);
+      responsesRef.current = prevResponses;
+      setResponses(prevResponses);
     }
   }, [currentQ, state.is_locked, timeOver]);
 
@@ -449,7 +454,7 @@ export default function StudentMCQView({
     return (
       <div className="stu-center">
         <div className="spinner" />
-        <p style={{ marginTop: 12, color: 'var(--muted)' }}>Loading Examination Paper…</p>
+        <p style={{ marginTop: 12, color: 'var(--muted, #94a3b8)' }}>Loading Examination Paper…</p>
       </div>
     );
   }
@@ -459,7 +464,7 @@ export default function StudentMCQView({
       <div className="stu-center" style={{ gap: 12, textAlign: 'center', padding: 24 }}>
         <AlertTriangle size={34} color="#ef4444" />
         <h3 style={{ margin: 0 }}>Could not load examination paper</h3>
-        <p style={{ margin: 0, color: 'var(--muted)', maxWidth: 420 }}>{loadError}</p>
+        <p style={{ margin: 0, color: 'var(--muted, #94a3b8)', maxWidth: 420 }}>{loadError}</p>
         <button
           className="stu-btn"
           onClick={() => {
@@ -534,6 +539,7 @@ export default function StudentMCQView({
             <div className="mono" style={{ fontSize: '.75rem', color: mcqColors.muted }}>{state.roll_number}</div>
           </div>
           <button
+            disabled={submitting || state.status !== 'ACTIVE'}
             onClick={() => {
               setSubmitError('');
               setFinishPw('');
@@ -550,7 +556,8 @@ export default function StudentMCQView({
               borderRadius: 6,
               fontWeight: 600,
               fontSize: '.85rem',
-              cursor: 'pointer',
+              cursor: (submitting || state.status !== 'ACTIVE') ? 'not-allowed' : 'pointer',
+              opacity: (submitting || state.status !== 'ACTIVE') ? 0.65 : 1,
               boxShadow: '0 2px 4px rgba(5, 150, 105, 0.25)'
             }}
           >
@@ -987,6 +994,7 @@ export default function StudentMCQView({
           {/* Bottom Summary Action */}
           <div style={{ marginTop: 16, borderTop: `1px solid ${mcqColors.border}`, paddingTop: 14 }}>
             <button
+              disabled={submitting || state.status !== 'ACTIVE'}
               onClick={() => {
                 setSubmitError('');
                 setFinishPw('');
@@ -1001,7 +1009,8 @@ export default function StudentMCQView({
                 borderRadius: 6,
                 fontWeight: 700,
                 fontSize: '.9rem',
-                cursor: 'pointer',
+                cursor: (submitting || state.status !== 'ACTIVE') ? 'not-allowed' : 'pointer',
+                opacity: (submitting || state.status !== 'ACTIVE') ? 0.65 : 1,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

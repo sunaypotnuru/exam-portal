@@ -169,9 +169,11 @@ ${reactBundleText}
         '</div>';
     }
   } catch (err) {
+    var safeMsg = String((err && (err.stack || err.message)) || err || 'Unknown runtime error')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     document.getElementById('root').innerHTML = '<div style="margin:16px;padding:16px;border-radius:6px;background:${isDark ? '#271924' : '#fee2e2'};border:1px solid #ef4444;color:#ef4444;font-family:monospace;">' +
       '<h4 style="margin-top:0;">Runtime Error in Component</h4>' +
-      '<pre style="white-space:pre-wrap;font-size:12px;">' + (err.stack || err.message) + '</pre>' +
+      '<pre style="white-space:pre-wrap;font-size:12px;">' + safeMsg + '</pre>' +
       '</div>';
   }
   </script>
@@ -186,7 +188,7 @@ ${reactBundleText}
   out = out.replace(/<link[^>]+href=["']([^"':]+\.css)["'][^>]*>/gi, (m, href) => {
     const key = resolve(href);
     const inlined = files && (files[key] !== undefined ? files[key] : files[href]);
-    return inlined !== undefined ? `<style data-source="${key}">\n${inlined}\n</style>` : m;
+    return inlined !== undefined ? `<style data-source="${escapeHtml(key)}">\n${String(inlined).replace(/<\/style/gi, '<\\/style')}\n</style>` : m;
   });
 
   // 2. Bundle external JS / JSX referenced via <script src="...">
@@ -222,7 +224,7 @@ ${reactBundleText}
     try {
       const relUrl = studentApi.artifactUrl(key);
       const url = origin && relUrl.startsWith('/') ? `${origin}${relUrl}` : relUrl;
-      return `<img${a}src="${url}"${b}>`;
+      return `<img${a}src="${escapeHtml(url)}"${b}>`;
     } catch {
       return m;
     }

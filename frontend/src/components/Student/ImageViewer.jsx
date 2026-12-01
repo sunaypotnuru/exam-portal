@@ -104,9 +104,9 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'light' }) {
           zIndex: 10,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <ImageIcon size={16} color="#00e8c6" />
-          <span style={{ fontWeight: 600, color: isDark ? '#f1f5f9' : '#0f172a' }}>{filePath}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+          <ImageIcon size={16} color="#00e8c6" style={{ flexShrink: 0 }} />
+          <span title={filePath} style={{ fontWeight: 600, color: isDark ? '#f1f5f9' : '#0f172a', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{filePath}</span>
           <span
             style={{
               fontSize: '11px',

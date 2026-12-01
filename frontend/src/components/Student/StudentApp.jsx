@@ -7,7 +7,7 @@ import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
-import { studentApi, tokens, detectPlatform } from '../../services/api';
+import { studentApi, tokens, detectPlatform, detectBrowser } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -28,7 +28,41 @@ export default function StudentApp() {
   const [agentOnline, setAgentOnline] = useState(false);
   const [agentSanitized, setAgentSanitized] = useState(true);
   const [closeAttempted, setCloseAttempted] = useState(false);
+  const [browserCheck, setBrowserCheck] = useState(() => detectBrowser());
   const stateRef = useRef(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (typeof navigator !== 'undefined' && navigator.brave && typeof navigator.brave.isBrave === 'function') {
+      Promise.resolve(navigator.brave.isBrave())
+        .then((isB) => {
+          if (alive && isB) {
+            setBrowserCheck({
+              allowed: false,
+              name: 'Brave',
+              reason: 'Brave browser is strictly prohibited for examinations. Open this portal in official Google Chrome.',
+            });
+          }
+        })
+        .catch(() => {});
+    }
+    const blockPreExamDevTools = (e) => {
+      const k = (e.key || '').toLowerCase();
+      if (
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c', 'k', 'e'].includes(k)) ||
+        ((e.ctrlKey || e.metaKey) && e.altKey && ['i', 'j', 'c'].includes(k))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', blockPreExamDevTools, true);
+    return () => {
+      alive = false;
+      window.removeEventListener('keydown', blockPreExamDevTools, true);
+    };
+  }, []);
 
   useEffect(() => {
     if (!broadcastToast) return;
@@ -245,7 +279,7 @@ export default function StudentApp() {
         };
         setActiveWarning(warnPayload);
         setMessages((prev) => {
-          if (prev.some((x) => x.id === msg.id)) return prev;
+          if (msg.id && prev.some((x) => x.id === msg.id)) return prev;
           return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: false }];
         });
         voiceAnnouncer.speak(`Attention: Official warning from invigilator: ${msg.message}`, true, 660);
@@ -261,7 +295,7 @@ export default function StudentApp() {
         };
         setBroadcastToast(msgPayload);
         setMessages((prev) => {
-          if (prev.some((x) => x.id === msg.id)) return prev;
+          if (msg.id && prev.some((x) => x.id === msg.id)) return prev;
           return [...prev, { id: msgPayload.id, message: msg.message, sender: msg.sender, created_at: msgPayload.created_at, fresh: true }];
         });
         voiceAnnouncer.speak(`Attention all candidates: Announcement from invigilator: ${msg.message}`, true, 660);
@@ -387,6 +421,9 @@ export default function StudentApp() {
     setState(null);
     setSubmission(null);
     setRevoked('');
+    setMessages([]);
+    setActiveWarning(null);
+    setBroadcastToast(null);
     setCloseAttempted(false);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   };
@@ -531,6 +568,29 @@ export default function StudentApp() {
           </p>
           <div style={{ padding: '12px 14px', background: '#fef2f2', border: '1.5px solid #fecaca', borderRadius: 10, color: '#991b1b', fontSize: '0.84rem', textAlign: 'left', lineHeight: 1.5 }}>
             <div>• Open this examination portal directly on an authorized <b>Windows, macOS, or Linux laptop/desktop</b>.</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!browserCheck.allowed) {
+    return (
+      <div className="stu-center stu-login-bg">
+        <div className="stu-card" style={{ width: '100%', maxWidth: 500, textAlign: 'center', borderColor: '#ef4444', borderWidth: 2 }}>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+            <ExamLogo size={46} showText isLight={false} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '12px 0', color: '#ef4444' }}>
+            <ShieldAlert size={40} />
+          </div>
+          <h2 style={{ color: '#f87171', fontSize: '1.35rem', marginBottom: 8, fontWeight: 800 }}>Google Chrome Required</h2>
+          <p style={{ color: '#cbd5e1', fontSize: '0.9rem', lineHeight: 1.55, marginBottom: 14 }}>
+            Detected: <b>{browserCheck.name}</b>. {browserCheck.reason}
+          </p>
+          <div style={{ padding: '12px 14px', background: '#fef2f2', border: '1.5px solid #fecaca', borderRadius: 10, color: '#991b1b', fontSize: '0.84rem', textAlign: 'left', lineHeight: 1.55 }}>
+            <div>• Microsoft Edge, Opera, Brave, Firefox, Safari, and third-party Chromium forks are strictly prohibited.</div>
+            <div style={{ marginTop: 6 }}>• Close this browser and launch the examination strictly in official <b>Google Chrome</b> (or via the kiosk launcher).</div>
           </div>
         </div>
       </div>

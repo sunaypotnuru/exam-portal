@@ -60,7 +60,7 @@ if not exist "%ARCHIVE_DIR%" mkdir "%ARCHIVE_DIR%"
 echo [1/6] Archiving exam evidence files older than 30 days...
 if exist "backend\temp\evidence" (
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$root = (Resolve-Path 'backend\temp\evidence').Path; $arch = (Resolve-Path '%ARCHIVE_DIR%').Path; Get-ChildItem $root -Recurse -File | Where-Object {$_.LastWriteTime -lt (Get-Date).AddDays(-30)} | ForEach-Object { $rel = $_.FullName.Substring($root.Length).TrimStart('\','/'); $dest = Join-Path $arch $rel; $dDir = Split-Path $dest -Parent; if (-not (Test-Path $dDir)) { New-Item -ItemType Directory -Path $dDir -Force | Out-Null }; Move-Item -Path $_.FullName -Destination $dest -Force -ErrorAction SilentlyContinue }; Write-Host '  [INFO] Evidence files archived to %ARCHIVE_DIR%'"
+        "$root = (Resolve-Path 'backend\temp\evidence').Path; $arch = (Resolve-Path $env:ARCHIVE_DIR).Path; Get-ChildItem $root -Recurse -File | Where-Object {$_.LastWriteTime -lt (Get-Date).AddDays(-30)} | ForEach-Object { $rel = $_.FullName.Substring($root.Length).TrimStart('\','/'); $dest = Join-Path $arch $rel; $dDir = Split-Path $dest -Parent; if (-not (Test-Path $dDir)) { New-Item -ItemType Directory -Path $dDir -Force | Out-Null }; Move-Item -Path $_.FullName -Destination $dest -Force -ErrorAction SilentlyContinue }; Write-Host ('  [INFO] Evidence files archived to ' + $env:ARCHIVE_DIR)"
     
     :: Count archived files
     set "ARCHIVED_COUNT=0"
@@ -121,8 +121,9 @@ echo [5/6] Cleaning temporary files...
 set "CLEANED_FILES=0"
 
 :: Clean temp workspaces
+set "WORKSPACE_FILES=0"
 if exist "backend\temp\workspaces" (
-    for /f %%A in ('dir /b /s "backend\temp\workspaces\*.*" 2^>nul ^| find /c /v ""') do set "WORKSPACE_FILES=%%A"
+    for /f %%A in ('dir /b /s /a-d "backend\temp\workspaces\*.*" 2^>nul ^| find /c /v ""') do set "WORKSPACE_FILES=%%A"
     if !WORKSPACE_FILES! gtr 0 (
         del /q /s "backend\temp\workspaces\*.*" >nul 2>&1
         echo   [INFO] Cleaned !WORKSPACE_FILES! workspace files

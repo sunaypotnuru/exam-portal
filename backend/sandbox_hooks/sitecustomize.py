@@ -314,15 +314,20 @@ def _safe_switch(newbackend):
         return _orig_switch_backend(newbackend)
 
 
+_PYPLOT_HOOK_DONE = False
+
+
 def _install_pyplot_hook():
-    global _GCF_HOOKED, _INSTALLING_HOOK, _orig_mpl_use, _orig_switch_backend
+    global _GCF_HOOKED, _INSTALLING_HOOK, _orig_mpl_use, _orig_switch_backend, _PYPLOT_HOOK_DONE
+    if _PYPLOT_HOOK_DONE:
+        return
     with _PLOT_HOOK_LOCK:
         _install_pyplot_hook_locked()
 
 
 def _install_pyplot_hook_locked():
-    global _GCF_HOOKED, _INSTALLING_HOOK, _orig_mpl_use, _orig_switch_backend
-    if _INSTALLING_HOOK:
+    global _GCF_HOOKED, _INSTALLING_HOOK, _orig_mpl_use, _orig_switch_backend, _PYPLOT_HOOK_DONE
+    if _INSTALLING_HOOK or _PYPLOT_HOOK_DONE:
         return
     _INSTALLING_HOOK = True
     try:
@@ -403,6 +408,8 @@ def _install_pyplot_hook_locked():
             ):
                 _orig_switch_backend = plt.switch_backend
                 plt.switch_backend = _safe_switch
+        if _GCF_HOOKED and "matplotlib.pyplot" in sys.modules:
+            _PYPLOT_HOOK_DONE = True
     except Exception:
         pass
     finally:

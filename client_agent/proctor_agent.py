@@ -45,6 +45,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import signal
 import socket
 import ssl
@@ -145,7 +146,7 @@ BLACKLIST_PROCESSES = {
     "whatsapp.root.exe", "whatsapp.host.exe", "whatsappdesktop.exe", "whatsapp.service.exe", "slack.exe", "teams.exe", "ms-teams.exe", "msteams.exe",
     "zoom.exe", "zoommeetings.exe", "cpthost.exe", "airhost.exe", "signal.exe", "element.exe", "viber.exe", "wechat.exe", "line.exe", "messenger.exe", "skype.exe", "skypeapp.exe", "skypehost.exe", "lync.exe",
     # other browsers (only dedicated Google Chrome kiosk session is permitted)
-    "msedge.exe", "msedgeview2.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "torbrowser.exe", "iexplore.exe", "arc.exe",
+    "msedge.exe", "msedgeview2.exe", "msedgewebview2.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "tor.exe", "torbrowser.exe", "iexplore.exe", "arc.exe",
     "comet.exe", "dia.exe", "waterfox.exe", "librewolf.exe", "chromium.exe", "sidekick.exe", "yandex.exe", "safari.exe",
     "zen.exe", "thorium.exe", "duckduckgo.exe", "maxthon.exe", "epicprivacybrowser.exe",
     # debuggers / sniffers / cheat tools
@@ -173,6 +174,10 @@ BLACKLIST_PROCESSES = {
     "poe.exe", "boltai.exe", "raycast.exe", "monica.exe", "sider.exe",
     "chatgpt-desktop.exe", "chatgpt desktop.exe", "claude-desktop.exe", "claude desktop.exe",
     "gemini-desktop.exe", "gemini desktop.exe", "microsoft.copilot.exe",
+    "nvidia overlay.exe", "psr.exe", "bdcam.exe", "ffmpeg.exe",
+    "powertoys.textextractor.exe", "powertoys.keyboardmanagerengine.exe",
+    "livecaptions.exe", "voiceaccess.exe", "llama-server.exe", "koboldcpp.exe",
+    "codex.exe", "pieces_os.exe",
     # phone mirroring / file sharing / clipboard sync
     "scrcpy.exe", "airdroid.exe",
     "localsend.exe", "snapdrop.exe", "pushbullet.exe", "ditto.exe", "clipclip.exe", "clipboardfusion.exe",
@@ -503,18 +508,19 @@ FOREGROUND_ALLOWED.add(os.path.basename(sys.executable).lower())
 
 
 def kill_task_manager() -> bool:
-    """Instant termination of Task Manager and process exploration tools."""
+    """Instant non-blocking termination of Task Manager and process exploration tools."""
     if not IS_WINDOWS or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
         return False
-    killed = False
-    for mgr in ("taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "resmon.exe", "perfmon.exe"):
-        try:
-            res = subprocess.run(["taskkill", "/F", "/IM", mgr], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1, **_hidden_spawn_kwargs())
-            if res.returncode == 0:
-                killed = True
-        except Exception:
-            pass
-    return killed
+
+    def _bg():
+        for mgr in ("taskmgr.exe", "procexp.exe", "procexp64.exe", "processhacker.exe", "systeminformer.exe", "resmon.exe", "perfmon.exe"):
+            try:
+                subprocess.run(["taskkill", "/F", "/IM", mgr], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1, **_hidden_spawn_kwargs())
+            except Exception:
+                pass
+
+    threading.Thread(target=_bg, daemon=True).start()
+    return True
 
 _speech_lock = threading.Lock()
 _last_speech = 0.0
@@ -539,8 +545,17 @@ def speak(text: str) -> None:
         return
     try:
         clean = re.sub(r'[^A-Za-z0-9 .,!?]', '', text)
-        cmd = f'powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak(\'{clean}\')"'
-        threading.Thread(target=lambda: subprocess.run(cmd, shell=True, capture_output=True, timeout=8), daemon=True).start()
+        ps_cmd = f"Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{clean}')"
+        threading.Thread(
+            target=lambda: subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=8,
+                **_hidden_spawn_kwargs(),
+            ),
+            daemon=True,
+        ).start()
     except Exception:
         pass
 
@@ -1245,7 +1260,8 @@ LLKHF_EXTENDED = 0x01
 LLKHF_LOWER_IL_INJECTED = 0x02
 LLKHF_INJECTED = 0x10
 LLKHF_ALTDOWN = 0x20
-UAI_KEY_MAGIC = 0x554149  # 'UAI' in hex to distinguish agent-injected control keys from external automation
+# Randomized per-process magic value so external automation cannot forge our escape/F11 injections
+UAI_KEY_MAGIC = secrets.randbits(31) | 1
 
 _agent: Optional["Watchdog"] = None
 _hook_handle = None
@@ -1689,12 +1705,13 @@ def _keyboard_proc(n_code, w_param, l_param):
         vk = kb.vkCode
         flags = kb.flags
 
-        # Allow agent's own injected control keys (switcher dismissal VK_ESCAPE, foreground unlock VK_MENU)
-        if kb.dwExtraInfo == UAI_KEY_MAGIC:
+        # Allow agent's own injected control keys (switcher dismissal VK_ESCAPE, foreground unlock VK_MENU, fullscreen VK_F11)
+        if (flags & LLKHF_INJECTED) and kb.dwExtraInfo == UAI_KEY_MAGIC:
             if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
                 return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
-            if vk in (VK["ESCAPE"], VK["MENU"], VK["LMENU"], VK["RMENU"]):
-                return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
+            if vk in (VK["ESCAPE"], VK["MENU"], VK["LMENU"], VK["RMENU"], VK["F11"]):
+                if not (_down(VK["CONTROL"]) or _down(VK["SHIFT"]) or _down(VK["LWIN"]) or _down(VK["RWIN"])):
+                    return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
 
         # Prevent Windows Start Menu popup upon releasing Win key
         if w_param in (0x0101, 0x0105):  # WM_KEYUP, WM_SYSKEYUP
@@ -1834,15 +1851,15 @@ def _keyboard_proc(n_code, w_param, l_param):
             if not blocked and (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) and vk not in (VK["MENU"], VK["LMENU"], VK["RMENU"]):
                 is_common_edit = (
                     vk in (
-                        ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
+                        ord("C"), ord("S"), ord("A"), ord("Z"), ord("Y"),
                     )
-                    or (0x30 <= vk <= 0x5A)  # 0-9, A-Z
+                    or (0x30 <= vk <= 0x5A and not ctrl)  # 0-9, A-Z typing (on-screen/accessibility)
                     or (VK["SPACE"] <= vk <= VK["DOWN"])
                 )
                 allowed_injected = (
                     (is_common_edit and not (alt or win))
                     or (ctrl and not (alt or win) and vk in (
-                        ord("C"), ord("V"), ord("S"), ord("A"), ord("Z"), ord("X"), ord("Y"),
+                        ord("C"), ord("S"), ord("A"), ord("Z"), ord("Y"),
                     ))
                 )
                 if allowed_injected:
@@ -2255,7 +2272,7 @@ class Watchdog:
     def _flush_final(self) -> None:
         try:
             with self._lock:
-                final_batch = list(self.events)[:20]
+                final_batch = list(self.events)[-20:]
             post_json(
                 f"{self.server}/api/agent/heartbeat",
                 {"slot_id": self.slot_id, "roll_number": self.roll, "agent_key": self.key, "info": self.info, "events": final_batch},
@@ -2270,8 +2287,14 @@ class Watchdog:
         """Terminates the kiosk browser process holding profile locks so workstation recovers."""
         if IS_WINDOWS:
             try:
-                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM chrome.exe >nul 2>&1')
-                os.system('taskkill /F /FI "WINDOWTITLE eq UAI*" /IM msedge.exe >nul 2>&1')
+                for br_exe in ("chrome.exe", "msedge.exe"):
+                    subprocess.run(
+                        ["taskkill", "/F", "/FI", "WINDOWTITLE eq UAI*", "/IM", br_exe],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3,
+                        **_hidden_spawn_kwargs(),
+                    )
                 subprocess.run([
                     "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                     "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -and ($_.CommandLine -like '*ExamProctor*' -or $_.CommandLine -like '*UAIExam*' -or $_.CommandLine -like '*kiosk_profile*' -or $_.CommandLine -like '*--kiosk*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
@@ -2300,12 +2323,14 @@ class Watchdog:
                 "/tmp/uai_exam",
             ])
         now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        fin_token = os.environ.get("UAI_FINISH_TOKEN", "").strip()
+        payload = f"{fin_token}|{now_str}" if fin_token else now_str
         for d in target_dirs:
             try:
                 os.makedirs(d, exist_ok=True)
                 for fn in ("finished.flag", f"finished_{self.roll}.flag"):
                     with open(os.path.join(d, fn), "w") as fh:
-                        fh.write(now_str)
+                        fh.write(payload)
             except OSError:
                 pass
 
@@ -2337,21 +2362,37 @@ class Watchdog:
             }
         attached = 0
         mirroring = []
+        idd_tokens = ("spacedesk", "duet", "splashtop", "parsec", "usbmmidd", "miracast", "virtual display", "iddsample")
         dev = DISPLAY_DEVICEW()
         dev.cb = ctypes.sizeof(DISPLAY_DEVICEW)
         idx = 0
         while user32.EnumDisplayDevicesW(None, idx, ctypes.byref(dev), 0):
             if dev.StateFlags & 0x00000001:  # DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
                 attached += 1
-            if dev.StateFlags & 0x00000008:  # DISPLAY_DEVICE_MIRRORING_DRIVER (spacedesk, Duet, Splashtop)
-                mirroring.append(dev.DeviceString)
+            ds_low = f"{dev.DeviceString or ''} {dev.DeviceID or ''}".lower()
+            if (dev.StateFlags & 0x00000008) or any(tok in ds_low for tok in idd_tokens):
+                mirroring.append(dev.DeviceString or dev.DeviceID)
             idx += 1
         c_monitors = int(user32.GetSystemMetrics(80))
         virtual_w = int(user32.GetSystemMetrics(78))
         primary_w = int(user32.GetSystemMetrics(0))
-        real_monitors = c_monitors if c_monitors > 0 else 1
+        virtual_h = int(user32.GetSystemMetrics(79))
+        primary_h = int(user32.GetSystemMetrics(1))
+        real_monitors = max(c_monitors, attached) if max(c_monitors, attached) > 0 else 1
         if virtual_w > primary_w and primary_w > 0 and (virtual_w - primary_w > 300):
             real_monitors = max(real_monitors, 2)
+        if virtual_h > primary_h and primary_h > 0 and (virtual_h - primary_h > 300):
+            real_monitors = max(real_monitors, 2)
+        # Detect cloned/mirrored physical displays where SM_CMONITORS stays 1
+        try:
+            q_num_paths = wintypes.UINT()
+            q_num_modes = wintypes.UINT()
+            if user32.GetDisplayConfigBufferSizes(0x00000002, ctypes.byref(q_num_paths), ctypes.byref(q_num_modes)) == 0:
+                # Multiple unique active target IDs for the same desktop indicate cloned/mirrored displays
+                if q_num_paths.value > real_monitors and q_num_paths.value > 1:
+                    real_monitors = max(real_monitors, int(q_num_paths.value))
+        except Exception:
+            pass
         return {
             "attached_monitors": real_monitors,
             "mirroring_drivers": mirroring,
@@ -2608,6 +2649,12 @@ class Watchdog:
                 pass
         except Exception:
             pass
+        # 11b. Windows Sandbox / WDAGUtilityAccount user check
+        try:
+            if (getpass.getuser() or "").lower() == "wdagutilityaccount":
+                return "Windows Sandbox (WDAGUtilityAccount)"
+        except Exception:
+            pass
         return ""
 
     @staticmethod
@@ -2679,13 +2726,14 @@ class Watchdog:
             return self._exam_hwnd
         return None
 
-    def _enforce_foreground_immediate(self, hwnd: int) -> None:
+    def _enforce_foreground_immediate(self, hwnd: int, from_hook: bool = False) -> None:
         """Sub-millisecond foreground enforcement and unauthorized window dismissal."""
         if not IS_WINDOWS or not hwnd:
             return
 
         exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
         if exam_hwnd and hwnd == exam_hwnd:
+            self._last_fg = self._process_name(self._exam_pid) or "chrome.exe"
             return
 
         # Immediate clipboard scrub upon any window switch away from exam
@@ -2694,6 +2742,8 @@ class Watchdog:
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         name = self._process_name(pid.value)
+        if name:
+            self._last_fg = name
         title_buf = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(hwnd, title_buf, 256)
         title = title_buf.value
@@ -2702,13 +2752,25 @@ class Watchdog:
         cls = class_buf.value
         me = os.getpid()
 
+        def _async_kill(target_pid: int, target_name: str, delay: float = 0.0) -> None:
+            def _run():
+                try:
+                    if delay > 0:
+                        time.sleep(delay)
+                    self._kill_tree(target_pid, self._process_snapshot(), image_name=target_name)
+                except Exception:
+                    pass
+            if from_hook or delay > 0:
+                threading.Thread(target=_run, daemon=True).start()
+            else:
+                _run()
+
         # 0. Instant suppression of windows matching blacklisted titles (AI tools, chat apps, search, cheat tools)
         low_title = title.lower()
         if any(k in low_title for k in BLACKLIST_WINDOW_TITLES):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             if pid.value != me and pid.value != getattr(self, "_exam_pid", 0) and name not in SYSTEM_PROTECTED_PROCESSES:
-                procs = self._process_snapshot()
-                self._kill_tree(pid.value, procs, image_name=name)
+                _async_kill(pid.value, name)
             self.report("BLACKLISTED_WINDOW_DETECTED", f"Terminated window with prohibited title '{title[:60]}' ({name}, PID {pid.value})", throttle_s=10, process=name)
             self._focus_exam_window()
             return
@@ -2722,11 +2784,7 @@ class Watchdog:
                     kernel32.CloseHandle(handle)
             except Exception:
                 pass
-            try:
-                subprocess.run(["taskkill", "/F", "/IM", name if name else "taskmgr.exe"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1, **_hidden_spawn_kwargs())
-            except Exception:
-                pass
+            _async_kill(pid.value, name)
             self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated Task Manager '{name}'", throttle_s=15, process=name)
             self._focus_exam_window()
             return
@@ -2743,10 +2801,8 @@ class Watchdog:
         )
         if name in OEM_UTILITY_EXES or any(k in low_title for k in OEM_UTILITY_TITLES):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
-            time.sleep(0.04)
             if pid.value != me and pid.value != getattr(self, "_exam_pid", 0):
-                procs = self._process_snapshot()
-                self._kill_tree(pid.value, procs, image_name=name)
+                _async_kill(pid.value, name, delay=0.04)
             self._focus_exam_window()
             return
 
@@ -2791,21 +2847,15 @@ class Watchdog:
             if not is_exam:
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                 if pid.value != me and pid.value != getattr(self, "_exam_pid", 0):
-                    procs = self._process_snapshot()
-                    self._kill_tree(pid.value, procs, image_name=name)
+                    _async_kill(pid.value, name)
                 self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile: {title[:60]}", throttle_s=5, process=name)
                 self._focus_exam_window()
                 return
 
         # 5. Check blacklisted / prohibited background applications
         if is_blacklisted_process(name) and pid.value != me:
-            procs = self._process_snapshot()
-            success = self._kill_tree(pid.value, procs, image_name=name)
-            clean_name = name.replace('.exe', '')
-            if success:
-                self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=15, process=name)
-            else:
-                self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' running in foreground (PID {pid.value})", throttle_s=30, process=name)
+            _async_kill(pid.value, name)
+            self.report("BLACKLISTED_PROCESS_KILLED", f"Instantly terminated prohibited application '{name}' (PID {pid.value})", throttle_s=15, process=name)
             self._focus_exam_window()
             return
 
@@ -2856,7 +2906,7 @@ class Watchdog:
         """Called directly by Windows SetWinEventHook within < 1ms on any foreground change."""
         try:
             if self.enforcing and hwnd:
-                self._enforce_foreground_immediate(hwnd)
+                self._enforce_foreground_immediate(hwnd, from_hook=True)
         except Exception:
             pass
 
@@ -2877,14 +2927,16 @@ class Watchdog:
                         if fg and fg != exam_hwnd:
                             self._enforce_foreground_immediate(fg)
                         else:
+                            self._last_fg = self._process_name(self._exam_pid) or "chrome.exe"
                             # Continuously maintain HWND_TOPMOST so kiosk window stays on top of all windows
                             user32.SetWindowPos(exam_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-                            # Detect Virtual Desktop switch instantly (< 5ms) and force return
-                            if dwmapi is not None:
-                                cloaked = wintypes.DWORD()
-                                if dwmapi.DwmGetWindowAttribute(exam_hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
-                                    if cloaked.value & 0x00000002:  # DWM_CLOAKED_SHELL
-                                        force_window_foreground(exam_hwnd)
+                        # Detect Virtual Desktop switch unconditionally (< 5ms) and force return
+                        if dwmapi is not None:
+                            cloaked = wintypes.DWORD()
+                            if dwmapi.DwmGetWindowAttribute(exam_hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                                if cloaked.value & 0x00000002:  # DWM_CLOAKED_SHELL
+                                    self.report("VIRTUAL_DESKTOP_SWITCH_DETECTED", "Candidate navigated to another Virtual Desktop; forcing return", throttle_s=3)
+                                    force_window_foreground(exam_hwnd)
             except Exception:
                 pass
             time.sleep(0.005)
@@ -2958,9 +3010,19 @@ class Watchdog:
         """Detects if exam window has been switched away via Windows 10/11 Virtual Desktops."""
         if not IS_WINDOWS or dwmapi is None:
             return
+        checked_hw = set()
+        exam_hw = self._exam_hwnd
+        if exam_hw and user32.IsWindow(exam_hw):
+            checked_hw.add(exam_hw)
+            cloaked = wintypes.DWORD()
+            if dwmapi.DwmGetWindowAttribute(exam_hw, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                if cloaked.value & 0x00000002:
+                    self.report("VIRTUAL_DESKTOP_SWITCH_DETECTED", "Candidate navigated to another Virtual Desktop; forcing return", throttle_s=3)
+                    force_window_foreground(exam_hw)
+                    return
         windows = self._browser_windows()
         for hwnd, _iconic, title, _pid in windows:
-            if self._is_exam_title(title):
+            if hwnd not in checked_hw and self._is_exam_title(title):
                 cloaked = wintypes.DWORD()
                 if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
                     if cloaked.value & 0x00000002:  # DWM_CLOAKED_SHELL / Inactive Virtual Desktop
@@ -3094,11 +3156,11 @@ class Watchdog:
                     return True
                 if exam_hwnd and hwnd == exam_hwnd:
                     return True
-                if not self._is_app_window(hwnd, allow_cloaked=False):
+                if not self._is_app_window(hwnd, allow_cloaked=True):
                     return True
                 pid = wintypes.DWORD()
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                if pid.value == me or pid.value == getattr(self, "_exam_pid", 0):
+                if pid.value == me:
                     return True
                 name = self._process_name(pid.value)
                 if name in SYSTEM_PROTECTED_PROCESSES:
@@ -3111,9 +3173,8 @@ class Watchdog:
                 low = title.lower()
                 if any(k in low for k in BLACKLIST_WINDOW_TITLES):
                     user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
-                    time.sleep(0.04)
-                    procs = self._process_snapshot()
-                    self._kill_tree(pid.value, procs, image_name=name)
+                    if pid.value != getattr(self, "_exam_pid", 0):
+                        self._kill_tree(pid.value, self._process_snapshot(), image_name=name)
                     self.report("BLACKLISTED_WINDOW_DETECTED", f"Closed prohibited application window: '{title[:60]}' ({name}, PID {pid.value})", throttle_s=10, process=name)
             except Exception:
                 pass
@@ -3402,9 +3463,28 @@ class Watchdog:
             try:
                 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, kpath) as key:
                     count = winreg.QueryInfoKey(key)[0]
-                    for i in range(min(count, 30)):
+                    for i in range(count):
                         sub = winreg.EnumKey(key, i).lower()
-                        if any(v in sub for v in ("obs", "manycam", "vmix", "splitcam", "fakecam", "droidcam", "iriun")):
+                        if any(
+                            v in sub
+                            for v in (
+                                "obs",
+                                "manycam",
+                                "vmix",
+                                "splitcam",
+                                "fakecam",
+                                "droidcam",
+                                "iriun",
+                                "nvidia broadcast",
+                                "xsplit",
+                                "camo",
+                                "epoccam",
+                                "ndi",
+                                "chromacam",
+                                "snap camera",
+                                "youcam",
+                            )
+                        ):
                             self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device registered: {sub[:60]}", throttle_s=60)
                             break
             except Exception:
@@ -4168,6 +4248,8 @@ def main() -> None:
     p.add_argument("--isolated-desktop", action="store_true", help="Run exam on an isolated Win32 Desktop without Explorer")
     p.add_argument("--check-vm", action="store_true", help="Print detected virtual machine / hypervisor and exit 42 if detected")
     p.add_argument("--check-remote", action="store_true", help="Print detected remote desktop session and exit 43 if detected")
+    p.add_argument("--preflight-check", action="store_true", help="Check both VM (exit 42) and Remote Desktop (exit 43) in one fast pass")
+    p.add_argument("--check-ax", action="store_true", help="Check OS accessibility/input permission and exit 0")
     args = p.parse_args()
     server = args.server.strip().rstrip("/")
     if not server.startswith("http://") and not server.startswith("https://"):
@@ -4175,6 +4257,33 @@ def main() -> None:
 
     # The macOS/Linux implementation lives in proctor_agent_posix.py and builds on this module's Watchdog.
     sys.modules.setdefault("proctor_agent", sys.modules[__name__])
+    if args.check_ax:
+        if IS_WINDOWS:
+            sys.exit(0)
+        import proctor_agent_posix
+        sys.exit(0 if proctor_agent_posix.mac_accessibility_trusted() else 44)
+    if args.preflight_check:
+        if IS_WINDOWS:
+            rem = "Windows Remote Desktop (RDP)" if user32.GetSystemMetrics(0x1000) else ""
+            if rem:
+                print(rem, flush=True)
+                sys.exit(43)
+            vm = Watchdog._detect_vm()
+            if vm:
+                print(vm, flush=True)
+                sys.exit(42)
+            sys.exit(0)
+        else:
+            import proctor_agent_posix
+            rem = proctor_agent_posix.detect_remote_session()
+            if rem:
+                print(rem, flush=True)
+                sys.exit(43)
+            vm = proctor_agent_posix.detect_vm()
+            if vm:
+                print(vm, flush=True)
+                sys.exit(42)
+            sys.exit(0)
     if args.check_vm:
         if IS_WINDOWS:
             vm = Watchdog._detect_vm()
@@ -4216,7 +4325,19 @@ def main() -> None:
                 user32.ShowWindow(hwnd_console, 0)  # SW_HIDE: hide console immediately
         except Exception:
             pass
+    if not single_instance("Global\\UAIExamAgent_Active", state_dir=args.state_dir):
+        print("[AGENT] Another exam agent instance is already running on this workstation.")
+        return
     if not (roll and slot and key):
+        if sys.stdin is None or not sys.stdin.isatty():
+            msg = "Launch via launch_exam_kiosk.bat (or supply --server, --roll, --slot, and --key)."
+            print(f"[AGENT] {msg}", file=sys.stderr if sys.stderr else sys.stdout)
+            if IS_WINDOWS:
+                try:
+                    user32.MessageBoxW(None, msg, "UAI Exam Security Agent", 0x30)
+                except Exception:
+                    pass
+            sys.exit(2)
         print("Register this workstation for the exam (ask the invigilator for the entry password).")
         lab = args.lab or input("Exam Lab ID (UAIEXAM-...): ").strip().upper()
         roll = roll or input("Your Roll Number: ").strip().upper()

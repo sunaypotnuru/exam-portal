@@ -26,6 +26,9 @@ export default function StudentsPage({ user }) {
   const [showAllPasswords, setShowAllPasswords] = useState(false);
   const [revealedPasswords, setRevealedPasswords] = useState({});
   const [copiedRoll, setCopiedRoll] = useState(null);
+  const [resetPwStudent, setResetPwStudent] = useState(null);
+  const [newPw, setNewPw] = useState('');
+  const [showNewPw, setShowNewPw] = useState(true);
   const editor = user?.role !== 'INVIGILATOR';
   const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email} ${s.password_plain || ''}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -172,9 +175,20 @@ export default function StudentsPage({ user }) {
     );
   };
   const resetPw = (s) => {
-    const defaultVal = s.password_plain || '';
-    const pw = window.prompt(`New password for ${s.roll_number}:`, defaultVal);
-    if (pw) act(() => facultyApi.studentPassword(s.roll_number, pw), 'Password updated (also for un-submitted exam enrolments)');
+    setResetPwStudent(s);
+    setNewPw(s.password_plain || '');
+    setShowNewPw(true);
+    setDialog('reset-pw');
+  };
+
+  const submitResetPw = () => {
+    if (!resetPwStudent || !newPw.trim()) return;
+    const roll = resetPwStudent.roll_number;
+    const pw = newPw.trim();
+    setDialog(null);
+    setResetPwStudent(null);
+    setNewPw('');
+    act(() => facultyApi.studentPassword(roll, pw), 'Password updated (also for un-submitted exam enrolments)');
   };
   const del = (s) => {
     executeWithConfirm({
@@ -363,7 +377,7 @@ export default function StudentsPage({ user }) {
               </select>
             </Field>
             <Field label="Email"><input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-            <Field label="Password" hint="Leave blank to auto-generate exam + roll suffix (e.g. exam12501)"><input value={form.password} placeholder={form.roll_number && form.roll_number.length >= 5 ? `exam${form.roll_number.slice(-5)}` : 'e.g. exam12501'} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+            <Field label="Password" hint="Leave blank to auto-generate exam + roll suffix (e.g. exam12501)"><input type="text" name="uai_dir_student_pw_add" autoComplete="off" data-lpignore="true" data-1p-ignore="true" spellCheck={false} value={form.password} placeholder={form.roll_number && form.roll_number.length >= 5 ? `exam${form.roll_number.slice(-5)}` : 'e.g. exam12501'} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
           </div>
         </Modal>
       )}
@@ -453,6 +467,68 @@ export default function StudentsPage({ user }) {
               </div>
             </label>
           </div>
+        </Modal>
+      )}
+
+      {dialog === 'reset-pw' && resetPwStudent && (
+        <Modal
+          title={`Reset Password — ${resetPwStudent.roll_number}`}
+          subtitle={resetPwStudent.full_name || 'Student Directory Account'}
+          width={440}
+          onClose={() => { setDialog(null); setResetPwStudent(null); setNewPw(''); }}
+          footer={
+            <>
+              <button
+                type="button"
+                className="f-btn"
+                onClick={() => { setDialog(null); setResetPwStudent(null); setNewPw(''); }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="f-btn f-btn-primary"
+                disabled={!newPw.trim() || busy}
+                onClick={submitResetPw}
+              >
+                Update Password
+              </button>
+            </>
+          }
+        >
+          <p style={{ margin: '0 0 12px', color: 'var(--l-muted)', fontSize: '.82rem' }}>
+            Also updates any un-submitted exam enrolments for this student.
+          </p>
+          <Field label="New Password *">
+            <div className="f-input-icon">
+              <KeyRound size={15} />
+              <input
+                type={showNewPw ? 'text' : 'password'}
+                name="uai_dir_student_pw_reset"
+                className="mono"
+                style={{ paddingRight: 42 }}
+                autoFocus
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                aria-autocomplete="none"
+                spellCheck={false}
+                value={newPw}
+                onChange={(e) => setNewPw(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && newPw.trim() && !busy) submitResetPw(); }}
+                placeholder="e.g. TempPass@123"
+              />
+              <button
+                type="button"
+                className="f-pw-toggle"
+                onClick={() => setShowNewPw((v) => !v)}
+                title={showNewPw ? 'Hide password' : 'Show password'}
+                aria-label={showNewPw ? 'Hide password' : 'Show password'}
+              >
+                {showNewPw ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </Field>
         </Modal>
       )}
 

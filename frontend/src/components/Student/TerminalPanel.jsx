@@ -288,12 +288,26 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     restRunningRef.current = false;
     let opened = false;
 
-    const ws = new WebSocket(wsUrl('/ws/run', {
-      token: tokens.student() || '',
-      entry_file: entryFile,
-      cols: term.cols,
-      rows: term.rows,
-    }));
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl('/ws/run', {
+        token: tokens.student() || '',
+        entry_file: entryFile,
+        cols: term.cols,
+        rows: term.rows,
+      }));
+    } catch {
+      restRunningRef.current = true;
+      restRun(term, entryFile)
+        .catch((e) => {
+          if (isMountedRef.current) term.writeln(`\x1b[31m${e.message}\x1b[0m`);
+        })
+        .finally(() => {
+          restRunningRef.current = false;
+          if (isMountedRef.current) setRun(false);
+        });
+      return;
+    }
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -430,7 +444,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   }));
 
   return (
-    <div className="term" data-allow-paste="true">
+    <div className="term">
       <div className="term-head">
         <span><TerminalIcon size={14} color="#38bdf8" /> TERMINAL {entryFile ? <em>— {entryFile}</em> : null}</span>
         <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -445,7 +459,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
           <button className="stu-mini" onClick={clear} title="Clear terminal"><Trash2 size={12} /> Clear</button>
         </div>
       </div>
-      <div ref={hostRef} className="term-body" data-allow-paste="true" />
+      <div ref={hostRef} className="term-body" />
     </div>
   );
 });

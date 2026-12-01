@@ -187,6 +187,11 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   };
 
   useEffect(() => {
+    setInfo(null);
+    setTelemetry([]);
+    setSnaps([]);
+    setSnapErrors({});
+    setFile(null);
     let active = true;
     const fetchInfo = async () => {
       try {
@@ -255,7 +260,6 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             },
           };
         });
-        loadTelemetry();
       } else if (m.event === 'telemetry') {
         loadTelemetry();
       }
@@ -732,26 +736,40 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             )}
 
             <div style={{ flex: 1, minHeight: 180, position: 'relative' }}>
-              {file && file.toLowerCase().endsWith('.pdf') ? (
-                <iframe
-                  src={tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '')}
-                  style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
-                  title={file}
-                />
-              ) : file && /\.(png|jpe?g|gif|webp|ico|svg)$/i.test(file) ? (() => {
+              {file && file.toLowerCase().endsWith('.pdf') ? (() => {
+                const rawPdf = tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '');
+                const isSafePdfData = /^data:application\/pdf(?:;[^;,]+)*;base64,[A-Za-z0-9+/=\s]+$/i.test(rawPdf.trim());
+                return isSafePdfData ? (
+                  <iframe
+                    src={rawPdf.trim()}
+                    sandbox=""
+                    style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
+                    title={file}
+                  />
+                ) : (
+                  <div style={{ padding: 20, color: '#94a3b8', background: '#0f172a', height: '100%', overflow: 'auto', fontSize: '.85rem' }}>
+                    Preview blocked: PDF content is not a valid base64 PDF payload.
+                  </div>
+                );
+              })() : file && /\.(png|jpe?g|gif|webp|ico|svg)$/i.test(file) ? (() => {
                 const rawImg = tab === 'timeline' ? (snap?.file_content ?? '') : (current?.file_content ?? '');
-                const imgSrc = rawImg.startsWith('data:')
-                  ? rawImg
+                const safeDataImg = /^data:image\/(?:png|jpe?g|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml)(?:;charset=[^;,]+)?(?:;base64,[A-Za-z0-9+/=\s]+|,[\w%.-]+)$/i.test(rawImg.trim());
+                const imgSrc = safeDataImg
+                  ? rawImg.trim()
                   : file.toLowerCase().endsWith('.svg')
                     ? `data:image/svg+xml;utf8,${encodeURIComponent(rawImg)}`
-                    : rawImg;
-                return (
+                    : '';
+                return imgSrc ? (
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#0f172a', padding: 16 }}>
                     <img
                       src={imgSrc}
                       alt={file}
                       style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }}
                     />
+                  </div>
+                ) : (
+                  <div style={{ padding: 20, color: '#94a3b8', background: '#0f172a', height: '100%', overflow: 'auto', fontSize: '.85rem' }}>
+                    Image preview unavailable (unsupported or unsafe source format).
                   </div>
                 );
               })() : (

@@ -38,10 +38,12 @@ ADMIN_PASSWORD = _env_or_dotenv(["TEST_ADMIN_PASSWORD"], "SUPER_ADMIN_PASSWORD")
 def is_docker_available():
     """Check if Docker container is running and responsive"""
     try:
-        response = requests.get(f"{BASE_URL}/health", timeout=2)
-        # Accept 200 (healthy) and 503 (degraded but responding)
-        return response.status_code in [200, 503]
-    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+        response = requests.get(f"{BASE_URL}/api/health", timeout=2)
+        if response.status_code not in [200, 503]:
+            return False
+        data = response.json()
+        return isinstance(data, dict) and "status" in data
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, ValueError):
         return False
 
 
@@ -243,16 +245,23 @@ class TestDockerHealth:
         assert response.status_code == 200
         assert "students" in response.json()
 
-    def test_mysql_available(self):
-        """MySQL container should be healthy"""
-        # Test through health endpoint which checks DB
-        response = requests.get(f"{BASE_URL}/api/health")
-        assert response.status_code == 200
+    def test_mysql_available(self, test_student):
+        """MySQL SQL lab reset & dump flow should execute cleanly inside Docker"""
+        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        r = requests.post(f"{BASE_URL}/api/student/sql/reset", headers=headers, timeout=10)
+        assert r.status_code in (200, 400), f"Unexpected SQL reset response: {r.status_code} {r.text}"
 
     def test_postgres_available(self):
-        """PostgreSQL container should be healthy"""
-        response = requests.get(f"{BASE_URL}/api/health")
+        """Health endpoint should verify active backend database and supported languages"""
+        response = requests.get(f"{BASE_URL}/api/health", timeout=5)
         assert response.status_code == 200
+        data = response.json()
+        assert data.get("status") in ("ok", "healthy", "degraded")
+        assert data.get("database")
+        langs = requests.get(f"{BASE_URL}/api/public/languages", timeout=5)
+        assert langs.status_code == 200
+        lang_ids = {l.get("id") for l in langs.json().get("languages", [])}
+        assert "sql" in lang_ids or "python" in lang_ids
 
 
 class TestLanguageSupport:

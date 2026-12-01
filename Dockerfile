@@ -24,7 +24,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN find /etc/apt -type f -exec sed -i 's|http://|https://|g' {} + \
+    && apt-get update && apt-get install -y --no-install-recommends \
         build-essential gcc g++ gdb make \
         openjdk-17-jdk-headless \
         nodejs npm \
@@ -36,12 +37,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         mariadb-client postgresql-client sqlite3 \
         iptables curl ca-certificates tini procps \
     && npm install -g typescript@5 @types/node@20 \
-    && rm -rf /var/lib/apt/lists/* /root/.npm
-
-# CUDA runtime libraries for GPU acceleration (optional, graceful CPU fallback)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        nvidia-cuda-toolkit-gcc || true \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /root/.npm \
+    && mkdir -p /opt/uai_pch/bits \
+    && STDC_H="$(find /usr/include -name 'stdc++.h' -path '*/bits/stdc++.h' 2>/dev/null | head -n 1)" \
+    && if [ -n "$STDC_H" ]; then g++ -std=gnu++20 -D_GNU_SOURCE -D_USE_MATH_DEFINES -O1 -x c++-header "$STDC_H" -o /opt/uai_pch/bits/stdc++.h.gch && chmod -R a+rX /opt/uai_pch; fi
 
 WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
@@ -50,6 +49,8 @@ RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r
 COPY backend/ /app/backend/
 COPY agent/ /app/agent/
 COPY client_agent/ /app/client_agent/
+RUN mkdir -p /app/client_agent/dist /opt/client_agent_dist \
+    && if [ -n "$(ls -A /app/client_agent/dist 2>/dev/null)" ]; then cp -a /app/client_agent/dist/. /opt/client_agent_dist/; fi
 COPY tests/ /app/tests/
 COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat restore_workstation.sh RESTORE_STUDENT_LAPTOP.bat pre_exam_check.bat build_agent_posix.sh unlock.ps1 README.md pytest.ini /app/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
@@ -85,7 +86,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh /app/*.sh \
     && chmod 600 /app/backend/*.py \
     && chmod 755 /app/backend/sandbox_hooks \
     && chmod 644 /app/backend/sandbox_hooks/*.py \
-    && chmod 700 /app/tests /app/scripts 2>/dev/null || true
+    && (chmod 700 /app/tests /app/scripts 2>/dev/null || true)
 
 ENV HOST=0.0.0.0 \
     PORT=8000 \
@@ -94,7 +95,7 @@ ENV HOST=0.0.0.0 \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility \
     TF_FORCE_GPU_ALLOW_GROWTH=true
-EXPOSE 80 8000
+EXPOSE 8000
 WORKDIR /app/backend
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \

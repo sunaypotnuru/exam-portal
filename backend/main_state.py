@@ -138,10 +138,17 @@ class Presence:
         with self._lock:
             keys_to_del = [
                 k
-                for k in set(self._browser.keys())
-                | set(self._agent.keys())
-                | set(self._browser_conns.keys())
-                | set(self._evacuated.keys())
+                for k in (
+                    set(self._browser.keys())
+                    | set(self._agent.keys())
+                    | set(self._browser_conns.keys())
+                    | set(self._evacuated.keys())
+                    | set(self.reported_browser.keys())
+                    | set(self.reported_agent.keys())
+                    | set(self._browser_focus.keys())
+                    | set(self._browser_visible.keys())
+                    | set(self._browser_fs.keys())
+                )
                 if k[0] == clean_sid
             ]
             for k in keys_to_del:

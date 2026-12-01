@@ -72,8 +72,7 @@ QUICK START INSTRUCTIONS:
    (Or: bash launch_exam_kiosk.sh http://<server-ip>:8080/)
 
 PREREQUISITES:
-- Python 3.8+ (standard in Ubuntu 20.04+, Debian 11+, Fedora 36+)
-- Chrome, Chromium, Brave, Edge, or Firefox browser installed
+- Google Chrome browser installed (Edge, Opera, Brave, Firefox, and Chromium are blocked)
 - Sudo privileges (required for evdev low-level keyboard grab)
 
 AFTER EXAM SUBMISSION:
@@ -90,17 +89,17 @@ MACOS_README = """==========================================================
 
 QUICK START INSTRUCTIONS:
 1. Extract this entire zip archive in Downloads or Desktop.
-2. Run the launcher:
+2. Run the launcher (requires Official Google Chrome; Edge/Brave/Opera/Safari/Firefox are blocked):
    Option A (Terminal): Open Terminal in the extracted folder and run:
      bash ./launch_exam_kiosk.sh
    Option B (Finder): Right-click 'launch_exam_kiosk.command' -> Open.
 3. Enter your Mac administrator (sudo) password when prompted inside the script.
 
-FIRST-TIME ACCESSIBILITY PERMISSION:
-- macOS requires Accessibility permission for keyboard enforcement.
+FIRST-TIME ACCESSIBILITY & INPUT MONITORING PERMISSIONS:
+- macOS requires Accessibility AND Input Monitoring permissions for keyboard enforcement.
   When prompted, open:
-  System Settings -> Privacy & Security -> Accessibility
-  and toggle ON Terminal (or iTerm2).
+  System Settings -> Privacy & Security -> Accessibility (and Input Monitoring)
+  and toggle ON Terminal (or iTerm2) and exam_proctor_agent.
 
 AFTER EXAM SUBMISSION:
 - The kiosk window will close and settings will restore automatically.
@@ -157,7 +156,6 @@ def package_windows(dist_dir: Path):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.bat", bat_launcher_crlf, is_win=True)
         _add_file_to_zip(zf, "RESTORE_STUDENT_LAPTOP.bat", restore_laptop_bat_crlf, is_win=True)
-        _add_file_to_zip(zf, "pre_exam_check.bat", pre_exam_bat_crlf, is_win=True)
         _add_file_to_zip(zf, "unlock.ps1", unlock_ps1_crlf, is_win=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(WINDOWS_README.encode("utf-8"), crlf=True), is_win=True)
 
@@ -189,6 +187,11 @@ def package_linux(dist_dir: Path):
     (dist_dir / "launch_exam_kiosk.sh").write_bytes(sh_launcher_lf)
     (dist_dir / "launch_exam_kiosk_linux.sh").write_bytes(sh_launcher_lf)
     (dist_dir / "restore_workstation.sh").write_bytes(restore_sh_lf)
+    for exe_p in ("launch_exam_kiosk.sh", "launch_exam_kiosk_linux.sh", "restore_workstation.sh"):
+        try:
+            (dist_dir / exe_p).chmod(0o755)
+        except OSError:
+            pass
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.sh", sh_launcher_lf, is_exec=True)
@@ -226,6 +229,11 @@ def package_macos(dist_dir: Path):
     (dist_dir / "launch_exam_kiosk.sh").write_bytes(command_launcher_lf)
     (dist_dir / "launch_exam_kiosk_mac.sh").write_bytes(command_launcher_lf)
     (dist_dir / "restore_workstation.sh").write_bytes(restore_sh_lf)
+    for exe_p in ("launch_exam_kiosk.command", "launch_exam_kiosk.sh", "launch_exam_kiosk_mac.sh", "restore_workstation.sh"):
+        try:
+            (dist_dir / exe_p).chmod(0o755)
+        except OSError:
+            pass
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.command", command_launcher_lf, is_exec=True)
