@@ -164,7 +164,7 @@ function makeModel(lines, lang = 'python') {
       const w = m ? m[0] : '';
       return { word: w, startColumn: pos.column - w.length, endColumn: pos.column };
     },
-    uri: { toString: () => 'file:///test.py' }
+    uri: { toString: () => `file:///test_${lang}` }
   };
 }
 
@@ -176,36 +176,98 @@ const pyLines = [
   'plt.fig',
   'plt.scat',
   'sns.scat',
-  'my_h'
+  'my_h',
+  'plt.sh',
+  'plt.scat()',
+  'from math import sq'
 ];
 const pyModel = makeModel(pyLines, 'python');
 
 const figRes = providers.python.provideCompletionItems(pyModel, { lineNumber: 5, column: 8 }).suggestions;
 const fig = figRes.find((s) => s.label === 'figure');
-if (!fig || fig.insertText !== 'figure' || fig.insertTextRules !== undefined) {
+if (!fig || fig.insertText !== 'figure($0)' || fig.insertTextRules !== 4) {
   throw new Error('Bad plt.figure completion: ' + JSON.stringify(fig));
 }
 
 const scatRes = providers.python.provideCompletionItems(pyModel, { lineNumber: 6, column: 9 }).suggestions;
 const scat = scatRes.find((s) => s.label === 'scatter');
-if (!scat || scat.insertText !== 'scatter' || scat.insertTextRules !== undefined) {
+if (!scat || scat.insertText !== 'scatter($0)' || scat.insertTextRules !== 4) {
   throw new Error('Bad plt.scatter completion: ' + JSON.stringify(scat));
+}
+
+const showRes = providers.python.provideCompletionItems(pyModel, { lineNumber: 9, column: 7 }).suggestions;
+const showFn = showRes.find((s) => s.label === 'show');
+if (!showFn || showFn.insertText !== 'show($0)' || showFn.insertTextRules !== 4) {
+  throw new Error('Bad plt.show completion: ' + JSON.stringify(showFn));
 }
 
 const snsRes = providers.python.provideCompletionItems(pyModel, { lineNumber: 7, column: 9 }).suggestions;
 const snsScat = snsRes.find((s) => s.label === 'scatterplot');
-if (!snsScat || snsScat.insertText !== 'scatterplot' || snsScat.insertTextRules !== undefined) {
+if (!snsScat || snsScat.insertText !== 'scatterplot($0)' || snsScat.insertTextRules !== 4) {
   throw new Error('Bad sns.scatterplot completion: ' + JSON.stringify(snsScat));
 }
 
 const helperRes = providers.python.provideCompletionItems(pyModel, { lineNumber: 8, column: 5 }).suggestions;
 const helper = helperRes.find((s) => s.label === 'my_helper');
-if (!helper || helper.insertText !== 'my_helper' || helper.insertTextRules !== undefined) {
+if (!helper || helper.insertText !== 'my_helper($0)' || helper.insertTextRules !== 4) {
   throw new Error('Bad user func completion: ' + JSON.stringify(helper));
+}
+
+const existingParenRes = providers.python.provideCompletionItems(pyModel, { lineNumber: 10, column: 9 }).suggestions;
+const existingParenScat = existingParenRes.find((s) => s.label === 'scatter');
+if (!existingParenScat || existingParenScat.insertText !== 'scatter' || existingParenScat.insertTextRules !== undefined) {
+  throw new Error('Existing-paren guard failed: ' + JSON.stringify(existingParenScat));
+}
+
+const fromImpRes = providers.python.provideCompletionItems(pyModel, { lineNumber: 11, column: 20 }).suggestions;
+const fromImpSqrt = fromImpRes.find((s) => s.label === 'sqrt');
+if (!fromImpSqrt || fromImpSqrt.insertText !== 'sqrt' || fromImpSqrt.insertTextRules !== undefined) {
+  throw new Error('from-import should not append parens: ' + JSON.stringify(fromImpSqrt));
 }
 
 if (figRes.some((s) => s.insertText.includes('${') || s.insertText.includes('10, 6'))) {
   throw new Error('Found leaked snippet syntax in python completions');
+}
+
+const jsModel = makeModel(['const [n, setN] = useSt', 'console.l'], 'javascript');
+const jsHook = providers.javascript.provideCompletionItems(jsModel, { lineNumber: 1, column: 24 }).suggestions.find((s) => s.label === 'useState');
+const jsLog = providers.javascript.provideCompletionItems(jsModel, { lineNumber: 2, column: 10 }).suggestions.find((s) => s.label === 'log');
+if (!jsHook || jsHook.insertText !== 'useState($0)' || !jsLog || jsLog.insertText !== 'log($0)') {
+  throw new Error('Bad JS/React completion: ' + JSON.stringify({ jsHook, jsLog }));
+}
+
+const cModel = makeModel(['prin'], 'c');
+const cFn = providers.c.provideCompletionItems(cModel, { lineNumber: 1, column: 5 }).suggestions.find((s) => s.label === 'printf');
+if (!cFn || cFn.insertText !== 'printf($0)') throw new Error('Bad C completion: ' + JSON.stringify(cFn));
+
+const cppModel = makeModel(['vector<int> v;', 'v.push_'], 'cpp');
+const cppFn = providers.cpp.provideCompletionItems(cppModel, { lineNumber: 2, column: 8 }).suggestions.find((s) => s.label === 'push_back');
+if (!cppFn || cppFn.insertText !== 'push_back($0)') throw new Error('Bad C++ completion: ' + JSON.stringify(cppFn));
+
+const javaModel = makeModel(['System.out.printl'], 'java');
+const javaFn = providers.java.provideCompletionItems(javaModel, { lineNumber: 1, column: 18 }).suggestions.find((s) => s.label === 'println');
+if (!javaFn || javaFn.insertText !== 'println($0)') throw new Error('Bad Java completion: ' + JSON.stringify(javaFn));
+
+const goModel = makeModel(['fmt.Printl'], 'go');
+const goFn = providers.go.provideCompletionItems(goModel, { lineNumber: 1, column: 11 }).suggestions.find((s) => s.label === 'Println');
+if (!goFn || goFn.insertText !== 'Println($0)') throw new Error('Bad Go completion: ' + JSON.stringify(goFn));
+
+const rustModel = makeModel(['v.pu'], 'rust');
+const rustFn = providers.rust.provideCompletionItems(rustModel, { lineNumber: 1, column: 5 }).suggestions.find((s) => s.label === 'push');
+if (!rustFn || rustFn.insertText !== 'push($0)') throw new Error('Bad Rust completion: ' + JSON.stringify(rustFn));
+
+const phpModel = makeModel(['strl'], 'php');
+const phpFn = providers.php.provideCompletionItems(phpModel, { lineNumber: 1, column: 5 }).suggestions.find((s) => s.label === 'strlen');
+if (!phpFn || phpFn.insertText !== 'strlen($0)') throw new Error('Bad PHP completion: ' + JSON.stringify(phpFn));
+
+const rModel = makeModel(['mea'], 'r');
+const rFn = providers.r.provideCompletionItems(rModel, { lineNumber: 1, column: 4 }).suggestions.find((s) => s.label === 'mean');
+if (!rFn || rFn.insertText !== 'mean($0)') throw new Error('Bad R completion: ' + JSON.stringify(rFn));
+
+const shellModel = makeModel(['gre'], 'shell');
+const shellCmd = providers.shell.provideCompletionItems(shellModel, { lineNumber: 1, column: 4 }).suggestions.find((s) => s.label === 'grep');
+if (!shellCmd || shellCmd.insertText !== 'grep' || shellCmd.insertTextRules !== undefined) {
+  throw new Error('Shell command should NOT add parens: ' + JSON.stringify(shellCmd));
 }
 
 const sqlModel = makeModel(['SELECT ROW_N'], 'sql');
@@ -215,7 +277,7 @@ if (!rowNum || rowNum.insertText !== 'ROW_NUMBER' || rowNum.insertTextRules !== 
   throw new Error('Bad SQL ROW_NUMBER completion: ' + JSON.stringify(rowNum));
 }
 
-console.log(JSON.stringify({ ok: true, fig: fig.insertText, scat: scat.insertText, snsScat: snsScat.insertText, helper: helper.insertText, rowNum: rowNum.insertText }));
+console.log(JSON.stringify({ ok: true, fig: fig.insertText, scat: scat.insertText, show: showFn.insertText, snsScat: snsScat.insertText, helper: helper.insertText, jsHook: jsHook.insertText, cppFn: cppFn.insertText, javaFn: javaFn.insertText, rowNum: rowNum.insertText, shellCmd: shellCmd.insertText }));
 """
     res = subprocess.run(
         ["node", "--input-type=module", "-e", script],

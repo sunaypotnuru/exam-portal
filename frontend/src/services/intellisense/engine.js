@@ -26,6 +26,9 @@ import {
   JAVA_CLASS_MEMBERS,
   JAVA_BUILTINS,
   JAVA_KEYWORDS,
+  JS_TS_MEMBERS,
+  JS_TS_INSTANCE_METHODS,
+  JS_TS_GLOBALS,
   SQL_KEYWORDS,
   SQL_FUNCTIONS,
   GO_PACKAGES,
@@ -365,6 +368,12 @@ function isFloatLiteralBeforeDot(lineUntilCursor) {
   return /(?:^|[^a-zA-Z0-9_])\d+\.\d*$/.test(lineUntilCursor);
 }
 
+function hasParenAfterCursor(model, position) {
+  const line = model.getLineContent ? (model.getLineContent(position.lineNumber) || '') : '';
+  const rest = line.substring(Math.max(0, position.column - 1));
+  return /^\s*\(/.test(rest);
+}
+
 // =============================================================================
 // MASTER REGISTRATION
 // =============================================================================
@@ -422,9 +431,26 @@ export function registerPolyglotCompletions(monaco, getOptions) {
       const rank = computeMatchRank(query, matchTarget, opts.isLocalScope || raw.isLocalScope);
       if (!rank.matched) continue;
       seen.add(raw.label);
-      const rawInsert = raw.allowCustomInsert ? (raw.insert ?? raw.insertText ?? raw.label) : raw.label;
+      const isCallableKind =
+        raw.kind === 'Function' ||
+        raw.kind === Kind.Function ||
+        raw.kind === 'Method' ||
+        raw.kind === Kind.Method;
+      const shouldAddParens =
+        !raw.allowCustomInsert &&
+        isCallableKind &&
+        !opts.skipParens &&
+        !opts.hasParenAfter &&
+        !raw.noParens &&
+        !raw.label.endsWith('?') &&
+        !raw.label.includes('(');
+      const rawInsert = raw.allowCustomInsert
+        ? (raw.insert ?? raw.insertText ?? raw.label)
+        : shouldAddParens
+          ? `${raw.label}($0)`
+          : raw.label;
       const item = mkItem(raw.label, raw.kind || Kind.Text, rawInsert, raw.doc, range, {
-        isSnippet: Boolean(raw.allowCustomInsert && raw.isSnippet),
+        isSnippet: Boolean((raw.allowCustomInsert && raw.isSnippet) || shouldAddParens),
         detail: raw.detail || raw.signature,
         query,
         isLocalScope: Boolean(opts.isLocalScope || raw.isLocalScope),
@@ -465,27 +491,8 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         const { range: defaultRange, word: queryWord } = wordRangeAt(model, position);
         const syms = extractPythonSymbols(monaco, model);
 
-        // A. `import mod` or `from mod`
-        const importMatch = lineUntilCursor.match(/(?:^|\s)(?:import|from)\s+([a-zA-Z_0-9.]*)$/);
-        if (importMatch) {
-          const q = importMatch[1];
-          const replaceRange = {
-            startLineNumber: position.lineNumber,
-            endLineNumber: position.lineNumber,
-            startColumn: position.column - q.length,
-            endColumn: position.column
-          };
-          const modItems = PY_MODULES.map((m) => ({
-            label: m.name,
-            kind: Kind.Module,
-            insert: m.name,
-            doc: m.doc
-          }));
-          return { suggestions: rankAndMap(modItems, q, replaceRange) };
-        }
-
-        // B. `from pkg.mod import sym`
-        const fromImpMatch = lineUntilCursor.match(/(?:^|\s)from\s+([a-zA-Z_0-9.]+)\s+import\s+([a-zA-Z_0-9,\s]*)$/);
+        // A. `from pkg.mod import sym` (check before `importMatch` so ` import sym` doesn't steal focus)
+        const fromImpMatch = lineUntilCursor.match(/^\s*from\s+([a-zA-Z_0-9.]+)\s+import\s+([a-zA-Z_0-9,\s]*)$/);
         if (fromImpMatch) {
           const modName = fromImpMatch[1];
           const rawTail = fromImpMatch[2].split(',').pop() || '';
@@ -502,11 +509,31 @@ export function registerPolyglotCompletions(monaco, getOptions) {
               suggestions: rankAndMap(
                 members.map((m) => ({ ...m, insert: m.label, isSnippet: false })),
                 lastTok,
-                replaceRange
+                replaceRange,
+                { skipParens: true }
               )
             };
           }
           return { suggestions: [] };
+        }
+
+        // B. `import mod` or `from mod`
+        const importMatch = lineUntilCursor.match(/^\s*(?:import|from)\s+([a-zA-Z_0-9.]*)$/);
+        if (importMatch) {
+          const q = importMatch[1];
+          const replaceRange = {
+            startLineNumber: position.lineNumber,
+            endLineNumber: position.lineNumber,
+            startColumn: position.column - q.length,
+            endColumn: position.column
+          };
+          const modItems = PY_MODULES.map((m) => ({
+            label: m.name,
+            kind: Kind.Module,
+            insert: m.name,
+            doc: m.doc
+          }));
+          return { suggestions: rankAndMap(modItems, q, replaceRange) };
         }
 
         // C. Dot member access (never on float literals like 3.14!)
@@ -600,7 +627,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             }
 
             if (memberList && memberList.length > 0) {
-              return { suggestions: rankAndMap(memberList, propPrefix, dotRange, { isLocalScope: true }) };
+              return { suggestions: rankAndMap(memberList, propPrefix, dotRange, { isLocalScope: true, hasParenAfter: hasParenAfterCursor(model, position) }) };
             }
 
             // NEVER dump unrelated global keywords/builtins after an unresolved dot!
@@ -662,7 +689,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Python keyword \`${kw}\`` });
         }
 
-        return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
+        return { suggestions: rankAndMap(candidates, queryWord, defaultRange, { hasParenAfter: hasParenAfterCursor(model, position), skipParens: /^\s*@/.test(lineUntilCursor) }) };
       }
     })
   );
@@ -729,7 +756,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                 doc: `Field \`${f.type}${f.isPtr ? ' *' : ' '}${f.name}\` of \`${vInfo.structName}\``,
                 isLocalScope: true
               }));
-              return { suggestions: rankAndMap(fields, propPrefix, memRange, { isLocalScope: true }) };
+              return { suggestions: rankAndMap(fields, propPrefix, memRange, { isLocalScope: true, hasParenAfter: hasParenAfterCursor(model, position) }) };
             }
 
             // If unknown variable, collect all declared struct fields as fallback or return empty
@@ -747,7 +774,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                 }
               }
             }
-            return { suggestions: rankAndMap(allStructFields, propPrefix, memRange) };
+            return { suggestions: rankAndMap(allStructFields, propPrefix, memRange, { hasParenAfter: hasParenAfterCursor(model, position) }) };
           }
         }
 
@@ -798,7 +825,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `C keyword \`${kw}\`` });
         }
 
-        return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
+        return { suggestions: rankAndMap(candidates, queryWord, defaultRange, { hasParenAfter: hasParenAfterCursor(model, position), skipParens: /^\s*@/.test(lineUntilCursor) }) };
       }
     })
   );
@@ -839,7 +866,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             allowCustomInsert: true,
             doc: `C++ Standard Library Header <${h}>`
           }));
-          return { suggestions: rankAndMap(items, typed, replaceRange) };
+          return { suggestions: rankAndMap(items, typed, replaceRange, { skipParens: true }) };
         }
 
         // B. `std::` completions (filtered by typed prefix!)
@@ -852,7 +879,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             startColumn: position.column - prefix.length,
             endColumn: position.column
           };
-          return { suggestions: rankAndMap(CPP_STD_ITEMS, prefix, stdRange) };
+          return { suggestions: rankAndMap(CPP_STD_ITEMS, prefix, stdRange, { hasParenAfter: hasParenAfterCursor(model, position) }) };
         }
 
         // C. Member access (`vec.`, `ptr->`, `this->`, `uptr->`, `it->`)
@@ -868,6 +895,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
               startColumn: position.column - propPrefix.length,
               endColumn: position.column
             };
+            const hasParen = hasParenAfterCursor(model, position);
 
             // 1) `this->` inside class/struct
             if (varName === 'this' && op === '->' && syms?.classes) {
@@ -881,7 +909,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                 }
               }
               if (allMembers.length > 0) {
-                return { suggestions: rankAndMap(allMembers, propPrefix, memRange, { isLocalScope: true }) };
+                return { suggestions: rankAndMap(allMembers, propPrefix, memRange, { isLocalScope: true, hasParenAfter: hasParen }) };
               }
             }
 
@@ -896,10 +924,10 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                     ...cls.fields.map((f) => ({ label: f.name, kind: Kind.Field, insert: f.name, detail: f.type, doc: `Field of ${innerClean}`, isLocalScope: true })),
                     ...cls.methods.map((m) => ({ label: m.name, kind: Kind.Method, insert: m.name, doc: `Method of ${innerClean}`, isLocalScope: true }))
                   ];
-                  return { suggestions: rankAndMap(items, propPrefix, memRange, { isLocalScope: true }) };
+                  return { suggestions: rankAndMap(items, propPrefix, memRange, { isLocalScope: true, hasParenAfter: hasParen }) };
                 }
                 if (CPP_CONTAINER_MEMBERS[innerClean]) {
-                  return { suggestions: rankAndMap(CPP_CONTAINER_MEMBERS[innerClean], propPrefix, memRange, { isLocalScope: true }) };
+                  return { suggestions: rankAndMap(CPP_CONTAINER_MEMBERS[innerClean], propPrefix, memRange, { isLocalScope: true, hasParenAfter: hasParen }) };
                 }
               }
 
@@ -910,12 +938,12 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                   ...cls.fields.map((f) => ({ label: f.name, kind: Kind.Field, insert: f.name, detail: f.type, doc: `Field of ${vInfo.userClass}`, isLocalScope: true })),
                   ...cls.methods.map((m) => ({ label: m.name, kind: Kind.Method, insert: m.name, doc: `Method of ${vInfo.userClass}`, isLocalScope: true }))
                 ];
-                return { suggestions: rankAndMap(items, propPrefix, memRange, { isLocalScope: true }) };
+                return { suggestions: rankAndMap(items, propPrefix, memRange, { isLocalScope: true, hasParenAfter: hasParen }) };
               }
 
               // Specific STL container
               if (vInfo.containerType && CPP_CONTAINER_MEMBERS[vInfo.containerType]) {
-                return { suggestions: rankAndMap(CPP_CONTAINER_MEMBERS[vInfo.containerType], propPrefix, memRange, { isLocalScope: true }) };
+                return { suggestions: rankAndMap(CPP_CONTAINER_MEMBERS[vInfo.containerType], propPrefix, memRange, { isLocalScope: true, hasParenAfter: hasParen }) };
               }
             }
 
@@ -958,7 +986,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `C++ keyword \`${kw}\`` });
         }
 
-        return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
+        return { suggestions: rankAndMap(candidates, queryWord, defaultRange, { hasParenAfter: hasParenAfterCursor(model, position), skipParens: /^\s*@/.test(lineUntilCursor) }) };
       }
     })
   );
@@ -992,7 +1020,8 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             suggestions: rankAndMap(
               JAVA_IMPORTS.map((p) => ({ label: p, kind: Kind.Module, insert: p, doc: `Import java.${p}` })),
               q,
-              r
+              r,
+              { skipParens: true }
             )
           };
         }
@@ -1008,13 +1037,14 @@ export function registerPolyglotCompletions(monaco, getOptions) {
               startColumn: position.column - prefix.length,
               endColumn: position.column
             };
+            const hasParen = hasParenAfterCursor(model, position);
 
             if (JAVA_CLASS_MEMBERS[obj]) {
-              return { suggestions: rankAndMap(JAVA_CLASS_MEMBERS[obj], prefix, dotRange, { isLocalScope: true }) };
+              return { suggestions: rankAndMap(JAVA_CLASS_MEMBERS[obj], prefix, dotRange, { isLocalScope: true, hasParenAfter: hasParen }) };
             }
             const vType = syms?.variables?.[obj];
             if (vType && JAVA_CLASS_MEMBERS[vType]) {
-              return { suggestions: rankAndMap(JAVA_CLASS_MEMBERS[vType], prefix, dotRange, { isLocalScope: true }) };
+              return { suggestions: rankAndMap(JAVA_CLASS_MEMBERS[vType], prefix, dotRange, { isLocalScope: true, hasParenAfter: hasParen }) };
             }
             return { suggestions: [] };
           }
@@ -1034,16 +1064,72 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Java keyword \`${kw}\`` });
         }
 
-        return { suggestions: rankAndMap(candidates, queryWord, defaultRange) };
+        return { suggestions: rankAndMap(candidates, queryWord, defaultRange, { hasParenAfter: hasParenAfterCursor(model, position), skipParens: /^\s*@/.test(lineUntilCursor) }) };
       }
     })
   );
 
   // ---------------------------------------------------------------------------
-  // 5. JAVASCRIPT / TYPESCRIPT (TsWorker owns types & .)
+  // 5. JAVASCRIPT / TYPESCRIPT / REACT SUPPLEMENTAL PROVIDER
   // ---------------------------------------------------------------------------
-  // Intentionally do not inject multi-line React/Express/Fetch solution snippets
-  // in exam mode; Monaco's built-in TsWorker provides identifier syntax completions.
+  for (const jsLang of ['javascript', 'typescript']) {
+    disposables.push(
+      monaco.languages.registerCompletionItemProvider(jsLang, {
+        triggerCharacters: ['.', '('],
+        provideCompletionItems: (model, position) => {
+          if (!getOptions().isCompletionEnabled()) return { suggestions: [] };
+          const ctx = getCursorTokenContext(monaco, model, position);
+          if (ctx.shouldSuppress) return { suggestions: [] };
+
+          const line = model.getLineContent(position.lineNumber);
+          const lineUntilCursor = line.substring(0, position.column - 1);
+          const { range, word } = wordRangeAt(model, position);
+          const syms = extractGenericSymbols(model, jsLang);
+          const hasParen = hasParenAfterCursor(model, position);
+
+          if (!isFloatLiteralBeforeDot(lineUntilCursor)) {
+            const dotM = lineUntilCursor.match(/([a-zA-Z_$][\w$]*)\.([a-zA-Z_$][\w$]*)?$/);
+            if (dotM) {
+              const obj = dotM[1];
+              const prefix = dotM[2] || '';
+              const dotRange = {
+                startLineNumber: position.lineNumber,
+                endLineNumber: position.lineNumber,
+                startColumn: position.column - prefix.length,
+                endColumn: position.column
+              };
+              const members = JS_TS_MEMBERS[obj] || JS_TS_INSTANCE_METHODS;
+              return {
+                suggestions: rankAndMap(members, prefix, dotRange, {
+                  isLocalScope: Boolean(JS_TS_MEMBERS[obj]),
+                  hasParenAfter: hasParen
+                })
+              };
+            }
+          }
+
+          const candidates = [];
+          if (syms) {
+            for (const fn of syms.functions) {
+              candidates.push({
+                label: fn.name,
+                kind: Kind.Function,
+                insert: fn.name,
+                doc: `function ${fn.name}(${fn.rawParams})`,
+                isLocalScope: true
+              });
+            }
+            for (const v of syms.variables) {
+              candidates.push({ label: v, kind: Kind.Variable, insert: v, doc: 'Local variable', isLocalScope: true });
+            }
+          }
+          candidates.push(...JS_TS_GLOBALS);
+
+          return { suggestions: rankAndMap(candidates, word, range, { hasParenAfter: hasParen }) };
+        }
+      })
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // 6. SQL PROVIDER
@@ -1079,7 +1165,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
                 tbl.columns.map((c) => ({ label: c.name, kind: Kind.Field, insert: c.name, detail: c.type, doc: `Column \`${tbl.name}.${c.name}\` (${c.type})`, isLocalScope: true })),
                 colPrefix,
                 dotRange,
-                { isLocalScope: true }
+                { isLocalScope: true, skipParens: true }
               )
             };
           }
@@ -1102,7 +1188,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ ...fn, kind: Kind.Function });
         }
 
-        return { suggestions: rankAndMap(candidates, word, range) };
+        return { suggestions: rankAndMap(candidates, word, range, { skipParens: true }) };
       }
     })
   );
@@ -1122,6 +1208,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         const lineUntilCursor = line.substring(0, position.column - 1);
         const { range, word } = wordRangeAt(model, position);
         const syms = extractGenericSymbols(model, 'go');
+        const hasParen = hasParenAfterCursor(model, position);
 
         if (!isFloatLiteralBeforeDot(lineUntilCursor)) {
           const dotM = lineUntilCursor.match(/([a-zA-Z_]\w*)\.([a-zA-Z_]\w*)?$/);
@@ -1135,7 +1222,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
               endColumn: position.column
             };
             if (GO_PACKAGES[pkg]) {
-              return { suggestions: rankAndMap(GO_PACKAGES[pkg], prefix, dotRange, { isLocalScope: true }) };
+              return { suggestions: rankAndMap(GO_PACKAGES[pkg], prefix, dotRange, { isLocalScope: true, hasParenAfter: hasParen }) };
             }
             return { suggestions: [] };
           }
@@ -1158,7 +1245,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Go keyword \`${kw}\`` });
         }
 
-        return { suggestions: rankAndMap(candidates, word, range) };
+        return { suggestions: rankAndMap(candidates, word, range, { hasParenAfter: hasParen }) };
       }
     })
   );
@@ -1178,6 +1265,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
         const lineUntilCursor = line.substring(0, position.column - 1);
         const { range, word } = wordRangeAt(model, position);
         const syms = extractGenericSymbols(model, 'rust');
+        const hasParen = hasParenAfterCursor(model, position);
 
         if (!isFloatLiteralBeforeDot(lineUntilCursor)) {
           const dotM = lineUntilCursor.match(/([a-zA-Z_]\w*)\.([a-zA-Z_]\w*)?$/);
@@ -1189,7 +1277,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
               startColumn: position.column - prefix.length,
               endColumn: position.column
             };
-            return { suggestions: rankAndMap(RUST_METHODS, prefix, dotRange) };
+            return { suggestions: rankAndMap(RUST_METHODS, prefix, dotRange, { hasParenAfter: hasParen }) };
           }
         }
 
@@ -1207,7 +1295,7 @@ export function registerPolyglotCompletions(monaco, getOptions) {
           candidates.push({ label: kw, kind: Kind.Keyword, insert: kw, doc: `Rust keyword/type \`${kw}\`` });
         }
 
-        return { suggestions: rankAndMap(candidates, word, range) };
+        return { suggestions: rankAndMap(candidates, word, range, { hasParenAfter: hasParen }) };
       }
     })
   );
@@ -1236,7 +1324,12 @@ export function registerPolyglotCompletions(monaco, getOptions) {
             }
           }
           candidates.push(...staticItems.filter((x) => x.kind !== 'Snippet'));
-          return { suggestions: rankAndMap(candidates, word, range) };
+          return {
+            suggestions: rankAndMap(candidates, word, range, {
+              hasParenAfter: hasParenAfterCursor(model, position),
+              skipParens: langId === 'shell'
+            })
+          };
         }
       })
     );

@@ -125,6 +125,20 @@ def set_departments(departments: List[str]) -> List[str]:
     return clean
 
 
+def directory_where(
+    year: Optional[str] = None, department: Optional[str] = None
+) -> Dict[str, Any]:
+    """Build normalized directory filter dict, ignoring empty or 'ALL' selectors."""
+    where: Dict[str, Any] = {}
+    clean_year = str(year or "").strip()
+    if clean_year and clean_year.upper() != "ALL":
+        where["year"] = clean_year
+    clean_dept = str(department or "").strip()
+    if clean_dept and clean_dept.upper() != "ALL":
+        where["department"] = clean_dept
+    return where
+
+
 DEFAULT_DESIGNATIONS = [
     "Professor",
     "Associate Professor",
@@ -1011,9 +1025,15 @@ class ExamService:
         if (data.get("auto_enroll", False) or data.get("rolls")) and row.get(
             "target_year"
         ):
-            slot_dept = str(row.get("department") or "").strip()
+            explicit_dept = str(
+                data.get("enroll_department")
+                or data.get("auto_enroll_department")
+                or ""
+            ).strip()
             enroll_dept = (
-                slot_dept if (slot_dept and slot_dept.upper() != "ALL") else None
+                explicit_dept
+                if (explicit_dept and explicit_dept.upper() != "ALL")
+                else None
             )
             enrolled = self.enroll_from_directory(
                 slot_id,
@@ -2944,11 +2964,7 @@ class ExamService:
                     )
                 )
         else:
-            where: Dict[str, Any] = {}
-            if year and year != "ALL":
-                where["year"] = year
-            if department:
-                where["department"] = department
+            where = directory_where(year, department)
             students = repo.select(
                 "academic_students",
                 where or None,

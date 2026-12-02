@@ -100,3 +100,14 @@ def test_react_bundle_static_asset_served(client):
     if res.status_code == 200:
         assert b"React" in res.content
         assert b"ReactDOM" in res.content
+
+
+def test_webview_react_hook_shim_and_full_width_layout():
+    """Verify webview bundler exposes React hooks after stripping ES imports and full-width preview flex."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    utils_src = (root / "frontend" / "src" / "services" / "webviewUtils.js").read_text(encoding="utf-8")
+    preview_src = (root / "frontend" / "src" / "components" / "Student" / "WebviewPreview.jsx").read_text(encoding="utf-8")
+    assert "useState" in utils_src and "var { ${mapped} } = React;" in utils_src
+    assert "flex: 1" in preview_src and "width: '100%'" in preview_src

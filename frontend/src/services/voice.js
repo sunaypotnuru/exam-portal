@@ -16,18 +16,33 @@ class VoiceAnnouncer {
     this.voices = [];
     this.isUnlocked = false;
     this._hasAnnouncedLock = false;
+    this._pendingSpeech = null;
+    this._retryTimer = null;
 
     if (this.synth) {
       this.loadVoices();
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        window.speechSynthesis.onvoiceschanged = () => {
-          this.loadVoices();
-        };
+      const onVoices = () => {
+        this.loadVoices();
+        if (this._pendingSpeech && !this.synth.speaking && !this.synth.pending) {
+          const pending = this._pendingSpeech;
+          this._pendingSpeech = null;
+          this.speak(pending.text, true, pending.chimeFreq);
+        }
+      };
+      if (typeof this.synth.addEventListener === 'function') {
+        this.synth.addEventListener('voiceschanged', onVoices);
+      } else {
+        this.synth.onvoiceschanged = onVoices;
       }
     }
     if (typeof document !== 'undefined') {
       const autoUnlock = () => {
         this.unlockAudio();
+        if (this._pendingSpeech && this.synth && !this.synth.speaking && !this.synth.pending) {
+          const pending = this._pendingSpeech;
+          this._pendingSpeech = null;
+          this.speak(pending.text, true, pending.chimeFreq);
+        }
         document.removeEventListener('pointerdown', autoUnlock, true);
         document.removeEventListener('keydown', autoUnlock, true);
       };
@@ -139,19 +154,47 @@ class VoiceAnnouncer {
     if (!this.synth) return;
 
     try {
-      this.synth.resume();
+      if (typeof this.synth.resume === 'function') this.synth.resume();
       const wasBusy = Boolean(this.synth.speaking || this.synth.pending);
       if (wasBusy) {
         this.synth.cancel();
+      }
+      if (this._retryTimer) {
+        clearTimeout(this._retryTimer);
+        this._retryTimer = null;
       }
 
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = 1.0;
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
+      utterance.lang = 'en-US';
       this.currentUtterance = utterance;
-      utterance.onend = () => { if (this.currentUtterance === utterance) this.currentUtterance = null; };
-      utterance.onerror = () => { if (this.currentUtterance === utterance) this.currentUtterance = null; };
+      if (typeof window !== 'undefined') {
+        window.__uaiCurrentUtterance = utterance;
+      }
+      let started = false;
+      const clearRefs = () => {
+        if (this.currentUtterance === utterance) this.currentUtterance = null;
+        if (typeof window !== 'undefined' && window.__uaiCurrentUtterance === utterance) {
+          window.__uaiCurrentUtterance = null;
+        }
+      };
+      utterance.onstart = () => {
+        started = true;
+        this._pendingSpeech = null;
+      };
+      utterance.onend = () => {
+        this._pendingSpeech = null;
+        clearRefs();
+      };
+      utterance.onerror = (ev) => {
+        clearRefs();
+        const err = ev?.error || '';
+        if (!started && (err === 'not-allowed' || err === 'interrupted')) {
+          this._pendingSpeech = { text, chimeFreq };
+        }
+      };
 
       if (this.voices.length === 0) {
         this.loadVoices();
@@ -167,15 +210,29 @@ class VoiceAnnouncer {
       }
 
       this.lastSpokenAt = now;
+      const dispatchSpeak = () => {
+        try {
+          if (this.currentUtterance === utterance) {
+            this.synth.speak(utterance);
+            if (typeof this.synth.resume === 'function') this.synth.resume();
+          }
+        } catch { /* ignore */ }
+      };
       if (wasBusy) {
-        setTimeout(() => {
-          try {
-            if (this.currentUtterance === utterance) this.synth.speak(utterance);
-          } catch { /* ignore */ }
-        }, 50);
+        setTimeout(dispatchSpeak, 60);
       } else {
-        this.synth.speak(utterance);
+        dispatchSpeak();
       }
+      // Retry once if browser was busy switching fullscreen / loading voices and never started speaking
+      this._retryTimer = setTimeout(() => {
+        this._retryTimer = null;
+        if (!started && this.currentUtterance === utterance && this.synth && !this.synth.speaking) {
+          try {
+            if (typeof this.synth.resume === 'function') this.synth.resume();
+            this.synth.speak(utterance);
+          } catch { /* ignore */ }
+        }
+      }, 650);
     } catch (e) {
       console.warn('Voice announcement error:', e);
     }

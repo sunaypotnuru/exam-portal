@@ -134,6 +134,9 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
       style={{
         display: 'flex',
         flexDirection: 'column',
+        flex: 1,
+        width: '100%',
+        minWidth: 0,
         height: '100%',
         backgroundColor: isDark ? '#131421' : '#f8fafc',
         color: isDark ? '#e2e8f0' : '#0f172a',

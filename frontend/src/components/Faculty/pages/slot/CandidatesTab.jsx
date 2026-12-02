@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal } from '../../common';
 import { executeWithConfirm } from '../../confirmHelper';
-import { useAsync, useToast, useThrottled, getStoredAcademicYears } from '../../facultyUtils';
+import { useAsync, useToast, useThrottled, getStoredAcademicYears, getStoredDepartments } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
@@ -22,8 +22,10 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState({ roll_number: '', full_name: '', password: '', assigned_set: '' });
-  const [enroll, setEnroll] = useState({ year: slot.target_year || 'ALL', rolls: '' });
+  const [enroll, setEnroll] = useState({ year: slot.target_year || 'ALL', department: 'ALL', rolls: '' });
   const [academicYears, setAcademicYears] = useState(getStoredAcademicYears);
+  const [departmentsList, setDepartmentsList] = useState(getStoredDepartments);
+  const [dirStudents, setDirStudents] = useState(null);
   const [bulkCsv, setBulkCsv] = useState('');
   const [activeCandidate, setActiveCandidate] = useState(null);
   const [newPw, setNewPw] = useState('');
@@ -36,6 +38,12 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
       if (r?.years?.length) {
         setAcademicYears(r.years);
         try { localStorage.setItem('uai_academic_years', JSON.stringify(r.years)); } catch {}
+      }
+    }).catch(() => {});
+    facultyApi.departments?.().then((r) => {
+      if (r?.departments?.length) {
+        setDepartmentsList(r.departments);
+        try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
       }
     }).catch(() => {});
   }, []);
@@ -115,13 +123,32 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
   const act = async (fn, msg) => {
     try {
       const r = await fn();
-      toast(typeof msg === 'function' ? msg(r) : msg, 'success');
+      const out = typeof msg === 'function' ? msg(r) : msg;
+      if (out && typeof out === 'object') {
+        toast(out.message, out.type || 'success', out.duration);
+      } else {
+        toast(out, 'success');
+      }
       setDialog(null);
       setActiveCandidate(null);
       reload();
     } catch (e) {
       toast(e.message, 'error', 7000);
     }
+  };
+
+  const openEnrollDialog = () => {
+    setEnroll({ year: slot.target_year || 'ALL', department: 'ALL', rolls: '' });
+    setDialog('enroll');
+    facultyApi.departments?.().then((r) => {
+      if (r?.departments?.length) {
+        setDepartmentsList(r.departments);
+        try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
+      }
+    }).catch(() => {});
+    facultyApi.students('ALL').then((r) => {
+      if (Array.isArray(r?.students)) setDirStudents(r.students);
+    }).catch(() => {});
   };
 
   const reassign = (c, s) => act(() => facultyApi.cand(slot.id, c.roll_number, 'set', { assigned_set: s }), `${c.roll_number} → ${s.replace('_', ' ')}`);
@@ -329,7 +356,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
         <div className="f-toolbar-right">
           {isOwner && !locked && (
             <>
-              <button className="f-btn sm" onClick={() => setDialog('enroll')} title="Enroll from existing student database">
+              <button className="f-btn sm" onClick={openEnrollDialog} title="Enroll from existing student database">
                 <Users size={14} /> Enroll from directory
               </button>
               <button className="f-btn sm" onClick={() => setDialog('bulk')} title="Bulk import candidates via CSV text or file">
@@ -573,54 +600,109 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
         </Modal>
       )}
 
-      {dialog === 'enroll' && (
-        <Modal
-          title="Enroll from student directory"
-          subtitle="Already-enrolled students are skipped; new ones are distributed round-robin across sets."
-          onClose={() => setDialog(null)}
-          width={560}
-          footer={
-            <>
-              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
-              <button
-                className="f-btn f-btn-primary"
-                onClick={() => act(
-                  () => facultyApi.enroll(
-                    slot.id,
-                    enroll.rolls.trim()
-                      ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) }
-                      : { year: enroll.year, ...(slot.department && slot.department !== 'ALL' ? { department: slot.department } : {}) }
-                  ),
-                  (r) => {
-                    if (r.enrolled > 0) {
-                      return `${r.enrolled} new student(s) enrolled & distributed across sets${r.already_enrolled ? ` (${r.already_enrolled} were already enrolled)` : ''}. Total in exam: ${r.total_enrolled || (cands.length + r.enrolled)}.`;
+      {dialog === 'enroll' && (() => {
+        const enrollDeptOptions = Array.from(new Set([
+          ...departmentsList,
+          ...(dirStudents || []).map((s) => String(s.department || '').trim()),
+          ...(slot.department ? [String(slot.department).trim()] : []),
+        ].filter((d) => d && d.toUpperCase() !== 'ALL')));
+        const enrolledRollSet = new Set((data?.candidates || []).map((c) => c.roll_number));
+        const dirMatches = (dirStudents || []).filter((s) =>
+          (enroll.year === 'ALL' || s.year === enroll.year)
+          && (!enroll.department || enroll.department === 'ALL' || s.department === enroll.department)
+        );
+        const newMatchesCount = dirMatches.filter((s) => !enrolledRollSet.has(s.roll_number)).length;
+        return (
+          <Modal
+            title="Enroll from student directory"
+            subtitle="Already-enrolled students are skipped; new ones are distributed round-robin across sets."
+            onClose={() => setDialog(null)}
+            width={560}
+            footer={
+              <>
+                <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+                <button
+                  className="f-btn f-btn-primary"
+                  onClick={() => act(
+                    () => facultyApi.enroll(
+                      slot.id,
+                      enroll.rolls.trim()
+                        ? { roll_numbers: enroll.rolls.split(/[\s,;]+/).filter(Boolean) }
+                        : {
+                            year: enroll.year,
+                            ...(enroll.department && enroll.department !== 'ALL' ? { department: enroll.department } : {}),
+                          }
+                    ),
+                    (r) => {
+                      if (r.enrolled > 0) {
+                        return `${r.enrolled} new student(s) enrolled & distributed across sets${r.already_enrolled ? ` (${r.already_enrolled} were already enrolled)` : ''}. Total in exam: ${r.total_enrolled || (cands.length + r.enrolled)}.`;
+                      }
+                      if (r.already_enrolled > 0) {
+                        return {
+                          type: 'info',
+                          message: `All ${r.already_enrolled} matching students from the directory are already enrolled in this exam slot (Total: ${r.total_enrolled || cands.length}).`,
+                        };
+                      }
+                      return {
+                        type: 'warning',
+                        message: 'No matching students found in the directory for the selected criteria.',
+                      };
                     }
-                    if (r.already_enrolled > 0) {
-                      return `All ${r.already_enrolled} matching students from the directory are already enrolled in this exam slot (Total: ${r.total_enrolled || cands.length}).`;
-                    }
-                    return 'No matching students found in the directory for the selected criteria.';
-                  }
-                )}
+                  )}
+                >
+                  Enroll
+                </button>
+              </>
+            }
+          >
+            <div className="f-grid2">
+              <Field label="Academic year">
+                <select value={enroll.year} onChange={(e) => setEnroll({ ...enroll, year: e.target.value })}>
+                  <option value="ALL">All years</option>
+                  {enroll.year && enroll.year !== 'ALL' && !academicYears.includes(enroll.year) && (
+                    <option value={enroll.year}>{enroll.year}</option>
+                  )}
+                  {academicYears.map((y) => <option key={y} value={y}>{y}</option>)}
+                </select>
+              </Field>
+              <Field label="Department / School" hint="Defaults to All departments so CSV program names match cleanly">
+                <select value={enroll.department || 'ALL'} onChange={(e) => setEnroll({ ...enroll, department: e.target.value })}>
+                  <option value="ALL">All departments</option>
+                  {enrollDeptOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </Field>
+            </div>
+            {dirStudents !== null && !enroll.rolls.trim() && (
+              <div
+                style={{
+                  marginTop: 8,
+                  marginBottom: 10,
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  fontSize: '.82rem',
+                  background: dirMatches.length > 0 ? '#eff6ff' : '#fffbeb',
+                  border: `1px solid ${dirMatches.length > 0 ? '#bfdbfe' : '#fde68a'}`,
+                  color: dirMatches.length > 0 ? '#1e40af' : '#92400e',
+                }}
               >
-                Enroll
-              </button>
-            </>
-          }
-        >
-          <Field label="Academic year">
-            <select value={enroll.year} onChange={(e) => setEnroll({ ...enroll, year: e.target.value })}>
-              <option value="ALL">All years</option>
-              {enroll.year && enroll.year !== 'ALL' && !academicYears.includes(enroll.year) && (
-                <option value={enroll.year}>{enroll.year}</option>
-              )}
-              {academicYears.map((y) => <option key={y} value={y}>{y}</option>)}
-            </select>
-          </Field>
-          <Field label="…or specific roll numbers" hint="Comma / space / newline separated. Overrides the year.">
-            <textarea rows={4} className="mono" value={enroll.rolls} onChange={(e) => setEnroll({ ...enroll, rolls: e.target.value })} />
-          </Field>
-        </Modal>
-      )}
+                {dirMatches.length > 0 ? (
+                  <>
+                    <b>{dirMatches.length}</b> matching student(s) in directory (<b>{newMatchesCount}</b> new to enroll).
+                  </>
+                ) : (
+                  <>
+                    No directory students match <b>{enroll.year === 'ALL' ? 'All years' : enroll.year}</b>
+                    {enroll.department && enroll.department !== 'ALL' ? <> in <b>{enroll.department}</b></> : ''}.
+                  </>
+                )}
+              </div>
+            )}
+            <Field label="…or specific roll numbers" hint="Comma / space / newline separated. Overrides the year and department.">
+              <textarea rows={4} className="mono" value={enroll.rolls} onChange={(e) => setEnroll({ ...enroll, rolls: e.target.value })} />
+            </Field>
+          </Modal>
+        );
+      })()}
 
       {dialog === 'reset-pw' && activeCandidate && (
         <Modal

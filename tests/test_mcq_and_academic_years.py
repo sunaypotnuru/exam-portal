@@ -544,4 +544,100 @@ def test_custom_cohort_and_department_persistence(client, fac):
     client.put("/api/faculty/departments", json={"departments": depts}, headers=fac)
 
 
+def test_enroll_directory_cross_school_department(client, fac):
+    """Directory enrollment and auto_enroll work when slot.department is a School and students have a CSV department."""
+    stu_roll_1 = f"UAIENROLL{int(time.time())}A"
+    stu_roll_2 = f"UAIENROLL{int(time.time())}B"
+    for rnum, dept in ((stu_roll_1, "Computer Science & AI"), (stu_roll_2, "Data Science")):
+        r_stu = client.post(
+            "/api/faculty/students",
+            json={
+                "roll_number": rnum,
+                "full_name": f"Student {rnum}",
+                "year": "2nd Year",
+                "department": dept,
+                "password": "Password#123",
+            },
+            headers=fac,
+        )
+        assert r_stu.status_code == 200, r_stu.text
+
+    # 1. Manual directory enroll without department (or with department="ALL") enrolls all 2nd Year students
+    slot_res = client.post(
+        "/api/faculty/slots",
+        json={
+            "exam_lab_id": f"ENROLL-DIR-{int(time.time())}",
+            "exam_title": "Directory Enroll Test",
+            "faculty_in_charge": "Prof. Test",
+            "target_year": "2nd Year",
+            "department": "School of AI & Future Technologies",
+            "entry_password": "entry-pass-1",
+            "finish_password": "finish-pass-1",
+            "exam_type": "LAB",
+            "allow_viva_pause": False,
+        },
+        headers=fac,
+    )
+    assert slot_res.status_code == 200, slot_res.text
+    slot_id = slot_res.json()["slot"]["id"]
+
+    en_all = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/enroll",
+        json={"year": "2nd Year", "department": "ALL"},
+        headers=fac,
+    )
+    assert en_all.status_code == 200, en_all.text
+    assert en_all.json()["enrolled"] >= 2
+    assert en_all.json()["total_matching"] >= 2
+
+    # 2. auto_enroll=True on slot creation enrolls target_year students even when slot.department is an institutional School
+    slot_auto = client.post(
+        "/api/faculty/slots",
+        json={
+            "exam_lab_id": f"AUTO-ENR-{int(time.time())}",
+            "exam_title": "Auto Enroll Cross-School Test",
+            "faculty_in_charge": "Prof. Test",
+            "target_year": "2nd Year",
+            "department": "School of AI & Future Technologies",
+            "entry_password": "entry-pass-2",
+            "finish_password": "finish-pass-2",
+            "exam_type": "LAB",
+            "allow_viva_pause": False,
+            "auto_enroll": True,
+        },
+        headers=fac,
+    )
+    assert slot_auto.status_code == 200, slot_auto.text
+    assert slot_auto.json()["enrolled"] >= 2
+
+    # 3. Explicit department filter on enroll still narrows down to that specific department
+    slot_filtered = client.post(
+        "/api/faculty/slots",
+        json={
+            "exam_lab_id": f"FILT-ENR-{int(time.time())}",
+            "exam_title": "Filtered Enroll Test",
+            "faculty_in_charge": "Prof. Test",
+            "target_year": "2nd Year",
+            "department": "School of AI & Future Technologies",
+            "entry_password": "entry-pass-3",
+            "finish_password": "finish-pass-3",
+            "exam_type": "LAB",
+            "allow_viva_pause": False,
+        },
+        headers=fac,
+    )
+    assert slot_filtered.status_code == 200, slot_filtered.text
+    filt_id = slot_filtered.json()["slot"]["id"]
+    en_filt = client.post(
+        f"/api/faculty/slots/{filt_id}/candidates/enroll",
+        json={"year": "2nd Year", "department": "Data Science"},
+        headers=fac,
+    )
+    assert en_filt.status_code == 200, en_filt.text
+    cands = client.get(f"/api/faculty/slots/{filt_id}/candidates", headers=fac).json()["candidates"]
+    rolls = {c["roll_number"] for c in cands}
+    assert stu_roll_2 in rolls
+    assert stu_roll_1 not in rolls
+
+
 

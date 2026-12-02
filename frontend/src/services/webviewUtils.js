@@ -22,7 +22,19 @@ export function transpileJsx(code, filename = '') {
 }
 
 function cleanReactSource(code) {
-  let out = (code || '')
+  let out = (code || '').replace(
+    /^\s*import\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]+)\}\s+from\s+['"]react['"];?\s*$/gm,
+    (_, named) => {
+      const mapped = named
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .map((part) => part.replace(/\s+as\s+/, ': '))
+        .join(', ');
+      return mapped ? `var { ${mapped} } = React;` : '';
+    }
+  );
+  out = out
     .replace(/^\s*import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, '');
   if (/export\s+default\s+(?:function|class)\b/.test(out)) {
@@ -109,6 +121,11 @@ try { Object.keys(window).forEach(function(k) { __uaiPreKeys[k] = 1; }); } catch
 
   const reactRuntimeScript = `${preKeysScript}\n<script data-uai-react="runtime">
 ${reactBundleText}
+if (typeof React !== 'undefined') {
+  ['useState','useEffect','useRef','useMemo','useCallback','useContext','useReducer','useLayoutEffect','useId','Fragment','createContext','forwardRef','memo','createElement'].forEach(function(k) {
+    if (typeof window[k] === 'undefined' && React[k]) window[k] = React[k];
+  });
+}
 </script>`;
 
   // CASE 1: Standalone React Component file (.jsx, .tsx)

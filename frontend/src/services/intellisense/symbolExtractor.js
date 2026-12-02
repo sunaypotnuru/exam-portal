@@ -1101,7 +1101,25 @@ function parseGenericLang(code, langId) {
   const functions = [];
   const variables = new Set();
 
-  if (langId === 'go') {
+  if (langId === 'javascript' || langId === 'typescript') {
+    for (const m of code.matchAll(/\bfunction\s+([a-zA-Z_$][\w$]*)\s*\(([^)]*)\)/g)) {
+      functions.push({ name: m[1], rawParams: m[2].trim() });
+    }
+    for (const m of code.matchAll(/\b(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[a-zA-Z_$][\w$]*)\s*=>/g)) {
+      functions.push({ name: m[1], rawParams: '' });
+    }
+    for (const m of code.matchAll(/\b(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*(?::[^=]+)?=/g)) {
+      if (!functions.some((f) => f.name === m[1])) {
+        variables.add(m[1]);
+      }
+    }
+    for (const m of code.matchAll(/\b(?:const|let)\s+\[\s*([a-zA-Z_$][\w$]*)\s*,\s*([a-zA-Z_$][\w$]*)\s*\]\s*=/g)) {
+      variables.add(m[1]);
+      if (!functions.some((f) => f.name === m[2])) {
+        functions.push({ name: m[2], rawParams: 'value' });
+      }
+    }
+  } else if (langId === 'go') {
     for (const m of code.matchAll(/\bfunc\s+(?:\([^)]+\)\s*)?([a-zA-Z_]\w*)\s*\(([^)]*)\)/g)) {
       functions.push({ name: m[1], rawParams: m[2].trim() });
     }

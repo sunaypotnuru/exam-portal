@@ -90,6 +90,7 @@ from exam_service import (
     EVENT_RULES,
     YEARS,
     ServiceError,
+    directory_where,
     get_academic_years,
     set_academic_years,
     get_departments,
@@ -4498,11 +4499,7 @@ def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
     if clean_rolls:
         total_matching = len(clean_rolls)
     else:
-        where: Dict[str, Any] = {}
-        if req.year and req.year != "ALL":
-            where["year"] = req.year
-        if req.department:
-            where["department"] = req.department
+        where = directory_where(req.year, req.department)
         matching_students = repo.select(
             "academic_students", where or None, columns="roll_number"
         )

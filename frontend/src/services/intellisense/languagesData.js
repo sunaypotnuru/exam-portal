@@ -240,8 +240,117 @@ export const JAVA_KEYWORDS = [
 export const JAVA_SNIPPETS = [];
 
 // =============================================================================
-// JAVASCRIPT / TYPESCRIPT (Supplemental snippets; TsWorker handles types/members)
+// JAVASCRIPT / TYPESCRIPT / REACT (Supplemental brackets & hooks; TsWorker also runs)
 // =============================================================================
+export const JS_TS_MEMBERS = {
+  console: [
+    { label: 'log', kind: 'Method', signature: 'console.log(...data: any[])', doc: 'Outputs a message to the console.' },
+    { label: 'error', kind: 'Method', signature: 'console.error(...data: any[])', doc: 'Outputs an error message to the console.' },
+    { label: 'warn', kind: 'Method', signature: 'console.warn(...data: any[])', doc: 'Outputs a warning message to the console.' },
+    { label: 'table', kind: 'Method', signature: 'console.table(tabularData)', doc: 'Displays tabular data as a table.' }
+  ],
+  Math: [
+    { label: 'max', kind: 'Method', signature: 'Math.max(...values: number[])', doc: 'Returns the largest of zero or more numbers.' },
+    { label: 'min', kind: 'Method', signature: 'Math.min(...values: number[])', doc: 'Returns the smallest of zero or more numbers.' },
+    { label: 'abs', kind: 'Method', signature: 'Math.abs(x: number)', doc: 'Returns the absolute value of a number.' },
+    { label: 'floor', kind: 'Method', signature: 'Math.floor(x: number)', doc: 'Returns the greatest integer less than or equal to x.' },
+    { label: 'ceil', kind: 'Method', signature: 'Math.ceil(x: number)', doc: 'Returns the smallest integer greater than or equal to x.' },
+    { label: 'round', kind: 'Method', signature: 'Math.round(x: number)', doc: 'Returns value rounded to nearest integer.' },
+    { label: 'sqrt', kind: 'Method', signature: 'Math.sqrt(x: number)', doc: 'Returns the square root of a number.' },
+    { label: 'pow', kind: 'Method', signature: 'Math.pow(x: number, y: number)', doc: 'Returns base x to the exponent y.' },
+    { label: 'random', kind: 'Method', signature: 'Math.random()', doc: 'Returns a pseudorandom number between 0 and 1.' },
+    { label: 'PI', kind: 'Constant', doc: 'Ratio of a circle circumference to its diameter (~3.14159).' }
+  ],
+  JSON: [
+    { label: 'parse', kind: 'Method', signature: 'JSON.parse(text: string)', doc: 'Converts a JSON string into an object.' },
+    { label: 'stringify', kind: 'Method', signature: 'JSON.stringify(value)', doc: 'Converts a JavaScript value to a JSON string.' }
+  ],
+  Object: [
+    { label: 'keys', kind: 'Method', signature: 'Object.keys(o: object)', doc: 'Returns the names of enumerable own properties.' },
+    { label: 'values', kind: 'Method', signature: 'Object.values(o: object)', doc: 'Returns an array of values of enumerable own properties.' },
+    { label: 'entries', kind: 'Method', signature: 'Object.entries(o: object)', doc: 'Returns an array of [key, value] pairs.' },
+    { label: 'assign', kind: 'Method', doc: 'Copies enumerable own properties from source objects to target.' }
+  ],
+  Array: [
+    { label: 'isArray', kind: 'Method', signature: 'Array.isArray(arg: any)', doc: 'Returns true if arg is an Array.' },
+    { label: 'from', kind: 'Method', signature: 'Array.from(iterable)', doc: 'Creates a new Array instance from an iterable.' }
+  ],
+  Promise: [
+    { label: 'all', kind: 'Method', signature: 'Promise.all(values)', doc: 'Waits for all promises to be resolved.' },
+    { label: 'resolve', kind: 'Method', doc: 'Returns a Promise resolved with given value.' },
+    { label: 'reject', kind: 'Method', doc: 'Returns a Promise rejected with given reason.' }
+  ],
+  document: [
+    { label: 'getElementById', kind: 'Method', signature: 'getElementById(id: string)', doc: 'Returns the element whose id matches.' },
+    { label: 'querySelector', kind: 'Method', signature: 'querySelector(selectors: string)', doc: 'Returns the first matching Element.' },
+    { label: 'querySelectorAll', kind: 'Method', signature: 'querySelectorAll(selectors: string)', doc: 'Returns all matching Elements.' },
+    { label: 'createElement', kind: 'Method', signature: 'createElement(tagName: string)', doc: 'Creates an HTML element specified by tagName.' },
+    { label: 'addEventListener', kind: 'Method', doc: 'Registers an event listener on the document.' }
+  ],
+  React: [
+    { label: 'useState', kind: 'Function', signature: 'useState(initialState)', doc: 'React Hook: returns stateful value and setter function.' },
+    { label: 'useEffect', kind: 'Function', signature: 'useEffect(effect, deps)', doc: 'React Hook: runs side effects after render.' },
+    { label: 'useMemo', kind: 'Function', signature: 'useMemo(factory, deps)', doc: 'React Hook: memoizes a computed value.' },
+    { label: 'useCallback', kind: 'Function', signature: 'useCallback(callback, deps)', doc: 'React Hook: memoizes a callback function.' },
+    { label: 'useRef', kind: 'Function', signature: 'useRef(initialValue)', doc: 'React Hook: mutable ref object persisted across renders.' },
+    { label: 'useContext', kind: 'Function', signature: 'useContext(context)', doc: 'React Hook: reads value from React Context.' },
+    { label: 'useReducer', kind: 'Function', signature: 'useReducer(reducer, initialArg)', doc: 'React Hook: state management via reducer.' },
+    { label: 'createElement', kind: 'Method', doc: 'Create and return a new React element.' }
+  ]
+};
+
+export const JS_TS_INSTANCE_METHODS = [
+  { label: 'push', kind: 'Method', doc: 'Appends elements to array and returns new length.' },
+  { label: 'pop', kind: 'Method', doc: 'Removes and returns last element of array.' },
+  { label: 'map', kind: 'Method', doc: 'Creates a new array populated with results of calling callback.' },
+  { label: 'filter', kind: 'Method', doc: 'Creates a shallow copy filtered down to elements passing predicate.' },
+  { label: 'reduce', kind: 'Method', doc: 'Executes reducer function on each element.' },
+  { label: 'forEach', kind: 'Method', doc: 'Executes a provided function once per array element.' },
+  { label: 'find', kind: 'Method', doc: 'Returns first element satisfying testing function.' },
+  { label: 'some', kind: 'Method', doc: 'Tests whether at least one element passes predicate.' },
+  { label: 'every', kind: 'Method', doc: 'Tests whether all elements pass predicate.' },
+  { label: 'includes', kind: 'Method', doc: 'Determines whether array/string includes a certain value.' },
+  { label: 'indexOf', kind: 'Method', doc: 'Returns first index at which element can be found.' },
+  { label: 'slice', kind: 'Method', doc: 'Returns a shallow copy of a portion into a new array/string.' },
+  { label: 'splice', kind: 'Method', doc: 'Changes array contents by removing or replacing elements.' },
+  { label: 'join', kind: 'Method', doc: 'Joins all elements of an array into a string.' },
+  { label: 'sort', kind: 'Method', doc: 'Sorts elements of an array in place.' },
+  { label: 'reverse', kind: 'Method', doc: 'Reverses an array in place.' },
+  { label: 'split', kind: 'Method', doc: 'Splits a String into an array of substrings.' },
+  { label: 'trim', kind: 'Method', doc: 'Removes whitespace from both ends of a string.' },
+  { label: 'replace', kind: 'Method', doc: 'Returns string with match replaced.' },
+  { label: 'toLowerCase', kind: 'Method', doc: 'Returns string converted to lower case.' },
+  { label: 'toUpperCase', kind: 'Method', doc: 'Returns string converted to upper case.' },
+  { label: 'addEventListener', kind: 'Method', doc: 'Attaches an event handler to element.' },
+  { label: 'preventDefault', kind: 'Method', doc: 'Cancels the event if cancelable.' },
+  { label: 'then', kind: 'Method', doc: 'Attaches callbacks for Promise resolution.' },
+  { label: 'catch', kind: 'Method', doc: 'Attaches callback for Promise rejection.' }
+];
+
+export const JS_TS_GLOBALS = [
+  { label: 'console.log', kind: 'Method', signature: 'console.log(...data)', doc: 'Log output to stdout / console.' },
+  { label: 'useState', kind: 'Function', signature: 'useState(initialState)', doc: 'React Hook: declare a state variable and setter.' },
+  { label: 'useEffect', kind: 'Function', signature: 'useEffect(effect, deps)', doc: 'React Hook: perform side effects in function components.' },
+  { label: 'useMemo', kind: 'Function', signature: 'useMemo(factory, deps)', doc: 'React Hook: memoize expensive computation.' },
+  { label: 'useCallback', kind: 'Function', signature: 'useCallback(callback, deps)', doc: 'React Hook: memoize callback reference.' },
+  { label: 'useRef', kind: 'Function', signature: 'useRef(initialValue)', doc: 'React Hook: create mutable ref container.' },
+  { label: 'useContext', kind: 'Function', signature: 'useContext(context)', doc: 'React Hook: subscribe to React context.' },
+  { label: 'useReducer', kind: 'Function', signature: 'useReducer(reducer, initialState)', doc: 'React Hook: manage complex state transitions.' },
+  { label: 'fetch', kind: 'Function', signature: 'fetch(input, init?)', doc: 'Starts the process of fetching a resource.' },
+  { label: 'parseInt', kind: 'Function', signature: 'parseInt(string, radix?)', doc: 'Parses a string argument and returns an integer.' },
+  { label: 'parseFloat', kind: 'Function', signature: 'parseFloat(string)', doc: 'Parses an argument and returns a floating point number.' },
+  { label: 'isNaN', kind: 'Function', doc: 'Determines whether a value is NaN.' },
+  { label: 'setTimeout', kind: 'Function', signature: 'setTimeout(handler, timeout?)', doc: 'Schedules execution of a callback after timeout ms.' },
+  { label: 'setInterval', kind: 'Function', doc: 'Repeatedly calls a function with fixed time delay.' },
+  { label: 'clearTimeout', kind: 'Function', doc: 'Cancels a timeout established by setTimeout().' },
+  { label: 'clearInterval', kind: 'Function', doc: 'Cancels a timed, repeating action established by setInterval().' },
+  { label: 'console', kind: 'Variable', doc: 'Console debugging object.' },
+  { label: 'Math', kind: 'Variable', doc: 'Built-in Math namespace.' },
+  { label: 'JSON', kind: 'Variable', doc: 'Built-in JSON namespace.' },
+  { label: 'document', kind: 'Variable', doc: 'DOM Document interface.' },
+  { label: 'window', kind: 'Variable', doc: 'Browser Window global object.' }
+];
+
 export const JS_TS_SUPPLEMENTAL = [];
 
 // =============================================================================
@@ -492,25 +601,25 @@ export const RUBY_ITEMS = [
   { label: 'puts', kind: 'Function', doc: 'Prints string to stdout with newline' },
   { label: 'print', kind: 'Function', doc: 'Prints string to stdout without newline' },
   { label: 'p', kind: 'Function', doc: 'Inspects and prints object' },
-  { label: 'gets.chomp', kind: 'Function', doc: 'Read line from stdin without trailing newline' },
-  { label: 'each', kind: 'Method', doc: 'Ruby each iterator block' },
-  { label: 'map', kind: 'Method', doc: 'Transform elements into new array' },
-  { label: 'select', kind: 'Method', doc: 'Filter elements matching block' },
-  { label: 'reject', kind: 'Method', doc: 'Filter elements not matching block' },
-  { label: 'reduce', kind: 'Method', doc: 'Reduce collection using accumulator' },
-  { label: 'each_with_index', kind: 'Method', doc: 'Iterate with element and index' },
-  { label: 'sort_by', kind: 'Method', doc: 'Sort by key expression' },
-  { label: 'group_by', kind: 'Method', doc: 'Group into Hash by block result' },
+  { label: 'gets.chomp', kind: 'Function', noParens: true, doc: 'Read line from stdin without trailing newline' },
+  { label: 'each', kind: 'Method', noParens: true, doc: 'Ruby each iterator block' },
+  { label: 'map', kind: 'Method', noParens: true, doc: 'Transform elements into new array' },
+  { label: 'select', kind: 'Method', noParens: true, doc: 'Filter elements matching block' },
+  { label: 'reject', kind: 'Method', noParens: true, doc: 'Filter elements not matching block' },
+  { label: 'reduce', kind: 'Method', noParens: true, doc: 'Reduce collection using accumulator' },
+  { label: 'each_with_index', kind: 'Method', noParens: true, doc: 'Iterate with element and index' },
+  { label: 'sort_by', kind: 'Method', noParens: true, doc: 'Sort by key expression' },
+  { label: 'group_by', kind: 'Method', noParens: true, doc: 'Group into Hash by block result' },
   { label: 'any?', kind: 'Method', doc: 'Check if any element satisfies condition' },
   { label: 'all?', kind: 'Method', doc: 'Check if all elements satisfy condition' },
   { label: 'include?', kind: 'Method', doc: 'Check membership' },
   { label: 'empty?', kind: 'Method', doc: 'Check if empty' },
-  { label: 'length', kind: 'Method', doc: 'Length of string or collection' },
+  { label: 'length', kind: 'Method', noParens: true, doc: 'Length of string or collection' },
   { label: 'split', kind: 'Method', doc: 'Split string into array' },
   { label: 'join', kind: 'Method', doc: 'Join array elements into string' },
-  { label: 'to_i', kind: 'Method', doc: 'Convert to Integer' },
-  { label: 'to_f', kind: 'Method', doc: 'Convert to Float' },
-  { label: 'to_s', kind: 'Method', doc: 'Convert to String' }
+  { label: 'to_i', kind: 'Method', noParens: true, doc: 'Convert to Integer' },
+  { label: 'to_f', kind: 'Method', noParens: true, doc: 'Convert to Float' },
+  { label: 'to_s', kind: 'Method', noParens: true, doc: 'Convert to String' }
 ];
 
 // =============================================================================

@@ -26,6 +26,14 @@ if (typeof window !== 'undefined') {
   }
 }
 
+// Disable voice dictation input APIs while preserving window.speechSynthesis for hall announcements
+if (typeof window !== 'undefined') {
+  try {
+    window.SpeechRecognition = undefined;
+    window.webkitSpeechRecognition = undefined;
+  } catch { /* ignore */ }
+}
+
 // Initialize default theme: Daylight White ('light')
 let initialTheme = 'light';
 try {

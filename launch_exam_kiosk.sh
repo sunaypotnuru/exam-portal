@@ -557,7 +557,7 @@ while :; do
         --autoplay-policy=no-user-gesture-required \
         --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
         --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
-        --disable-component-update --disable-speech-api $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
+        --disable-component-update $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
     BROWSER_PID=$!
     while kill -0 "$BROWSER_PID" 2>/dev/null; do
         if has_valid_finish_flag || ! kill -0 "$AGENT_PID" 2>/dev/null; then

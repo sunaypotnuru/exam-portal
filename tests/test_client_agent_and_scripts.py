@@ -655,7 +655,7 @@ def test_kiosk_browser_startup_security_parameters():
     """Verify launch_exam_kiosk.bat enforces enterprise policies and Chromium security flags."""
     launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
     assert "--disable-component-update" in launch_bat
-    assert "--disable-speech-api" in launch_bat
+    assert "--disable-speech-api" not in launch_bat
     assert "EdgeSidebar" in launch_bat
     assert "Copilot" in launch_bat
     assert "TranslateEnabled" in launch_bat
@@ -1367,3 +1367,14 @@ def test_phone_screen_sharing_and_continuous_respawn_killing():
         {"remoting_host.exe", "airdroidcast.exe"},
         {"remoting_host.exe", "airdroidcast.exe"},
     ]
+
+
+def test_setup_gpu_docker_bat_structure():
+    """Verify one-click GPU Docker setup script checks GPU, winget Docker install, .env, firewall, and compose GPU."""
+    gpu_setup = (PROJECT_ROOT / "SETUP_GPU_DOCKER.bat").read_text(encoding="utf-8")
+    assert "nvidia-smi" in gpu_setup
+    assert "winget install -e --id Docker.DockerDesktop" in gpu_setup
+    assert ".env.example" in gpu_setup
+    assert "HOST_PORT" in gpu_setup
+    assert "netsh advfirewall firewall add rule" in gpu_setup
+    assert "docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build" in gpu_setup
