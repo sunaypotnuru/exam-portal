@@ -960,10 +960,10 @@ def test_mac_instant_activate_safe_fallback():
         assert px._mac_frontmost_bundle_id() == ""
 
 
-def test_linux_workspace_and_touchpad_dock_lock():
+def test_linux_workspace_and_touchpad_dock_lock(tmp_path):
     """Verify Linux dock lock disables GNOME multi-finger workspace gestures and xinput touchpad scroll."""
     WatchdogCls = px._make_watchdog_class()
-    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
 
     calls = []
 
@@ -1034,10 +1034,10 @@ def test_linux_workspace_and_touchpad_dock_lock():
         ] in xinput_calls
 
 
-def test_linux_trackpad_disabled_when_mouse_present():
+def test_linux_trackpad_disabled_when_mouse_present(tmp_path):
     """Verify Linux dock lock completely disables touchpad device when external mouse is connected."""
     WatchdogCls = px._make_watchdog_class()
-    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", "/tmp/state")
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
 
     calls = []
 
@@ -1098,3 +1098,111 @@ def test_posix_phone_screen_sharing_and_repeated_respawn_killing():
 
     assert killed == [5001, 5002, 5001, 5002]
     assert mock_svc.call_count == 2
+
+
+def test_policy_backup_and_restore_preserves_existing_mdm(tmp_path):
+    """Verify policy_apply backs up pre-existing browser policies and policy_restore restores them."""
+    import plistlib
+
+    fake_plist = tmp_path / "com.google.Chrome.plist"
+    orig_data = {"ExtensionInstallAllowlist": ["mdm-ext-123"], "HomepageLocation": "https://school.edu"}
+    with open(fake_plist, "wb") as fh:
+        plistlib.dump(orig_data, fh)
+
+    absent_plist = tmp_path / "com.microsoft.Edge.plist"
+    state_dir = tmp_path / "state"
+
+    with patch.object(px, "IS_MAC", True), patch.object(
+        px, "MAC_POLICY_PLISTS", (str(fake_plist), str(absent_plist))
+    ), patch.object(px, "_run", return_value=(0, "")):
+        written = px.policy_apply("http://exam.local:8080/", str(state_dir))
+        assert str(fake_plist) in written
+        assert str(absent_plist) in written
+        assert absent_plist.is_file()
+
+        with open(fake_plist, "rb") as fh:
+            during = plistlib.load(fh)
+        assert during.get("URLBlocklist") == ["*"]
+
+        px.policy_restore(str(state_dir))
+        assert fake_plist.is_file(), "Pre-existing MDM plist must be restored, not deleted"
+        with open(fake_plist, "rb") as fh:
+            restored = plistlib.load(fh)
+        assert restored == orig_data
+        assert not absent_plist.exists(), "UAI-created absent plist must be unlinked"
+
+
+def test_posix_volume_state_persisted_and_restored(tmp_path):
+    """Verify _pos_vol is persisted to volume_state.json and restored on crash recovery."""
+    WatchdogCls = px._make_watchdog_class()
+    state_dir = tmp_path / "state"
+    with patch.object(px.AudioPosix, "available", return_value=True), patch.object(
+        px.AudioPosix, "get", return_value=(0.42, False)
+    ):
+        wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(state_dir))
+
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px, "_run", return_value=(0, "")
+    ):
+        wd._dock_lock()
+
+    vol_file = state_dir / "volume_state.json"
+    assert vol_file.is_file()
+    assert json.loads(vol_file.read_text()) == {"level": 0.42, "muted": False}
+
+    # Re-locking (e.g., respawn after crash) must NOT overwrite true pre-exam volume or Dock snapshots
+    dock_file = state_dir / "dock_state.json"
+    dock_file.write_text(json.dumps({"dock:autohide": "0"}), encoding="utf-8")
+    with patch.object(px.AudioPosix, "available", return_value=True), patch.object(
+        px.AudioPosix, "get", return_value=(1.0, False)
+    ):
+        wd2 = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(state_dir))
+    assert wd2._pos_vol == (0.42, False)
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px, "_run", return_value=(0, "1")
+    ):
+        wd2._dock_lock()
+    assert json.loads(dock_file.read_text()) == {"dock:autohide": "0"}
+
+    set_calls = []
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px.AudioPosix, "available", return_value=True
+    ), patch.object(
+        px.AudioPosix, "set", side_effect=lambda lvl, mut: set_calls.append((lvl, mut))
+    ), patch.object(px, "_run", return_value=(0, "")):
+        assert px.restore_posix_dock_state(str(state_dir)) is True
+
+    assert set_calls == [(0.42, False)]
+    assert not vol_file.exists()
+
+
+def test_macos_byod_launcher_and_restore_hardening():
+    """Verify BYOD macOS hardening fixes in launch_exam_kiosk.sh and restore_workstation.sh."""
+    launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    restore_sh = (PROJECT_ROOT / "restore_workstation.sh").read_text(encoding="utf-8")
+
+    # 1. restore_workstation.sh: --force guard & non-clobbering snapshot order (no forced `-int 2`), CLT stub guard
+    assert "--force" in restore_sh
+    assert 'pgrep -f "(exam_proctor_agent' in restore_sh
+    assert "xcode-select -p" in restore_sh
+    assert 'if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then' in restore_sh
+    assert "-int 2" not in restore_sh
+    assert "Headphone unmute 100%" in restore_sh
+    assert '[ "$POLICY_RESTORE_RC" -eq 0 ]' in restore_sh
+
+    # 2. launch_exam_kiosk.sh: volume not forced to 100 before agent snapshots it
+    assert "set volume output volume 100" not in launch_sh
+
+    # 3. launch_exam_kiosk.sh: Xcode CLT stub guard, TERM-before-KILL, Firefox case, Virtual Keyboard cleanup
+    assert "xcode-select -p" in launch_sh
+    assert 'pkill -TERM -ix "$app_proc"' in launch_sh
+    assert 'pkill -KILL -ix "$app_proc"' in launch_sh
+    assert '"Code"' in launch_sh and '"Visual Studio Code"' in launch_sh
+    assert 'pkill -KILL -f "UAI Exam Virtual Keyboard"' in launch_sh
+    assert "stat -f %Su /dev/console" in launch_sh
+    assert 'POLICY_RESTORE_OK' in launch_sh
+
+    # 4. trap '' INT TSTP QUIT placed AFTER Accessibility prompt, just before kiosk loop
+    ax_idx = launch_sh.index("Accessibility permission verified")
+    trap_idx = launch_sh.index("trap '' INT TSTP QUIT")
+    assert trap_idx > ax_idx

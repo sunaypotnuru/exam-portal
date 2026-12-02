@@ -37,7 +37,11 @@ esac
 
 REAL_USER="${SUDO_USER:-}"
 if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
-    REAL_USER="$(logname 2>/dev/null || whoami)"
+    if [ "$PLATFORM" = "macos" ]; then
+        REAL_USER="$(stat -f %Su /dev/console 2>/dev/null || logname 2>/dev/null || whoami)"
+    else
+        REAL_USER="$(logname 2>/dev/null || whoami)"
+    fi
 fi
 REAL_HOME="$(eval echo "~${REAL_USER}" 2>/dev/null || echo "$HOME")"
 run_as_user() {
@@ -91,13 +95,32 @@ echo
 
 # ---- 1. prerequisites ---------------------------------------------------------------
 PY=""
-for cand in python3 python; do
-    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
-        PY="$(command -v "$cand")"; break
+_try_python() {
+    local cand="$1"
+    [ -n "$cand" ] || return 1
+    if [ "$PLATFORM" = "macos" ] && [ "$cand" = "/usr/bin/python3" ]; then
+        xcode-select -p >/dev/null 2>&1 || return 1
     fi
-done
+    "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1
+}
+if [ "$PLATFORM" = "macos" ]; then
+    for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /Library/Frameworks/Python.framework/Versions/3.*/bin/python3; do
+        [ -x "$cand" ] || continue
+        if _try_python "$cand"; then PY="$cand"; break; fi
+    done
+fi
+if [ -z "$PY" ]; then
+    for cand in python3 python; do
+        command -v "$cand" >/dev/null 2>&1 || continue
+        cand_path="$(command -v "$cand")"
+        if _try_python "$cand_path"; then PY="$cand_path"; break; fi
+    done
+fi
 if [ -z "$PY" ]; then
     if [ "$PLATFORM" = "macos" ]; then
+        if ! xcode-select -p >/dev/null 2>&1; then
+            fail "Python 3.8+ is required (stock /usr/bin/python3 triggers an Xcode Command Line Tools installer). Run:  xcode-select --install   (or install from https://www.python.org/downloads/macos/) and run this launcher again."
+        fi
         fail "Python 3.8+ is required. Install it with:  xcode-select --install   (or from python.org), then run this launcher again."
     fi
     fail "Python 3.8+ is required. Install it (e.g. 'sudo apt install python3') and run this launcher again."
@@ -360,12 +383,24 @@ fi
 
 # ---- 7. locate Google Chrome (strictly Chrome only) & close pre-existing unauthorized apps ----
 if [ "$PLATFORM" = "macos" ]; then
-    for app_proc in "Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "ChatGPT" "Claude" "Cursor" "Windsurf" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "zoom.us" "OBS"; do
-        pkill -9 -x "$app_proc" >/dev/null 2>&1 || true
+    MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "ChatGPT" "Claude" "Cursor" "Windsurf" "Code" "Visual Studio Code" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "zoom.us" "OBS")
+    for app_proc in "${MAC_TERM_FIRST[@]}"; do
+        pkill -TERM -ix "$app_proc" >/dev/null 2>&1 || true
     done
+    pkill -TERM -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    sleep 1
+    for app_proc in "${MAC_TERM_FIRST[@]}"; do
+        pkill -KILL -ix "$app_proc" >/dev/null 2>&1 || true
+    done
+    pkill -KILL -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
 else
-    for app_proc in google-chrome chrome chromium chromium-browser microsoft-edge msedge brave firefox opera vivaldi discord slack telegram whatsapp chatgpt claude cursor windsurf anydesk teamviewer rustdesk obs code; do
-        pkill -9 -x "$app_proc" >/dev/null 2>&1 || true
+    LINUX_PREKILL=(google-chrome chrome chromium chromium-browser microsoft-edge msedge brave firefox opera vivaldi discord slack telegram whatsapp chatgpt claude cursor windsurf anydesk teamviewer rustdesk obs code)
+    for app_proc in "${LINUX_PREKILL[@]}"; do
+        pkill -TERM -x "$app_proc" >/dev/null 2>&1 || true
+    done
+    sleep 1
+    for app_proc in "${LINUX_PREKILL[@]}"; do
+        pkill -KILL -x "$app_proc" >/dev/null 2>&1 || true
     done
 fi
 BROWSER=""
@@ -403,29 +438,37 @@ cleanup() {
         sleep 4
         if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
     fi
-    if [ -n "$AGENT_BIN" ]; then
-        sudo "$AGENT_BIN" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
-    elif [ -n "$AGENT" ]; then
-        sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1
+    if [ "$PLATFORM" = "linux" ]; then
+        sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1 || true
+    else
+        pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1 || true
     fi
-    if [ -f "$STATE_DIR/dock_state.json" ]; then
+    POLICY_RESTORE_OK=0
+    if [ -n "$AGENT_BIN" ]; then
+        sudo "$AGENT_BIN" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1 && POLICY_RESTORE_OK=1
+    elif [ -n "$AGENT" ]; then
+        sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy restore --server "$SERVER_URL" --state-dir "$STATE_DIR" >/dev/null 2>&1 && POLICY_RESTORE_OK=1
+    fi
+    if [ "$POLICY_RESTORE_OK" -eq 0 ] || [ -f "$STATE_DIR/dock_state.json" ]; then
         if [ -f "$HERE/restore_workstation.sh" ]; then
             if [ "$EXAM_LAUNCHED" -eq 0 ]; then
-                sudo bash "$HERE/restore_workstation.sh" --keep-logs >/dev/null 2>&1 || true
+                sudo bash "$HERE/restore_workstation.sh" --force --keep-logs >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
             else
-                sudo bash "$HERE/restore_workstation.sh" >/dev/null 2>&1 || true
+                sudo bash "$HERE/restore_workstation.sh" --force >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
             fi
         fi
     fi
     if [ "$PLATFORM" = "macos" ]; then
-        run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+        [ "$POLICY_RESTORE_OK" -eq 1 ] || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
     else
         command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
         command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
-        command -v amixer >/dev/null 2>&1 && sudo amixer -c 0 set Headphone unmute >/dev/null 2>&1 || true
+        command -v amixer >/dev/null 2>&1 && sudo amixer -c 0 set Headphone unmute 100% >/dev/null 2>&1 || true
     fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
+    rm -f /tmp/uai_exam/finished*.flag >/dev/null 2>&1 || true
+    rmdir /tmp/uai_exam >/dev/null 2>&1 || true
     if [ "$EXAM_LAUNCHED" -eq 1 ]; then
         sudo rm -rf "$STATE_DIR" >/dev/null 2>&1 || rm -rf "$STATE_DIR" >/dev/null 2>&1
         for zdir in "$REAL_HOME/Downloads" "$REAL_HOME/Desktop" "$REAL_HOME/Documents" "$HERE" "$(dirname "$HERE")"; do
@@ -433,15 +476,19 @@ cleanup() {
         done
         if [ ! -d "$HERE/.git" ] && [ ! -d "$HERE/backend" ] && [ ! -d "$HERE/client_agent" ] && [ ! -d "$HERE/tests" ]; then
             cd /tmp >/dev/null 2>&1 || true
-            case "$HERE" in
-                "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
-                    rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
-                    ;;
-                *)
-                    rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
-                    rmdir "$HERE" >/dev/null 2>&1 || true
-                    ;;
-            esac
+            if [ "$POLICY_RESTORE_OK" -eq 1 ]; then
+                case "$HERE" in
+                    "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
+                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                        ;;
+                    *)
+                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                        rmdir "$HERE" >/dev/null 2>&1 || true
+                        ;;
+                esac
+            else
+                echo "[WARN] Policy restore was incomplete; keeping $HERE/restore_workstation.sh for manual recovery."
+            fi
         fi
     else
         echo "[INFO] Preserving installer files and agent log ($STATE_DIR/agent.log) for troubleshooting."
@@ -450,7 +497,6 @@ cleanup() {
 }
 trap 'cleanup; exit 0' HUP TERM
 trap 'cleanup' EXIT
-trap '' INT TSTP QUIT   # the candidate cannot abort the launcher with Ctrl+C / Ctrl+Z
 
 # ---- 9. lock-down ------------------------------------------------------------------------------------------
 echo "[SECURITY] Enforcing browser security policies..."
@@ -461,19 +507,15 @@ else
     sudo env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --policy apply --server "$SERVER_URL" --state-dir "$STATE_DIR" || echo "[WARN] Browser policies could not be applied."
 fi
 
-# Audio Jack & Speaker Output Enforcement (Forces internal speakers at 100% volume)
-# Note: Dock, Mission Control, gsettings workspaces & xinput trackpad gestures are snapshotted & locked inside PosixWatchdog._dock_lock() so pre-exam values are preserved cleanly without poisoning dock_state.json.
-if [ "$PLATFORM" = "macos" ]; then
-    run_as_user osascript -e 'set volume output volume 100 without output muted' >/dev/null 2>&1 || true
-else
+# Note: Audio volume snapshotting & 100% enforcement, Dock, Mission Control, gsettings workspaces & xinput trackpad
+# are all snapshotted first and locked inside PosixWatchdog so pre-exam volume & prefs are preserved cleanly.
+if [ "$PLATFORM" != "macos" ]; then
     run_as_user pactl set-sink-port @DEFAULT_SINK@ analog-output-speaker >/dev/null 2>&1 || true
     amixer -c 0 set Headphone mute 0% >/dev/null 2>&1 || true
-    amixer -c 0 set Speaker unmute 100% >/dev/null 2>&1 || true
-    amixer -c 0 set Master unmute 100% >/dev/null 2>&1 || true
+    amixer -c 0 set Speaker unmute >/dev/null 2>&1 || true
 fi
 
 if [ "$PLATFORM" = "macos" ]; then
-    trap - INT
     IS_TRUSTED="0"
     run_agent --check-ax >/dev/null 2>&1 && IS_TRUSTED="1"
     while [ "$IS_TRUSTED" != "1" ]; do
@@ -491,7 +533,6 @@ if [ "$PLATFORM" = "macos" ]; then
             echo "[ERROR] Accessibility permission is still NOT granted. Keyboard lock cannot be enforced."
         fi
     done
-    trap '' INT TSTP QUIT
     echo "[SECURITY] Accessibility permission verified."
 fi
 
@@ -537,6 +578,7 @@ if ! kill -0 "$AGENT_PID" 2>/dev/null; then
 fi
 
 # ---- 10. kiosk browser loop ----------------------------------------------------------------------------------------
+trap '' INT TSTP QUIT   # prevent background Ctrl+C / Ctrl+Z aborts once the kiosk exam loop starts
 EXAM_LAUNCHED=1
 KIOSK_URL="${SERVER_URL}?kiosk=1&lab=${LAB_ID}&roll=${ROLL}"
 rm -rf "$PROFILE_DIR" >/dev/null 2>&1

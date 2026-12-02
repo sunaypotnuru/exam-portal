@@ -965,7 +965,6 @@ def test_deadline_auto_submit(client, fac):
     import main
 
     main._monitor_tick(True)
-    st = client.get(f"/api/faculty/slots/{slot['id']}/candidates", headers=fac).json()[
-        "candidates"
-    ][0]
+    cands = client.get(f"/api/faculty/slots/{slot['id']}/candidates", headers=fac).json()["candidates"]
+    st = next(c for c in cands if c["roll_number"] == "UAITEST000")
     assert st["status"] == "SUBMITTED" and st["submit_mode"] == "TIMEOUT"

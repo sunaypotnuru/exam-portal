@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import hashlib
 import json
 import os
 import platform
@@ -826,9 +827,31 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
     """Writes the lockdown policies. Needs root. Returns the list of paths written."""
     policy = build_browser_policy(server_url)
     written: List[str] = []
+    state_file = os.path.join(state_dir, "policy_state.json")
+    existing_backups: Dict[str, str] = {}
+    if os.path.isfile(state_file):
+        try:
+            with open(state_file, encoding="utf-8") as fh:
+                existing_backups = dict(json.load(fh).get("backups") or {})
+        except (OSError, ValueError):
+            existing_backups = {}
+
+    backup_dir = os.path.join(state_dir, "policy_backups")
+    backups: Dict[str, str] = dict(existing_backups)
+
+    def _backup_existing(target_path: str) -> None:
+        if target_path in backups or not os.path.isfile(target_path):
+            return
+        os.makedirs(backup_dir, exist_ok=True)
+        digest = hashlib.sha256(target_path.encode("utf-8")).hexdigest()[:16]
+        bak_path = os.path.join(backup_dir, f"{digest}.bak")
+        shutil.copy2(target_path, bak_path)
+        backups[target_path] = bak_path
+
     if IS_MAC:
         for path in MAC_POLICY_PLISTS:
             os.makedirs(os.path.dirname(path), exist_ok=True)
+            _backup_existing(path)
             with open(path, "wb") as fh:
                 plistlib.dump(policy, fh)
             os.chmod(path, 0o644)
@@ -842,35 +865,60 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
                 continue
             os.makedirs(d, exist_ok=True)
             path = os.path.join(d, POLICY_FILE)
+            _backup_existing(path)
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(policy, fh, indent=2)
             os.chmod(path, 0o644)
             written.append(path)
     os.makedirs(state_dir, exist_ok=True)
-    with open(os.path.join(state_dir, "policy_state.json"), "w", encoding="utf-8") as fh:
-        json.dump({"written": written, "at": time.time()}, fh)
+    with open(state_file, "w", encoding="utf-8") as fh:
+        json.dump({"written": written, "backups": backups, "at": time.time()}, fh)
     return written
 
 
 def policy_restore(state_dir: str = "") -> List[str]:
-    """Removes every policy file this agent could have written (state file + well-known paths)."""
+    """Removes every policy file this agent wrote, or restores any pre-existing MDM policy backup."""
     targets: Set[str] = set(MAC_POLICY_PLISTS if IS_MAC else ())
     targets.update(os.path.join(d, POLICY_FILE) for d in LINUX_POLICY_DIRS)
+    backups: Dict[str, str] = {}
     state_file = os.path.join(state_dir, "policy_state.json") if state_dir else ""
     if state_file and os.path.isfile(state_file):
         try:
             with open(state_file, encoding="utf-8") as fh:
-                targets.update(json.load(fh).get("written", []))
+                state_data = json.load(fh)
+            targets.update(state_data.get("written", []))
+            backups = dict(state_data.get("backups") or {})
         except (OSError, ValueError):
             pass
     removed = []
     for path in targets:
-        if os.path.isfile(path):
+        bak = backups.get(path)
+        if bak and os.path.isfile(bak):
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                shutil.copy2(bak, path)
+                os.unlink(bak)
+                removed.append(path)
+            except OSError:
+                pass
+        elif os.path.isfile(path):
             try:
                 os.unlink(path)
                 removed.append(path)
             except OSError:
                 pass
+    if state_file and os.path.isfile(state_file):
+        try:
+            os.unlink(state_file)
+        except OSError:
+            pass
+    backup_dir = os.path.join(state_dir, "policy_backups") if state_dir else ""
+    if backup_dir and os.path.isdir(backup_dir):
+        try:
+            if not os.listdir(backup_dir):
+                os.rmdir(backup_dir)
+        except OSError:
+            pass
     if IS_MAC and removed:
         _run(["killall", "cfprefsd"])
     return removed
@@ -1990,8 +2038,14 @@ def _make_watchdog_class():
             self._dock_saved: Dict[str, Optional[str]] = {}
             self._stop_lock = threading.Lock()
             self._posix_stopped = False
+            vol_file = os.path.join(self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam"), "volume_state.json")
             try:
-                if self._pos_audio.available():
+                if os.path.isfile(vol_file):
+                    with open(vol_file, encoding="utf-8") as vfh:
+                        vd = json.load(vfh)
+                    if "level" in vd:
+                        self._pos_vol = (float(vd["level"]), bool(vd.get("muted", False)))
+                if self._pos_vol is None and self._pos_audio.available():
                     self._pos_vol = self._pos_audio.get()
             except Exception:
                 self._pos_vol = None
@@ -2647,8 +2701,23 @@ def _make_watchdog_class():
             state_dir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
             try:
                 os.makedirs(state_dir, exist_ok=True)
-                with open(os.path.join(state_dir, "dock_state.json"), "w") as fh:
-                    json.dump(self._dock_saved, fh)
+                dock_file = os.path.join(state_dir, "dock_state.json")
+                if os.path.isfile(dock_file):
+                    try:
+                        with open(dock_file, encoding="utf-8") as efh:
+                            existing_dock = json.load(efh)
+                        if isinstance(existing_dock, dict) and existing_dock:
+                            self._dock_saved = existing_dock
+                    except (OSError, ValueError):
+                        with open(dock_file, "w", encoding="utf-8") as fh:
+                            json.dump(self._dock_saved, fh)
+                else:
+                    with open(dock_file, "w", encoding="utf-8") as fh:
+                        json.dump(self._dock_saved, fh)
+                vol_file = os.path.join(state_dir, "volume_state.json")
+                if self._pos_vol is not None and not os.path.exists(vol_file):
+                    with open(vol_file, "w", encoding="utf-8") as vfh:
+                        json.dump({"level": float(self._pos_vol[0]), "muted": bool(self._pos_vol[1])}, vfh)
             except OSError:
                 pass
 
@@ -2695,8 +2764,14 @@ def _make_watchdog_class():
                     except Exception:
                         pass
                     self._pos_vol = None
+                    try:
+                        vol_file = os.path.join(self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam"), "volume_state.json")
+                        if os.path.isfile(vol_file):
+                            os.unlink(vol_file)
+                    except OSError:
+                        pass
                 if IS_LINUX and _have("amixer"):
-                    _run(["amixer", "-c", "0", "set", "Headphone", "unmute"])
+                    _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
                 self._dock_restore()
 
     return PosixWatchdog
@@ -2802,23 +2877,42 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
     return ok
 
 
-def restore_posix_dock_state(state_dir: str) -> None:
-    """Restore Dock, Trackpad, GNOME gsettings, xinput, and unmapped panels from dock_state.json."""
+def restore_posix_dock_state(state_dir: str) -> bool:
+    """Restore Dock, Trackpad, GNOME gsettings, xinput, unmapped panels, and saved volume. Returns True cleanly."""
+    ok = True
+    vol_file = os.path.join(state_dir, "volume_state.json")
+    if os.path.isfile(vol_file):
+        try:
+            with open(vol_file, encoding="utf-8") as vfh:
+                vdata = json.load(vfh)
+            audio = AudioPosix()
+            if audio.available() and "level" in vdata:
+                audio.set(float(vdata["level"]), bool(vdata.get("muted", False)))
+            os.unlink(vol_file)
+        except Exception:
+            pass
+
     dock_file = os.path.join(state_dir, "dock_state.json")
     if not os.path.isfile(dock_file):
-        return
+        return True
     try:
         with open(dock_file, encoding="utf-8") as fh:
             saved = json.load(fh)
     except (OSError, ValueError):
-        return
+        return False
     if not saved:
-        return
-    if _apply_posix_dock_restore(saved) or os.environ.get("PYTEST_CURRENT_TEST"):
         try:
             os.unlink(dock_file)
         except OSError:
             pass
+        return True
+    ok = _apply_posix_dock_restore(saved)
+    if ok or os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            os.unlink(dock_file)
+        except OSError:
+            pass
+    return ok
 
 
 def make_watchdog(*args, **kwargs):
@@ -2833,10 +2927,10 @@ def run_policy(action: str, server: str, state_dir: str) -> int:
     if action == "apply":
         paths = policy_apply(server, state_dir)
         print(f"[POLICY] Browser lockdown applied ({len(paths)} file(s)).")
-    else:
-        paths = policy_restore(state_dir)
-        restore_posix_dock_state(state_dir)
-        if IS_LINUX and _have("amixer"):
-            _run(["amixer", "-c", "0", "set", "Headphone", "unmute"])
-        print(f"[POLICY] Browser lockdown & desktop state removed ({len(paths)} file(s)).")
-    return 0
+        return 0
+    paths = policy_restore(state_dir)
+    dock_ok = restore_posix_dock_state(state_dir)
+    if IS_LINUX and _have("amixer"):
+        _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
+    print(f"[POLICY] Browser lockdown & desktop state removed ({len(paths)} file(s)).")
+    return 0 if dock_ok else 1

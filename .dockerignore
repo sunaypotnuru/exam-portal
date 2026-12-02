@@ -19,6 +19,7 @@ _to_delete
 !RESTORE_STUDENT_LAPTOP.bat
 !pre_exam_check.bat
 !stop_server.bat
+!SETUP_GPU_DOCKER.bat
 !client_agent/*.bat
 .agents/
 screenshots/
