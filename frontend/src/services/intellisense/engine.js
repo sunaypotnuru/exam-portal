@@ -331,19 +331,21 @@ export function computeMatchRank(query, label, isLocalScope = false) {
   if (subIdx !== -1) {
     return { matched: true, tier: isLocalScope ? 0 : 4, subScore: subIdx * 10 + label.length };
   }
-  // Fuzzy subsequence
-  let qi = 0;
-  let gapScore = 0;
-  let lastPos = -1;
-  for (let i = 0; i < lLower.length && qi < qLower.length; i++) {
-    if (lLower[i] === qLower[qi]) {
-      if (lastPos !== -1) gapScore += (i - lastPos - 1);
-      lastPos = i;
-      qi++;
+  // Fuzzy subsequence (only for 3+ chars so 1-2 char prefixes like 'im' stay crisp like VS Code)
+  if (qLower.length >= 3) {
+    let qi = 0;
+    let gapScore = 0;
+    let lastPos = -1;
+    for (let i = 0; i < lLower.length && qi < qLower.length; i++) {
+      if (lLower[i] === qLower[qi]) {
+        if (lastPos !== -1) gapScore += (i - lastPos - 1);
+        lastPos = i;
+        qi++;
+      }
     }
-  }
-  if (qi === qLower.length) {
-    return { matched: true, tier: isLocalScope ? 0 : 4, subScore: 200 + gapScore + label.length };
+    if (qi === qLower.length) {
+      return { matched: true, tier: isLocalScope ? 0 : 4, subScore: 200 + gapScore + label.length };
+    }
   }
   return { matched: false, tier: 9, subScore: 9999 };
 }

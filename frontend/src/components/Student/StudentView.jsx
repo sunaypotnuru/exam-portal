@@ -43,6 +43,10 @@ const LANG_OPTIONS = [
   { id: 'typescript', label: 'TypeScript', ext: 'ts' },
   { id: 'go', label: 'Go', ext: 'go' },
   { id: 'rust', label: 'Rust', ext: 'rs' },
+  { id: 'php', label: 'PHP', ext: 'php' },
+  { id: 'ruby', label: 'Ruby', ext: 'rb' },
+  { id: 'r', label: 'R (Rscript)', ext: 'r' },
+  { id: 'bash', label: 'Bash / Shell', ext: 'sh' },
   { id: 'sql', label: 'SQL (RDBMS)', ext: 'sql' },
 ];
 
@@ -55,6 +59,10 @@ const LANG_TEMPLATES = {
   typescript: '// TypeScript Solution\nfunction main(): void {\n    // Write your solution here\n}\nmain();\n',
   go: 'package main\n\nimport "fmt"\n\nfunc main() {\n    // Write your solution here\n    fmt.Println("Running")\n}\n',
   rust: 'fn main() {\n    // Write your solution here\n}\n',
+  php: "<?php\n// PHP Solution\n",
+  ruby: "# Ruby Solution\n",
+  r: "# R Solution\n",
+  bash: "#!/usr/bin/env bash\n# Bash Solution\n",
   sql: '-- SQL Solution\nSELECT 1;\n',
 };
 
@@ -67,6 +75,10 @@ const LANG_MAIN_FILES = {
   typescript: 'solution.ts',
   go: 'main.go',
   rust: 'main.rs',
+  php: 'solution.php',
+  ruby: 'solution.rb',
+  r: 'solution.R',
+  bash: 'solution.sh',
   sql: 'solution.sql',
 };
 const ext = (p) => (p || '').split('.').pop().toLowerCase();
