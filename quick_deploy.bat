@@ -59,6 +59,8 @@ if exist "%~dp0.env" (
         for /f "tokens=1 delims=# " %%p in ("%%~b") do if not "%%p"=="" set "EXAM_PORT=%%p"
     )
 )
+powershell -NoProfile -Command "if ($env:EXAM_PORT -match '^\d+$' -and [int]$env:EXAM_PORT -ge 1 -and [int]$env:EXAM_PORT -le 65535) { exit 0 } else { exit 1 }" >nul 2>&1
+if %errorLevel% neq 0 set "EXAM_PORT=8080"
 
 echo.
 echo [STEP 2/5] Configuring Windows Firewall...

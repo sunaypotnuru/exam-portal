@@ -13,6 +13,15 @@ const lang = (p) => ({
   sql: 'sql', html: 'html', htm: 'html', css: 'css', sh: 'shell', bash: 'shell',
   r: 'r', json: 'json', md: 'markdown', xml: 'xml', yaml: 'yaml', yml: 'yaml',
 }[(p || '').split('.').pop().toLowerCase()] || 'plaintext');
+const genId = (prefix) => {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+    }
+  } catch { /* ignore */ }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+};
+
 const MATCH = [['exact', 'Exact (trailing spaces ignored)'], ['ignore_whitespace', 'Ignore all whitespace'], ['ignore_case', 'Ignore case'], ['contains', 'Output contains'], ['regex', 'Regular expression']];
 
 function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, onReload, onDirtyChange }) {
@@ -103,7 +112,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
     });
     e.target.value = '';
   };
-  const addTest = () => upd({ test_cases: [...draft.test_cases, { id: `t${Date.now().toString(36)}`, name: `Test ${draft.test_cases.length + 1}`, entry_file: draft.files[0]?.file_path || '', stdin: '', expected_output: '', match: 'exact', hidden: false, marks: 5 }] });
+  const addTest = () => upd({ test_cases: [...draft.test_cases, { id: genId('t'), name: `Test ${draft.test_cases.length + 1}`, entry_file: draft.files[0]?.file_path || '', stdin: '', expected_output: '', match: 'exact', hidden: false, marks: 5 }] });
 
   const save = async () => {
     setBusy(true);
@@ -184,7 +193,14 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
                         Binary document stored securely. Students can view and reference this PDF in their interactive viewer during the exam.
                       </p>
                       {cur.file_content?.startsWith('data:application/pdf') && (
-                        <iframe src={cur.file_content} style={{ width: '100%', height: 240, border: '1px solid #cbd5e1', borderRadius: 6 }} title="PDF Preview" />
+                        <object
+                          data={cur.file_content}
+                          type="application/pdf"
+                          style={{ width: '100%', height: 240, border: '1px solid #cbd5e1', borderRadius: 6 }}
+                          aria-label="PDF Preview"
+                        >
+                          <p className="f-muted">PDF preview unavailable in this browser.</p>
+                        </object>
                       )}
                     </div>
                   ) : /\.(png|jpe?g|gif|webp|bmp)$/i.test(cur.file_path) && String(cur.file_content || '').startsWith('data:') ? (
@@ -324,7 +340,7 @@ function MCQPaperSetEditor({ slot, active, initialSet, frozen, onSaved, onReload
 
   const addQuestion = (defaultSec = 'Section A') => {
     const newQ = {
-      id: `q${Date.now().toString(36)}`,
+      id: genId('q'),
       question: '',
       code_snippet: '',
       options: [

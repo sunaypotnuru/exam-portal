@@ -8,7 +8,7 @@ const API = '/api';
 
 // Inside the kiosk launcher the browser profile is private to the exam, so store the kiosk
 // session flag in sessionStorage (window/tab scoped) rather than mutating localStorage forever.
-const IS_KIOSK = (() => {
+const _IS_KIOSK = (() => {
   try {
     if (new URLSearchParams(window.location.search).get('kiosk') === '1') {
       sessionStorage.setItem('uai_kiosk', '1');
@@ -17,7 +17,7 @@ const IS_KIOSK = (() => {
     return sessionStorage.getItem('uai_kiosk') === '1';
   } catch { return false; }
 })();
-const area = () => (IS_KIOSK ? localStorage : sessionStorage);
+const area = () => sessionStorage;
 
 const store = {
   get(key) { try { return area().getItem(key); } catch { return null; } },
@@ -244,7 +244,7 @@ async function request(kind, method, path, body, opts = {}) {
   }
   if (kind === 'student' || path === '/student/login') {
     const br = detectBrowser();
-    headers['X-Client-Browser'] = br.allowed ? 'chrome' : `blocked:${br.name}`;
+    headers['X-Client-Browser'] = br.allowed ? 'chrome' : `non-chrome:${br.name}`;
   }
   if (token) headers.Authorization = `Bearer ${token}`;
   let payload;
@@ -283,6 +283,39 @@ export function wsUrl(path, params = {}) {
   return `${proto}://${window.location.host}${path}${qs ? `?${qs}` : ''}`;
 }
 
+async function _fetchBlob(kind, path, { signal, fallbackError = 'Download failed' } = {}) {
+  const token = kind === 'student' ? tokens.student() : tokens.faculty();
+  const res = await fetch(`${API}${path}`, {
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    signal,
+  });
+  if (!res.ok) {
+    let detail = `${fallbackError} (${res.status})`;
+    try {
+      const json = await res.json();
+      if (json?.detail) detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail);
+    } catch { /* ignore */ }
+    if (res.status === 401) window.dispatchEvent(new CustomEvent(`uai:${kind}-unauthorized`, { detail }));
+    throw new ApiError(res.status, detail);
+  }
+  return { blob: await res.blob(), disposition: res.headers.get('Content-Disposition') || '' };
+}
+
+function _triggerBlobDownload(blob, disposition, fallbackName = 'download') {
+  let filename = fallbackName;
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  if (match && match[1]) filename = match[1].trim();
+  const blobUrl = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
+  return filename;
+}
+
 export function downloadUrl(path) {
   const t = tokens.faculty();
   return `${API}${path}${path.includes('?') ? '&' : '?'}token=${enc(t || '')}`;
@@ -313,6 +346,16 @@ export const studentApi = {
   sqlReset: () => s('POST', '/student/sql/reset'),
   artifacts: () => s('GET', '/student/artifacts'),
   artifactUrl: (filePath) => `${API}/student/artifacts/${encodeURIComponent(filePath).replace(/%2F/g, '/')}?token=${enc(tokens.student() || '')}`,
+  fetchArtifactBlobUrl: async (filePath, v = '', signal) => {
+    const cleanPath = `/student/artifacts/${encodeURIComponent(filePath).replace(/%2F/g, '/')}${v ? `?v=${enc(v)}` : ''}`;
+    const { blob } = await _fetchBlob('student', cleanPath, { signal, fallbackError: 'Artifact fetch failed' });
+    return window.URL.createObjectURL(blob);
+  },
+  downloadArtifact: async (filePath, fallbackName) => {
+    const cleanPath = `/student/artifacts/${encodeURIComponent(filePath).replace(/%2F/g, '/')}`;
+    const { blob, disposition } = await _fetchBlob('student', cleanPath, { fallbackError: 'Artifact download failed' });
+    return _triggerBlobDownload(blob, disposition, fallbackName || filePath.split('/').pop() || 'artifact');
+  },
   kioskUrl: (os = 'windows') => `${API}/student/kiosk-launcher?os=${enc(os)}&token=${enc(tokens.student() || '')}`,
   kioskZipUrl: (os = 'windows') => `${API}/student/kiosk-zip?os=${enc(os)}&token=${enc(tokens.student() || '')}`,
   platforms: () => request(null, 'GET', '/public/platforms'),
@@ -439,7 +482,15 @@ export const facultyApi = {
   candFiles: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/files`),
   candSnapshots: (id, roll, file) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshots${file ? `?file_path=${enc(file)}` : ''}`),
   candSnapshotUrl: (id, roll, type = 'latest', timestamp) =>
-    downloadUrl(`/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot?snapshot_type=${enc(type)}&t=${timestamp || Date.now()}`),
+    `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot?snapshot_type=${enc(type)}&t=${timestamp || Date.now()}`,
+  downloadFile: async (path, fallbackName = 'download') => {
+    const { blob, disposition } = await _fetchBlob('faculty', path, { fallbackError: 'Download failed' });
+    return _triggerBlobDownload(blob, disposition, fallbackName);
+  },
+  fetchBlobUrl: async (path, signal) => {
+    const { blob } = await _fetchBlob('faculty', path, { signal, fallbackError: 'Fetch failed' });
+    return window.URL.createObjectURL(blob);
+  },
   candSnapshotInfo: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/snapshot-info`),
   candTelemetry: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/telemetry`),
   evaluate: (id, roll, force = false) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/evaluate${force ? '?force=true' : ''}`),

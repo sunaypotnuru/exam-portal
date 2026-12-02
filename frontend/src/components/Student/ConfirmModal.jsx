@@ -17,10 +17,7 @@ export default function ConfirmModal({
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        onConfirm();
+        e.stopPropagation();
         onClose();
       }
     };
@@ -53,6 +50,8 @@ export default function ConfirmModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       style={{
         position: 'fixed',
         inset: 0,

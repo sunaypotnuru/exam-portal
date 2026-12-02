@@ -11,6 +11,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { bundle } from '../../services/webviewUtils';
+import { studentApi } from '../../services/api';
 
 const VIEWPORTS = {
   responsive: { id: 'responsive', label: 'Full', icon: Monitor, width: null, height: null },
@@ -42,11 +43,77 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
     return () => ro.disconnect();
   }, []);
 
+  const [imageBlobMap, setImageBlobMap] = useState({});
+  const blobUrlsRef = useRef({});
+
+  const referencedImgsKey = useMemo(() => {
+    const imgs = [];
+    const imgRe = /<img[^>]+src=["']([^"':]+(?:\.png|\.jpg|\.jpeg|\.svg|\.gif|\.webp))["']/gi;
+    let m;
+    while ((m = imgRe.exec(htmlContent || '')) !== null) {
+      const k = m[1].replace(/^(\.\/|\/)/, '');
+      if (!imgs.includes(k)) imgs.push(k);
+    }
+    return imgs.sort().join('\0');
+  }, [htmlContent]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(blobUrlsRef.current).forEach((u) => window.URL.revokeObjectURL(u));
+      blobUrlsRef.current = {};
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const ac = new AbortController();
+    const stagedUrls = [];
+    if (!referencedImgsKey) {
+      Promise.resolve().then(() => {
+        if (!alive) return;
+        const prev = blobUrlsRef.current;
+        blobUrlsRef.current = {};
+        if (Object.keys(prev).length) {
+          setImageBlobMap({});
+          Object.values(prev).forEach((u) => window.URL.revokeObjectURL(u));
+        }
+      });
+      return () => { alive = false; };
+    }
+    const imgs = referencedImgsKey.split('\0');
+    Promise.all(
+      imgs.map(async (k) => {
+        try {
+          const url = await studentApi.fetchArtifactBlobUrl(k, String(key), ac.signal);
+          stagedUrls.push(url);
+          return [k, url];
+        } catch {
+          return null;
+        }
+      })
+    ).then((pairs) => {
+      if (!alive) {
+        stagedUrls.forEach((u) => window.URL.revokeObjectURL(u));
+        return;
+      }
+      const next = {};
+      pairs.forEach((p) => { if (p) next[p[0]] = p[1]; });
+      const prev = blobUrlsRef.current;
+      blobUrlsRef.current = next;
+      setImageBlobMap(next);
+      Object.values(prev).forEach((u) => window.URL.revokeObjectURL(u));
+    });
+    return () => {
+      alive = false;
+      ac.abort();
+    };
+  }, [referencedImgsKey, key]);
+
   const doc = useMemo(() => {
     // Re-bundle when key changes on reload
     void key;
-    return bundle(htmlContent || '', files, theme, activeFile);
-  }, [htmlContent, files, key, theme, activeFile]);
+    return bundle(htmlContent || '', files, theme, activeFile, referencedImgsKey ? imageBlobMap : {});
+  }, [htmlContent, files, key, theme, activeFile, referencedImgsKey, imageBlobMap]);
 
   const currentVp = VIEWPORTS[preset] || VIEWPORTS.responsive;
   const isFixed = currentVp.width !== null;

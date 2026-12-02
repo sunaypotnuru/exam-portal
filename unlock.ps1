@@ -151,7 +151,10 @@ public class Win32Unlock {
             SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), pTk, 3);
             Marshal.FreeHGlobal(pTk);
 
-            SystemParametersInfoW(0x0057, 0, IntPtr.Zero, 3);
+            IntPtr pGv = Marshal.AllocHGlobal(4);
+            Marshal.WriteInt32(pGv, 0x1F);
+            SystemParametersInfoW(0x201B, 0, pGv, 3);
+            Marshal.FreeHGlobal(pGv);
             SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3);
             LockSetForegroundWindow(2);
             foreach (var cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "StartMenuExperienceHost", "MultitaskingViewFrame", "TaskSwitcherWnd", "Shell_Flyout", "TopLevelWindowForOverflowXamlIsland" }) {

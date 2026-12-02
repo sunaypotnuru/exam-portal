@@ -3,7 +3,7 @@ import { Download, FlaskConical, FileSpreadsheet, ShieldCheck, ShieldX, Upload, 
 import { CandidateStatus, SetBadge, Empty, Modal } from '../../common';
 import { useAsync, useToast, fmtDateTime } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
-import { facultyApi, downloadUrl } from '../../../../services/api';
+import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
 export default function ResultsTab({ slot, editor, user }) {
@@ -135,9 +135,9 @@ export default function ResultsTab({ slot, editor, user }) {
         <div className="f-toolbar-left"><span className="f-muted">{submitted} of {rows.length} sealed</span></div>
         <div className="f-toolbar-right">
           {editor && <button className="f-btn sm" onClick={evaluateAll} disabled={busy || !submitted}><FlaskConical size={14} /> {busy ? 'Evaluating…' : 'Evaluate all (incl. hidden tests)'}</button>}
-          <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/results.csv`)}><Download size={14} /> CSV</a>
-          <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Excel</a>
-          <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Full archive</a>
+          <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.csv`, `${slot.exam_lab_id}_results.csv`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> CSV</button>
+          <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={14} /> Excel</button>
+          <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/export.zip`, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> Full archive</button>
           <button className="f-btn sm" onClick={() => fileRef.current?.click()}><Upload size={14} /> Verify evidence file</button>
           <input ref={fileRef} type="file" accept=".py,.txt" hidden onChange={onVerify} />
           <div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -230,7 +230,7 @@ export default function ResultsTab({ slot, editor, user }) {
                         </button>
                       )}
                       {c.status !== 'REGISTERED' && <button className="f-icon-btn" title="Open" onClick={() => { setOpenTab(defaultTab); setOpen(c.roll_number); }}><Eye size={15} /></button>}
-                      {s && <a className="f-icon-btn" title="Download sealed evidence" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${c.roll_number}/evidence`)}><Download size={15} /></a>}
+                      {s && <button className="f-icon-btn" title="Download sealed evidence" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/candidates/${c.roll_number}/evidence`, `${c.roll_number}_evidence.py`).catch((e) => toast(e.message, 'error'))}><Download size={15} /></button>}
                     </td>
                   </tr>
                 );

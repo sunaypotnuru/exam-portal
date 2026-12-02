@@ -94,12 +94,13 @@ function Profile({ user, setUser, onLogout }) {
   }, []);
 
   const parseNamePrefix = (name = '') => {
+    const clean = String(name || '').trim();
     for (const p of PREFIX_OPTIONS) {
-      if (name.startsWith(p + ' ')) {
-        return { prefix: p, clean: name.slice(p.length + 1) };
+      if (clean.toLowerCase().startsWith(p.toLowerCase() + ' ')) {
+        return { prefix: p, clean: clean.slice(p.length + 1).trimStart() };
       }
     }
-    return { prefix: 'Dr.', clean: name };
+    return { prefix: 'Dr.', clean };
   };
 
   const parsed = parseNamePrefix(user?.full_name || '');

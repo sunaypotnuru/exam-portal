@@ -20,13 +20,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import random
 import re
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from config import (
     MAX_FILE_SIZE_KB,
@@ -39,7 +40,7 @@ from config import (
     SUPER_ADMIN_NAME,
     SUPER_ADMIN_PASSWORD,
 )
-from database import parse_ts, repo, utcnow, ConflictError
+from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
 from evidence_packager import package_draft_files
 from grading import output_matches, public_view, sanitize_test_cases, similarity_report
@@ -189,6 +190,36 @@ def set_codes(n: int) -> List[str]:
     ]
 
 
+_NOTIFY_BLOCKED_EVENTS = frozenset(
+    {
+        "FUNCTION_KEY_ATTEMPT",
+        "KEYBOARD_TRAP_BLOCKED",
+        "KEYBOARD_TRAP",
+        "TAB_SWITCH_ATTEMPT",
+        "WINDOWS_KEY_ATTEMPT",
+        "BROWSER_SHORTCUT_BLOCKED",
+        "PASTE_BLOCKED",
+        "CLIPBOARD_PASTE_BLOCKED",
+        "COPY_BLOCKED",
+        "DROP_BLOCKED",
+        "SELECT_ALL_BLOCKED",
+        "CONTEXT_MENU",
+        "DEVTOOLS_ATTEMPT",
+        "SCREENSHOT_ATTEMPT",
+        "TASK_MANAGER_ATTEMPT",
+        "PRINT_ATTEMPT",
+    }
+)
+
+
+_NOTIFY_BLOCKED_DEFAULTS = {
+    "FUNCTION_KEY_ATTEMPT": "Function keys are restricted during the exam.",
+    "KEYBOARD_TRAP_BLOCKED": "Restricted system shortcut blocked during the exam.",
+    "KEYBOARD_TRAP": "Restricted shortcut blocked during the exam.",
+    "CLIPBOARD_PASTE_BLOCKED": "Pasting external content is disabled during the exam.",
+}
+
+
 # =============================================================================
 # Telemetry catalogue: (severity, strike points, human label)
 # =============================================================================
@@ -330,6 +361,13 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "AGENT_IP_MISMATCH": ("INFO", 0, "Rejected agent request from mismatched IP"),
     "INCIDENT_REPORT": ("INFO", 0, "Faculty incident report recorded"),
     "INCIDENT_NOTE": ("INFO", 0, "Faculty incident note recorded"),
+    "IN_PERSON_WORKSTATION_UNLOCKED": ("INFO", 0, "Workstation unlocked in person"),
+    "FACULTY_OVERRIDE_VIVA": ("INFO", 0, "Viva authorized via faculty override"),
+    "FACULTY_OVERRIDE_SUBMIT": ("INFO", 0, "Submission authorized via faculty override"),
+    "FACULTY_OVERRIDE_UNLOCK": ("INFO", 0, "Workstation unlock authorized via faculty override"),
+    "SQL_DATABASE_RESET": ("INFO", 0, "Candidate reset SQL workspace database"),
+    "EMERGENCY_EVACUATE": ("INFO", 0, "Emergency workstation evacuation ordered"),
+    "INVALID_UNLOCK_PASSWORD": ("MEDIUM", 1, "Wrong workstation unlock password entered"),
 }
 SEVERITY_ORDER = ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
 _EVENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,47}$")
@@ -355,11 +393,22 @@ _SERVER_ONLY_EVENTS = frozenset({
     "FINGERPRINT_CHANGED",
     "SESSION_RESUMED",
     "INVALID_ASSISTANT_PASSWORD",
+    "INVALID_UNLOCK_PASSWORD",
     "ACTION_WHILE_LOCKED",
     "MESSAGE_SENT",
     "FACULTY_OVERRIDE_VIVA",
     "FACULTY_OVERRIDE_SUBMIT",
     "FACULTY_OVERRIDE_UNLOCK",
+    "IN_PERSON_WORKSTATION_UNLOCKED",
+    "SQL_DATABASE_RESET",
+    "EMERGENCY_EVACUATE",
+    "FACULTY_WARNING",
+    "INVIGILATOR_WARNING",
+    "INCIDENT_REPORT",
+    "INCIDENT_NOTE",
+    "VIRTUAL_MACHINE_BLOCKED",
+    "IP_MISMATCH_BLOCKED",
+    "AGENT_IP_MISMATCH",
 })
 
 # Roll numbers are embedded in batch files (kiosk launcher), SQL identifiers,
@@ -402,6 +451,7 @@ class ExamService:
         self._eval_locks_guard = threading.Lock()
         self._eval_sem: Optional[Any] = None
         self._event_throttle: Dict[Tuple[str, str, str], float] = {}
+        self._blocked_notify_throttle: Dict[Tuple[str, str, bool], float] = {}
         self._throttle_lock = threading.Lock()
         self._last_snapshot: Dict[Tuple[str, str, str], Tuple[float, int]] = {}
         self._snapshot_lock = threading.Lock()
@@ -1280,15 +1330,28 @@ class ExamService:
             if len(batch) < 5000:
                 break
             draft_offset += 5000
-        for cand in repo.select("candidates", {"slot_id": slot["id"]}, limit=5000):
-            if cand["status"] == "SUBMITTED":
-                continue
-            if (
-                cand["status"] == "REGISTERED"
-                and cand["roll_number"] not in drafts_rolls
-            ):
-                continue  # never started → nothing to seal (shown as ABSENT)
-            to_seal.append(cand)
+        cand_offset = 0
+        while True:
+            cand_batch = repo.select(
+                "candidates",
+                {"slot_id": slot["id"]},
+                limit=5000,
+                offset=cand_offset,
+            )
+            if not cand_batch:
+                break
+            for cand in cand_batch:
+                if cand["status"] == "SUBMITTED":
+                    continue
+                if (
+                    cand["status"] == "REGISTERED"
+                    and cand["roll_number"] not in drafts_rolls
+                ):
+                    continue  # never started → nothing to seal (shown as ABSENT)
+                to_seal.append(cand)
+            if len(cand_batch) < 5000:
+                break
+            cand_offset += 5000
         if to_seal:
             import concurrent.futures
 
@@ -1549,6 +1612,8 @@ class ExamService:
                 if pts_raw is not None and str(pts_raw).strip() != "":
                     try:
                         pts = float(pts_raw)
+                        if not math.isfinite(pts) or pts < 0:
+                            raise ValueError("non-finite or negative")
                     except (ValueError, TypeError):
                         raise ServiceError(400, f"Question {len(clean_questions) + 1} has invalid points value.")
                 else:
@@ -1560,6 +1625,7 @@ class ExamService:
                         max_att = max(1, int(q.get("max_attempt")))
                     except (ValueError, TypeError):
                         max_att = None
+                option_ids = {str(o.get("id", "")).strip().upper() for o in clean_opts if str(o.get("id", "")).strip()}
                 raw_corr = q.get("correct_options")
                 if raw_corr is None:
                     raw_corr = q.get("correct_option", "")
@@ -1570,7 +1636,12 @@ class ExamService:
                         corr_opts = sorted(list(set(str(x).strip().upper() for x in raw_corr.split(",") if str(x).strip())))
                     else:
                         raw_s = raw_corr.strip().upper()
-                        if len(raw_s) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in raw_s):
+                        if (
+                            len(raw_s) > 1
+                            and raw_s not in option_ids
+                            and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in raw_s)
+                            and (not option_ids or all(c in option_ids for c in raw_s))
+                        ):
                             corr_opts = sorted(list(set(raw_s)))
                         elif raw_s:
                             corr_opts = [raw_s]
@@ -1591,6 +1662,8 @@ class ExamService:
                 if q.get("negative_points") not in (None, ""):
                     try:
                         neg_pts_val = float(q["negative_points"])
+                        if not math.isfinite(neg_pts_val) or neg_pts_val < 0:
+                            raise ValueError("non-finite or negative")
                     except (ValueError, TypeError):
                         raise ServiceError(400, f"Question {len(clean_questions) + 1} has invalid negative_points value.")
                 clean_questions.append(
@@ -1625,10 +1698,8 @@ class ExamService:
                 sec_groups.setdefault(s_name, []).append(q)
             calc_mcq_total = 0.0
             for s_name, s_qs in sec_groups.items():
-                s_max = next(
-                    (q["max_attempt"] for q in s_qs if q.get("max_attempt") is not None),
-                    None,
-                )
+                s_max_vals = [q["max_attempt"] for q in s_qs if q.get("max_attempt") is not None]
+                s_max = min(s_max_vals) if s_max_vals else None
                 calc_mcq_total += self._calc_mcq_section_max(s_qs, s_max)
         else:
             calc_mcq_total = 0.0
@@ -1657,7 +1728,33 @@ class ExamService:
         raw = q.get("points") if q.get("points") is not None else q.get("marks")
         if raw is None or str(raw).strip() == "":
             return 1.0
-        return float(raw)
+        try:
+            val = float(raw)
+            return val if math.isfinite(val) and val >= 0 else 1.0
+        except (ValueError, TypeError):
+            return 1.0
+
+    @staticmethod
+    def _shuffle_with_choice_groups(
+        sec_questions: List[Dict[str, Any]], rng: random.Random
+    ) -> List[Dict[str, Any]]:
+        """Shuffle questions in a section while keeping choice_group ('OR') pairs adjacent."""
+        clusters: List[List[Dict[str, Any]]] = []
+        cg_map: Dict[str, List[Dict[str, Any]]] = {}
+        for q in sec_questions:
+            cg = str(q.get("choice_group") or "").strip()
+            if cg:
+                if cg not in cg_map:
+                    cg_map[cg] = []
+                    clusters.append(cg_map[cg])
+                cg_map[cg].append(q)
+            else:
+                clusters.append([q])
+        shuffled_clusters = rng.sample(clusters, len(clusters))
+        out: List[Dict[str, Any]] = []
+        for cl in shuffled_clusters:
+            out.extend(cl)
+        return out
 
     @classmethod
     def _calc_mcq_section_max(
@@ -1703,68 +1800,65 @@ class ExamService:
         if actor and actor.get("role") not in ("FACULTY", "SUPER_ADMIN"):
             raise ServiceError(403, "Invigilators cannot alter question papers.")
         slot = self.require_slot(slot_id)
-        self._assert_actor_slot_access(slot, actor, require_owner=True)
-        code = code.strip().upper()
-        if code not in set_codes(slot["num_sets"]):
-            raise ServiceError(
-                400,
-                f"{code} is not part of this exam (sets: {', '.join(set_codes(slot['num_sets']))}).",
-            )
-        if slot["status"] == "LAUNCHED":
-            raise ServiceError(
-                409, "Question papers are frozen while the exam is LIVE."
-            )
-        existing = repo.select("question_sets", {"id": f"{slot['id']}:{code}"}, limit=1)
-        cur = existing[0] if existing else {}
-        if slot["status"] == "COMPLETED":
-            # After completion only test cases may change (for re-evaluation of LAB slots).
-            new_tests = data.get("test_cases", cur.get("test_cases"))
-            self._write_question_set(
-                slot["id"],
-                code,
-                cur.get("title"),
-                cur.get("description"),
-                cur.get("files"),
-                new_tests,
-                cur.get("questions"),
-            )
-            if str(slot.get("exam_type") or "LAB").upper() != "MCQ":
-                # Reset score, max_score, and evaluation on existing LAB submissions for this set to signal re-evaluation needed
-                repo.update(
-                    "final_submissions",
-                    {"score": None, "max_score": None, "evaluation": {}},
-                    {"slot_id": slot["id"], "assigned_set": code},
+        with self.slot_lock_for(slot["id"]):
+            slot = self.require_slot(slot["id"])
+            self._assert_actor_slot_access(slot, actor, require_owner=True)
+            code = code.strip().upper()
+            if code not in set_codes(slot["num_sets"]):
+                raise ServiceError(
+                    400,
+                    f"{code} is not part of this exam (sets: {', '.join(set_codes(slot['num_sets']))}).",
                 )
-        else:
-            raw_files = data.get("files")
-            files = raw_files if raw_files is not None else (cur.get("files") or [])
-            if len(files) > 30:
-                raise ServiceError(400, "At most 30 starter files per set.")
-            self._write_question_set(
-                slot["id"],
-                code,
-                data.get("title", cur.get("title")),
-                data.get("description", cur.get("description")),
-                files,
-                data.get("test_cases", cur.get("test_cases") or []),
-                data.get("questions", cur.get("questions") or []),
-            )
-            with self._cache_lock:
-                self._ro_paths_cache.pop((slot["id"], code), None)
-            # Single master set input: Auto-propagate to SET_B, SET_C... with randomized question & option jumbling
-            if (
-                slot.get("exam_type") == "MCQ"
-                and code == "SET_A"
-                and data.get("sync_all_sets", True)
-            ):
-                try:
-                    self.propagate_mcq_sets(slot["id"], "SET_A", actor)
-                except Exception as p_err:
-                    logger.warning(
-                        f"Failed to auto-propagate MCQ sets from SET_A: {p_err}"
+            if slot["status"] == "LAUNCHED":
+                raise ServiceError(
+                    409, "Question papers are frozen while the exam is LIVE."
+                )
+            existing = repo.select("question_sets", {"id": f"{slot['id']}:{code}"}, limit=1)
+            cur = existing[0] if existing else {}
+            if slot["status"] == "COMPLETED":
+                # After completion only test cases may change (for re-evaluation of LAB slots).
+                new_tests = data.get("test_cases", cur.get("test_cases"))
+                self._write_question_set(
+                    slot["id"],
+                    code,
+                    cur.get("title"),
+                    cur.get("description"),
+                    cur.get("files"),
+                    new_tests,
+                    cur.get("questions"),
+                )
+                if str(slot.get("exam_type") or "LAB").upper() != "MCQ":
+                    # Reset score, max_score, and evaluation on existing LAB submissions for this set to signal re-evaluation needed
+                    repo.update(
+                        "final_submissions",
+                        {"score": None, "max_score": None, "evaluation": {}},
+                        {"slot_id": slot["id"], "assigned_set": code},
                     )
-        self.audit(actor["email"], actor["role"], "PAPER_UPDATED", slot["id"], code)
-        return repo.select("question_sets", {"id": f"{slot['id']}:{code}"}, limit=1)[0]
+            else:
+                raw_files = data.get("files")
+                files = raw_files if raw_files is not None else (cur.get("files") or [])
+                if len(files) > 30:
+                    raise ServiceError(400, "At most 30 starter files per set.")
+                self._write_question_set(
+                    slot["id"],
+                    code,
+                    data.get("title", cur.get("title")),
+                    data.get("description", cur.get("description")),
+                    files,
+                    data.get("test_cases", cur.get("test_cases") or []),
+                    data.get("questions", cur.get("questions") or []),
+                )
+                with self._cache_lock:
+                    self._ro_paths_cache.pop((slot["id"], code), None)
+                # Single master set input: Auto-propagate to SET_B, SET_C... with randomized question & option jumbling
+                if (
+                    slot.get("exam_type") == "MCQ"
+                    and code == "SET_A"
+                    and data.get("sync_all_sets", True)
+                ):
+                    self._propagate_mcq_sets_locked(slot, "SET_A", actor)
+            self.audit(actor["email"], actor["role"], "PAPER_UPDATED", slot["id"], code)
+            return repo.select("question_sets", {"id": f"{slot['id']}:{code}"}, limit=1)[0]
 
     def propagate_mcq_sets(
         self,
@@ -1773,6 +1867,16 @@ class ExamService:
         actor: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         slot = self.require_slot(slot_id)
+        with self.slot_lock_for(slot["id"]):
+            slot = self.require_slot(slot["id"])
+            return self._propagate_mcq_sets_locked(slot, master_code, actor)
+
+    def _propagate_mcq_sets_locked(
+        self,
+        slot: Dict[str, Any],
+        master_code: str = "SET_A",
+        actor: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
         if slot["status"] == "LAUNCHED":
             raise ServiceError(409, "Question papers are frozen while the exam is LIVE.")
 
@@ -1796,15 +1900,16 @@ class ExamService:
             # Group questions by section so sections maintain their relative structure
             sections_map: Dict[str, List[Dict[str, Any]]] = {}
             for q in master_questions:
-                sec = q.get("section") or "Section A"
+                sec = str(q.get("section") or q.get("section_name") or "Section A").strip()
                 sections_map.setdefault(sec, []).append(q)
 
             derived_questions: List[Dict[str, Any]] = []
             for sec, sec_questions in sections_map.items():
-                # Jumble questions within section
-                shuffled_sec_q = rng.sample(sec_questions, len(sec_questions))
+                # Jumble questions within section while keeping choice_group OR pairs adjacent
+                shuffled_sec_q = self._shuffle_with_choice_groups(sec_questions, rng)
                 for q in shuffled_sec_q:
                     opts = [dict(o) for o in (q.get("options") or [])]
+                    option_ids = {str(o.get("id", "")).strip().upper() for o in opts if str(o.get("id", "")).strip()}
                     orig_correct_ids = set()
                     if q.get("correct_options"):
                         orig_correct_ids = {str(x).strip().upper() for x in q.get("correct_options") if str(x).strip()}
@@ -1812,7 +1917,12 @@ class ExamService:
                         c_raw = str(q.get("correct_option")).strip().upper()
                         if "," in c_raw:
                             orig_correct_ids = {str(x).strip() for x in c_raw.split(",") if str(x).strip()}
-                        elif len(c_raw) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw):
+                        elif (
+                            len(c_raw) > 1
+                            and c_raw not in option_ids
+                            and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw)
+                            and (not option_ids or all(c in option_ids for c in c_raw))
+                        ):
                             orig_correct_ids = set(c_raw)
                         elif c_raw:
                             orig_correct_ids = {c_raw}
@@ -1875,6 +1985,8 @@ class ExamService:
     def student_question_paper(
         self, slot: Dict[str, Any], cand: Dict[str, Any]
     ) -> Dict[str, Any]:
+        if str(slot.get("exam_type") or "LAB").strip().upper() == "MCQ":
+            return self.get_student_mcq_paper(slot, cand)
         rows = repo.select(
             "question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1
         )
@@ -1964,9 +2076,7 @@ class ExamService:
                 sec_dict.setdefault(s, []).append(q)
             jumbled_q = []
             for s_name, s_qs in sec_dict.items():
-                shuffled_sec = list(s_qs)
-                q_rng.shuffle(shuffled_sec)
-                jumbled_q.extend(shuffled_sec)
+                jumbled_q.extend(self._shuffle_with_choice_groups(s_qs, q_rng))
             raw_questions = jumbled_q
 
         # 2. Deterministic Option Jumbling per question per candidate + strip correct_option
@@ -1991,6 +2101,12 @@ class ExamService:
                     max_att = None
 
             is_multi = bool(q.get("multiple_choice")) or len(q.get("correct_options") or []) > 1 or ("," in str(q.get("correct_option") or ""))
+            try:
+                neg_pts = float(q["negative_points"]) if q.get("negative_points") not in (None, "") else 0.0
+                if not math.isfinite(neg_pts) or neg_pts < 0:
+                    neg_pts = 0.0
+            except (ValueError, TypeError):
+                neg_pts = 0.0
             sanitized.append(
                 {
                     "id": str(q.get("id") or f"q{idx+1}"),
@@ -1999,7 +2115,7 @@ class ExamService:
                     "code_snippet": str(q.get("code_snippet") or ""),
                     "options": opts,
                     "points": self._q_points(q),
-                    "negative_points": float(q["negative_points"]) if q.get("negative_points") not in (None, "") else 0.0,
+                    "negative_points": neg_pts,
                     "section": str(q.get("section") or q.get("section_name") or "Section A").strip(),
                     "section_name": str(q.get("section_name") or q.get("section") or "Section A").strip(),
                     "max_attempt": max_att,
@@ -2021,7 +2137,8 @@ class ExamService:
             if s_name not in seen_sections:
                 seen_sections.add(s_name)
                 s_qs = [item for item in sanitized if (item.get("section") or "Section A") == s_name]
-                s_max = next((item["max_attempt"] for item in s_qs if item.get("max_attempt") is not None), None)
+                s_max_vals = [item["max_attempt"] for item in s_qs if item.get("max_attempt") is not None]
+                s_max = min(s_max_vals) if s_max_vals else None
                 sections_summary.append({
                     "name": s_name,
                     "total_questions": len(s_qs),
@@ -2055,27 +2172,38 @@ class ExamService:
         selected_option: Optional[Any] = None,
         marked_review: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        qid = str(question_id).strip()
+        qid = str(question_id or "").strip()[:120]
+        if not qid:
+            raise ServiceError(400, "question_id is required.")
         with self.lock_for(slot["id"], cand["roll_number"]):
+            slot = self.get_slot(slot["id"], use_cache=False) or slot
             cand_fresh = (
                 self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
             )
             self.assert_can_work(slot, cand_fresh, "save mcq response")
+            qs = self.get_question_set(slot["id"], cand_fresh.get("assigned_set") or "SET_A")
+            valid_qids = {
+                str(q.get("id") or f"q{idx+1}").strip()
+                for idx, q in enumerate(qs.get("questions") or [])
+            }
+            if valid_qids and qid not in valid_qids:
+                raise ServiceError(400, f"Unknown question_id: {qid}")
             responses = dict(cand_fresh.get("mcq_responses") or {})
-            entry = dict(responses.get(qid) or {})
+            raw_entry = responses.get(qid)
+            entry = dict(raw_entry) if isinstance(raw_entry, dict) else {}
             if selected_option is not None:
                 if isinstance(selected_option, list):
-                    clean_list = sorted(list(set(str(x).strip().upper() for x in selected_option if str(x).strip())))
+                    clean_list = sorted(list(set(str(x).strip().upper()[:32] for x in selected_option if str(x).strip())))
                     entry["selected"] = clean_list if clean_list else None
                     entry["selected_options"] = clean_list
                 elif isinstance(selected_option, str):
-                    s_str = selected_option.strip()
+                    s_str = selected_option.strip()[:128]
                     if "," in s_str:
-                        clean_list = sorted(list(set(str(x).strip().upper() for x in s_str.split(",") if str(x).strip())))
+                        clean_list = sorted(list(set(str(x).strip().upper()[:32] for x in s_str.split(",") if str(x).strip())))
                         entry["selected"] = clean_list if clean_list else None
                         entry["selected_options"] = clean_list
                     else:
-                        clean_val = s_str.upper() if s_str else None
+                        clean_val = s_str.upper()[:32] if s_str else None
                         entry["selected"] = clean_val
                         entry["selected_options"] = [clean_val] if clean_val else []
                 else:
@@ -2090,6 +2218,206 @@ class ExamService:
             )
         return {"success": True, "question_id": qid, "response": entry}
 
+    @classmethod
+    def _evaluate_mcq_responses(
+        cls,
+        slot: Dict[str, Any],
+        questions: List[Dict[str, Any]],
+        responses: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Single source of truth for MCQ/MSQ scoring across submit and re-evaluation."""
+        sec_groups: Dict[str, List[Dict[str, Any]]] = {}
+        for q in questions:
+            s_name = str(q.get("section") or q.get("section_name") or "Section A").strip()
+            sec_groups.setdefault(s_name, []).append(q)
+
+        total_questions = len(questions)
+        attempted = 0
+        correct = 0
+        incorrect = 0
+        unanswered = 0
+        earned_score = 0.0
+        max_score = 0.0
+        total_deductions = 0.0
+        sections_result = []
+
+        neg_enabled = bool(slot.get("negative_marking", False))
+        neg_raw = slot.get("negative_factor")
+        try:
+            default_factor = (
+                float(neg_raw)
+                if neg_raw is not None and str(neg_raw).strip() != ""
+                else 0.25
+            )
+            if not math.isfinite(default_factor) or default_factor < 0:
+                default_factor = 0.25
+        except (ValueError, TypeError):
+            default_factor = 0.25
+
+        resp_map = responses if isinstance(responses, dict) else {}
+        for s_name, s_qs in sec_groups.items():
+            s_max_vals = []
+            for q in s_qs:
+                ma_raw = q.get("max_attempt")
+                if ma_raw is not None and str(ma_raw).strip() != "":
+                    try:
+                        s_max_vals.append(max(1, int(ma_raw)))
+                    except (ValueError, TypeError):
+                        pass
+            s_max_attempt = min(s_max_vals) if s_max_vals else None
+
+            sec_unanswered = 0
+            evaluated_items = []
+            for idx, q in enumerate(s_qs):
+                qid = str(q.get("id") or f"q{idx+1}").strip()
+                q_points = cls._q_points(q)
+                option_ids = {
+                    str(o.get("id", "")).strip().upper()
+                    for o in (q.get("options") or [])
+                    if isinstance(o, dict) and str(o.get("id", "")).strip()
+                }
+
+                correct_set = set()
+                if q.get("correct_options"):
+                    correct_set = {str(x).strip().upper() for x in q.get("correct_options") if str(x).strip()}
+                elif q.get("correct_option"):
+                    c_raw = str(q.get("correct_option")).strip().upper()
+                    if "," in c_raw:
+                        correct_set = {str(x).strip() for x in c_raw.split(",") if str(x).strip()}
+                    elif (
+                        len(c_raw) > 1
+                        and c_raw not in option_ids
+                        and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw)
+                        and (not option_ids or all(c in option_ids for c in c_raw))
+                    ):
+                        correct_set = set(c_raw)
+                    elif c_raw:
+                        correct_set = {c_raw}
+
+                raw_resp = resp_map.get(qid)
+                resp = raw_resp if isinstance(raw_resp, dict) else {}
+                sel = resp.get("selected")
+                if sel is None:
+                    sel = resp.get("selected_options")
+
+                selected_set = set()
+                if isinstance(sel, list):
+                    selected_set = {str(x).strip().upper() for x in sel if str(x).strip()}
+                elif isinstance(sel, str) and sel.strip():
+                    s_raw = sel.strip().upper()
+                    if "," in s_raw:
+                        selected_set = {str(x).strip() for x in s_raw.split(",") if str(x).strip()}
+                    elif (
+                        len(s_raw) > 1
+                        and len(correct_set) > 1
+                        and s_raw not in option_ids
+                        and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in s_raw)
+                        and (not option_ids or all(c in option_ids for c in s_raw))
+                    ):
+                        selected_set = set(s_raw)
+                    else:
+                        selected_set = {s_raw}
+
+                if selected_set:
+                    if selected_set == correct_set:
+                        item_net = q_points
+                        penalty = 0.0
+                        is_corr = True
+                    elif selected_set.issubset(correct_set) and len(correct_set) > 1:
+                        frac = len(selected_set) / max(1, len(correct_set))
+                        item_net = round(q_points * frac, 2)
+                        penalty = 0.0
+                        is_corr = True
+                    else:
+                        is_corr = False
+                        if neg_enabled:
+                            q_neg = q.get("negative_points")
+                            try:
+                                q_neg_val = float(q_neg) if q_neg is not None and str(q_neg).strip() != "" else None
+                            except (ValueError, TypeError):
+                                q_neg_val = None
+                            if q_neg_val is not None and math.isfinite(q_neg_val) and q_neg_val > 0:
+                                penalty = abs(q_neg_val)
+                            else:
+                                penalty = abs(q_points * default_factor)
+                        else:
+                            penalty = 0.0
+                        item_net = -penalty
+
+                    evaluated_items.append({
+                        "question_id": qid,
+                        "points": q_points,
+                        "is_correct": is_corr,
+                        "penalty": penalty,
+                        "net_points": item_net,
+                        "choice_group": str(q.get("choice_group") or "").strip(),
+                        "selected": sorted(list(selected_set)),
+                        "correct": sorted(list(correct_set)),
+                    })
+                else:
+                    sec_unanswered += 1
+
+            cg_filtered = []
+            grouped_by_cg: Dict[str, List[Dict[str, Any]]] = {}
+            for it in evaluated_items:
+                cg = it["choice_group"]
+                if cg:
+                    grouped_by_cg.setdefault(cg, []).append(it)
+                else:
+                    cg_filtered.append(it)
+            for group in grouped_by_cg.values():
+                group.sort(key=lambda x: x["net_points"], reverse=True)
+                cg_filtered.append(group[0])
+
+            if s_max_attempt is not None and len(cg_filtered) > s_max_attempt:
+                cg_filtered.sort(key=lambda x: x["net_points"], reverse=True)
+                counted_items = cg_filtered[:s_max_attempt]
+            else:
+                counted_items = cg_filtered
+
+            sec_score = max(0.0, sum(it["net_points"] for it in counted_items))
+            sec_deductions = sum(it["penalty"] for it in counted_items)
+            sec_correct = sum(1 for it in counted_items if it["is_correct"])
+            sec_incorrect = sum(1 for it in counted_items if not it["is_correct"])
+            sec_attempted = len(evaluated_items)
+            sec_max_score = cls._calc_mcq_section_max(s_qs, s_max_attempt)
+
+            attempted += sec_attempted
+            correct += sec_correct
+            incorrect += sec_incorrect
+            unanswered += sec_unanswered
+            earned_score += sec_score
+            max_score += sec_max_score
+            total_deductions += sec_deductions
+
+            sections_result.append({
+                "section_name": s_name,
+                "total_questions": len(s_qs),
+                "max_attempt": s_max_attempt,
+                "attempted": sec_attempted,
+                "counted_attempts": len(counted_items),
+                "correct": sec_correct,
+                "incorrect": sec_incorrect,
+                "score": round(sec_score, 2),
+                "max_score": round(sec_max_score, 2),
+            })
+
+        final_score = max(0.0, round(earned_score, 2))
+        max_score = round(max_score, 2)
+        percentage = round((final_score / max_score) * 100, 2) if max_score > 0 else 0.0
+        return {
+            "total_questions": total_questions,
+            "attempted": attempted,
+            "correct": correct,
+            "incorrect": incorrect,
+            "unanswered": unanswered,
+            "score": final_score,
+            "max_score": max_score,
+            "percentage": percentage,
+            "negative_deductions": round(total_deductions, 2),
+            "sections": sections_result,
+        }
+
     def submit_student_mcq_exam(
         self,
         slot_id: str,
@@ -2099,8 +2427,9 @@ class ExamService:
         ip: str = "",
     ) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
-        roll = roll_number.strip().upper()
+        roll = (roll_number or "").strip().upper()
         with self.lock_for(slot["id"], roll):
+            slot = self.require_slot(slot["id"])
             cand = self.get_candidate(slot["id"], roll, fresh=True)
             if not cand:
                 raise ServiceError(404, "Candidate not found.")
@@ -2112,6 +2441,10 @@ class ExamService:
                 )
                 if existing:
                     return existing[0]
+            if slot.get("status") == "DRAFT":
+                raise ServiceError(403, "Examination slot has not been launched.")
+            if mode == "MANUAL" and slot.get("status") != "LAUNCHED":
+                raise ServiceError(403, "Examination slot is no longer accepting manual submissions.")
 
             qs_rows = repo.select(
                 "question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1
@@ -2124,188 +2457,12 @@ class ExamService:
                 raw_questions = (master_qs[0].get("questions") or []) if master_qs else []
 
             responses = dict(cand.get("mcq_responses") or {})
-
-            # Group by section for internal choice and attempt limits
-            sec_groups: Dict[str, List[Dict[str, Any]]] = {}
-            for q in raw_questions:
-                s_name = str(q.get("section") or q.get("section_name") or "Section A").strip()
-                sec_groups.setdefault(s_name, []).append(q)
-
-            total_questions = len(raw_questions)
-            attempted = 0
-            correct = 0
-            incorrect = 0
-            unanswered = 0
-            earned_score = 0.0
-            max_score = 0.0
-            total_deductions = 0.0
-            sections_result = []
-
-            neg_enabled = bool(slot.get("negative_marking"))
-            neg_raw = slot.get("negative_factor")
-            default_factor = (
-                float(neg_raw)
-                if neg_raw is not None and str(neg_raw).strip() != ""
-                else 0.25
-            )
-
-            for s_name, s_qs in sec_groups.items():
-                s_max_attempt = None
-                for q in s_qs:
-                    ma_raw = q.get("max_attempt")
-                    if ma_raw is not None and str(ma_raw).strip() != "":
-                        try:
-                            s_max_attempt = max(1, int(ma_raw))
-                            break
-                        except (ValueError, TypeError):
-                            pass
-                sec_attempted = 0
-                sec_correct = 0
-                sec_incorrect = 0
-                sec_unanswered = 0
-
-                evaluated_items = []
-                for q in s_qs:
-                    qid = str(q.get("id"))
-                    q_points = self._q_points(q)
-
-                    # Extract canonical correct set
-                    correct_set = set()
-                    if q.get("correct_options"):
-                        correct_set = {str(x).strip().upper() for x in q.get("correct_options") if str(x).strip()}
-                    elif q.get("correct_option"):
-                        c_raw = str(q.get("correct_option")).strip().upper()
-                        if "," in c_raw:
-                            correct_set = {str(x).strip() for x in c_raw.split(",") if str(x).strip()}
-                        elif len(c_raw) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw):
-                            correct_set = set(c_raw)
-                        elif c_raw:
-                            correct_set = {c_raw}
-
-                    # Extract candidate selected set
-                    resp = responses.get(qid) or {}
-                    sel = resp.get("selected")
-                    if sel is None:
-                        sel = resp.get("selected_options")
-
-                    selected_set = set()
-                    if isinstance(sel, list):
-                        selected_set = {str(x).strip().upper() for x in sel if str(x).strip()}
-                    elif isinstance(sel, str) and sel.strip():
-                        s_raw = sel.strip().upper()
-                        if "," in s_raw:
-                            selected_set = {str(x).strip() for x in s_raw.split(",") if str(x).strip()}
-                        elif len(s_raw) > 1 and len(correct_set) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in s_raw):
-                            selected_set = set(s_raw)
-                        else:
-                            selected_set = {s_raw}
-
-                    if selected_set:
-                        sec_attempted += 1
-                        if selected_set == correct_set:
-                            sec_correct += 1
-                            item_net = q_points
-                            penalty = 0.0
-                            is_corr = True
-                        elif selected_set.issubset(correct_set) and len(correct_set) > 1:
-                            # Partial credit for subset with 0 wrong guesses
-                            frac = len(selected_set) / max(1, len(correct_set))
-                            item_net = round(q_points * frac, 2)
-                            penalty = 0.0
-                            is_corr = True
-                            sec_correct += 1
-                        else:
-                            sec_incorrect += 1
-                            is_corr = False
-                            if neg_enabled:
-                                q_neg = q.get("negative_points")
-                                if q_neg is not None and str(q_neg).strip() != "" and float(q_neg) > 0:
-                                    penalty = abs(float(q_neg))
-                                else:
-                                    penalty = abs(q_points * default_factor)
-                            else:
-                                penalty = 0.0
-                            item_net = -penalty
-
-                        evaluated_items.append({
-                            "question_id": qid,
-                            "points": q_points,
-                            "is_correct": is_corr,
-                            "penalty": penalty,
-                            "net_points": item_net,
-                            "choice_group": str(q.get("choice_group") or "").strip(),
-                            "selected": sorted(list(selected_set)),
-                            "correct": sorted(list(correct_set)),
-                        })
-                    else:
-                        sec_unanswered += 1
-
-                # If internal choice groups exist ("OR" pairs), select the best net score per group
-                cg_filtered = []
-                grouped_by_cg: Dict[str, List[Dict[str, Any]]] = {}
-                for it in evaluated_items:
-                    cg = it["choice_group"]
-                    if cg:
-                        grouped_by_cg.setdefault(cg, []).append(it)
-                    else:
-                        cg_filtered.append(it)
-                for cg, group in grouped_by_cg.items():
-                    group.sort(key=lambda x: x["net_points"], reverse=True)
-                    cg_filtered.append(group[0])
-
-                # Internal Choice rule: If section has max_attempt, take the top N answers (Best-N rule)
-                if s_max_attempt is not None and len(cg_filtered) > s_max_attempt:
-                    cg_filtered.sort(key=lambda x: x["net_points"], reverse=True)
-                    counted_items = cg_filtered[:s_max_attempt]
-                else:
-                    counted_items = cg_filtered
-
-                sec_score = sum(it["net_points"] for it in counted_items)
-                sec_score = max(0.0, sec_score)
-                sec_deductions = sum(it["penalty"] for it in counted_items)
-                sec_correct = sum(1 for it in counted_items if it["is_correct"])
-                sec_incorrect = sum(1 for it in counted_items if not it["is_correct"])
-                sec_attempted = len(evaluated_items)
-
-                # Section max score: collapse choice_groups ("OR" pairs) before Best-N slicing
-                sec_max_score = self._calc_mcq_section_max(s_qs, s_max_attempt)
-
-                attempted += sec_attempted
-                correct += sec_correct
-                incorrect += sec_incorrect
-                unanswered += sec_unanswered
-                earned_score += sec_score
-                max_score += sec_max_score
-                total_deductions += sec_deductions
-
-                sections_result.append({
-                    "section_name": s_name,
-                    "total_questions": len(s_qs),
-                    "max_attempt": s_max_attempt,
-                    "attempted": sec_attempted,
-                    "counted_attempts": len(counted_items),
-                    "correct": sec_correct,
-                    "incorrect": sec_incorrect,
-                    "score": round(sec_score, 2),
-                    "max_score": round(sec_max_score, 2),
-                })
-
-            final_score = max(0.0, round(earned_score, 2))
-            max_score = round(max_score, 2)
-            percentage = round((final_score / max_score) * 100, 2) if max_score > 0 else 0.0
-
-            evaluation = {
-                "total_questions": total_questions,
-                "attempted": attempted,
-                "correct": correct,
-                "incorrect": incorrect,
-                "unanswered": unanswered,
-                "score": final_score,
-                "max_score": max_score,
-                "percentage": percentage,
-                "negative_deductions": round(total_deductions, 2),
-                "sections": sections_result,
-            }
+            evaluation = self._evaluate_mcq_responses(slot, raw_questions, responses)
+            total_questions = evaluation["total_questions"]
+            attempted = evaluation["attempted"]
+            final_score = evaluation["score"]
+            max_score = evaluation["max_score"]
+            percentage = evaluation["percentage"]
 
             now = utcnow()
             row = {
@@ -2587,15 +2744,17 @@ class ExamService:
             try:
                 telemetry_batch = repo.select(
                     "security_telemetry",
-                    {"slot_id": clean_sid},
+                    [("slot_id", "eq", clean_sid), ("severity", "neq", "INFO")],
                     order=[("timestamp", True)],
-                    limit=3000,
+                    limit=5000,
                 )
                 for t in telemetry_batch:
                     r_roll = (t.get("roll_number") or "").strip().upper()
                     if r_roll:
                         telem_by_roll[r_roll].append(t)
                 with self._cache_lock:
+                    if len(self._telem_cache) >= 256:
+                        self._telem_cache.clear()
                     self._telem_cache[clean_sid] = (now_ts, dict(telem_by_roll))
             except Exception as telem_err:
                 logger.warning(f"Failed to fetch batch telemetry for slot {clean_sid}: {telem_err}")
@@ -2736,6 +2895,8 @@ class ExamService:
                         slot["id"], roll, name or roll, pw_hash, set_code, password_plain=pw_plain
                     ),
                 )[0]
+            with self._cache_lock:
+                self._summary_cache.pop(str(slot["id"]).strip(), None)
         self.audit(
             actor["email"],
             actor["role"],
@@ -2827,6 +2988,9 @@ class ExamService:
             )
         for i in range(0, len(new_rows), 200):
             repo.insert("candidates", new_rows[i : i + 200])
+        if new_rows:
+            with self._cache_lock:
+                self._summary_cache.pop(str(slot["id"]).strip(), None)
         if not quiet:
             self.audit(
                 actor["email"],
@@ -2845,13 +3009,16 @@ class ExamService:
             raise ServiceError(409, "Cannot remove candidates from a completed exam.")
         clean_roll = (roll or "").strip().upper()
         with self.lock_for(slot["id"], clean_roll):
+            slot = self.require_slot(slot["id"])
+            if slot["status"] == "COMPLETED":
+                raise ServiceError(409, "Cannot remove candidates from a completed exam.")
             cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
             if not cand:
                 raise ServiceError(404, "Candidate not found.")
             if slot["status"] == "LAUNCHED" and cand["status"] != "REGISTERED":
                 raise ServiceError(
                     409,
-                    "Cannot remove a candidate who has started a live exam. Lock them instead.",
+                    "Cannot remove a candidate who has already entered or finished a launched exam.",
                 )
             repo.delete("candidates", {"slot_id": slot["id"], "roll_number": clean_roll})
             with self._cache_lock:
@@ -2902,10 +3069,10 @@ class ExamService:
             actor["role"],
             "SET_REASSIGNED",
             slot["id"],
-            roll.upper(),
+            clean_roll,
             {"set": set_code},
         )
-        hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
+        hub.publish_faculty("candidate_changed", slot["id"], roll_number=clean_roll)
         return cand
 
     def shuffle_sets(
@@ -2916,6 +3083,8 @@ class ExamService:
         quiet: bool = False,
     ) -> int:
         slot = self.require_slot(slot_id)
+        if slot.get("status") == "COMPLETED":
+            raise ServiceError(409, "Cannot shuffle sets on a completed exam.")
         cands = [
             c
             for c in repo.select(
@@ -2947,7 +3116,11 @@ class ExamService:
                 repo.update(
                     "candidates",
                     {"assigned_set": code, "updated_at": now},
-                    {"slot_id": slot["id"], "roll_number": chunk},
+                    [
+                        ("slot_id", "eq", slot["id"]),
+                        ("status", "eq", "REGISTERED"),
+                        ("roll_number", "in", chunk),
+                    ],
                 )
                 with self._cache_lock:
                     for r in chunk:
@@ -3064,10 +3237,10 @@ class ExamService:
             raise ServiceError(
                 401, "Invalid Exam Lab ID, entry password, roll number or password."
             )
-        if (
-            not entry_password
-            or entry_password.strip() != (slot.get("entry_password") or "").strip()
-        ):
+        import hmac as _hmac
+        expected_entry = (slot.get("entry_password") or "").strip()
+        provided_entry = (entry_password or "").strip()
+        if not provided_entry or not _hmac.compare_digest(provided_entry, expected_entry):
             self.audit(
                 clean_roll,
                 "STUDENT",
@@ -3091,6 +3264,14 @@ class ExamService:
             raise ServiceError(403, f"'{slot['exam_title']}' has concluded.")
 
         with self.lock_for(slot["id"], clean_roll):
+            slot = self.require_slot(slot["id"])
+            if slot["status"] == "DRAFT":
+                raise ServiceError(
+                    403,
+                    f"'{slot['exam_title']}' has not been launched yet. Please wait for the invigilator.",
+                )
+            if slot["status"] == "COMPLETED":
+                raise ServiceError(403, f"'{slot['exam_title']}' has concluded.")
             cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
             if not cand or not verify_password(password or "", cand["password_hash"]):
                 self.audit(
@@ -3437,19 +3618,11 @@ class ExamService:
         # 4. Verify password
         password_verified = False
         target_hash = target.get("password_hash")
-        if target_hash and verify_password(pwd, target_hash):
-            password_verified = True
-        elif not password_verified:
-            extra_cands = (
-                repo.select(
-                    "candidates",
-                    {"roll_number": matched_student.get("roll_number", "").upper()},
-                    limit=10,
-                )
-                if matched_student
-                else fallback_cands
-            )
-            for c in extra_cands:
+        if target_hash:
+            if verify_password(pwd, target_hash):
+                password_verified = True
+        elif not matched_student:
+            for c in fallback_cands:
                 if c.get("password_hash") and verify_password(pwd, c["password_hash"]):
                     password_verified = True
                     break
@@ -3510,8 +3683,10 @@ class ExamService:
             fresh_cand = (
                 self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
             )
-            if fresh_cand["status"] == "SUBMITTED":
+            if fresh_cand["status"] in ("SUBMITTED", "COMPLETED", "FINISHED", "EVALUATED", "GRADED"):
                 raise ServiceError(409, "Already submitted.")
+            if fresh_cand["status"] not in ("REGISTERED", "ACTIVE"):
+                raise ServiceError(403, f"Candidate status '{fresh_cand['status']}' cannot start the examination.")
             if fresh_cand.get("is_locked"):
                 raise ServiceError(403, "Workstation is locked.")
             from main_state import presence
@@ -3564,6 +3739,23 @@ class ExamService:
                 st = parse_ts(slot["scheduled_start"])
                 if st and _now() < st:
                     raise ServiceError(403, f"The exam starts at {st.isoformat()}.")
+            if (
+                fresh_cand["status"] == "REGISTERED"
+                and slot.get("late_entry_mins") is not None
+                and int(slot.get("late_entry_mins") or 0) > 0
+                and slot.get("launched_at")
+            ):
+                launched = parse_ts(slot["launched_at"])
+                sched = parse_ts(slot.get("scheduled_start")) if slot.get("scheduled_start") else None
+                anchor = max(launched, sched) if (launched and sched) else launched
+                if (
+                    anchor
+                    and (_now() - anchor).total_seconds()
+                    > int(slot["late_entry_mins"]) * 60
+                ):
+                    raise ServiceError(
+                        403, "Late entry window has closed. Contact the invigilator."
+                    )
             if slot.get("require_agent"):
                 if not pres["agent_online"]:
                     raise ServiceError(
@@ -3940,7 +4132,8 @@ class ExamService:
             self.assert_can_work(slot, fresh_cand, "delete a file")
             cand = fresh_cand
             path = safe_rel_path(path)
-            if path in self._read_only_paths(slot, cand):
+            ro_paths = self._read_only_paths(slot, cand)
+            if any(ro == path or ro.startswith(path + "/") for ro in ro_paths):
                 raise ServiceError(
                     403,
                     "This file is provided by the question paper and cannot be deleted.",
@@ -3976,7 +4169,8 @@ class ExamService:
                 return
             if new.startswith(old + "/"):
                 raise ServiceError(400, "Cannot move a directory inside itself.")
-            if old in self._read_only_paths(slot, cand):
+            ro_paths = self._read_only_paths(slot, cand)
+            if any(ro == old or ro.startswith(old + "/") for ro in ro_paths):
                 raise ServiceError(403, "Question-paper files cannot be renamed.")
             drafts = self.get_drafts(slot["id"], cand["roll_number"])
             old_matches = [
@@ -4032,7 +4226,8 @@ class ExamService:
     def snapshots(
         self, slot_id: str, roll: str, file_path: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        where: List = [("slot_id", "eq", slot_id), ("roll_number", "eq", roll.upper())]
+        clean_roll = (roll or "").strip().upper()
+        where: List = [("slot_id", "eq", slot_id), ("roll_number", "eq", clean_roll)]
         if file_path:
             where.append(("file_path", "eq", file_path))
         return repo.select(
@@ -4040,6 +4235,45 @@ class ExamService:
         )
 
     # ------------------------------------------------------------------ telemetry
+    def _maybe_notify_blocked_action(
+        self,
+        slot_id: str,
+        roll: str,
+        event_type: str,
+        details: Dict[str, Any],
+        label: str,
+        *,
+        source: str,
+        is_active: bool,
+        is_locked: bool,
+        now: float,
+    ) -> None:
+        if source != "AGENT" or not is_active or is_locked or event_type not in _NOTIFY_BLOCKED_EVENTS:
+            return
+        is_continuous = bool(details.get("continuous"))
+        key = (slot_id, roll, is_continuous)
+        cooldown = 2.5 if is_continuous else 0.9
+        with self._throttle_lock:
+            if len(self._blocked_notify_throttle) >= 8192:
+                self._blocked_notify_throttle.clear()
+            if now - self._blocked_notify_throttle.get(key, 0.0) < cooldown:
+                return
+            self._blocked_notify_throttle[key] = now
+        warn_msg = (
+            str(details.get("warn_text") or "").strip()
+            or str(details.get("detail") or "").strip()
+            or _NOTIFY_BLOCKED_DEFAULTS.get(event_type, f"{label}.")
+        )[:220]
+        hub.send_student(
+            slot_id,
+            roll,
+            "blocked_action",
+            blocked_event=event_type,
+            detail=warn_msg,
+            is_function_key=(event_type == "FUNCTION_KEY_ATTEMPT"),
+            continuous=is_continuous,
+        )
+
     def log_event(
         self,
         slot,
@@ -4072,6 +4306,17 @@ class ExamService:
         # CRITICAL and HIGH severity events (or events carrying violation points) are NEVER throttled.
         tkey = (slot["id"], roll, event_type)
         now = time.time()
+        self._maybe_notify_blocked_action(
+            slot["id"],
+            roll,
+            event_type,
+            details,
+            label,
+            source=source,
+            is_active=(cand.get("status") == "ACTIVE"),
+            is_locked=bool(cand.get("is_locked")),
+            now=now,
+        )
         with self._throttle_lock:
             if (
                 event_type == "WINDOW_BLUR"
@@ -4134,26 +4379,23 @@ class ExamService:
             )
             effective_points = points if is_active_exam else 0
 
-            is_benign_transition = event_type == "FOREGROUND_APP_CHANGED" and (
-                str(details.get("process") or "").strip().lower()
-                in (
-                    "explorer.exe",
-                    "applicationframehost.exe",
-                    "systemsettings.exe",
-                    "cmd.exe",
-                    "conhost.exe",
-                    "windowsterminal.exe",
-                )
-                or any(
-                    k in str(details.get("detail", "")).lower()
-                    for k in (
-                        "program manager",
-                        "progman",
-                        "explorer.exe",
-                        "systemsettings.exe",
-                        "uai lab exam",
-                        "uai exam kiosk",
-                        "kiosk launcher",
+            _fg_proc = str(details.get("process") or "").strip().lower()
+            _fg_detail = str(details.get("detail", "")).lower()
+            is_benign_transition = (
+                event_type == "FOREGROUND_APP_CHANGED"
+                and source == "AGENT"
+                and (
+                    _fg_proc in ("applicationframehost.exe", "systemsettings.exe")
+                    or (
+                        _fg_proc == "explorer.exe"
+                        and any(k in _fg_detail for k in ("program manager", "progman"))
+                    )
+                    or (
+                        _fg_proc in ("cmd.exe", "conhost.exe", "windowsterminal.exe")
+                        and any(
+                            k in _fg_detail
+                            for k in ("uai lab exam", "uai exam kiosk", "kiosk launcher")
+                        )
                     )
                 )
             )
@@ -4193,10 +4435,38 @@ class ExamService:
                 effective_severity = "INFO"
                 effective_points = 0
 
-            if not is_active_exam and event_type not in (
+            _preserve_when_inactive = (
                 "CONCURRENT_LOGIN",
                 "INVALID_ASSISTANT_PASSWORD",
                 "FORCE_SUBMITTED",
+            )
+            _preserve_when_locked_or_paused = (
+                "DEVTOOLS_OPEN",
+                "DEVTOOLS_OPENED",
+                "REMOTE_SESSION_DETECTED",
+                "BLACKLISTED_PROCESS_DETECTED",
+                "VIRTUAL_MACHINE_DETECTED",
+                "VIRTUAL_MACHINE_BLOCKED",
+                "USB_STORAGE_CONNECTED",
+                "MULTIPLE_FACES",
+                "AGENT_TERMINATED",
+                "VIRTUAL_CAMERA_DETECTED",
+                "VIRTUAL_DISPLAY_DETECTED",
+                "HOSTS_FILE_TAMPERED",
+                "IP_MISMATCH_BLOCKED",
+                "AGENT_IP_MISMATCH",
+            )
+            _is_pre_exam = fresh.get("status") == "REGISTERED"
+            if (
+                not is_active_exam
+                and event_type not in _preserve_when_inactive
+                and not (
+                    event_type in _preserve_when_locked_or_paused
+                    and (
+                        not _is_pre_exam
+                        or event_type in ("VIRTUAL_MACHINE_BLOCKED", "REMOTE_SESSION_DETECTED", "IP_MISMATCH_BLOCKED", "AGENT_IP_MISMATCH")
+                    )
+                )
             ):
                 effective_severity = "INFO"
                 details["pre_exam"] = True
@@ -4302,6 +4572,12 @@ class ExamService:
                 lock_reason=fresh.get("lock_reason", ""),
             )
         if locked_now:
+            try:
+                import polyglot_sandbox
+
+                polyglot_sandbox.terminate_candidate_sessions(slot["id"], roll)
+            except Exception:
+                pass
             self.log_event(
                 slot,
                 fresh,
@@ -4346,7 +4622,7 @@ class ExamService:
                 return []
             where.append(("slot_id", "in", clean_ids))
         if roll:
-            where.append(("roll_number", "eq", roll.upper()))
+            where.append(("roll_number", "eq", (roll or "").strip().upper()))
         if since:
             where.append(("timestamp", "gt", since))
         if min_severity and min_severity in SEVERITY_ORDER:
@@ -4636,6 +4912,7 @@ class ExamService:
             agent_info = dict(cand.get("agent_info") or {})
             agent_info["evacuated"] = False
             agent_info.pop("pinned_ip", None)
+            agent_info.pop("vm", None)
             cand = self._update_candidate(
                 slot["id"],
                 clean_roll,
@@ -4649,6 +4926,7 @@ class ExamService:
             from main_state import presence
 
             presence.set_evacuated(slot["id"], cand["roll_number"], False)
+            presence.agent_gone(slot["id"], cand["roll_number"])
             try:
                 import polyglot_sandbox
 
@@ -4707,6 +4985,7 @@ class ExamService:
             agent_info["evacuated_at"] = utcnow()
             agent_info["evacuate_reason"] = reason_clean
             agent_info.pop("pinned_ip", None)
+            agent_info.pop("vm", None)
 
             old = cand.get("active_session_id")
             cand = self._update_candidate(
@@ -4722,6 +5001,7 @@ class ExamService:
             from main_state import presence
 
             presence.set_evacuated(slot["id"], cand["roll_number"], True)
+            presence.agent_gone(slot["id"], cand["roll_number"])
             try:
                 import polyglot_sandbox
 
@@ -5270,6 +5550,7 @@ class ExamService:
         def _format_tc_result(tc_item: Dict[str, Any], tc_marks: float, res: Dict[str, Any]) -> Dict[str, Any]:
             passed = bool(
                 res.get("exit_code") == 0
+                and not res.get("truncated")
                 and output_matches(
                     res.get("stdout", ""),
                     tc_item.get("expected_output", ""),
@@ -5324,6 +5605,7 @@ class ExamService:
                     tc.get("stdin", ""),
                     factory,
                     extra_env=prog_env,
+                    include_banner=False,
                 )
                 item = _format_tc_result(tc, tc_marks, res)
                 if item["passed"]:
@@ -5343,6 +5625,7 @@ class ExamService:
                 factory,
                 extra_env=prog_env,
                 cleanup_uid=False,
+                include_banner=False,
             )
             results.append(_format_tc_result(first_tc, first_marks, first_res))
 
@@ -5370,6 +5653,7 @@ class ExamService:
                             factory,
                             extra_env=prog_env,
                             cleanup_uid=False,
+                            include_banner=False,
                         )
                     return _format_tc_result(tc_item, tc_m, r)
 
@@ -5398,18 +5682,19 @@ class ExamService:
         import os
         import zipfile
 
+        clean_roll = (roll or "").strip().upper()
         cur_loop = _aio.get_running_loop()
         if not isinstance(self._eval_sem, tuple) or self._eval_sem[0] is not cur_loop:
             self._eval_sem = (cur_loop, _aio.Semaphore(min(24, max(8, (os.cpu_count() or 4) * 2))))
-        async with self._eval_sem[1], self.eval_lock_for(slot_id, roll):
+        async with self._eval_sem[1], self.eval_lock_for(slot_id, clean_roll):
             slot = await _aio.to_thread(self.require_slot, slot_id)
-            cand = await _aio.to_thread(self.get_candidate, slot["id"], roll, True)
+            cand = await _aio.to_thread(self.get_candidate, slot["id"], clean_roll, True)
             if not cand:
                 raise ServiceError(404, f"Candidate '{roll}' not found in slot.")
             subs = await _aio.to_thread(
                 repo.select,
                 "final_submissions",
-                {"slot_id": slot["id"], "roll_number": roll.upper()},
+                {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
                 None,
                 1,
             )
@@ -5439,105 +5724,8 @@ class ExamService:
                             raw_l1 = {}
                     if isinstance(raw_l1, dict):
                         responses = raw_l1.get("mcq_responses") or {}
-                neg_enabled = bool(slot.get("negative_marking", False))
-                neg_raw = slot.get("negative_factor")
-                default_factor = (
-                    float(neg_raw)
-                    if neg_raw is not None and str(neg_raw).strip() != ""
-                    else 0.25
-                )
-                sections_map: Dict[str, List[Dict[str, Any]]] = {}
-                for q in questions:
-                    sections_map.setdefault(q.get("section") or "Section A", []).append(q)
-                attempted = correct = incorrect = unanswered = 0
-                earned_score = max_score = total_deductions = 0.0
-                sections_result = []
-                for s_name, s_qs in sections_map.items():
-                    s_max_attempt = None
-                    for q in s_qs:
-                        ma_raw = q.get("max_attempt")
-                        if ma_raw is not None and str(ma_raw).strip() != "":
-                            try:
-                                s_max_attempt = max(1, int(ma_raw))
-                                break
-                            except (ValueError, TypeError):
-                                pass
-                    sec_attempted = sec_correct = sec_incorrect = sec_unanswered = 0
-                    evaluated_items = []
-                    for q in s_qs:
-                        qid = str(q.get("id") or "")
-                        q_points = self._q_points(q)
-                        correct_set = {str(x).strip().upper() for x in (q.get("correct_options") or []) if str(x).strip()}
-                        if not correct_set and q.get("correct_option"):
-                            c_raw = str(q.get("correct_option")).strip().upper()
-                            correct_set = {x.strip() for x in c_raw.split(",") if x.strip()} if "," in c_raw else (set(c_raw) if len(c_raw) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in c_raw) else {c_raw})
-                        resp = responses.get(qid) or {}
-                        sel = resp.get("selected") if resp.get("selected") is not None else resp.get("selected_options")
-                        selected_set = set()
-                        if isinstance(sel, list):
-                            selected_set = {str(x).strip().upper() for x in sel if str(x).strip()}
-                        elif isinstance(sel, str) and sel.strip():
-                            s_raw = sel.strip().upper()
-                            selected_set = {x.strip() for x in s_raw.split(",") if x.strip()} if "," in s_raw else (set(s_raw) if len(s_raw) > 1 and len(correct_set) > 1 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in s_raw) else {s_raw})
-                        if selected_set:
-                            sec_attempted += 1
-                            if selected_set == correct_set:
-                                sec_correct += 1
-                                item_net, penalty, is_corr = q_points, 0.0, True
-                            elif selected_set.issubset(correct_set) and len(correct_set) > 1:
-                                sec_correct += 1
-                                item_net, penalty, is_corr = round(q_points * len(selected_set) / max(1, len(correct_set)), 2), 0.0, True
-                            else:
-                                sec_incorrect += 1
-                                is_corr = False
-                                q_neg = q.get("negative_points")
-                                penalty = (abs(float(q_neg)) if (q_neg is not None and str(q_neg).strip() != "" and float(q_neg) > 0) else abs(q_points * default_factor)) if neg_enabled else 0.0
-                                item_net = -penalty
-                            evaluated_items.append({
-                                "question_id": qid, "points": q_points, "is_correct": is_corr,
-                                "penalty": penalty, "net_points": item_net,
-                                "choice_group": str(q.get("choice_group") or "").strip(),
-                                "selected": sorted(list(selected_set)), "correct": sorted(list(correct_set)),
-                            })
-                        else:
-                            sec_unanswered += 1
-                    cg_filtered, grouped_by_cg = [], {}
-                    for it in evaluated_items:
-                        if it["choice_group"]:
-                            grouped_by_cg.setdefault(it["choice_group"], []).append(it)
-                        else:
-                            cg_filtered.append(it)
-                    for group in grouped_by_cg.values():
-                        group.sort(key=lambda x: x["net_points"], reverse=True)
-                        cg_filtered.append(group[0])
-                    if s_max_attempt is not None and len(cg_filtered) > s_max_attempt:
-                        cg_filtered.sort(key=lambda x: x["net_points"], reverse=True)
-                        counted_items = cg_filtered[:s_max_attempt]
-                    else:
-                        counted_items = cg_filtered
-                    sec_score = max(0.0, sum(it["net_points"] for it in counted_items))
-                    sec_deductions = sum(it["penalty"] for it in counted_items)
-                    sec_correct = sum(1 for it in counted_items if it["is_correct"])
-                    sec_incorrect = sum(1 for it in counted_items if not it["is_correct"])
-                    sec_attempted = len(evaluated_items)
-                    sec_max_score = self._calc_mcq_section_max(s_qs, s_max_attempt)
-                    attempted += sec_attempted; correct += sec_correct; incorrect += sec_incorrect; unanswered += sec_unanswered
-                    earned_score += sec_score; max_score += sec_max_score; total_deductions += sec_deductions
-                    sections_result.append({
-                        "section_name": s_name, "total_questions": len(s_qs), "max_attempt": s_max_attempt,
-                        "attempted": sec_attempted, "counted_attempts": len(counted_items),
-                        "correct": sec_correct, "incorrect": sec_incorrect,
-                        "score": round(sec_score, 2), "max_score": round(sec_max_score, 2),
-                    })
-                final_score = max(0.0, round(earned_score, 2))
-                max_score = round(max_score, 2)
-                result = {
-                    "total_questions": len(questions), "attempted": attempted, "correct": correct,
-                    "incorrect": incorrect, "unanswered": unanswered, "score": final_score,
-                    "max_score": max_score, "percentage": round((final_score / max_score) * 100, 2) if max_score > 0 else 0.0,
-                    "negative_deductions": round(total_deductions, 2), "sections": sections_result,
-                    "evaluated_at": utcnow(),
-                }
+                result = self._evaluate_mcq_responses(slot, questions, responses)
+                result["evaluated_at"] = utcnow()
                 if sub_row and sub_id:
                     where_sub = {"id": sub_id}
                     await _aio.to_thread(
@@ -5546,7 +5734,7 @@ class ExamService:
                         {"evaluation": result, "score": result["score"], "max_score": result["max_score"], "updated_at": utcnow()},
                         where_sub,
                     )
-                hub.publish_faculty("evaluation", slot["id"], roll_number=roll.upper(), score=result["score"], max_score=result["max_score"])
+                hub.publish_faculty("evaluation", slot["id"], roll_number=cand["roll_number"], score=result["score"], max_score=result["max_score"])
                 return result
 
             if (
@@ -5559,10 +5747,17 @@ class ExamService:
 
             def _extract_archive(b64_zip: str) -> List[Dict[str, Any]]:
                 out_files: List[Dict[str, Any]] = []
+                total_uncompressed = 0
+                max_uncompressed = 64 * 1024 * 1024  # 64 MB zip-bomb cap
                 with zipfile.ZipFile(io.BytesIO(base64.b64decode(b64_zip))) as zf:
                     for info in zf.infolist():
                         if not info.is_dir() and not info.filename.endswith("/"):
+                            if info.file_size > max_uncompressed or total_uncompressed + info.file_size > max_uncompressed:
+                                raise ValueError("Submission archive exceeds maximum uncompressed size limit.")
                             raw_b = zf.read(info.filename)
+                            total_uncompressed += len(raw_b)
+                            if total_uncompressed > max_uncompressed:
+                                raise ValueError("Submission archive exceeds maximum uncompressed size limit.")
                             try:
                                 f_txt = raw_b.decode("utf-8")
                             except UnicodeDecodeError:
@@ -5575,11 +5770,11 @@ class ExamService:
                 try:
                     files = await _aio.to_thread(_extract_archive, sub_row["layer2_zip_b64"])
                 except Exception as exc:
-                    print(f"[EVALUATE] Archive decode warning for {roll}: {exc}")
+                    print(f"[EVALUATE] Archive decode warning for {clean_roll}: {exc}")
                     files = []
             eval_cand = dict(cand, roll_number=f"EVAL_{cand['roll_number']}")
             if not sub_row:
-                files = await _aio.to_thread(self.get_drafts, slot["id"], roll)
+                files = await _aio.to_thread(self.get_drafts, slot["id"], cand["roll_number"])
             result = await self.run_tests(slot, eval_cand, files, include_hidden=True)
             emit_eval = not bool(sub_row)
             if sub_row and sub_id and (result["max_score"] > 0 or result.get("results")):
@@ -5604,7 +5799,7 @@ class ExamService:
                 hub.publish_faculty(
                     "evaluation",
                     slot["id"],
-                    roll_number=roll.upper(),
+                    roll_number=cand["roll_number"],
                     score=result["score"],
                     max_score=result["max_score"],
                 )

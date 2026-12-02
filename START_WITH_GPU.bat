@@ -1,6 +1,6 @@
 @echo off
 echo ============================================
-echo ExamProctor v7 - GPU-Enabled Deployment
+echo ExamProctor v1 - GPU-Enabled Deployment
 echo ============================================
 echo.
 echo Checking NVIDIA GPU availability...

@@ -103,8 +103,8 @@ def public_view(test_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 # -----------------------------------------------------------------------------
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+|==|!=|<=|>=|&&|\|\||[^\s\w]")
 _COMMENT_OR_STRING = re.compile(
-    r"(?P<str>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')|(?P<cmt>#[^\n]*|//[^\n]*|/\*.*?\*/|--[^\n]*)",
-    re.S,
+    r'(?P<str>"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')'
+    r"|(?P<cmt>#[^\n]*|//[^\n]*|/\*[\s\S]*?\*/|--[^\n]*)",
 )
 _KEYWORDS = set(
     "if else elif for while do return def class int float double char void bool true false True False None "

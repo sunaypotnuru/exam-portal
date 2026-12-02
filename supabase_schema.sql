@@ -348,6 +348,10 @@ ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN N
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC NOT NULL DEFAULT 0.25;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE public.exam_slots DROP CONSTRAINT IF EXISTS exam_slots_exam_type_check;
+ALTER TABLE public.exam_slots ADD CONSTRAINT exam_slots_exam_type_check CHECK (exam_type IN ('LAB', 'MCQ'));
+ALTER TABLE public.exam_slots DROP CONSTRAINT IF EXISTS exam_slots_late_entry_mins_check;
+ALTER TABLE public.exam_slots ADD CONSTRAINT exam_slots_late_entry_mins_check CHECK (late_entry_mins >= 0);
 
 -- 4. Question Sets
 ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]'::jsonb;

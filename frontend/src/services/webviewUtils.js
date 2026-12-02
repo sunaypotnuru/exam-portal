@@ -1,4 +1,3 @@
-import { studentApi } from './api';
 import * as Babel from '@babel/standalone';
 import reactBundleText from '../../public/vendor/react-bundle.min.js?raw';
 
@@ -59,7 +58,7 @@ export const isPreviewable = (p) => isHtmlFile(p) || isReactFile(p);
  * Inline workspace CSS/JS, resolve relative workspace images, transpile React/JSX,
  * and inject strict Content-Security-Policy into student preview documents.
  */
-export function bundle(content, files = {}, theme = 'light', targetFile = 'index.html') {
+export function bundle(content, files = {}, theme = 'light', targetFile = 'index.html', imageBlobMap = {}) {
   if (!content && !targetFile) return '';
   const resolve = (p) => (p || '').replace(/^(\.\/|\/)/, '');
   const isDark = theme === 'dark';
@@ -80,21 +79,35 @@ export function bundle(content, files = {}, theme = 'light', targetFile = 'index
   }
 </style>`;
 
+  const preKeysScript = `<script data-uai-prekeys="1">
+var __uaiPreKeys = {};
+try { Object.keys(window).forEach(function(k) { __uaiPreKeys[k] = 1; }); } catch (e) {}
+</script>`;
+
   const iframeHardeningScript = `<script data-uai-proctor="iframe-lockdown">
 (function() {
   window.addEventListener('contextmenu', function(e) { e.preventDefault(); e.stopPropagation(); }, true);
   window.addEventListener('keydown', function(e) {
-    var k = (e.key || '').toLowerCase();
-    if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && (k === 'i' || k === 'j' || k === 'c' || k === 'k')) || (e.ctrlKey && k === 'u') || (e.shiftKey && e.key === 'Escape')) {
+    var raw = typeof e.key === 'string' ? e.key : '';
+    var k = raw.toLowerCase();
+    var fn = /^F([1-9]|1[0-2])$/.test(raw);
+    var mod = e.ctrlKey || e.metaKey;
+    if (fn || raw === 'Meta' || raw === 'PrintScreen' || (e.shiftKey && raw === 'Escape') ||
+        (e.altKey && (raw === 'Tab' || raw === 'Escape' || raw === 'F4')) ||
+        (mod && e.shiftKey && ['i','j','c','k','m','e','p'].indexOf(k) !== -1) ||
+        (mod && e.altKey && ['i','j','c','u','k'].indexOf(k) !== -1) ||
+        (mod && ['u','s','p','o','t','n','w','r','h','j'].indexOf(k) !== -1)) {
       e.preventDefault(); e.stopPropagation();
     }
   }, true);
+  window.addEventListener('paste', function(e) { e.preventDefault(); e.stopPropagation(); }, true);
+  window.addEventListener('copy', function(e) { e.preventDefault(); e.stopPropagation(); }, true);
   window.addEventListener('dragover', function(e) { e.preventDefault(); }, true);
   window.addEventListener('drop', function(e) { e.preventDefault(); e.stopPropagation(); }, true);
 })();
 </script>`;
 
-  const reactRuntimeScript = `<script data-uai-react="runtime">
+  const reactRuntimeScript = `${preKeysScript}\n<script data-uai-react="runtime">
 ${reactBundleText}
 </script>`;
 
@@ -155,7 +168,7 @@ ${reactBundleText}
     ${transpiled.replace(/<\/script/gi, '<\\/script')}
     var ComponentToMount = typeof App !== 'undefined' ? App : null;
     if (!ComponentToMount) {
-      var candidates = Object.keys(window).filter(function(k) { return /^[A-Z]/.test(k) && typeof window[k] === 'function'; });
+      var candidates = Object.keys(window).filter(function(k) { return (!__uaiPreKeys || !__uaiPreKeys[k]) && /^[A-Z]/.test(k) && typeof window[k] === 'function' && ['React', 'ReactDOM', 'App'].indexOf(k) === -1; });
       if (candidates.length > 0) ComponentToMount = window[candidates[candidates.length - 1]];
     }
     if (ComponentToMount) {
@@ -204,6 +217,9 @@ ${reactBundleText}
       } catch (err) {
         inlined = `console.error("Babel transpile error in " + ${JSON.stringify(key)} + ":", ${JSON.stringify(err.message)});`;
       }
+      const cleanA = a.replace(/type=["'][^"']*["']/gi, '');
+      const cleanB = b.replace(/type=["'][^"']*["']/gi, '');
+      return `<script${cleanA} type="text/javascript"${cleanB}>\n${inlined.replace(/<\/script/gi, '<\\/script')}\n</script>`;
     }
     return `<script${a}${b}>\n${inlined.replace(/<\/script/gi, '<\\/script')}\n</script>`;
   });
@@ -218,16 +234,17 @@ ${reactBundleText}
     }
   });
 
-  // 4. Resolve relative workspace image artifacts (e.g. plot_1.png) with full origin (for about:srcdoc)
+  // 4. Resolve relative workspace image artifacts using authenticated blob URLs (never leaking JWT in srcDoc)
   out = out.replace(/<img([^>]+)src=["']([^"':]+(?:\.png|\.jpg|\.jpeg|\.svg|\.gif|\.webp))["']([^>]*)>/gi, (m, a, src, b) => {
     const key = resolve(src);
-    try {
-      const relUrl = studentApi.artifactUrl(key);
-      const url = origin && relUrl.startsWith('/') ? `${origin}${relUrl}` : relUrl;
-      return `<img${a}src="${escapeHtml(url)}"${b}>`;
-    } catch {
-      return m;
+    if (imageBlobMap && imageBlobMap[key]) {
+      return `<img${a}src="${escapeHtml(imageBlobMap[key])}"${b}>`;
     }
+    const rawFile = files && (files[key] !== undefined ? files[key] : files[src]);
+    if (typeof rawFile === 'string' && rawFile.startsWith('data:')) {
+      return `<img${a}src="${escapeHtml(rawFile)}"${b}>`;
+    }
+    return m;
   });
 
   // 5. Inject CSP, theme styles, React runtime, and proctoring lockdown

@@ -13,9 +13,11 @@ import {
   Users
 } from 'lucide-react';
 import { Modal } from './common';
-import { downloadUrl } from '../../services/api';
+import { useToast } from './facultyUtils';
+import { facultyApi } from '../../services/api';
 
 export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }) {
+  const toast = useToast();
   const isCompleted = slot?.status === 'COMPLETED';
   const hasCandidates = Number(slot?.total_candidates || 0) > 0;
   const requiresArchivePrompt = isCompleted || hasCandidates;
@@ -58,18 +60,18 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
             >
               Skip Download & Continue <ArrowRight size={14} />
             </button>
-            <a
+            <button
+              type="button"
               className="f-btn f-btn-success"
-              href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}
               onClick={() => {
                 handleDownloadZip();
+                facultyApi.downloadFile(`/faculty/slots/${slot.id}/export.zip`, `${slot.exam_lab_id}_archive.zip`)
+                  .catch((e) => toast(e.message, 'error'));
                 setTimeout(() => setStep(2), 600);
               }}
-              target="_blank"
-              rel="noreferrer"
             >
               <Download size={15} /> Download ZIP & Continue
-            </a>
+            </button>
           </>
         ) : (
           <>
@@ -170,16 +172,18 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
                       <CheckCircle2 size={14} /> Archive download initiated
                     </div>
                   ) : (
-                    <a
+                    <button
+                      type="button"
                       className="f-btn f-btn-primary"
-                      href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}
-                      onClick={handleDownloadZip}
-                      target="_blank"
-                      rel="noreferrer"
+                      onClick={() => {
+                        handleDownloadZip();
+                        facultyApi.downloadFile(`/faculty/slots/${slot.id}/export.zip`, `${slot.exam_lab_id}_archive.zip`)
+                          .catch((e) => toast(e.message, 'error'));
+                      }}
                       style={{ width: '100%', justifyContent: 'center' }}
                     >
                       <Download size={14} /> Download ZIP
-                    </a>
+                    </button>
                   )}
                 </div>
               </div>
@@ -205,24 +209,22 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <a
+                  <button
+                    type="button"
                     className="f-btn"
-                    href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}
-                    target="_blank"
-                    rel="noreferrer"
+                    onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}
                     style={{ flex: 1, justifyContent: 'center', fontSize: '0.78rem' }}
                   >
                     <Download size={13} /> Excel (.xlsx)
-                  </a>
-                  <a
+                  </button>
+                  <button
+                    type="button"
                     className="f-btn"
-                    href={downloadUrl(`/faculty/slots/${slot.id}/results.csv`)}
-                    target="_blank"
-                    rel="noreferrer"
+                    onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.csv`, `${slot.exam_lab_id}_results.csv`).catch((e) => toast(e.message, 'error'))}
                     style={{ flex: 1, justifyContent: 'center', fontSize: '0.78rem' }}
                   >
                     <Download size={13} /> CSV
-                  </a>
+                  </button>
                 </div>
               </div>
             </div>

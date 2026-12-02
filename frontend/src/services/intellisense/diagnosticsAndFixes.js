@@ -258,7 +258,7 @@ function lintBracketsAndQuotes(code, langId, monaco) {
 // =============================================================================
 // PYTHON SPECIFIC LINTING
 // =============================================================================
-function lintPython(model, monaco) {
+function lintPython(model, monaco, includeImportHints = true) {
   const code = model.getValue();
   const markers = lintBracketsAndQuotes(code, 'python', monaco);
   const syms = extractPythonSymbols(monaco, model);
@@ -275,48 +275,53 @@ function lintPython(model, monaco) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
 
-    // Strip/track multiline Python triple-quoted strings (ignoring single-line quotes before triple quotes)
+    // Strip/track multiline Python triple-quoted strings while preserving exact character column indices
     let scanPos = 0;
-    let codeNoStr = '';
+    let codeNoStrRaw = '';
     if (tripleQuote) {
-      const endIdx = trimmed.indexOf(tripleQuote);
+      const endIdx = raw.indexOf(tripleQuote);
       if (endIdx === -1) continue;
       tripleQuote = null;
+      codeNoStrRaw += ' '.repeat(endIdx + 3);
       scanPos = endIdx + 3;
-      codeNoStr += '""';
     }
-    while (scanPos < trimmed.length) {
-      const rest = trimmed.slice(scanPos);
-      if (rest.startsWith('#')) break;
+    while (scanPos < raw.length) {
+      const rest = raw.slice(scanPos);
+      if (rest.startsWith('#')) {
+        codeNoStrRaw += ' '.repeat(raw.length - scanPos);
+        break;
+      }
       if (rest.startsWith('"""') || rest.startsWith("'''")) {
         const delim = rest.slice(0, 3);
-        const closeIdx = trimmed.indexOf(delim, scanPos + 3);
+        const closeIdx = raw.indexOf(delim, scanPos + 3);
         if (closeIdx === -1) {
           tripleQuote = delim;
-          codeNoStr += '""';
-          scanPos = trimmed.length;
+          codeNoStrRaw += ' '.repeat(raw.length - scanPos);
+          scanPos = raw.length;
           break;
         }
-        codeNoStr += '""';
+        const spanLen = (closeIdx + 3) - scanPos;
+        codeNoStrRaw += `""${' '.repeat(Math.max(0, spanLen - 2))}`;
         scanPos = closeIdx + 3;
         continue;
       }
-      const ch = trimmed[scanPos];
+      const ch = raw[scanPos];
       if (ch === '"' || ch === "'") {
         let j = scanPos + 1;
-        while (j < trimmed.length) {
-          if (trimmed[j] === '\\') { j += 2; continue; }
-          if (trimmed[j] === ch) { j += 1; break; }
+        while (j < raw.length) {
+          if (raw[j] === '\\') { j += 2; continue; }
+          if (raw[j] === ch) { j += 1; break; }
           j += 1;
         }
-        codeNoStr += '""';
+        const spanLen = Math.min(raw.length, j) - scanPos;
+        codeNoStrRaw += spanLen >= 2 ? `""${' '.repeat(spanLen - 2)}` : ' ';
         scanPos = j;
         continue;
       }
-      codeNoStr += ch;
+      codeNoStrRaw += ch;
       scanPos += 1;
     }
-    codeNoStr = codeNoStr.trim();
+    const codeNoStr = codeNoStrRaw.trim();
     if (!codeNoStr) continue;
 
     // 1. Mixed tabs & spaces
@@ -388,11 +393,11 @@ function lintPython(model, monaco) {
       else if ((ch === ')' || ch === ']' || ch === '}') && parenDepth > 0) parenDepth--;
     }
 
-    // 4. Common alias used without import (skip import/from statement lines themselves, e.g. `import torch.nn as nn`)
-    if (!/^(?:import|from)\b/.test(codeNoStr)) {
+    // 4. Common alias used without import (only when code completion/hints are enabled)
+    if (includeImportHints && !/^(?:import|from)\b/.test(codeNoStr)) {
       const aliasRe = /\b(np|pd|plt|sns|math|re|json|torch|nn|sqlite3|cv2)\./g;
       let am;
-      while ((am = aliasRe.exec(codeNoStr)) !== null) {
+      while ((am = aliasRe.exec(codeNoStrRaw)) !== null) {
         const alias = am[1];
         const isImported = Boolean(syms?.imports?.[alias] || syms?.fromImports?.[alias]);
         const isLocalVar = Boolean(syms?.localVars?.includes(alias));
@@ -428,7 +433,7 @@ function lintPython(model, monaco) {
 // =============================================================================
 // C & C++ SPECIFIC LINTING
 // =============================================================================
-function lintCOrCpp(model, langId, monaco) {
+function lintCOrCpp(model, langId, monaco, includeImportHints = true) {
   const code = model.getValue();
   const markers = lintBracketsAndQuotes(code, langId, monaco);
   const syms = langId === 'c' ? extractCSymbols(monaco, model) : extractCppSymbols(monaco, model);
@@ -525,8 +530,8 @@ function lintCOrCpp(model, langId, monaco) {
       }
     }
 
-    // 3. Missing #include check for standard functions/containers
-    if (!hasBitsStdCpp) {
+    // 3. Missing #include check for standard functions/containers (only when completion/hints enabled)
+    if (includeImportHints && !hasBitsStdCpp) {
       const symRe = /\b([a-zA-Z_]\w*)\b/g;
       let sm;
       while ((sm = symRe.exec(cleanLine)) !== null) {
@@ -669,12 +674,13 @@ export function registerDiagnosticsAndFixes(monaco, getOptions) {
   const runLint = (model) => {
     if (!model || (typeof model.isDisposed === 'function' && model.isDisposed())) return;
     const langId = model.getLanguageId ? model.getLanguageId() : '';
+    const includeImportHints = Boolean(getOptions?.().isCompletionEnabled?.());
     let markers = [];
 
     if (langId === 'python') {
-      markers = lintPython(model, monaco);
+      markers = lintPython(model, monaco, includeImportHints);
     } else if (langId === 'c' || langId === 'cpp') {
-      markers = lintCOrCpp(model, langId, monaco);
+      markers = lintCOrCpp(model, langId, monaco, includeImportHints);
     } else if (['java', 'go', 'rust', 'php', 'sql'].includes(langId)) {
       markers = lintBracketsAndQuotes(model.getValue(), langId, monaco);
     } else {

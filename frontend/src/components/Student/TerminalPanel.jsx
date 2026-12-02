@@ -380,6 +380,11 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   };
 
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   const copyOutput = async () => {
     const term = termRef.current;
@@ -421,9 +426,12 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
           /* ignore */
         }
       }
-      if (ok) {
+      if (ok && isMountedRef.current) {
         setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current) setCopied(false);
+        }, 2000);
       }
     }
   };

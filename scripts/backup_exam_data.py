@@ -24,7 +24,8 @@ def run(cmd, check=True, stdout_file=None):
 
 def main():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_dir = Path(f"backups/{timestamp}")
+    project_root = Path(__file__).resolve().parent.parent
+    backup_dir = project_root / "backups" / timestamp
     backup_dir.mkdir(parents=True, exist_ok=True)
     
     print(f"Creating backup in {backup_dir}...")
@@ -62,8 +63,15 @@ def main():
     
     # Backup PostgreSQL
     print("[4/4] Backing up PostgreSQL...")
+    ok_pgu, pg_user = run(["docker", "exec", "uai-exam-postgres", "printenv", "POSTGRES_USER"], check=False)
+    ok_pgp, pg_pw = run(["docker", "exec", "uai-exam-postgres", "printenv", "POSTGRES_PASSWORD"], check=False)
+    pg_user_val = (pg_user or "").strip() or "examadmin"
+    pg_cmd = ["docker", "exec"]
+    if ok_pgp and pg_pw.strip():
+        pg_cmd.extend(["-e", f"PGPASSWORD={pg_pw.strip()}"])
+    pg_cmd.extend(["uai-exam-postgres", "pg_dumpall", "-U", pg_user_val])
     ok_pg, _ = run(
-        ["docker", "exec", "uai-exam-postgres", "pg_dumpall", "-U", "examadmin"],
+        pg_cmd,
         check=False,
         stdout_file=str(backup_dir / "postgres_backup.sql"),
     )

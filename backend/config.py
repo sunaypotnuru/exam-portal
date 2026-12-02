@@ -38,7 +38,9 @@ def _load_dotenv(path: Path) -> None:
                 continue
             key, val = line.split("=", 1)
             key = key.strip()
-            val = val.strip().strip('"').strip("'")
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
             if key and key not in os.environ:
                 os.environ[key] = val
     except Exception as exc:  # pragma: no cover
@@ -76,8 +78,13 @@ def env_str(name: str, default: str = "") -> str:
 
 def env_int(name: str, default: int) -> int:
     try:
-        return int(float(os.environ.get(name, default)))
-    except (TypeError, ValueError):
+        import math
+
+        val = float(os.environ.get(name, default))
+        if not math.isfinite(val):
+            return default
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -132,43 +139,76 @@ def _atomic_write_secret(path: Path, secret_value: str) -> None:
         raise
 
 
+def _init_persisted_secret(path: Path, token_bytes: int) -> str:
+    """Read or atomically create a persisted secret file safely across concurrent workers."""
+    import secrets as _secrets
+    import time as _time
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.parent / f".{path.name}.lock"
+    deadline = _time.monotonic() + 5.0
+    acquired_lock = False
+    while _time.monotonic() < deadline:
+        if path.exists():
+            existing = path.read_text(encoding="utf-8", errors="replace").strip()
+            if existing:
+                return existing
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            acquired_lock = True
+            break
+        except FileExistsError:
+            try:
+                if _time.time() - lock_path.stat().st_mtime > 15.0:
+                    lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            _time.sleep(0.05)
+        except OSError:
+            break
+    try:
+        if path.exists():
+            existing = path.read_text(encoding="utf-8", errors="replace").strip()
+            if existing:
+                return existing
+        val = _secrets.token_urlsafe(token_bytes)
+        try:
+            _atomic_write_secret(path, val)
+        except Exception as _exc:
+            logger.warning(f"Failed to persist secret to {path}: {_exc}")
+        return val
+    finally:
+        if acquired_lock:
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 # ---- Security -------------------------------------------------------------------
 _hmac_secret = env_str("EXAM_HMAC_SECRET")
 if not _hmac_secret:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     _hmac_file = DATA_DIR / ".hmac_secret"
-    if _hmac_file.exists():
-        _hmac_secret = _hmac_file.read_text().strip()
-    if not _hmac_secret:
-        import secrets as _secrets
-
-        _hmac_secret = _secrets.token_urlsafe(48)
-        try:
-            _atomic_write_secret(_hmac_file, _hmac_secret)
-            logger.info(
-                f"Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)"
-            )
-        except Exception as _exc:
-            logger.warning(f"Failed to persist HMAC secret to {_hmac_file}: {_exc}")
+    _hmac_existed = _hmac_file.exists()
+    _hmac_secret = _init_persisted_secret(_hmac_file, 48)
+    if not _hmac_existed:
+        logger.info(
+            f"Generated new persistent HMAC secret in {_hmac_file} (stored securely; do not share)"
+        )
 HMAC_SECRET_KEY = _hmac_secret.encode("utf-8")
 _app_secret = env_str("APP_SECRET_KEY")
 if not _app_secret:
     # Stable per-installation fallback secret stored on disk (never in git).
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     _secret_file = DATA_DIR / ".app_secret"
-    if _secret_file.exists():
-        _app_secret = _secret_file.read_text().strip()
-    if not _app_secret:
-        import secrets as _secrets
-
-        _app_secret = _secrets.token_urlsafe(48)
-        try:
-            _atomic_write_secret(_secret_file, _app_secret)
-            logger.info(
-                f"Generated new persistent APP secret in {_secret_file} (stored securely; do not share)"
-            )
-        except Exception as _exc:
-            logger.warning(f"Failed to persist APP secret to {_secret_file}: {_exc}")
+    _secret_existed = _secret_file.exists()
+    _app_secret = _init_persisted_secret(_secret_file, 48)
+    if not _secret_existed:
+        logger.info(
+            f"Generated new persistent APP secret in {_secret_file} (stored securely; do not share)"
+        )
 APP_SECRET_KEY = _app_secret.encode("utf-8")
 FACULTY_TOKEN_HOURS = env_int("FACULTY_TOKEN_HOURS", 12)
 STUDENT_TOKEN_HOURS = env_int("STUDENT_TOKEN_HOURS", 30)
@@ -177,27 +217,22 @@ SUPER_ADMIN_EMAIL = env_str("SUPER_ADMIN_EMAIL", "admin@institution.edu").lower(
 SUPER_ADMIN_PASSWORD = env_str("SUPER_ADMIN_PASSWORD")
 if not SUPER_ADMIN_PASSWORD:
     # No hard-coded default: generate a one-off password and keep it beside the data directory.
-    import secrets as _pw_secrets
-
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     _admin_pw_file = DATA_DIR / ".initial_admin_password"
-    if _admin_pw_file.exists():
-        SUPER_ADMIN_PASSWORD = _admin_pw_file.read_text().strip()
-    else:
-        SUPER_ADMIN_PASSWORD = _pw_secrets.token_urlsafe(16)
-        try:
-            _atomic_write_secret(_admin_pw_file, SUPER_ADMIN_PASSWORD)
-        except Exception as _exc:
-            logger.warning(f"Failed to persist initial admin password to {_admin_pw_file}: {_exc}")
+    _pw_existed = _admin_pw_file.exists() and bool(
+        _admin_pw_file.read_text(encoding="utf-8", errors="replace").strip()
+    )
+    SUPER_ADMIN_PASSWORD = _init_persisted_secret(_admin_pw_file, 16)
     if hasattr(os, "chmod") and os.name != "nt" and _admin_pw_file.exists():
         try:
             os.chmod(_admin_pw_file, 0o600)
         except Exception:
             pass
-    logger.info(f"Initial admin password generated and stored in {_admin_pw_file}")
-    logger.info(
-        "Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production."
-    )
+    if not _pw_existed:
+        logger.info(f"Initial admin password generated and stored in {_admin_pw_file}")
+        logger.info(
+            "Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production."
+        )
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 

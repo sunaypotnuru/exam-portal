@@ -406,7 +406,7 @@ button:disabled, button[disabled], button.banned {
 .f-drawer { max-width: 96vw; height: 100vh; background: #fff; display: flex; flex-direction: column; box-shadow: -20px 0 40px -20px rgba(15,23,42,.35); animation: slideIn .15s ease; }
 .f-drawer-head { flex-wrap: wrap; } .f-drawer-title { display: inline-flex; align-items: center; gap: 8px; }
 .f-drawer-body { flex: 1; overflow-y: auto; padding: 14px 20px 20px; }
-.f-toasts { position: fixed; right: 18px; bottom: 18px; z-index: 2000; display: flex; flex-direction: column; gap: 8px; }
+.f-toasts { position: fixed; right: 18px; bottom: 18px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
 .f-toast { background: #0f172a; color: #fff; padding: 11px 14px; border-radius: 10px; font-size: .84rem; max-width: 420px; box-shadow: 0 12px 30px -10px rgba(15,23,42,.5); border-left: 4px solid #38bdf8; animation: slideIn .2s ease; cursor: pointer; }
 .f-toast.success { border-left-color: #22c55e; } .f-toast.error { border-left-color: #ef4444; background: #450a0a; } .f-toast.warn { border-left-color: #f59e0b; }
 

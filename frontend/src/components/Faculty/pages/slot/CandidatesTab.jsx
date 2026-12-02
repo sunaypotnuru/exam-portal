@@ -188,7 +188,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
     if (format === 'csv') {
       const esc = (v) => {
         let s = String(v ?? '');
-        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+        if (/^\s*[=+\-@\t\r]/.test(s)) s = "'" + s;
         return `"${s.replace(/"/g, '""')}"`;
       };
       const headers = ['Roll Number', 'Full Name', 'Password', 'Assigned Set', 'Subject', 'Date/Time'];
@@ -286,7 +286,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
     }
     const esc = (v) => {
       let s = String(v ?? '');
-      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      if (/^\s*[=+\-@\t\r]/.test(s)) s = "'" + s;
       return `"${s.replace(/"/g, '""')}"`;
     };
     const headers = ['Roll Number', 'Full Name', 'Paper Set', 'Status', 'Attendance', 'Login Count', 'Violation Points', 'Draft Files'];

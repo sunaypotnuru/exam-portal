@@ -28,7 +28,7 @@ def test_proctor_agent_finishing_and_browser_teardown():
     assert "finished.flag" in agent_src
     assert "ExamProctor" in agent_src
     assert "UAIExam" in agent_src
-    assert "SPI_SETTOUCHPADGESTURES" in agent_src or "0x0057" in agent_src
+    assert "SPI_SETGESTUREVISUALIZATION" in agent_src or "0x201B" in agent_src
 
 def test_launch_kiosk_bat_watchdog_and_restoration():
     """Verify launch_exam_kiosk.bat watchdog loop does not deadlock on lockfile and calls RESTORE_STUDENT_LAPTOP.bat."""

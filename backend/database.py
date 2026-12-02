@@ -28,6 +28,7 @@ import re
 import sqlite3
 import threading
 import time
+import weakref
 from datetime import datetime, timezone
 
 from pathlib import Path
@@ -455,7 +456,10 @@ class SupabaseBackend:
                 if not items:
                     params.append(("and", f"({col}.is.null,{col}.not.is.null)"))
                     continue
-                vals = ",".join('"' + str(x).replace('"', '\\"') + '"' for x in items)
+                vals = ",".join(
+                    '"' + str(x).replace("\\", "\\\\").replace('"', '\\"') + '"'
+                    for x in items
+                )
                 params.append((col, f"in.({vals})"))
             elif op == "is":
                 params.append((col, f"is.{self._fmt_value(val)}"))
@@ -582,6 +586,18 @@ class SupabaseBackend:
                 params = [("select", safe_columns)] + page_params
                 resp = self._request("GET", clean_table, params=params)
                 if resp.status_code == 404 and "PGRST205" in resp.text:
+                    if clean_table in {
+                        "exam_slots",
+                        "candidates",
+                        "question_sets",
+                        "code_drafts",
+                        "final_submissions",
+                        "security_telemetry",
+                        "faculty_users",
+                    }:
+                        raise DatabaseError(
+                            f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
+                        )
                     with self._lock:
                         self._missing_tables.add(clean_table)
                         self._fallback_dirty = True
@@ -663,6 +679,18 @@ class SupabaseBackend:
             headers={"Prefer": "count=exact", "Range": "0-0", "Range-Unit": "items"},
         )
         if resp.status_code == 404 and "PGRST205" in resp.text:
+            if clean_table in {
+                "exam_slots",
+                "candidates",
+                "question_sets",
+                "code_drafts",
+                "final_submissions",
+                "security_telemetry",
+                "faculty_users",
+            }:
+                raise DatabaseError(
+                    f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
+                )
             with self._lock:
                 self._missing_tables.add(clean_table)
                 self._fallback_dirty = True
@@ -760,6 +788,18 @@ class SupabaseBackend:
                             r.pop(missing_col, None)
                     continue
             if "PGRST205" in resp.text:
+                if clean_table in {
+                    "exam_slots",
+                    "candidates",
+                    "question_sets",
+                    "code_drafts",
+                    "final_submissions",
+                    "security_telemetry",
+                    "faculty_users",
+                }:
+                    raise DatabaseError(
+                        f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
+                    )
                 with self._lock:
                     self._missing_tables.add(clean_table)
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
@@ -779,7 +819,9 @@ class SupabaseBackend:
             raise DatabaseError(
                 f"Supabase POST {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
             )
-        return self._enrich_rows(clean_table, curr_data)
+        raise DatabaseError(
+            f"Supabase POST {clean_table} failed after schema retries"
+        )
 
     def upsert(
         self, table: str, rows: Union[Dict, List[Dict]], on_conflict: str
@@ -793,9 +835,9 @@ class SupabaseBackend:
                 tbl_records = self._fallback_cache.setdefault(clean_table, {})
                 out = []
                 for r in data:
-                    rec_id = str(
-                        r.get(on_conflict)
-                        or r.get("id")
+                    keys = self._fallback_keys(clean_table, r, on_conflict=on_conflict)
+                    rec_id = keys[0] if keys else str(
+                        r.get("id")
                         or r.get("key")
                         or len(tbl_records) + 1
                     )
@@ -869,6 +911,18 @@ class SupabaseBackend:
                         r.pop(missing_col, None)
                     continue
             if "PGRST205" in resp.text:
+                if clean_table in {
+                    "exam_slots",
+                    "candidates",
+                    "question_sets",
+                    "code_drafts",
+                    "final_submissions",
+                    "security_telemetry",
+                    "faculty_users",
+                }:
+                    raise DatabaseError(
+                        f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
+                    )
                 with self._lock:
                     self._missing_tables.add(clean_table)
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
@@ -884,7 +938,9 @@ class SupabaseBackend:
             raise DatabaseError(
                 f"Supabase upsert {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
             )
-        return self._enrich_rows(clean_table, curr_data)
+        raise DatabaseError(
+            f"Supabase upsert {clean_table} failed after schema retries"
+        )
 
     def update(
         self, table: str, values: Dict[str, Any], where: Where
@@ -991,6 +1047,18 @@ class SupabaseBackend:
                             return self.select(clean_table, where=where)
                         continue
             if "PGRST205" in resp.text:
+                if clean_table in {
+                    "exam_slots",
+                    "candidates",
+                    "question_sets",
+                    "code_drafts",
+                    "final_submissions",
+                    "security_telemetry",
+                    "faculty_users",
+                }:
+                    raise DatabaseError(
+                        f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
+                    )
                 with self._lock:
                     self._missing_tables.add(clean_table)
                     tbl_records = self._fallback_cache.setdefault(clean_table, {})
@@ -1010,7 +1078,9 @@ class SupabaseBackend:
             raise DatabaseError(
                 f"Supabase PATCH {clean_table} failed [{resp.status_code}]: {resp.text[:400]}"
             )
-        return self._enrich_rows(clean_table, [dict(values)])
+        raise DatabaseError(
+            f"Supabase PATCH {clean_table} failed after schema retries"
+        )
 
     def _evict_fallback_where(
         self, clean_table: str, where: Where, deleted_rows: Optional[List[Dict[str, Any]]] = None
@@ -1052,6 +1122,18 @@ class SupabaseBackend:
             headers={"Prefer": "return=representation"},
         )
         if resp.status_code == 404 and "PGRST205" in resp.text:
+            if clean_table in {
+                "exam_slots",
+                "candidates",
+                "question_sets",
+                "code_drafts",
+                "final_submissions",
+                "security_telemetry",
+                "faculty_users",
+            }:
+                raise DatabaseError(
+                    f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
+                )
             with self._lock:
                 self._missing_tables.add(clean_table)
                 self._fallback_dirty = True
@@ -1092,7 +1174,9 @@ class SupabaseBackend:
                 ("active_session_id", "eq", ""),
             ]
             rows = self.update(
-                "candidates", {"active_session_id": new_session_id}, where_empty
+                "candidates",
+                {"active_session_id": new_session_id, "updated_at": utcnow()},
+                where_empty,
             )
             if len(rows) > 0:
                 return True
@@ -1104,7 +1188,9 @@ class SupabaseBackend:
                 ("active_session_id", "is", None),
             ]
             rows = self.update(
-                "candidates", {"active_session_id": new_session_id}, where_null
+                "candidates",
+                {"active_session_id": new_session_id, "updated_at": utcnow()},
+                where_null,
             )
             if len(rows) > 0:
                 return True
@@ -1115,7 +1201,9 @@ class SupabaseBackend:
                 ("active_session_id", "eq", old_session_id),
             ]
             rows = self.update(
-                "candidates", {"active_session_id": new_session_id}, where_filters
+                "candidates",
+                {"active_session_id": new_session_id, "updated_at": utcnow()},
+                where_filters,
             )
             if len(rows) > 0:
                 return True
@@ -1227,6 +1315,22 @@ class SQLiteBackend:
         self._local.epoch = self._conn_epoch
         with self._read_conns_lock:
             self._read_conns.append(conn)
+
+        def _cleanup_thread_conn(c=conn, conns=self._read_conns, lock=self._read_conns_lock):
+            with lock:
+                try:
+                    conns.remove(c)
+                except ValueError:
+                    pass
+            try:
+                c.close()
+            except Exception:
+                pass
+
+        try:
+            weakref.finalize(threading.current_thread(), _cleanup_thread_conn)
+        except Exception:
+            pass
         return conn
 
     def close(self) -> None:
@@ -1272,6 +1376,7 @@ class SQLiteBackend:
                 ("agent_last_seen_at", "TEXT"),
                 ("agent_info", "TEXT DEFAULT '{}'"),
                 ("keystrokes", "INTEGER DEFAULT 0"),
+                ("updated_at", "TEXT"),
             ])
 
             cur.execute("PRAGMA table_info(exam_slots)")
@@ -1332,6 +1437,15 @@ class SQLiteBackend:
             _ensure_cols("academic_subjects", {r["name"] for r in cur.fetchall()}, [
                 ("department", "TEXT DEFAULT 'Computer Science & AI'"),
                 ("updated_at", "TEXT"),
+            ])
+
+            cur.execute("PRAGMA table_info(audit_log)")
+            _ensure_cols("audit_log", {r["name"] for r in cur.fetchall()}, [
+                ("actor_role", "TEXT DEFAULT ''"),
+                ("slot_id", "TEXT DEFAULT ''"),
+                ("target", "TEXT DEFAULT ''"),
+                ("details", "TEXT DEFAULT '{}'"),
+                ("ip", "TEXT DEFAULT ''"),
             ])
 
             cur.execute("""
@@ -1494,7 +1608,10 @@ class SQLiteBackend:
                 self.conn.commit()
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
-                raise ConflictError(f"SQLite integrity error: {exc}") from exc
+                msg = str(exc)
+                if "UNIQUE constraint failed" in msg or "PRIMARY KEY" in msg:
+                    raise ConflictError(f"SQLite integrity error: {exc}") from exc
+                raise DatabaseError(f"SQLite constraint error: {exc}") from exc
             except sqlite3.Error as exc:
                 self.conn.rollback()
                 raise DatabaseError(f"SQLite write error: {exc}") from exc
@@ -1528,7 +1645,10 @@ class SQLiteBackend:
                 self.conn.commit()
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
-                raise ConflictError(f"SQLite integrity error: {exc}") from exc
+                msg = str(exc)
+                if "UNIQUE constraint failed" in msg or "PRIMARY KEY" in msg:
+                    raise ConflictError(f"SQLite integrity error: {exc}") from exc
+                raise DatabaseError(f"SQLite constraint error: {exc}") from exc
             except sqlite3.Error as exc:
                 self.conn.rollback()
                 raise DatabaseError(f"SQLite update error: {exc}") from exc
@@ -1548,7 +1668,10 @@ class SQLiteBackend:
                 return cur.rowcount
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
-                raise ConflictError(f"SQLite integrity error: {exc}") from exc
+                msg = str(exc)
+                if "UNIQUE constraint failed" in msg or "PRIMARY KEY" in msg:
+                    raise ConflictError(f"SQLite integrity error: {exc}") from exc
+                raise DatabaseError(f"SQLite constraint error: {exc}") from exc
             except sqlite3.Error as exc:
                 self.conn.rollback()
                 raise DatabaseError(f"SQLite delete error: {exc}") from exc

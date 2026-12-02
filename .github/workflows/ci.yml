@@ -454,6 +454,9 @@ jobs:
             release-assets/restore_workstation.sh
             release-assets/pre_exam_check.bat
             release-assets/unlock.ps1
+            release-assets/exam_proctor_agent.exe
+            release-assets/exam_proctor_agent_linux
+            release-assets/exam_proctor_agent_macos
             release-assets/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

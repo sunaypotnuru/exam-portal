@@ -38,7 +38,7 @@ const LANG_OPTIONS = [
   { id: 'python', label: 'Python 3', ext: 'py' },
   { id: 'c', label: 'C (GCC)', ext: 'c' },
   { id: 'cpp', label: 'C++ (G++)', ext: 'cpp' },
-  { id: 'java', label: 'Java 21', ext: 'java' },
+  { id: 'java', label: 'Java (OpenJDK)', ext: 'java' },
   { id: 'javascript', label: 'JavaScript (Node)', ext: 'js' },
   { id: 'typescript', label: 'TypeScript', ext: 'ts' },
   { id: 'go', label: 'Go', ext: 'go' },
@@ -431,25 +431,24 @@ export default function StudentView({ state, setState, connected, agentOnline, m
           await studentApi.save(payload, ks);
           keystrokesRef.current = Math.max(0, keystrokesRef.current - ks);
         }
-        let stillDirty = false;
-        setDirty((d) => {
-          const n = { ...d };
-          paths.forEach((p) => {
-            if (n[p] && contentsRef.current[p] === payload.find((x) => x.file_path === p)?.file_content) {
-              delete n[p];
-            }
-          });
-          const remainingDirty = Object.keys(n).filter((k) => n[k]);
-          stillDirty = remainingDirty.length > 0;
-          if (!remainingDirty.length) {
-            draftStore.remove(backupKey);
-          } else {
-            try {
-              draftStore.set(backupKey, JSON.stringify(Object.fromEntries(remainingDirty.map((k) => [k, contentsRef.current[k]]))));
-            } catch { /* ignore */ }
+        const nextDirty = { ...dirtyRef.current };
+        paths.forEach((p) => {
+          const savedItem = payload.find((x) => x.file_path === p);
+          if (nextDirty[p] && contentsRef.current[p] === savedItem?.file_content) {
+            delete nextDirty[p];
           }
-          return n;
         });
+        const remainingDirty = Object.keys(nextDirty).filter((k) => nextDirty[k]);
+        const stillDirty = remainingDirty.length > 0;
+        if (!stillDirty) {
+          draftStore.remove(backupKey);
+        } else {
+          try {
+            draftStore.set(backupKey, JSON.stringify(Object.fromEntries(remainingDirty.map((k) => [k, contentsRef.current[k]]))));
+          } catch { /* ignore */ }
+        }
+        dirtyRef.current = nextDirty;
+        setDirty(nextDirty);
         setSaveStatus(stillDirty ? 'dirty' : 'saved');
         setLastSaved(new Date());
         return true;
@@ -506,7 +505,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   useProctoring({
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
-    onBlocked: (m) => toast(m, 'warn'),
     onThresholdExceeded: (reason) => {
       setState((s) => ({ ...s, is_locked: true, lock_reason: reason }));
     },
@@ -689,10 +687,11 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       setFiles((f) => f.filter((x) => x.file_path !== p));
       setContents((c) => { const n = { ...c }; delete n[p]; return n; });
       setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
-      setTabs((t) => {
-        const n = t.filter((x) => x !== p);
-        setActiveFile((curr) => (curr === p ? (n[n.length - 1] || null) : curr));
-        return n;
+      setTabs((t) => t.filter((x) => x !== p));
+      setActiveFile((curr) => {
+        if (curr !== p) return curr;
+        const remaining = tabs.filter((x) => x !== p);
+        return remaining[remaining.length - 1] || null;
       });
       toast(e.message, 'error');
     }

@@ -54,9 +54,9 @@ export default function useFacultySocket(enabled) {
         if (ws !== sock) return;
         setConnected(false);
         clearInterval(ping);
-        if (ev?.code === 1008) {
+        if (ev?.code === 1008 && ev?.reason && /revok|unauthor|expir|invalid|session/i.test(ev.reason)) {
           stop = true;
-          window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: ev.reason || 'Session expired or unauthorized.' }));
+          window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: ev.reason }));
           return;
         }
         if (stop) return;

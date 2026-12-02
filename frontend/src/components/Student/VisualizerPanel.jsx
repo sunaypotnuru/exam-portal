@@ -3,6 +3,38 @@ import { BarChart2, FileText, RefreshCw, Download, Eye, ChevronDown, ChevronUp, 
 import { studentApi } from '../../services/api';
 import ConfirmModal from './ConfirmModal';
 
+function useStudentArtifactBlob(filePath, version = '') {
+  const [blobUrl, setBlobUrl] = useState('');
+  useEffect(() => {
+    let revoked = false;
+    let currentUrl = '';
+    const ac = new AbortController();
+    studentApi.fetchArtifactBlobUrl(filePath, String(version || ''), ac.signal)
+      .then((url) => {
+        if (revoked) { window.URL.revokeObjectURL(url); return; }
+        currentUrl = url;
+        setBlobUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      revoked = true;
+      ac.abort();
+      if (currentUrl) window.URL.revokeObjectURL(currentUrl);
+    };
+  }, [filePath, version]);
+  return blobUrl;
+}
+
+function StudentArtifactImage({ path, version, alt, style }) {
+  const src = useStudentArtifactBlob(path, version);
+  return src ? <img src={src} alt={alt} style={style} /> : null;
+}
+
+function StudentArtifactPdf({ path, version, title, style }) {
+  const src = useStudentArtifactBlob(path, version);
+  return src ? <iframe src={`${src}#toolbar=0&navpanes=0`} title={title} style={style} /> : null;
+}
+
 export default function VisualizerPanel({
   onOpenFile,
   refreshTrigger = 0,
@@ -50,13 +82,7 @@ export default function VisualizerPanel({
 
   const handleDownload = (e, art) => {
     e.stopPropagation();
-    const url = studentApi.artifactUrl(art.path);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = art.name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    studentApi.downloadArtifact(art.path, art.name).catch(() => {});
   };
 
   return (
@@ -340,7 +366,6 @@ export default function VisualizerPanel({
                 <span style={{ fontSize: '10px', color: '#0284c7' }}>Click to view full graph</span>
               </div>
               {plots.map((art) => {
-                const imgUrl = studentApi.artifactUrl(art.path);
                 const isExpanded = expandedPlot === art.path;
                 return (
                   <div
@@ -372,8 +397,9 @@ export default function VisualizerPanel({
                         transition: 'height 0.2s ease',
                       }}
                     >
-                      <img
-                        src={imgUrl}
+                      <StudentArtifactImage
+                        path={art.path}
+                        version={`${art.updated_at || ''}-${refreshTrigger}`}
                         alt={art.name}
                         style={{
                           width: '100%',
@@ -586,8 +612,9 @@ export default function VisualizerPanel({
                   </div>
                   {/* Inline preview frame */}
                   <div style={{ height: '220px', borderRadius: '6px', overflow: 'hidden', border: `1px solid ${isDark ? '#232541' : '#e2e8f0'}` }}>
-                    <iframe
-                      src={`${studentApi.artifactUrl(docItem.path)}#toolbar=0&navpanes=0`}
+                    <StudentArtifactPdf
+                      path={docItem.path}
+                      version={`${docItem.updated_at || ''}-${refreshTrigger}`}
                       title={docItem.name}
                       style={{ width: '100%', height: '100%', border: 'none', backgroundColor: '#ffffff' }}
                     />

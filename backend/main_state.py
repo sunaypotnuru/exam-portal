@@ -80,7 +80,7 @@ class Presence:
             if delta < 0 and key not in self._browser_conns and key not in self._browser:
                 return
             self._browser_conns[key] = max(0, self._browser_conns.get(key, 0) + delta)
-            if delta > 0 or key in self._browser:
+            if delta > 0 or self._browser.get(key, 0.0) > 0.0:
                 self._browser[key] = time.time()
 
     def init_offline(self, slot_id: str, roll: str) -> None:
@@ -148,6 +148,7 @@ class Presence:
                     | set(self._browser_focus.keys())
                     | set(self._browser_visible.keys())
                     | set(self._browser_fs.keys())
+                    | set(self._agent_info.keys())
                 )
                 if k[0] == clean_sid
             ]
@@ -170,7 +171,7 @@ class Presence:
             b = self._browser.get(key, 0)
             conns = self._browser_conns.get(key, 0)
             a = self._agent.get(key, 0)
-            info = self._agent_info.get(key, {})
+            info = dict(self._agent_info.get(key) or {})
             evac = self._evacuated.get(key, False)
             focus = self._browser_focus.get(key, True)
             visible = self._browser_visible.get(key, True)

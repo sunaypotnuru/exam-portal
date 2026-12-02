@@ -71,8 +71,56 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       return true;
     };
 
-    const blocked = (msg) => {
+    const lastBlockedAt = {};
+    const blocked = (msg, throttleKey = msg, cooldownMs = 1200) => {
+      const now = Date.now();
+      const key = String(throttleKey || msg);
+      if (now - (lastBlockedAt[key] || 0) < cooldownMs) return;
+      lastBlockedAt[key] = now;
       if (cb.current.onBlocked) cb.current.onBlocked(msg);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('uai:proctor-notice', { detail: { text: msg, kind: 'warn' } }));
+      }
+    };
+
+    const fnKeyHits = [];
+    const restrictedKeyHits = [];
+    let lastFnRepeatAt = 0;
+    let lastRestrictedRepeatAt = 0;
+    const KEY_BURST_WINDOW_MS = 12000;
+    const trackRestrictedKey = (kind, isRepeat = false) => {
+      const now = Date.now();
+      if (kind === 'function') {
+        if (isRepeat && now - lastFnRepeatAt < 350) return;
+        if (isRepeat) lastFnRepeatAt = now;
+        fnKeyHits.push(now);
+        while (fnKeyHits.length && now - fnKeyHits[0] > KEY_BURST_WINDOW_MS) {
+          fnKeyHits.shift();
+        }
+        if (fnKeyHits.length >= 3) {
+          voiceAnnouncer.announceRestrictedKeyWarning('function');
+          blocked(
+            'Warning: Repeated functional key presses detected. Functional keys are restricted during the exam.',
+            'fn_continuous',
+            4000,
+          );
+        }
+        return;
+      }
+      if (isRepeat && now - lastRestrictedRepeatAt < 350) return;
+      if (isRepeat) lastRestrictedRepeatAt = now;
+      restrictedKeyHits.push(now);
+      while (restrictedKeyHits.length && now - restrictedKeyHits[0] > KEY_BURST_WINDOW_MS) {
+        restrictedKeyHits.shift();
+      }
+      if (restrictedKeyHits.length >= 3) {
+        voiceAnnouncer.announceRestrictedKeyWarning('restricted');
+        blocked(
+          'Warning: Repeated restricted key attempts detected during the exam.',
+          'restricted_continuous',
+          4000,
+        );
+      }
     };
 
     const checkStrikes = (reason) => {
@@ -167,8 +215,12 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
     const MAC = isMac();
     const mod = (e) => e.ctrlKey || (MAC && e.metaKey);
-    const keyOf = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
-    const combo = (e) => `${e.ctrlKey ? 'Ctrl+' : ''}${e.metaKey && MAC ? 'Cmd+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`;
+    const keyStr = (e) => (typeof e?.key === 'string' ? e.key : '');
+    const keyOf = (e) => {
+      const k = keyStr(e);
+      return k.length === 1 ? k.toLowerCase() : k;
+    };
+    const combo = (e) => `${e.ctrlKey ? 'Ctrl+' : ''}${e.metaKey && MAC ? 'Cmd+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${keyStr(e)}`;
 
     const FUNCTION_KEYS = new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
     const MOD_BLOCKED = new Set(['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm', 'l', 'e', 'k', 'd', 'b', 'u']);
@@ -179,7 +231,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('WINDOWS_KEY_ATTEMPT', 'Windows/Meta key intercepted');
-        blocked('Windows key shortcuts are disabled.');
+        blocked('Windows/Meta key shortcuts are restricted during the exam.', 'win_key');
+        trackRestrictedKey('restricted', e.repeat);
         return;
       }
 
@@ -188,7 +241,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('SCREENSHOT_ATTEMPT', 'PrintScreen key intercepted');
-        blocked('Taking screenshots is strictly prohibited.');
+        blocked('Taking screenshots is strictly prohibited during the exam.', 'print_screen');
+        trackRestrictedKey('restricted', e.repeat);
         return;
       }
 
@@ -197,7 +251,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('TASK_MANAGER_ATTEMPT', 'Blocked Shift+Escape (Browser Task Manager)');
-        blocked('Task Manager is disabled during the exam.');
+        blocked('Task Manager shortcuts are disabled during the exam.', 'task_mgr');
+        trackRestrictedKey('restricted', e.repeat);
         return;
       }
 
@@ -219,6 +274,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('CONTEXT_MENU', 'Context menu key blocked');
+        blocked('Context menu shortcuts are disabled during the exam.', 'ctx_menu');
+        trackRestrictedKey(e.key === 'F10' ? 'function' : 'restricted', e.repeat);
         return;
       }
 
@@ -235,7 +292,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('DEVTOOLS_ATTEMPT', `Blocked developer tools shortcut ${combo(e)}`);
-        blocked('Developer tools are disabled during the exam.');
+        blocked('Developer tools are disabled during the exam.', 'devtools');
+        trackRestrictedKey('restricted', e.repeat);
         checkStrikes('Attempted DevTools shortcut');
         return;
       }
@@ -245,7 +303,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('FUNCTION_KEY_ATTEMPT', `Function key ${e.key} pressed`);
-        blocked(`Function key ${e.key} is disabled during the exam.`);
+        blocked(`Function key ${e.key} is restricted during the exam.`, `fn_${e.key}`);
+        trackRestrictedKey('function', e.repeat);
         return;
       }
 
@@ -254,7 +313,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', `Blocked ${combo(e)}`);
-        blocked('Window switching shortcuts are disabled.');
+        blocked('Window switching shortcuts are restricted during the exam.', 'alt_switch');
+        trackRestrictedKey('restricted', e.repeat);
         return;
       }
 
@@ -263,6 +323,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.preventDefault();
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', `Blocked ${combo(e)}`);
+        blocked('Tab switching shortcuts are restricted during the exam.', 'ctrl_tab');
+        trackRestrictedKey('restricted', e.repeat);
         return;
       }
 
@@ -280,6 +342,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         if (!inInput) {
           e.preventDefault();
           report('SELECT_ALL_BLOCKED', 'Select All blocked outside code editor');
+          blocked('Select All outside the code editor is restricted.', 'select_all');
           return;
         }
       }
@@ -291,6 +354,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           e.preventDefault();
           e.stopPropagation();
           report('BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
+          blocked(`Shortcut ${combo(e)} is restricted during the exam.`, `mod_${k}`);
+          trackRestrictedKey('restricted', e.repeat);
           return;
         }
       }
@@ -321,22 +386,17 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
 
     const onPaste = (e) => {
-      // 1. Explicitly permitted areas (e.g. terminal stdin, assistant modal)
-      if (e.target?.closest?.('[data-allow-paste="true"]')) return;
-
       const inEditor = !!e.target?.closest?.('.monaco-editor, input, textarea');
       const pastedText = (e.clipboardData && e.clipboardData.getData('text')) || '';
+      const hasNonTextClip = ((e.clipboardData?.files?.length || 0) > 0) || (!!e.clipboardData?.getData('text/html') && !pastedText);
       const internalClip = typeof window !== 'undefined' ? window.__uai_internal_clip : '';
 
-      // 2. Allow internal duplication within Monaco editor or inputs
-      if (inEditor && internalClip && pastedText.trim() === internalClip.trim()) {
-        return;
-      }
-      if (inEditor && !pastedText) {
+      // Allow only non-empty text duplication that matches our tracked internal clipboard inside editor/inputs
+      if (!hasNonTextClip && inEditor && internalClip && pastedText.trim().length > 0 && pastedText.trim() === internalClip.trim()) {
         return;
       }
 
-      // 3. Block external paste and detect potential huge external solution bursts (silent visual alert)
+      // Block external paste and detect potential huge external solution bursts
       e.preventDefault();
       e.stopPropagation();
       const len = pastedText.length;
@@ -369,9 +429,13 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       e.preventDefault();
       e.stopPropagation();
       report('CONTEXT_MENU', 'Right-click context menu attempt blocked');
+      blocked('Right-click context menu is disabled during the exam.', 'ctx_mouse', 2500);
     };
 
-    const onPrint = () => report('PRINT_ATTEMPT', 'Print dialog requested');
+    const onPrint = () => {
+      report('PRINT_ATTEMPT', 'Print dialog requested');
+      blocked('Printing is restricted during the exam.', 'print_attempt');
+    };
     const onBeforeUnload = (e) => {
       report('PAGE_UNLOAD', 'Candidate tried to reload or close the exam window');
       e.preventDefault();
@@ -414,7 +478,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       // Vector 1: Viewport dimension shrinking delta compensated for browser page zoom / DPI changes
       const curDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
       const curScreenW = typeof screen !== 'undefined' ? screen.width : 0;
-      if (curScreenW !== lastScreenW) {
+      const rawW = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
+      const rawH = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
+      if (curScreenW !== lastScreenW || (rawW < 40 && rawH < 150)) {
         lastScreenW = curScreenW;
         baseDpr = curDpr;
       }

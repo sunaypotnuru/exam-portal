@@ -175,7 +175,7 @@ export function setupAutoCloseTag(editor, monaco) {
 
       // Match valid HTML/JSX opening tag not preceded by identifier/dot (avoids TS generics like Array<string>)
       const match = textBefore.match(
-        /(?:^|[\s(=:?{[,>]|return)\s*<([a-zA-Z][a-zA-Z0-9._-]*)(?:\s+(?:[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}|[^\s>]+))?\s*)*)?$/
+        /(?:^|[\s(=:?{[,>]|return)\s*<([a-zA-Z][a-zA-Z0-9._-]*)(?:\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}|[^\s>]+))?)*\s*$/
       );
       if (!match) continue;
 

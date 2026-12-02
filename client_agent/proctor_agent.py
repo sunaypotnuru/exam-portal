@@ -43,6 +43,7 @@ import getpass
 import importlib.util
 import json
 import os
+import queue
 import platform
 import re
 import secrets
@@ -488,7 +489,7 @@ SYSTEM_PROTECTED_PROCESSES = {
     "lockapp.exe", "logonui.exe", "consent.exe", "dwm.exe",
     "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
     "textinputhost.exe", "applicationframehost.exe",
-    "exam_proctor_agent.exe", "uai_proctor_agent.exe", "",
+    "exam_proctor_agent.exe", "uai_proctor_agent.exe",
 }
 
 
@@ -817,12 +818,13 @@ def disable_touchpad_gestures() -> bool:
                     0,
                     ctypes.c_wchar_p(param) if param else None,
                     0x0002,  # SMTO_ABORTIFHUNG
-                    1000,
+                    250,
                     None
                 )
-            # SPI_SETGESTUREVISUALIZATION (0x0057)
+            # SPI_SETGESTUREVISUALIZATION (0x201B): pvParam must point to ULONG mask (0 = OFF)
             try:
-                user32.SystemParametersInfoW(0x0057, 0, 0, 3)
+                gv_off = ctypes.c_ulong(0)
+                user32.SystemParametersInfoW(0x201B, 0, ctypes.byref(gv_off), 3)
             except Exception:
                 pass
             # Force immediate Explorer gesture table refresh without restarting explorer.exe during active exam
@@ -1000,11 +1002,12 @@ def restore_touchpad_gestures() -> None:
         # 3b. Vendor touchpad daemons remain intact (no taskkill of ETDCtrl.exe, ETDCtrlHelper.exe, SynTPEnh.exe)
         pass
 
-        # 4. Broadcast change via Win32 API and SPI_SETTOUCHPADGESTURES
+        # 4. Broadcast change via Win32 API and SPI_SETGESTUREVISUALIZATION
         try:
             user32 = ctypes.windll.user32
-            # SPI_SETTOUCHPADGESTURES = 0x0057
-            user32.SystemParametersInfoW(0x0057, 0, None, 3)
+            # SPI_SETGESTUREVISUALIZATION = 0x201B (pvParam -> ULONG 0x1F = ON)
+            gv_on = ctypes.c_ulong(0x1F)
+            user32.SystemParametersInfoW(0x201B, 0, ctypes.byref(gv_on), 3)
             HWND_BROADCAST = 0xFFFF
             WM_SETTINGCHANGE = 0x001A
             for param in ("TouchGestureSetting", "PrecisionTouchPad", "Policy", "Environment", "Keyboard", "ImmersiveColorSet", ""):
@@ -1014,7 +1017,7 @@ def restore_touchpad_gestures() -> None:
                     0,
                     ctypes.c_wchar_p(param),
                     0x0002,
-                    1000,
+                    250,
                     None
                 )
         except Exception:
@@ -1601,7 +1604,7 @@ class _AudioVolume:
     _IID_VOL = "5CDF2C82-841E-4546-9722-0CF74078229A"   # IAudioEndpointVolume
 
     def __init__(self) -> None:
-        self._ready = False
+        self._tls = threading.local()
 
     @staticmethod
     def _guid(text: str):
@@ -1626,9 +1629,10 @@ class _AudioVolume:
 
     def _open(self):
         ole32 = ctypes.OleDLL("ole32")
-        if not self._ready:
+        if not getattr(self._tls, "co_init", False):
+            # COINIT_APARTMENTTHREADED (2) / MTA (0) safe per-thread init
             ole32.CoInitializeEx(None, 0)
-            self._ready = True
+            self._tls.co_init = True
         clsid, iid_enum, iid_vol = self._guid(self._CLSID), self._guid(self._IID_ENUM), self._guid(self._IID_VOL)
         enum = ctypes.c_void_p()
         ole32.CoCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
@@ -1751,7 +1755,8 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif vk == VK["ESCAPE"] and (ctrl or shift):
                 if ctrl and shift:
                     desc = "Ctrl+Shift+Esc blocked"
-                    kill_task_manager()
+                    if not isinstance(_agent, Watchdog):
+                        kill_task_manager()
                 elif shift:
                     desc = "Shift+Esc (Browser Task Manager) blocked"
                 else:
@@ -1808,13 +1813,13 @@ def _keyboard_proc(n_code, w_param, l_param):
             # 3. Browser DevTools & Inspection shortcuts
             elif vk == VK["F12"] or (ctrl and shift and not alt and vk in (ord("I"), ord("J"), ord("C"), ord("M"), ord("K"), ord("E"), ord("P"))) or (ctrl and not alt and vk == ord("U")):
                 blocked = ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
-            # 4. Function keys (F1 - F12) & browser navigation bypasses
+            # 4. Function keys (F1 - F24) & browser navigation bypasses
             elif vk == VK["F1"]:
                 blocked = ("FUNCTION_KEY_ATTEMPT", "F1 (Help) blocked (OS)", "Help is disabled.")
             elif vk == VK["F11"]:
                 blocked = ("FUNCTION_KEY_ATTEMPT", "F11 blocked: Fullscreen toggle is disabled (OS)", "Fullscreen toggle is disabled.")
-            elif VK["F1"] <= vk <= VK["F12"]:
-                f_num = vk - VK["F1"] + 1
+            elif VK["F1"] <= vk <= VK["F12"] or 0x7C <= vk <= 0x87:
+                f_num = (vk - VK["F1"] + 1) if vk <= VK["F12"] else (vk - 0x7C + 13)
                 blocked = ("FUNCTION_KEY_ATTEMPT", f"Function key F{f_num} pressed (OS)", f"Function key F{f_num} is disabled.")
             elif (alt and not _down(VK["RMENU"]) and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
@@ -1879,11 +1884,18 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("KEYBOARD_INJECTION_BLOCKED", f"Injected synthetic keystroke blocked: VK {hex(vk)}", "")
 
             if blocked:
-                _agent.report(blocked[0], blocked[1])
-                try:
-                    _agent.clear_clipboard()
-                except Exception:
-                    pass
+                warn_text = blocked[2] if len(blocked) > 2 else ""
+                if isinstance(_agent, Watchdog):
+                    try:
+                        _agent._hook_q.put_nowait((blocked[0], blocked[1], vk == VK["ESCAPE"] and ctrl and shift, warn_text))
+                    except Exception:
+                        pass
+                else:
+                    _agent.record_blocked_key(blocked[0], blocked[1], warn_text)
+                    try:
+                        _agent.clear_clipboard()
+                    except Exception:
+                        pass
                 return 1
 
     return user32.CallNextHookEx(_hook_handle, n_code, w_param, l_param)
@@ -1996,8 +2008,13 @@ class Watchdog:
         self.enforcing = True
         self.events: deque = deque(maxlen=500)
         self.throttle: Dict[str, float] = {}
+        self._fn_key_hits: deque = deque(maxlen=32)
+        self._restricted_key_hits: deque = deque(maxlen=32)
+        self._last_fn_hit_ts: float = 0.0
+        self._last_restricted_hit_ts: float = 0.0
         self._lock = threading.Lock()
         self._wake_event = threading.Event()
+        self._hook_q: "queue.SimpleQueue" = queue.SimpleQueue()
         self._worker_threads: List[threading.Thread] = []
         self.info: Dict[str, Any] = {
             "hostname": socket.gethostname(),
@@ -2040,6 +2057,33 @@ class Watchdog:
         return self._last_fg in self.BROWSER_NAMES
 
     # ---- reporting ---------------------------------------------------------
+    def record_blocked_key(self, event_type: str, detail: str, warn_text: str = "") -> None:
+        """Track OS-level blocked key bursts (12s window) and forward warning text to backend."""
+        now = time.time()
+        is_fn = event_type == "FUNCTION_KEY_ATTEMPT"
+        with self._lock:
+            if is_fn:
+                if now - self._last_fn_hit_ts >= 0.35:
+                    self._last_fn_hit_ts = now
+                    self._fn_key_hits.append(now)
+                while self._fn_key_hits and now - self._fn_key_hits[0] > 12.0:
+                    self._fn_key_hits.popleft()
+                continuous = len(self._fn_key_hits) >= 3
+            else:
+                if now - self._last_restricted_hit_ts >= 0.35:
+                    self._last_restricted_hit_ts = now
+                    self._restricted_key_hits.append(now)
+                while self._restricted_key_hits and now - self._restricted_key_hits[0] > 12.0:
+                    self._restricted_key_hits.popleft()
+                continuous = len(self._restricted_key_hits) >= 3
+        self.report(
+            event_type,
+            detail,
+            throttle_s=0.9 if continuous else 1.2,
+            warn_text=warn_text or detail,
+            continuous=continuous,
+        )
+
     def report(self, event_type: str, detail: str, throttle_s: float = 3.0, **extra) -> None:
         key = event_type + "|" + detail[:40]
         now = time.time()
@@ -2329,19 +2373,20 @@ class Watchdog:
                 os.path.join(prog_data, "UAIExam"),
                 os.path.join(os.path.expanduser("~"), ".uai_exam"),
             ])
-        else:
+        if not IS_WINDOWS:
             target_dirs.extend([
                 os.path.join(os.path.expanduser("~"), ".uai_exam"),
-                "/tmp/uai_exam",
             ])
         now_str = time.strftime("%Y-%m-%d %H:%M:%S")
         fin_token = os.environ.get("UAI_FINISH_TOKEN", "").strip()
         payload = f"{fin_token}|{now_str}" if fin_token else now_str
         for d in target_dirs:
             try:
-                os.makedirs(d, exist_ok=True)
+                os.makedirs(d, mode=0o700, exist_ok=True)
                 for fn in ("finished.flag", f"finished_{self.roll}.flag"):
-                    with open(os.path.join(d, fn), "w") as fh:
+                    fpath = os.path.join(d, fn)
+                    fd_flag = os.open(fpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd_flag, "w") as fh:
                         fh.write(payload)
             except OSError:
                 pass
@@ -2680,6 +2725,34 @@ class Watchdog:
         return ""
 
     @staticmethod
+    def _process_path(pid: int) -> str:
+        if not pid or not IS_WINDOWS:
+            return ""
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return buf.value
+        finally:
+            kernel32.CloseHandle(handle)
+        return ""
+
+    @classmethod
+    def _is_verified_system_exe(cls, pid: int, name: str) -> bool:
+        if name not in SYSTEM_PROTECTED_PROCESSES:
+            return False
+        if not IS_WINDOWS or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
+            return True
+        img = cls._process_path(pid).lower()
+        if not img:
+            return True
+        sys_root = os.path.normpath(os.environ.get("SystemRoot", r"C:\Windows")).lower()
+        return img.startswith(sys_root + "\\") or name in ("exam_proctor_agent.exe", "uai_proctor_agent.exe")
+
+    @staticmethod
     def _process_name(pid: int) -> str:
         if not pid:
             return ""
@@ -2791,7 +2864,7 @@ class Watchdog:
         low_title = title.lower()
         if _matches_blacklisted_title(low_title):
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
-            if pid.value != me and pid.value != getattr(self, "_exam_pid", 0) and name not in SYSTEM_PROTECTED_PROCESSES:
+            if pid.value != me and pid.value != getattr(self, "_exam_pid", 0) and not self._is_verified_system_exe(pid.value, name):
                 _async_kill(pid.value, name)
             self.report("BLACKLISTED_WINDOW_DETECTED", f"Terminated window with prohibited title '{title[:60]}' ({name}, PID {pid.value})", throttle_s=10, process=name)
             self._focus_exam_window()
@@ -3178,14 +3251,18 @@ class Watchdog:
                     return True
                 if exam_hwnd and hwnd == exam_hwnd:
                     return True
-                if not self._is_app_window(hwnd, allow_cloaked=True):
+                if hwnd in getattr(self, "_secondary_blankers", ()):
+                    return True
+                # Scan both regular app windows AND WS_EX_TOOLWINDOW floating cheat overlays (only skip GW_OWNER child popups unless toolwindow)
+                is_tool = bool(GetWindowLongPtrW(hwnd, -20) & 0x00000080)
+                if not is_tool and not self._is_app_window(hwnd, allow_cloaked=True):
                     return True
                 pid = wintypes.DWORD()
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                 if pid.value == me:
                     return True
                 name = self._process_name(pid.value)
-                if name in SYSTEM_PROTECTED_PROCESSES:
+                if self._is_verified_system_exe(pid.value, name):
                     return True
                 buf = ctypes.create_unicode_buffer(300)
                 user32.GetWindowTextW(hwnd, buf, 300)
@@ -3476,41 +3553,43 @@ class Watchdog:
             pass
 
     def _check_virtual_cameras(self) -> None:
-        """Detects virtual camera devices / drivers (OBS, ManyCam, vMix)."""
+        """Detects virtual camera devices / drivers (OBS, ManyCam, vMix) across KS, DirectShow, and Media Foundation."""
         try:
             if not IS_WINDOWS:
                 return
             import winreg
-            kpath = r"SYSTEM\CurrentControlSet\Control\DeviceClasses\{65e8773d-8f56-11d0-a3b9-00a0c9223196}"
-            try:
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, kpath) as key:
-                    count = winreg.QueryInfoKey(key)[0]
-                    for i in range(count):
-                        sub = winreg.EnumKey(key, i).lower()
-                        if any(
-                            v in sub
-                            for v in (
-                                "obs",
-                                "manycam",
-                                "vmix",
-                                "splitcam",
-                                "fakecam",
-                                "droidcam",
-                                "iriun",
-                                "nvidia broadcast",
-                                "xsplit",
-                                "camo",
-                                "epoccam",
-                                "ndi",
-                                "chromacam",
-                                "snap camera",
-                                "youcam",
-                            )
-                        ):
-                            self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device registered: {sub[:60]}", throttle_s=60)
-                            break
-            except Exception:
-                pass
+            _virt_cam_tokens = (
+                "obs", "manycam", "vmix", "splitcam", "fakecam", "droidcam",
+                "iriun", "nvidia broadcast", "xsplit", "camo", "epoccam",
+                "ndi", "chromacam", "snap camera", "youcam", "virtual camera",
+            )
+            _scan_roots = (
+                (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\DeviceClasses\{65e8773d-8f56-11d0-a3b9-00a0c9223196}"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance"),
+                (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Classes\MediaFoundation\Transforms\Category\{e5666d6b-3422-4eb6-a421-da7db1f8e207}"),
+            )
+            for hive, kpath in _scan_roots:
+                try:
+                    with winreg.OpenKey(hive, kpath) as key:
+                        count = winreg.QueryInfoKey(key)[0]
+                        for i in range(count):
+                            sub = winreg.EnumKey(key, i)
+                            low_sub = sub.lower()
+                            label = low_sub
+                            if not any(v in low_sub for v in _virt_cam_tokens):
+                                try:
+                                    with winreg.OpenKey(key, sub) as sk:
+                                        fn, _ = winreg.QueryValueEx(sk, "FriendlyName")
+                                        label = str(fn or "").lower()
+                                except OSError:
+                                    pass
+                            if any(v in label for v in _virt_cam_tokens):
+                                self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device registered: {label[:60]}", throttle_s=60)
+                                return
+                except Exception:
+                    continue
         except Exception:
             pass
 
@@ -3531,9 +3610,9 @@ class Watchdog:
             return
         try:
             ps_script = (
-                "$f = 'Headphone|Headset|Earphone|AirPods|Buds|boAt|Rockerz|Wireless|Bluetooth'; "
+                "$f = 'Headphone|Headset|Earphone|AirPods|Buds|boAt|Rockerz|Wireless|Bluetooth|USB Audio|3\\.5mm'; "
                 "$devices = Get-PnpDevice -Class Bluetooth, AudioEndpoint -ErrorAction SilentlyContinue | "
-                "Where-Object { ($_.Status -eq 'OK' -or $_.Status -eq 'Degraded') -and ($_.FriendlyName -match $f -or $_.InstanceId -like '*BTHENUM*' -or $_.InstanceId -like '*BTHLE*') }; "
+                "Where-Object { ($_.Status -eq 'OK' -or $_.Status -eq 'Degraded') -and ($_.FriendlyName -match $f -or $_.InstanceId -like '*BTHENUM*' -or $_.InstanceId -like '*BTHLE*') -and ($_.FriendlyName -notmatch 'Speaker|Realtek.*Speaker|Built-in') }; "
                 "if ($devices) { "
                 "    foreach ($d in $devices) { Write-Output $d.FriendlyName }; "
                 "    $devices | Disable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; "
@@ -3589,7 +3668,18 @@ class Watchdog:
     def clipboard_loop(self) -> None:
         while self.running and IS_WINDOWS:
             self.clear_clipboard()
-            time.sleep(0.3)
+            while True:
+                try:
+                    item = self._hook_q.get_nowait()
+                except queue.Empty:
+                    break
+                ev_type, ev_detail, do_kill_tm = item[0], item[1], item[2]
+                warn_text = item[3] if len(item) > 3 else ""
+                if do_kill_tm:
+                    kill_task_manager()
+                self.record_blocked_key(ev_type, ev_detail, warn_text)
+                self.clear_clipboard()
+            time.sleep(0.15)
 
     def keyboard_loop(self) -> None:
         global _hook_handle, _mouse_hook_handle, _hook_thread_id, _winevent_hook, _winevent_proc_ref, _mouse_proc_ref
@@ -3603,9 +3693,52 @@ class Watchdog:
         self._proc_ref = HOOKPROC(_keyboard_proc)
         _hook_handle = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc_ref, kernel32.GetModuleHandleW(None), 0)
         if not _hook_handle:
-            print(f"[HOOK] Could not install keyboard hook (error {ctypes.get_last_error()}). Run as Administrator.")
+            err_code = ctypes.get_last_error()
+            print(f"[HOOK] Could not install keyboard hook (error {err_code}). Run as Administrator.")
+            self.report("KEYBOARD_HOOK_FAILED", f"Low-level keyboard hook failed to install (error {err_code})", throttle_s=30)
             return
         print("[HOOK] Keyboard hook installed.")
+
+        # Hidden window listening for WM_QUERYENDSESSION / WM_ENDSESSION so logoff/shutdown restores policies cleanly
+        _end_session_hwnd = None
+        _wnd_proc_ref = None
+        try:
+            user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            user32.DefWindowProcW.restype = ctypes.c_ssize_t
+            WNDPROC_CB = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+            def _end_wnd_proc(hwnd, umsg, wparam, lparam):
+                if umsg in (0x0011, 0x0016):  # WM_QUERYENDSESSION, WM_ENDSESSION
+                    try:
+                        self.stop()
+                    except Exception:
+                        pass
+                    return 1
+                return user32.DefWindowProcW(hwnd, umsg, wparam, lparam)
+
+            class WNDCLASSW(ctypes.Structure):
+                _fields_ = [
+                    ("style", wintypes.UINT),
+                    ("lpfnWndProc", WNDPROC_CB),
+                    ("cbClsExtra", ctypes.c_int),
+                    ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", wintypes.HANDLE),
+                    ("hIcon", wintypes.HANDLE),
+                    ("hCursor", wintypes.HANDLE),
+                    ("hbrBackground", wintypes.HANDLE),
+                    ("lpszMenuName", wintypes.LPCWSTR),
+                    ("lpszClassName", wintypes.LPCWSTR),
+                ]
+
+            _wnd_proc_ref = WNDPROC_CB(_end_wnd_proc)
+            wc = WNDCLASSW()
+            wc.lpfnWndProc = _wnd_proc_ref
+            wc.hInstance = kernel32.GetModuleHandleW(None)
+            wc.lpszClassName = "UAISessionWatcherClass"
+            user32.RegisterClassW(ctypes.byref(wc))
+            _end_session_hwnd = user32.CreateWindowExW(0, "UAISessionWatcherClass", "UAIWatch", 0, 0, 0, 0, 0, None, None, wc.hInstance, None)
+        except Exception:
+            pass
 
         # Register low-level mouse hook to block trackpad horizontal swipe & mouse back/forward buttons
         try:
@@ -4020,7 +4153,8 @@ class Watchdog:
                     user32.SystemParametersInfoW(0x003B, ctypes.sizeof(_KEYSTATE), ctypes.byref(sk), 3)
                     tk = _KEYSTATE(ctypes.sizeof(_KEYSTATE), 58)
                     user32.SystemParametersInfoW(0x0035, ctypes.sizeof(_KEYSTATE), ctypes.byref(tk), 3)
-                    user32.SystemParametersInfoW(0x0057, 0, None, 3)
+                    gv_on = ctypes.c_ulong(0x1F)
+                    user32.SystemParametersInfoW(0x201B, 0, ctypes.byref(gv_on), 3)
                     for p_name in ("Policy", "Environment", "PrecisionTouchPad", "TouchGestureSetting", "Keyboard", ""):
                         user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, p_name, 2, 500, ctypes.byref(res))
                 except Exception:
@@ -4108,25 +4242,40 @@ class Watchdog:
             self._console_handler = handler_type(on_console)
             kernel32.SetConsoleCtrlHandler(self._console_handler, True)
 
-        def sig_handler(_signum, _frame):
-            self.stop()
-            self.report("AGENT_TERMINATED", "Agent process signaled to terminate", throttle_s=0)
-            self._flush_final()
-            sys.exit(0)
+        self._sig_exit: Optional[int] = None
+
+        def sig_handler(signum, _frame):
+            self._sig_exit = signum
+            self.running = False
 
         try:
             signal.signal(signal.SIGINT, sig_handler)
             signal.signal(signal.SIGTERM, sig_handler)
+            if hasattr(signal, "SIGHUP"):
+                signal.signal(signal.SIGHUP, sig_handler)
         except Exception:
             pass
 
         try:
             while self.running:
-                time.sleep(0.5)
+                time.sleep(0.25)
         except KeyboardInterrupt:
-            self.stop()
-            self.report("AGENT_TERMINATED", "Agent interrupted with Ctrl+C", throttle_s=0)
-            self._flush_final()
+            self._sig_exit = signal.SIGINT
+        finally:
+            try:
+                self.stop()
+            except Exception:
+                pass
+            if self._sig_exit is not None:
+                try:
+                    sig_name = signal.Signals(self._sig_exit).name
+                except Exception:
+                    sig_name = str(self._sig_exit)
+                try:
+                    self.report("AGENT_TERMINATED", f"Agent process signaled ({sig_name})", throttle_s=0)
+                    self._flush_final()
+                except Exception:
+                    pass
 
     def stop(self) -> None:
         global _hook_handle, _mouse_hook_handle, _hook_thread_id, _winevent_hook
@@ -4298,16 +4447,34 @@ def main() -> None:
             "parsec.exe": "Parsec",
             "pservice.exe": "Parsec",
             "tvnserver.exe": "TightVNC",
+            "tvnviewer.exe": "TightVNC",
             "vncserver.exe": "VNC Server",
+            "vncviewer.exe": "VNC Viewer",
             "winvnc.exe": "UltraVNC",
             "ultravnc.exe": "UltraVNC",
             "srservice.exe": "Splashtop",
+            "splashtop.exe": "Splashtop",
             "todesk.exe": "ToDesk",
             "sunloginclient.exe": "Sunlogin",
             "deskin.exe": "DeskIn",
             "screenconnect.client.exe": "ScreenConnect",
             "quickassist.exe": "Quick Assist",
+            "nomachine.exe": "NoMachine",
+            "nxnode.exe": "NoMachine",
+            "zohomeeting.exe": "Zoho Meeting",
+            "zohoassist.exe": "Zoho Assist",
+            "meshagent.exe": "MeshCentral",
+            "ammyy.exe": "Ammyy Admin",
+            "logmein.exe": "LogMeIn",
+            "gotomypc.exe": "GoToMyPC",
+            "chrome_remote_desktop_host.exe": "Chrome Remote Desktop",
+            "remoting_host.exe": "Chrome Remote Desktop",
+            "dwservice.exe": "DWService",
+            "supremo.exe": "Supremo",
         }
+        sess_name = os.environ.get("SESSIONNAME", "").strip().upper()
+        if sess_name.startswith(("RDP-", "ICA-", "PCOIP-")):
+            return f"Remote Session ({sess_name})"
         if psutil is not None:
             try:
                 for p in psutil.process_iter(["name"]):

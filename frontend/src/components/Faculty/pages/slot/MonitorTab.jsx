@@ -3,7 +3,7 @@ import {
   Search, Megaphone, TimerReset, Lock, Unlock, ShieldCheck, ShieldOff, Wifi, WifiOff,
   AlertTriangle, Users, Radio, CheckCircle2, UserX, Camera, LayoutGrid, List, RefreshCw, Send,
 } from 'lucide-react';
-import { CandidateStatus, SetBadge, Stat, Empty, Modal } from '../../common';
+import { CandidateStatus, SetBadge, Stat, Empty, Modal, AuthImage } from '../../common';
 import { useAsync, useToast, fmtClock, timeAgo, useThrottled } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
 import { facultyApi } from '../../../../services/api';
@@ -479,10 +479,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                             <span>Webcam feed waiting</span>
                           </div>
                         ) : (
-                          <img
+                          <AuthImage
                             loading="lazy"
                             key={`${c.roll_number}-${snapTimes[c.roll_number] || baseSnapTime}`}
-                            src={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTimes[c.roll_number] || baseSnapTime)}
+                            path={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTimes[c.roll_number] || baseSnapTime)}
                             alt={c.roll_number}
                             onLoad={() => setSnapErrors((prev) => (prev[c.roll_number] ? { ...prev, [c.roll_number]: false } : prev))}
                             onError={() => setSnapErrors((prev) => ({ ...prev, [c.roll_number]: true }))}

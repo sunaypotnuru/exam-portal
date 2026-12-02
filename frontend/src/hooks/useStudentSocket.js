@@ -72,9 +72,9 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
         setConnected(false);
         clearInterval(hbTimer);
         if (closedByUs) return;
-        if (ev?.code === 1008) {
+        if (ev?.code === 1008 && ev?.reason && /revok|unauthor|expir|invalid|session/i.test(ev.reason)) {
           window.dispatchEvent(new CustomEvent('uai:student-unauthorized', {
-            detail: ev.reason || 'SESSION_REVOKED: Connection rejected (1008)',
+            detail: ev.reason,
           }));
           return;
         }

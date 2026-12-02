@@ -192,10 +192,6 @@ def safe_rel_path(path: str) -> str:
         # Percent signs not allowed in filenames (original behavior)
         raise ValueError("Invalid characters or path too long")
 
-    # CRITICAL-004 FIX: Check for double-encoded attempts (%252E = %2E)
-    if "%2" in original_path.lower() or "%5c" in original_path.lower():
-        raise ValueError("Double-encoded or encoded backslash detected")
-
     # Use original path for further validation
     p = original_path.replace("\\", "/").strip()
 
@@ -602,11 +598,48 @@ def _manifest_path(slot_id: str, roll: str) -> Path:
     return mdir / f"{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
 
 
-def _read_regular_bytes_nofollow(path: Path) -> bytes:
+def _open_rel_dir_fd(root: Path, parts: Sequence[str], create: bool = False) -> Optional[int]:
+    """Safely traverse (and optionally create) relative directory components under `root`
+    using O_NOFOLLOW at every segment so intermediate symlinks cannot be followed."""
+    if not (IS_POSIX and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")):
+        return None
+    cur_fd = os.open(str(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts:
+            if not part or part in (".", ".."):
+                raise OSError("Invalid directory component")
+            try:
+                nxt_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(part, 0o700, dir_fd=cur_fd)
+                nxt_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            os.close(cur_fd)
+            cur_fd = nxt_fd
+        return cur_fd
+    except Exception:
+        try:
+            os.close(cur_fd)
+        except OSError:
+            pass
+        raise
+
+
+def _read_regular_bytes_nofollow(path: Path, root: Optional[Path] = None) -> bytes:
     if path.is_symlink():
         raise OSError("Refusing to follow symlink")
     if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
-        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
+        if root is not None:
+            rel_parts = path.relative_to(root).parts
+            dfd = _open_rel_dir_fd(root, rel_parts[:-1], create=False)
+            try:
+                fd = os.open(rel_parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            finally:
+                if dfd is not None:
+                    os.close(dfd)
+        else:
+            fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
         try:
             with os.fdopen(fd, "rb") as f:
                 return f.read()
@@ -619,12 +652,28 @@ def _read_regular_bytes_nofollow(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _write_regular_bytes_nofollow(path: Path, data: bytes) -> None:
-    if path.is_symlink():
-        path.unlink()
+def _write_regular_bytes_nofollow(path: Path, data: bytes, root: Optional[Path] = None) -> None:
     if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
-        fd = os.open(str(path), flags, 0o600)
+        if root is not None:
+            rel_parts = path.relative_to(root).parts
+            dfd = _open_rel_dir_fd(root, rel_parts[:-1], create=True)
+            try:
+                try:
+                    st = os.lstat(rel_parts[-1], dir_fd=dfd)
+                    import stat as _stat
+                    if _stat.S_ISLNK(st.st_mode):
+                        os.unlink(rel_parts[-1], dir_fd=dfd)
+                except FileNotFoundError:
+                    pass
+                fd = os.open(rel_parts[-1], flags, 0o600, dir_fd=dfd)
+            finally:
+                if dfd is not None:
+                    os.close(dfd)
+        else:
+            if path.is_symlink():
+                path.unlink()
+            fd = os.open(str(path), flags, 0o600)
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
@@ -635,6 +684,8 @@ def _write_regular_bytes_nofollow(path: Path, data: bytes) -> None:
                 pass
             raise
         return
+    if path.is_symlink():
+        path.unlink()
     path.write_bytes(data)
 
 
@@ -774,11 +825,11 @@ def _prepare_workspace_locked(
         existing_bytes = None
         if target.exists() and not target.is_symlink():
             try:
-                existing_bytes = _read_regular_bytes_nofollow(target)
+                existing_bytes = _read_regular_bytes_nofollow(target, root=wdir)
             except OSError:
                 existing_bytes = None
         if existing_bytes != data:
-            _write_regular_bytes_nofollow(target, data)
+            _write_regular_bytes_nofollow(target, data, root=wdir)
         current.append(rel)
 
     for rel in previous:
@@ -1003,6 +1054,7 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "NUMEXPR_NUM_THREADS": "1",
         "HTTP_PROXY": "http://127.0.0.1:9",
         "HTTPS_PROXY": "http://127.0.0.1:9",
+        "EXAM_SERVER_PORT": str(os.environ.get("PORT", "8000") or "8000"),
         "http_proxy": "http://127.0.0.1:9",
         "https_proxy": "http://127.0.0.1:9",
         "ALL_PROXY": "http://127.0.0.1:9",
@@ -1091,7 +1143,7 @@ def _make_preexec(
             (resource.RLIMIT_CORE, (0, 0)),
         ]
         if uid is not None:
-            limits.append((resource.RLIMIT_NPROC, (1024, 1024)))
+            limits.append((resource.RLIMIT_NPROC, (128, 128)))
         if limit_memory:
             as_limit = _compute_rlimit_as_bytes()
             limits.append((resource.RLIMIT_AS, (as_limit, as_limit)))
@@ -1878,14 +1930,15 @@ def build_plan(
         if TS_TYPE_ROOTS:
             cmd += ["--typeRoots", TS_TYPE_ROOTS, "--types", "node"]
         plan.compile_cmds = [cmd + [entry]]
-        if not shutil.which("node"):
+        node_bin = LANGUAGES["javascript"]["bin"] or shutil.which("node") or shutil.which("nodejs")
+        if not node_bin:
             raise RuntimeError("Node.js runtime not installed.")
         cand_js = os.path.join(out_dir, os.path.splitext(entry_rel)[0] + ".js")
         plan.clean_dirs = [out_dir]
         plan.build_output_paths = [cand_js]
         plan.build_key_file = os.path.join(out_dir, ".buildkey")
         plan.run_cmd = [
-            shutil.which("node"),
+            node_bin,
             f"--max-old-space-size={node_heap_mb}",
             cand_js,
         ]
@@ -1915,8 +1968,9 @@ def build_plan(
     elif lang == "bash":
         plan.run_cmd = [
             spec["bin"],
+            "--",
             _posix_rel(entry_rel),
-        ]  # cwd is the workspace; avoids C:\\ paths in bash
+        ]  # cwd is the workspace; avoids C:\\ paths in bash and option injection
     elif lang == "sql":
         if not sql_ctx:
             raise RuntimeError("SQL engine context missing")
@@ -2032,7 +2086,12 @@ def _compile_lock_for(wdir: Path, entry_rel: str) -> asyncio.Lock:
 
 
 async def compile_plan(
-    plan: RunPlan, wdir: Path, uid: Optional[int], entry_rel: str
+    plan: RunPlan,
+    wdir: Path,
+    uid: Optional[int],
+    entry_rel: str,
+    candidate_key: Optional[Tuple[str, str]] = None,
+    cleanup_uid: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Returns an error result dict if compilation failed, else None."""
     import logging
@@ -2068,6 +2127,8 @@ async def compile_plan(
                     uid,
                     int(COMPILE_TIMEOUT_SECONDS) + 5,
                     plan.limit_memory,
+                    candidate_key=candidate_key,
+                    cleanup_uid=cleanup_uid,
                 )
                 compile_duration = time.monotonic() - compile_start
 
@@ -2132,7 +2193,13 @@ async def compile_plan(
                                     break
                             if not has_sym:
                                 if IS_POSIX and hasattr(os, "O_NOFOLLOW"):
-                                    fd = os.open(str(bin_path), os.O_RDONLY | os.O_NOFOLLOW)
+                                    rel_bin = Path(os.path.relpath(bin_path, wdir)).parts
+                                    dfd = _open_rel_dir_fd(wdir, rel_bin[:-1], create=False)
+                                    try:
+                                        fd = os.open(rel_bin[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+                                    finally:
+                                        if dfd is not None:
+                                            os.close(dfd)
                                     try:
                                         st = os.fstat(fd)
                                         if stat.S_ISREG(st.st_mode):
@@ -2163,7 +2230,7 @@ async def compile_plan(
                         _unlink_symlink_parents(wdir, rel_kf)
                         if _contained(wdir, kf) and not kf.is_symlink():
                             kf.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                            _write_regular_bytes_nofollow(kf, sig.encode("utf-8"))
+                            _write_regular_bytes_nofollow(kf, sig.encode("utf-8"), root=wdir)
                             lchown_fn = getattr(os, "lchown", None) or getattr(os, "chown", None)
                             if uid is not None and lchown_fn is not None:
                                 lchown_fn(kf, uid, uid)
@@ -2195,6 +2262,7 @@ async def execute(
     timeout: Optional[float] = None,
     extra_env: Optional[Dict[str, str]] = None,
     cleanup_uid: bool = True,
+    include_banner: bool = True,
 ) -> Dict[str, Any]:
     import logging
 
@@ -2288,7 +2356,14 @@ async def execute(
                 f"[COMPILE START] {exec_id} - {len(plan.compile_cmds)} command(s)"
             )
             compile_start = time.monotonic()
-            err = await compile_plan(plan, wdir, uid, entry_rel)
+            err = await compile_plan(
+                plan,
+                wdir,
+                uid,
+                entry_rel,
+                candidate_key=(slot_id, roll),
+                cleanup_uid=cleanup_uid,
+            )
             compile_duration = time.monotonic() - compile_start
 
             if err:
@@ -2382,7 +2457,7 @@ async def execute(
 
         stdout = _scrub(res["stdout"], wdir)
         stderr = _scrub(res["stderr"], wdir)
-        if plan.pre_message:
+        if include_banner and plan.pre_message:
             stdout = plan.pre_message + "\n" + stdout
 
         total_duration = time.monotonic() - start_time
@@ -2396,6 +2471,7 @@ async def execute(
             "language": lang,
             "stdout": stdout,
             "stderr": stderr,
+            "pre_message": plan.pre_message,
             "exit_code": res["exit_code"],
             "duration": res["duration"],
             "timed_out": res["timed_out"],
@@ -2459,7 +2535,14 @@ async def interactive_session(
                     "data": f"Compiling {entry_rel} ({LANGUAGES[lang]['label']})...",
                 }
             )
-            err = await compile_plan(plan, wdir, uid, entry_rel)
+            err = await compile_plan(
+                plan,
+                wdir,
+                uid,
+                entry_rel,
+                candidate_key=(slot_id, roll),
+                cleanup_uid=True,
+            )
         else:
             err = None
         if err:

@@ -1,13 +1,40 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { FileText, Download, Maximize2, Minimize2, RefreshCw, Shield } from 'lucide-react';
 import { studentApi } from '../../services/api';
 
-export default function PdfViewer({ filePath, fileInfo: _fileInfo, theme = 'light' }) {
+export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [blobUrl, setBlobUrl] = useState('');
+  const [error, setError] = useState('');
   const containerRef = useRef(null);
 
-  const pdfUrl = studentApi.artifactUrl(filePath);
+  useEffect(() => {
+    let revoked = false;
+    let currentUrl = '';
+    const ac = new AbortController();
+    studentApi.fetchArtifactBlobUrl(filePath, `${fileInfo?.updated_at || ''}-${reloadKey}`, ac.signal)
+      .then((url) => {
+        if (revoked) {
+          window.URL.revokeObjectURL(url);
+          return;
+        }
+        currentUrl = url;
+        setError('');
+        setBlobUrl(url);
+      })
+      .catch((err) => {
+        if (!revoked && err?.name !== 'AbortError') {
+          setError(err?.message || 'Failed to load PDF document.');
+        }
+      });
+    return () => {
+      revoked = true;
+      ac.abort();
+      if (currentUrl) window.URL.revokeObjectURL(currentUrl);
+    };
+  }, [filePath, fileInfo?.updated_at, reloadKey]);
+
   const isDark = theme === 'dark';
   const fileName = filePath ? filePath.split('/').pop() : 'document.pdf';
 
@@ -16,12 +43,7 @@ export default function PdfViewer({ filePath, fileInfo: _fileInfo, theme = 'ligh
   };
 
   const handleDownload = () => {
-    const a = document.createElement('a');
-    a.href = pdfUrl;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    studentApi.downloadArtifact(filePath, fileName).catch(() => {});
   };
 
   const handleReload = () => {
@@ -182,18 +204,24 @@ export default function PdfViewer({ filePath, fileInfo: _fileInfo, theme = 'ligh
           overflow: 'hidden',
         }}
       >
-        <iframe
-          key={`${filePath}-${reloadKey}`}
-          src={`${pdfUrl}#toolbar=1&navpanes=1&scrollbar=1`}
-          title={`PDF Preview: ${fileName}`}
-          style={{
-            width: '100%',
-            height: '100%',
-            border: 'none',
-            display: 'block',
-            backgroundColor: '#ffffff',
-          }}
-        />
+        {error ? (
+          <div style={{ padding: 24, color: '#fca5a5', textAlign: 'center' }}>{error}</div>
+        ) : blobUrl ? (
+          <iframe
+            key={`${filePath}-${reloadKey}`}
+            src={`${blobUrl}#toolbar=1&navpanes=1&scrollbar=1`}
+            title={`PDF Preview: ${fileName}`}
+            style={{
+              width: '100%',
+              height: '100%',
+              border: 'none',
+              display: 'block',
+              backgroundColor: '#ffffff',
+            }}
+          />
+        ) : (
+          <div style={{ padding: 24, color: '#cbd5e1', textAlign: 'center' }}>Loading PDF…</div>
+        )}
       </div>
     </div>
   );

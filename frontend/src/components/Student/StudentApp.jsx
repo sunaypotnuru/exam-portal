@@ -24,12 +24,22 @@ export default function StudentApp() {
   const [messages, setMessages] = useState([]);
   const [activeWarning, setActiveWarning] = useState(null);
   const [broadcastToast, setBroadcastToast] = useState(null);
+  const [proctorToasts, setProctorToasts] = useState([]);
   const [submission, setSubmission] = useState(null);
   const [agentOnline, setAgentOnline] = useState(false);
   const [agentSanitized, setAgentSanitized] = useState(true);
   const [closeAttempted, setCloseAttempted] = useState(false);
   const [browserCheck, setBrowserCheck] = useState(() => detectBrowser());
   const stateRef = useRef(null);
+  const lastAnomalyTierRef = useRef(0);
+  const examStartVoiceKeyRef = useRef('');
+  const agentKeyTimesRef = useRef({ fn: [], restricted: [] });
+  const pushProctorToast = useCallback((text, kind = 'warn') => {
+    if (!text) return;
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setProctorToasts((prev) => [...prev.slice(-3), { id, text: String(text), kind }]);
+    setTimeout(() => setProctorToasts((prev) => prev.filter((x) => x.id !== id)), 4800);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -78,6 +88,53 @@ export default function StudentApp() {
     stateRef.current = state;
   }, [state]);
 
+  // Unified browser + agent proctoring warning toast notifications
+  useEffect(() => {
+    const onNotice = (e) => {
+      const detail = e?.detail || {};
+      if (detail.text) pushProctorToast(detail.text, detail.kind || 'warn');
+    };
+    window.addEventListener('uai:proctor-notice', onNotice);
+    return () => window.removeEventListener('uai:proctor-notice', onNotice);
+  }, [pushProctorToast]);
+
+  // Speak "Exam started" once when entering/starting an ACTIVE exam session
+  useEffect(() => {
+    if (state?.status === 'ACTIVE' && !state?.is_locked && state?.roll_number) {
+      const key = `${state.slot?.id || ''}|${state.roll_number}`;
+      if (examStartVoiceKeyRef.current !== key) {
+        examStartVoiceKeyRef.current = key;
+        voiceAnnouncer.announceExamStart(state.slot?.exam_title || 'examination');
+      }
+    } else if (!state) {
+      examStartVoiceKeyRef.current = '';
+      lastAnomalyTierRef.current = 0;
+    }
+  }, [state]);
+
+  // Escalate voice + text warning whenever anomaly score rises across 5-point thresholds (e.g. 0 -> 5, 5 -> 10)
+  useEffect(() => {
+    if (!state || state.status !== 'ACTIVE' || state.is_locked) {
+      if (state && !state.is_locked && Number(state.violation_points || 0) < 5) {
+        lastAnomalyTierRef.current = 0;
+      }
+      return;
+    }
+    const vp = Number(state.violation_points || 0);
+    const vmax = Number(state.max_violations ?? state.slot?.max_violations ?? 10);
+    const tier = Math.floor(vp / 5);
+    if (vp >= 5 && tier > lastAnomalyTierRef.current) {
+      lastAnomalyTierRef.current = tier;
+      pushProctorToast(
+        `Warning: Your anomaly score reached ${vp}/${vmax}. Stop clicking restricted keys or switching windows.`,
+        'error',
+      );
+      voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
+    } else if (vp < 5) {
+      lastAnomalyTierRef.current = 0;
+    }
+  }, [state, pushProctorToast]);
+
   const attemptWindowClose = useCallback(() => {
     try {
       window.open('', '_self', '');
@@ -121,28 +178,39 @@ export default function StudentApp() {
     return { ...prev, ...patch, ...(patch.timing ? { timing: nextTiming } : {}) };
   }), []);
 
-  // Restore a session after an accidental reload.
+  // Restore a session after an accidental reload (with retry on transient network/5xx errors).
   useEffect(() => {
     if (!tokens.student()) return;
     let alive = true;
-    studentApi.state()
-      .then((st) => {
-        if (!alive) return;
-        setState(withAnchor(st));
-        setAgentOnline(!!st.agent_online);
-        setAgentSanitized(st.agent_sanitized !== false);
-      })
-      .catch((err) => {
-        if (!alive) return;
-        // Only wipe token if explicitly unauthorized (401). Preserve token on network glitches (status 0).
-        if (err?.status === 401) {
-          tokens.setStudent(null);
-        }
-      })
-      .finally(() => {
-        if (alive) setBooting(false);
-      });
-    return () => { alive = false; };
+    let retryTimer = null;
+    const loadState = (attempt = 0) => {
+      studentApi.state()
+        .then((st) => {
+          if (!alive) return;
+          setState(withAnchor(st));
+          setAgentOnline(!!st.agent_online);
+          setAgentSanitized(st.agent_sanitized !== false);
+          setBooting(false);
+        })
+        .catch((err) => {
+          if (!alive) return;
+          if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
+            tokens.setStudent(null);
+            setBooting(false);
+            return;
+          }
+          if (attempt < 3) {
+            retryTimer = setTimeout(() => loadState(attempt + 1), 1000 * (attempt + 1));
+          } else {
+            setBooting(false);
+          }
+        });
+    };
+    loadState(0);
+    return () => {
+      alive = false;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -305,6 +373,18 @@ export default function StudentApp() {
         setAgentOnline(!!msg.online);
         if (msg.sanitized !== undefined) setAgentSanitized(!!msg.sanitized);
         break;
+      case 'blocked_action': {
+        const noticeText = msg.detail || 'Restricted shortcut or action is disabled during the exam.';
+        pushProctorToast(noticeText, msg.continuous ? 'error' : 'warn');
+        const now = Date.now();
+        const bucket = msg.is_function_key ? agentKeyTimesRef.current.fn : agentKeyTimesRef.current.restricted;
+        bucket.push(now);
+        while (bucket.length && now - bucket[0] > 12000) bucket.shift();
+        if (msg.continuous || bucket.length >= 3) {
+          voiceAnnouncer.announceRestrictedKeyWarning(msg.is_function_key ? 'function' : 'restricted');
+        }
+        break;
+      }
       case 'submitted':
         setSubmission({
           hmac_signature: msg.hmac_signature,
@@ -340,7 +420,7 @@ export default function StudentApp() {
       case 'session_revoked': setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;
       default: break;
     }
-  }, [applyPatch]);
+  }, [applyPatch, pushProctorToast]);
 
   // Realtime channel with automatic reconnect + 5s heartbeat keepalive
   const { connected } = useStudentSocket({
@@ -737,6 +817,16 @@ export default function StudentApp() {
           >
             <X size={16} />
           </button>
+        </div>
+      )}
+
+      {proctorToasts.length > 0 && (
+        <div className="toasts" role="status" aria-live="polite">
+          {proctorToasts.map((t) => (
+            <div key={t.id} className={`toast ${t.kind}`}>
+              {t.text}
+            </div>
+          ))}
         </div>
       )}
 

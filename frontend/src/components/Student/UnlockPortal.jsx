@@ -475,7 +475,7 @@ export default function UnlockPortal() {
                       required
                       autoFocus
                       value={uuid}
-                      onChange={(e) => setUuid(e.target.value.toUpperCase())}
+                      onChange={(e) => setUuid(e.target.value)}
                       placeholder={`e.g. ${shortBrand}2026001`}
                       className="rec-input mono"
                     />

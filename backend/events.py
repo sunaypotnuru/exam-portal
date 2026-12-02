@@ -108,12 +108,9 @@ class EventHub:
     def _do_publish_faculty(self, msg: Dict[str, Any]) -> None:
         with self._lock:
             subs = list(self._faculty)
+        msg_sid = str(msg.get("slot_id") or "").strip()
         for sub in subs:
-            if (
-                sub.slot_id
-                and msg.get("slot_id")
-                and sub.slot_id != str(msg.get("slot_id")).strip()
-            ):
+            if sub.slot_id and sub.slot_id != msg_sid:
                 continue
             self._put(sub, msg)
 
@@ -139,15 +136,15 @@ class EventHub:
             self._put(sub, msg)
 
     def publish_faculty(self, event: str, slot_id: str = "", **data: Any) -> None:
-        msg = {"event": event, "slot_id": slot_id, "at": utcnow(), **data}
+        msg = {**data, "event": event, "slot_id": slot_id, "at": utcnow()}
         self._dispatch(self._do_publish_faculty, msg)
 
     def send_student(self, slot_id: str, roll: str, command: str, **data: Any) -> None:
-        msg = {"type": command, "at": utcnow(), **data}
+        msg = {**data, "type": command, "at": utcnow()}
         self._dispatch(self._do_send_student, slot_id, roll, msg)
 
     def broadcast_slot(self, slot_id: str, command: str, **data: Any) -> None:
-        msg = {"type": command, "at": utcnow(), **data}
+        msg = {**data, "type": command, "at": utcnow()}
         self._dispatch(self._do_broadcast_slot, slot_id, msg)
 
 

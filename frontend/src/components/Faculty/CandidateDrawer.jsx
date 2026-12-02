@@ -6,11 +6,11 @@ import {
   AlertTriangle, Info, RefreshCw, Undo2, LifeBuoy, Award, CheckCircle, Save, Camera,
   Play, Terminal, Copy, Check, Loader2, X,
 } from 'lucide-react';
-import { Drawer, CandidateStatus, SetBadge, Modal } from './common';
+import { Drawer, CandidateStatus, SetBadge, Modal, AuthImage } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
 import CandidateMCQReview from './CandidateMCQReview';
-import { facultyApi, downloadUrl } from '../../services/api';
+import { facultyApi } from '../../services/api';
 import { useLiveEvent } from '../../hooks/useFacultySocket';
 
 const lang = (p) => ({
@@ -544,25 +544,25 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </button>
             )}
 
-            {isEditor && slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && (
+            {isOwner && slot.status === 'LAUNCHED' && c.status === 'SUBMITTED' && (
               <button className="f-btn sm f-btn-ghost" disabled={busy} onClick={() => setDialog('unsubmit')} title="Allow candidate to resume writing">
                 <Undo2 size={14} /> Unsubmit
               </button>
             )}
 
-            {isEditor && c.status === 'SUBMITTED' && slot?.exam_type !== 'MCQ' && (
-              <a className="f-btn sm" href={downloadUrl(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`)}>
+            {isOwner && c.status === 'SUBMITTED' && slot?.exam_type !== 'MCQ' && (
+              <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`, `${roll}_evidence.py`).catch((e) => toast(e.message, 'error'))}>
                 <Download size={14} /> Evidence
-              </a>
+              </button>
             )}
 
-            {isEditor && c.status !== 'REGISTERED' && (
+            {isOwner && c.status !== 'REGISTERED' && (
               <button className="f-btn sm" disabled={busy} onClick={evaluate}>
                 <FlaskConical size={14} /> Evaluate
               </button>
             )}
 
-            {isEditor && slot?.exam_type !== 'MCQ' && (
+            {isOwner && slot?.exam_type !== 'MCQ' && (
               <button
                 className="f-btn sm f-btn-primary"
                 style={{ background: '#0284c7', color: '#fff', borderColor: '#0369a1' }}
@@ -1070,9 +1070,9 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                     <span style={{ fontSize: '.85rem' }}>Baseline snapshot not recorded yet.<br />Appears once candidate opens exam IDE.</span>
                   </div>
                 ) : (
-                  <img
+                  <AuthImage
                     key={`first-${snapTime}`}
-                    src={facultyApi.candSnapshotUrl(slot.id, roll, 'first', snapTime)}
+                    path={facultyApi.candSnapshotUrl(slot.id, roll, 'first', snapTime)}
                     alt={`Baseline snapshot for ${roll}`}
                     style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                     onError={() => setSnapErrors((prev) => ({ ...prev, [`first-${roll}-${snapTime}`]: true }))}
@@ -1100,9 +1100,9 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                     <span style={{ fontSize: '.85rem' }}>Waiting for student webcam stream...<br />Frame uploads automatically.</span>
                   </div>
                 ) : (
-                  <img
+                  <AuthImage
                     key={`latest-${snapTime}`}
-                    src={facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime)}
+                    path={facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime)}
                     alt={`Live snapshot for ${roll}`}
                     style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                     onError={() => setSnapErrors((prev) => ({ ...prev, [`latest-${roll}-${snapTime}`]: true }))}

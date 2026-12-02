@@ -3,7 +3,7 @@ import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Ed
 import { Empty, Modal, Field, FacultyConfirmModal } from '../common';
 import { executeWithConfirm } from '../confirmHelper';
 import { useAsync, useToast, getStoredAcademicYears, getStoredDepartments, copyToClipboard } from '../facultyUtils';
-import { facultyApi, downloadUrl } from '../../../services/api';
+import { facultyApi } from '../../../services/api';
 
 export default function StudentsPage({ user }) {
   const toast = useToast();
@@ -217,7 +217,7 @@ export default function StudentsPage({ user }) {
     }
     const esc = (v) => {
       let str = String(v ?? '');
-      if (/^[=+\-@\t\r]/.test(str)) str = "'" + str;
+      if (/^\s*[=+\-@\t\r]/.test(str)) str = "'" + str;
       return `"${str.replace(/"/g, '""')}"`;
     };
     const headers = ['Roll Number', 'Full Name', 'Password', 'Year', 'Section', 'Department', 'Email'];
@@ -251,7 +251,7 @@ export default function StudentsPage({ user }) {
       <div className="f-page-head">
         <div><h1>Student Directory</h1><p>Master list of students by academic year. Slots auto-enroll students of their target year.</p></div>
         {editor && <div className="f-btn-row">
-          <a className="f-btn" href={downloadUrl('/faculty/students/template')}><Download size={15} /> Excel template</a>
+          <button className="f-btn" onClick={() => facultyApi.downloadFile('/faculty/students/template', 'Student_Directory_Template.xlsx').catch((e) => toast(e.message, 'error'))}><Download size={15} /> Excel template</button>
           <button className="f-btn" onClick={exportDirectoryCsv} title="Export current student list as CSV"><FileSpreadsheet size={15} /> Export CSV</button>
           <button className="f-btn" onClick={openUploadModal}><Upload size={15} /> Import Excel / CSV</button>
           <button className="f-btn" onClick={openBulkModal}><ClipboardList size={15} /> Paste list</button>

@@ -84,6 +84,7 @@ python -m PyInstaller ^
     --hidden-import atexit ^
     --hidden-import collections ^
     --hidden-import time ^
+    --hidden-import queue ^
     --hidden-import secrets ^
     --hidden-import psutil ^
     --exclude-module cv2 ^

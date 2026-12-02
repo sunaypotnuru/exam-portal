@@ -21,14 +21,14 @@
 - **Enterprise MCQ / MSQ Examination Engine**:
   - Single master set (`SET_A`) authoring with automatic multi-set derivation (`SET_B`–`SET_H`), question and option shuffling with dynamic answer re-keying, multi-choice (MSQ) partial credit, section `max_attempt` limits, optional "OR" choice groups, Best-N scoring, and a 5-state question palette UI.
 - **Cross-Platform Native Kiosk & Security Watchdogs**:
-  - **Windows** (`exam_proctor_agent.exe` — 64-bit PyInstaller PE binary): Win32 `WH_KEYBOARD_LL` & `WH_MOUSE_LL` hooks, isolated desktop & `explorer.exe` shell suspension, secondary monitor blankers, Bluetooth radio & audio endpoint PnP disabling (chassis speakers forced unmuted at 100%), Precision/ELAN/Synaptics/ALPS/ASUS multi-finger gesture suppression, VM & remote desktop blocking, and registry/workstation snapshot restoration ([RESTORE_STUDENT_LAPTOP.bat](RESTORE_STUDENT_LAPTOP.bat), [unlock.ps1](unlock.ps1)).
-  - **macOS** (`proctor_agent_posix.py` + `launch_exam_kiosk.sh` / `.command`): Quartz `CGEventTapCreate` shortcut interception (`Cmd+Tab`, `Cmd+Space`, `Cmd+H/M/W`, Mission Control), Dock & trackpad gesture suppression, CoreAudio speaker volume lock, Accessibility focus snapback (`lsappinfo` + AppleScript), secondary display detection, managed `/Library/Managed Preferences/` Chrome/Edge policies, VM & remote session detection, and automatic restoration on exit ([restore_workstation.sh](restore_workstation.sh)).
-  - **Linux** (`proctor_agent_posix.py` + `launch_exam_kiosk.sh`): Linux `evdev` `EVIOCGRAB` + `uinput` virtual keyboard filtering, `xdotool`/`wmctrl` active-window enforcement, PulseAudio/PipeWire/ALSA chassis speaker routing, GNOME/KDE/libinput 3/4-finger workspace gesture blocking (keeping 2-finger scrolling active), DRM secondary monitor detection, managed Chromium/Chrome JSON policies, VM & VNC/XRDP/X11-forwarding blocking, and cleanup via [restore_workstation.sh](restore_workstation.sh).
+  - **Windows** (`exam_proctor_agent.exe` — 64-bit PyInstaller PE binary): Win32 `WH_KEYBOARD_LL` & `WH_MOUSE_LL` hooks, isolated desktop & `explorer.exe` shell suspension, secondary monitor blankers, Bluetooth radio & audio endpoint PnP disabling (chassis speakers forced unmuted at 100%), Precision/ELAN/Synaptics/ALPS/ASUS multi-finger gesture suppression, VM & remote desktop blocking, and registry/workstation snapshot restoration (`RESTORE_STUDENT_LAPTOP.bat`, `unlock.ps1`).
+  - **macOS** (`proctor_agent_posix.py` / `exam_proctor_agent_macos` + `launch_exam_kiosk.sh` / `.command`): Quartz `CGEventTapCreate` shortcut interception (`Cmd+Tab`, `Cmd+Space`, `Cmd+H/M/W`, Mission Control), CoreGraphics visible window title checks, Dock & trackpad gesture suppression, CoreAudio speaker volume lock, Accessibility focus snapback (`lsappinfo` + AppleScript + AppKit), secondary display detection, managed `/Library/Managed Preferences/` Chrome/Edge policies, VM & remote session detection, and automatic restoration on exit (`restore_workstation.sh`).
+  - **Linux** (`proctor_agent_posix.py` / `exam_proctor_agent_linux` + `launch_exam_kiosk.sh`): Linux `evdev` `EVIOCGRAB` + `uinput` virtual keyboard filtering, `xdotool`/`wmctrl` X11 active-window enforcement, PulseAudio/PipeWire/ALSA chassis speaker routing, GNOME/KDE/libinput 3/4-finger workspace gesture blocking (keeping 2-finger scrolling active), DRM secondary monitor detection, managed Chromium/Chrome JSON policies, VM & VNC/XRDP/X11-forwarding blocking, and cleanup via `restore_workstation.sh`.
 - **Webcam, Audio & Browser Anti-Malpractice**:
-  - Periodic webcam baseline and anomaly snapshots (absence, multiple faces, head deviation, lens blackout), virtual camera/audio device string detection, Web Audio voice-activity monitoring, fullscreen/focus/DevTools traps, clipboard burst telemetry, and automated weighted workstation locking with spoken hall announcements.
+  - Periodic webcam baseline and anomaly snapshots (absence, multiple faces, head deviation, lens blackout, camera block detection), virtual camera/audio device detection, Web Audio voice-activity monitoring, fullscreen/focus/DevTools traps, clipboard burst telemetry, and automated weighted workstation locking with spoken hall announcements.
 - **Security, Integrity & Role Governance**:
   - **Three-Tier RBAC**: `SUPER_ADMIN` (global settings, academic structure, branding, user management, global audit logs, system health), `FACULTY` (slot owners manage their own exams/papers/candidates/marks; non-owner faculty assigned as invigilators have read/monitor-only access), and `INVIGILATOR` (live monitoring, warnings, incidents, locking/unlocking, time extensions on assigned slots only).
-  - **Tamper-Proof Evidence & Resilience**: HMAC-SHA256 signed submission evidence packages (`/api/faculty/verify-evidence`), post-submission permanent lockout, multi-layer rate limiting and account lockouts (`login_limiter`, `ip_limiter`, `slot_limiter`, `_override_lockout`, `_unlock_verify_lockout`), Supabase cloud persistence with local JSON/SQLite resilience, and database-verified workstation self-recovery at `/unlock`.
+  - **Tamper-Proof Evidence & Resilience**: HMAC-SHA256 signed submission evidence packages (`/api/faculty/verify-evidence`), post-submission permanent lockout, multi-layer rate limiting and account lockouts (`login_limiter`, `ip_limiter`, `slot_limiter`, `_override_lockout`, `_unlock_verify_lockout`), Supabase cloud persistence with local SQLite resilience, and database-verified workstation self-recovery at `/unlock`.
 
 ---
 
@@ -44,3 +44,119 @@
 | **Post-Exam Workstation Recovery** | Failed kiosk exits can leave registry/policies stuck without manual IT intervention | Automatic pre-exam snapshot restoration plus a database-verified `/unlock` self-recovery portal issuing tailored scripts |
 | **Virtual Machine & Remote Access Guard** | Limited host-level visibility inside standard browser extensions | Native OS watchdog hardware/ACPI/MAC/kernel/driver inspection blocking VM guests, RDP/TeamViewer/AnyDesk, and virtual display mirroring |
 | **Academic Governance & MCQ Set Jumble** | Separate third-party LMS needed for question jumbles and proctor roles | Unified faculty portal: single master MCQ/MSQ authoring with automatic per-set shuffling, Best-N/OR rules, and strict 3-tier RBAC |
+
+---
+
+## 3. Architecture & Port Map
+
+```text
+Student Laptop (Google Chrome Kiosk + OS Watchdog Agent)
+   ├── Windows: exam_proctor_agent.exe + launch_exam_kiosk.bat / RESTORE_STUDENT_LAPTOP.bat / unlock.ps1
+   ├── macOS:   exam_proctor_agent_macos (or Python fallback) + launch_exam_kiosk.sh (.command) / restore_workstation.sh
+   └── Linux:   exam_proctor_agent_linux (or Python fallback) + launch_exam_kiosk.sh / restore_workstation.sh
+         │
+         ▼ HTTP/WebSocket (HOST_PORT default: 8080 -> Container Port: 8000)
+Docker Compose Stack (uai-exam)
+   ├── uai-exam-server (FastAPI + React dist + Polyglot Sandbox w/ CAP_NET_ADMIN iptables isolation)
+   ├── exam-mysql      (MariaDB 11.4 LTS, internal only — port 3306)
+   └── exam-postgres   (PostgreSQL 16 Alpine, internal only — port 5432, default DB: examlab)
+```
+
+---
+
+## 4. Quick Start & Deployment
+
+### A. Docker Production / Lab Server Setup
+
+1. Copy `.env.example` to `.env` and set strong values for:
+   - `APP_SECRET`
+   - `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD`
+   - `MYSQL_ROOT_PASSWORD` and `POSTGRES_PASSWORD` (required by `docker-compose.yml`)
+   - `DB_BACKEND` (`sqlite` for offline LAN operation, or `supabase` with `SUPABASE_URL` / `SUPABASE_KEY` + `POSTGRES_DB=examlab`)
+   - Optional `HOST_PORT` (defaults to `8080`), `TRUST_PROXY_HEADERS` / `TRUSTED_PROXY_IPS`
+2. Build and launch the stack:
+   ```bash
+   docker compose up -d --build
+   ```
+   Or on Windows using the helper scripts:
+   - `quick_deploy.bat` (detects LAN IP, configures firewall on `HOST_PORT`, deploys stack)
+   - `open_server_firewall.bat` (opens `HOST_PORT` TCP inbound rule as Administrator)
+   - `pre_exam_check.bat` (10-point server, container, health, firewall, and log readiness check)
+   - `stop_server.bat` / `stop_server.sh` (stops all containers cleanly)
+3. Access the portals (with default `HOST_PORT=8080`):
+   - **Student Portal**: `http://localhost:8080/`
+   - **Faculty Portal**: `http://localhost:8080/faculty`
+   - **Self-Recovery Portal**: `http://localhost:8080/unlock`
+
+### B. GPU-Accelerated ML/DL Mode
+
+For TensorFlow/PyTorch GPU labs, ensure NVIDIA drivers and the NVIDIA Container Toolkit are installed (see [docs/GPU_SETUP_GUIDE.md](docs/GPU_SETUP_GUIDE.md)):
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+Or run `START_WITH_GPU.bat` on Windows.
+
+> **Security Note on Container Firewall**: `docker-entrypoint.sh` requires `CAP_NET_ADMIN` to isolate sandboxed student UIDs (`200000–249999`) via `iptables` / `ip6tables` so student code can only reach the lab SQL containers. The container fails closed on startup if `CAP_NET_ADMIN` is missing unless `ALLOW_UNSAFE_NO_FIREWALL=1` is explicitly set for local development.
+
+---
+
+## 5. Student Kiosk Packages & Agents
+
+Personalized or generic kiosk ZIP packages are downloaded from the Student Portal or generated offline via `scripts/package_kiosk_releases.py`:
+
+| Platform | ZIP / Archive Contents | Launch Command | Emergency Restore |
+| :--- | :--- | :--- | :--- |
+| **Windows 10/11** | `launch_exam_kiosk.bat` (or `UAI_Exam_Kiosk_<roll>.bat`), `exam_proctor_agent.exe`, `RESTORE_STUDENT_LAPTOP.bat`, `unlock.ps1`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | Right-click `launch_exam_kiosk.bat` -> **Run as administrator** | Run `RESTORE_STUDENT_LAPTOP.bat` as Administrator (or use `/unlock`) |
+| **Linux (X11/Wayland)** | `launch_exam_kiosk.sh` (or `UAI_Exam_Kiosk_<roll>.sh`), `exam_proctor_agent` (or `.py` fallback), `restore_workstation.sh`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `bash ./launch_exam_kiosk.sh` | `sudo bash ./restore_workstation.sh` |
+| **macOS 12+** | `UAI_Exam_Kiosk_<roll>.command` / `.sh`, `launch_exam_kiosk.sh`, `exam_proctor_agent` (or `.py` fallback), `restore_workstation.sh`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `bash ./launch_exam_kiosk.sh` or right-click `.command` -> Open | `bash ./restore_workstation.sh` |
+
+### Building Standalone Agent Binaries
+
+- **Windows** (`client_agent/dist/exam_proctor_agent.exe`):
+  ```batch
+  build_agent_exe.bat
+  ```
+- **Linux / macOS** (must be built natively on the target OS/architecture):
+  ```bash
+  bash build_agent_posix.sh
+  ```
+- **Package Release ZIPs & Checksums (`release-assets/`)**:
+  ```bash
+  python scripts/package_kiosk_releases.py
+  ```
+
+---
+
+## 6. Maintenance & Data Management
+
+- **Backups**: `python scripts/backup_exam_data.py` (or `backup_exam_data.bat`) saves SQLite, workspace `/app/data`, MySQL dump, and PostgreSQL dump into `backups/<timestamp>/`.
+- **Database Reset (Preserving Super Admin)**: `python clear_database.py` (interactive `CONFIRM` prompt; pass `--dry-run` to inspect counts) or `clear_database.bat`.
+- **Old Evidence Archival & Pruning**: `cleanup_old_data.bat`.
+
+---
+
+## 7. Local Development & Running Tests
+
+### Frontend (React 19 + Vite + oxlint)
+```bash
+cd frontend
+npm ci --legacy-peer-deps
+npm run lint
+npm run build
+```
+
+### Backend & Agent Test Suite (`pytest`)
+Run the full host suite against an isolated temporary SQLite database (managed automatically by `tests/conftest.py`):
+```bash
+python -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q
+```
+Run Linux privilege-drop, egress firewall, and runtime library verification inside the Docker container:
+```bash
+docker run --rm --cap-add=NET_ADMIN \
+  -e DB_BACKEND=sqlite \
+  -e SQLITE_PATH=/app/data/exam.sqlite3 \
+  -e SUPER_ADMIN_EMAIL=admin@example.test \
+  -e SUPER_ADMIN_PASSWORD=TestAdmin#2026 \
+  examproctor-cloud:v1 \
+  python -m pytest /app/tests/test_docker_privilege_and_runtime.py /app/tests/test_sandbox_network_lockdown.py /app/tests/test_audit_sandbox_hardening.py -q
+```

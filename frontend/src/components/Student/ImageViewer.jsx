@@ -34,10 +34,32 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'light' }) {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  const baseUrl = studentApi.artifactUrl(filePath);
-  const imgUrl = fileInfo?.updated_at
-    ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(fileInfo.updated_at)}`
-    : baseUrl;
+  const [blobUrl, setBlobUrl] = useState('');
+
+  useEffect(() => {
+    let revoked = false;
+    let currentUrl = '';
+    const ac = new AbortController();
+    studentApi.fetchArtifactBlobUrl(filePath, String(fileInfo?.updated_at || ''), ac.signal)
+      .then((url) => {
+        if (revoked) {
+          window.URL.revokeObjectURL(url);
+          return;
+        }
+        currentUrl = url;
+        setError(false);
+        setLoaded(false);
+        setBlobUrl(url);
+      })
+      .catch((err) => {
+        if (!revoked && err?.name !== 'AbortError') setError(true);
+      });
+    return () => {
+      revoked = true;
+      ac.abort();
+      if (currentUrl) window.URL.revokeObjectURL(currentUrl);
+    };
+  }, [filePath, fileInfo?.updated_at]);
 
   const zoomIn = () => setScale((s) => Math.min(s * 1.25, 5));
   const zoomOut = () => setScale((s) => Math.max(s / 1.25, 0.25));
@@ -63,12 +85,7 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'light' }) {
   const handleMouseUp = () => setIsDragging(false);
 
   const handleDownload = () => {
-    const a = document.createElement('a');
-    a.href = imgUrl;
-    a.download = filePath.split('/').pop() || 'plot.png';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    studentApi.downloadArtifact(filePath, filePath.split('/').pop() || 'plot.png').catch(() => {});
   };
 
   const isDark = theme === 'dark';
@@ -225,9 +242,9 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'light' }) {
             <p>Failed to load image artifact.</p>
             <p style={{ fontSize: '12px', color: '#64748b' }}>Make sure your script saved the file properly or invoked plt.show().</p>
           </div>
-        ) : (
+        ) : blobUrl ? (
           <img
-            src={imgUrl}
+            src={blobUrl}
             alt={filePath}
             onLoad={() => setLoaded(true)}
             onError={() => setError(true)}
@@ -246,7 +263,7 @@ export default function ImageViewer({ filePath, fileInfo, theme = 'light' }) {
               opacity: loaded ? 1 : 0,
             }}
           />
-        )}
+        ) : null}
       </div>
     </div>
   );

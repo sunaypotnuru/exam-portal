@@ -15,6 +15,7 @@ Fully compatible with Faculty verify_evidence.py and batch_verify.py.
 import os
 import io
 import re
+import stat
 import json
 import hmac
 import uuid
@@ -150,8 +151,12 @@ def package_draft_files(
                     content_bytes = raw_content.encode("utf-8")
             else:
                 content_bytes = raw_content.encode("utf-8")
+        elif isinstance(raw_content, (bytes, bytearray)):
+            content_bytes = bytes(raw_content)
+        elif raw_content is None:
+            content_bytes = b""
         else:
-            content_bytes = raw_content or b""
+            content_bytes = str(raw_content).encode("utf-8")
         deduped_entries[rel_path] = content_bytes
 
     # Sort files deterministically
@@ -344,33 +349,6 @@ def verify_and_unpack(
     key_bytes = (
         secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
     )
-    # Prefer the LAST occurrence of signatures, manifests and metadata (immune to layer-1 injection)
-    sig_matches = list(
-        re.finditer(r'HMAC_SIGNATURE\s*=\s*["\']([a-f0-9]{64})["\']', evidence_text)
-    )
-    if not sig_matches:
-        sig_matches = list(re.finditer(r"# SIGNATURE:\s*([a-f0-9]{64})", evidence_text))
-    if not sig_matches:
-        raise ValueError("Missing HMAC signature in evidence file")
-    extracted_sig = sig_matches[-1].group(1)
-
-    zip_matches = list(
-        re.finditer(
-            r'WORKSPACE_ARCHIVE_B64\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL
-        )
-    )
-    if not zip_matches:
-        raise ValueError("Missing WORKSPACE_ARCHIVE_B64 layer in evidence file")
-    zip_b64 = zip_matches[-1].group(1).strip()
-
-    meta_matches = list(
-        re.finditer(r'METADATA_JSON\s*=\s*"""(.*?)"""', evidence_text, re.DOTALL)
-    )
-    if not meta_matches:
-        raise ValueError("Missing METADATA_JSON layer in evidence file")
-    metadata_json = meta_matches[-1].group(1).strip()
-    metadata = json.loads(metadata_json)
-
     marker_matches = list(
         re.finditer(r"\n# INTEGRITY_BLOCK_([a-zA-Z0-9_\-]+)_START", evidence_text)
     )
@@ -381,8 +359,11 @@ def verify_and_unpack(
 
     if marker_matches:
         last_marker = marker_matches[-1]
+        marker_uuid = last_marker.group(1)
+        signed_region = evidence_text[: last_marker.start()]
+        footer_region = evidence_text[last_marker.start() :].replace("\r\n", "\n").replace("\r", "\n")
         body_to_verify = (
-            evidence_text[: last_marker.start()]
+            signed_region
             .replace("\r\n", "\n")
             .replace("\r", "\n")
             .rstrip("\n")
@@ -390,7 +371,51 @@ def verify_and_unpack(
         computed_sig = hmac.new(
             key_bytes, body_to_verify.encode("utf-8"), hashlib.sha256
         ).hexdigest()
+
+        footer_re = re.compile(
+            r"^\n?# INTEGRITY_BLOCK_" + re.escape(marker_uuid) + r"_START\n"
+            r"(?:# =+\n"
+            r"# INTEGRITY VERIFICATION \(HMAC-SHA256\)\n"
+            r"# Any modification to this file will invalidate the signature\.\n"
+            r"# SIGNATURE:\s*([a-f0-9]{64})\n"
+            r"# MARKER:\s*" + re.escape(marker_uuid) + r"\n"
+            r"# =+\n)?"
+            r'HMAC_SIGNATURE\s*=\s*["\']([a-f0-9]{64})["\']\s*$'
+        )
+        fm = footer_re.match(footer_region)
+        if not fm or (fm.group(1) and fm.group(1) != fm.group(2)):
+            raise ValueError("[CRITICAL] TAMPERED: Invalid or trailing content in integrity footer!")
+        extracted_sig = fm.group(2)
+        search_scope = signed_region
     else:
+        sig_matches = list(
+            re.finditer(r'HMAC_SIGNATURE\s*=\s*["\']([a-f0-9]{64})["\']', evidence_text)
+        )
+        if not sig_matches:
+            sig_matches = list(re.finditer(r"# SIGNATURE:\s*([a-f0-9]{64})", evidence_text))
+        if not sig_matches:
+            raise ValueError("Missing HMAC signature in evidence file")
+        extracted_sig = sig_matches[-1].group(1)
+        search_scope = evidence_text
+
+    zip_matches = list(
+        re.finditer(
+            r'WORKSPACE_ARCHIVE_B64\s*=\s*"""(.*?)"""', search_scope, re.DOTALL
+        )
+    )
+    if not zip_matches:
+        raise ValueError("Missing WORKSPACE_ARCHIVE_B64 layer in evidence file")
+    zip_b64 = zip_matches[-1].group(1).strip()
+
+    meta_matches = list(
+        re.finditer(r'METADATA_JSON\s*=\s*"""(.*?)"""', search_scope, re.DOTALL)
+    )
+    if not meta_matches:
+        raise ValueError("Missing METADATA_JSON layer in evidence file")
+    metadata_json = meta_matches[-1].group(1).strip()
+    metadata = json.loads(metadata_json)
+
+    if not marker_matches:
         # Fallback to alternate payload structure
         layer1_match = re.search(
             r"# --- LAYER 1: HUMAN-READABLE SOURCE SECTIONS ---\n(.*?)\n# --- LAYER 2: IN-MEMORY ZIP MANIFEST ---",
@@ -413,19 +438,40 @@ def verify_and_unpack(
 
     zip_bytes = base64.b64decode(zip_b64.encode("ascii"))
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-        file_count = len(zf.namelist())
+        names = zf.namelist()
+        file_count = len(names)
+        expected_total = metadata.get("total_files")
+        if expected_total is not None and int(expected_total) != file_count:
+            raise ValueError("[CRITICAL] TAMPERED: Archive file count does not match signed metadata!")
+        expected_files = metadata.get("file_list")
+        if isinstance(expected_files, list) and sorted(names) != sorted(expected_files):
+            raise ValueError("[CRITICAL] TAMPERED: Archive file list does not match signed metadata!")
+        expected_hashes = metadata.get("file_sha256")
+        if isinstance(expected_hashes, dict):
+            for name in names:
+                exp_hash = expected_hashes.get(name)
+                if exp_hash is not None:
+                    actual_hash = hashlib.sha256(zf.read(name)).hexdigest()
+                    if not hmac.compare_digest(actual_hash, str(exp_hash)):
+                        raise ValueError(f"[CRITICAL] TAMPERED: File checksum mismatch for {name}!")
         if extract_dir:
             os.makedirs(extract_dir, exist_ok=True)
             resolved_target = os.path.realpath(os.path.abspath(extract_dir))
             for member in zf.infolist():
-                if (member.external_attr >> 16) & 0o120000 == 0o120000:
+                if stat.S_ISLNK(member.external_attr >> 16):
                     raise PermissionError(
                         f"[SECURITY ALERT] Symlink detected in evidence archive: {member.filename}"
                     )
                 dest_path = os.path.realpath(
                     os.path.abspath(os.path.join(resolved_target, member.filename))
                 )
-                if os.path.commonpath([dest_path, resolved_target]) != resolved_target:
+                try:
+                    common = os.path.commonpath([dest_path, resolved_target])
+                except ValueError as exc:
+                    raise PermissionError(
+                        f"[SECURITY ALERT] Zip Slip path traversal detected: {member.filename}"
+                    ) from exc
+                if common != resolved_target:
                     raise PermissionError(
                         f"[SECURITY ALERT] Zip Slip path traversal detected: {member.filename}"
                     )

@@ -359,6 +359,9 @@ export default function WebcamCapture() {
               audio: false,
             });
           } catch {
+            studentApi.sendTelemetry('CAMERA_BLOCKED', {
+              detail: 'Webcam permission denied or camera device unavailable during examination',
+            }).catch(() => {});
             return;
           }
         }
@@ -372,6 +375,22 @@ export default function WebcamCapture() {
 
         // Anti-Malpractice: Virtual Camera & Virtual Audio Device Inspection
         const vTrack = stream.getVideoTracks()[0];
+        if (vTrack) {
+          vTrack.addEventListener('ended', () => {
+            if (alive) {
+              studentApi.sendTelemetry('CAMERA_BLOCKED', {
+                detail: 'Webcam video track ended or camera was disconnected during exam',
+              }).catch(() => {});
+            }
+          });
+          vTrack.addEventListener('mute', () => {
+            if (alive) {
+              studentApi.sendTelemetry('CAMERA_BLOCKED', {
+                detail: 'Webcam video feed muted or obscured during exam',
+              }).catch(() => {});
+            }
+          });
+        }
         if (vTrack && vTrack.label) {
           const vLabel = vTrack.label.toLowerCase();
           const VIRT_CAM_PAT = /(obs\s*virtual|manycam|vmix|vcam|fake|droidcam|iriun|epoccam|camo|snap\s*camera|virtual\s*webcam|splitcam|e2esoft)/i;

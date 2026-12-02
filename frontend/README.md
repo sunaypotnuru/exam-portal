@@ -15,3 +15,13 @@ Single-page Vite + React application bundled locally with Monaco Editor, xterm.j
 - **Live Proctoring & Webcam Pipeline**: Fullscreen, focus, DevTools trap, multi-monitor (`screen.isExtended`), clipboard burst telemetry (`useProctoring.js`), and automatic webcam blackout/face/voice activity snapshots (`WebcamCapture.jsx`).
 - **Role-Scoped Faculty Controls**: Matches backend `SUPER_ADMIN`, slot-owner `FACULTY`, assigned non-owner `FACULTY`, and `INVIGILATOR` permissions across Settings, Slots, Candidates, Papers, Results, and Candidate Drawer views.
 - **Resilient Error Recovery**: Top-level `ErrorBoundary`, `lazyRetry` dynamic chunk loading, high-contrast Light/Dark themes, and WebSocket auto-reconnect (`useStudentSocket.js`, `useFacultySocket.js`).
+
+## Development & Verification
+
+```bash
+cd frontend
+npm ci --legacy-peer-deps   # or: npm install
+npm run dev                  # Vite dev server
+npm run lint                 # Run oxlint across src/
+npm run build                # Build production bundle into frontend/dist/
+```

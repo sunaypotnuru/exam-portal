@@ -26,10 +26,15 @@ RANGE="${SANDBOX_UID_RANGE:-50000}"
 END=$((BASE + RANGE - 1))
 
 setup_firewall() {
-    command -v iptables >/dev/null 2>&1 || { echo "[FIREWALL] iptables missing - sandbox network isolation DISABLED"; return 0; }
+    command -v iptables >/dev/null 2>&1 || {
+        echo "[FIREWALL] iptables missing - sandbox network isolation DISABLED" >&2
+        [ "${ALLOW_UNSAFE_NO_FIREWALL:-0}" = "1" ] && return 0
+        return 1
+    }
     if ! iptables -L OUTPUT -n >/dev/null 2>&1; then
-        echo "[FIREWALL] no NET_ADMIN capability - sandbox network isolation DISABLED (add cap_add: NET_ADMIN)"
-        return 0
+        echo "[FIREWALL] no NET_ADMIN capability - sandbox network isolation DISABLED (add cap_add: NET_ADMIN)" >&2
+        [ "${ALLOW_UNSAFE_NO_FIREWALL:-0}" = "1" ] && return 0
+        return 1
     fi
     iptables -N UAI_SANDBOX 2>/dev/null || true
     iptables -F UAI_SANDBOX
@@ -64,7 +69,12 @@ setup_firewall() {
 }
 
 if ! ( set -e; setup_firewall ); then
-    echo "[FIREWALL] Warning: firewall setup returned non-zero"
+    if [ "${ALLOW_UNSAFE_NO_FIREWALL:-0}" = "1" ]; then
+        echo "[FIREWALL] Warning: ALLOW_UNSAFE_NO_FIREWALL=1 set - continuing without kernel egress firewall" >&2
+    else
+        echo "[FIREWALL] FATAL: sandbox egress firewall could not be configured. Refusing to start unsafe container (set ALLOW_UNSAFE_NO_FIREWALL=1 only for local dev)." >&2
+        exit 1
+    fi
 fi
 mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
 chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null || true

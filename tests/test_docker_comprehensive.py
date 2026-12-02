@@ -29,6 +29,10 @@ def _env_or_dotenv(env_keys, dotenv_key: str) -> str:
 
 # Test against live Docker container
 BASE_URL = os.getenv("TEST_BASE_URL", "http://localhost:8080")
+CHROME_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 # Admin credentials from TEST_ADMIN_* or local .env (never overridden by conftest SUPER_ADMIN_*)
 ADMIN_EMAIL = _env_or_dotenv(["TEST_ADMIN_EMAIL"], "SUPER_ADMIN_EMAIL")
@@ -187,11 +191,12 @@ def test_student(admin_headers, test_slot):
     if launch_resp.status_code != 200:
         print(f"Slot launch failed: {launch_resp.status_code} - {launch_resp.text}")
 
-    # Student login with entry_password
+    # Student login with entry_password (server requires a desktop Google Chrome User-Agent)
     exam_lab_id = test_slot.get("exam_lab_id")
 
     login_resp = requests.post(
         f"{BASE_URL}/api/student/login",
+        headers={"User-Agent": CHROME_USER_AGENT},
         json={
             "exam_lab_id": exam_lab_id,
             "roll_number": unique_roll,
@@ -205,7 +210,10 @@ def test_student(admin_headers, test_slot):
         pytest.skip(f"Could not login student: {login_resp.status_code}")
 
     token = login_resp.json()["token"]
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "User-Agent": CHROME_USER_AGENT,
+    }
 
     # Start exam
     start_resp = requests.post(f"{BASE_URL}/api/student/start", headers=headers)
@@ -247,7 +255,7 @@ class TestDockerHealth:
 
     def test_mysql_available(self, test_student):
         """MySQL SQL lab reset & dump flow should execute cleanly inside Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
         r = requests.post(f"{BASE_URL}/api/student/sql/reset", headers=headers, timeout=10)
         assert r.status_code in (200, 400), f"Unexpected SQL reset response: {r.status_code} {r.text}"
 
@@ -269,7 +277,7 @@ class TestLanguageSupport:
 
     def test_python_execution(self, test_student):
         """Python code execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         # Upload Python file
         requests.put(
@@ -300,7 +308,7 @@ class TestLanguageSupport:
 
     def test_javascript_execution(self, test_student):
         """JavaScript (Node.js) execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         requests.put(
             f"{BASE_URL}/api/student/files",
@@ -329,7 +337,7 @@ class TestLanguageSupport:
 
     def test_c_compilation_and_execution(self, test_student):
         """C compilation and execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         c_code = """
 #include <stdio.h>
@@ -366,7 +374,7 @@ int main() {
 
     def test_cpp_compilation_and_execution(self, test_student):
         """C++ compilation and execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         cpp_code = """
 #include <iostream>
@@ -403,7 +411,7 @@ int main() {
 
     def test_java_compilation_and_execution(self, test_student):
         """Java compilation and execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         java_code = """
 public class Main {
@@ -440,7 +448,7 @@ public class Main {
 
     def test_typescript_execution(self, test_student):
         """TypeScript execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         ts_code = """
 const message: string = "TypeScript works!";
@@ -474,7 +482,7 @@ console.log(message);
 
     def test_go_execution(self, test_student):
         """Go execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         go_code = """
 package main
@@ -511,7 +519,7 @@ func main() {
 
     def test_rust_execution(self, test_student):
         """Rust execution in Docker"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         rust_code = """
 fn main() {
@@ -550,7 +558,7 @@ class TestDependencies:
 
     def test_python_numpy(self, test_student):
         """NumPy library available"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         code = "import numpy as np; print(np.__version__)"
         requests.put(
@@ -579,7 +587,7 @@ class TestDependencies:
 
     def test_python_pandas(self, test_student):
         """Pandas library available"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         code = "import pandas as pd; print(pd.__version__)"
         requests.put(
@@ -612,7 +620,7 @@ class TestSecurity:
 
     def test_sandbox_isolation(self, test_student):
         """Sandbox should prevent file system access"""
-        headers = {"Authorization": f"Bearer {test_student['token']}"}
+        headers = test_student["headers"]
 
         malicious_code = """
 import os

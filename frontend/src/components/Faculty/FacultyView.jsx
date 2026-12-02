@@ -215,7 +215,7 @@ function Shell({ user, setUser, onLogout }) {
   if (page === 'dashboard') {
     content = isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />;
   } else if (page === 'slots' && rest[0]) {
-    content = <SlotDetailPage slotId={rest[0]} tab={rest[1] || 'monitor'} focusRoll={rest[2]} go={go} user={user} />;
+    content = <SlotDetailPage key={rest[0]} slotId={rest[0]} tab={rest[1] || 'monitor'} focusRoll={rest[2]} go={go} user={user} />;
   } else if (page === 'slots') {
     content = <SlotsPage go={go} user={user} />;
   } else if (page === 'anomalies') {

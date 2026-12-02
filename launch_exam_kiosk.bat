@@ -68,7 +68,7 @@ if "%SERVER_URL%"=="http://localhost:8080/" (
     if defined INPUT_IP (
         set "SERVER_URL=!INPUT_IP!"
         if /i not "!SERVER_URL:~0,7!"=="http://" if /i not "!SERVER_URL:~0,8!"=="https://" set "SERVER_URL=http://!SERVER_URL!"
-        echo !SERVER_URL! | findstr /R ":[0-9]" >nul || (
+        powershell -NoProfile -Command "if ($env:SERVER_URL -match ':[0-9]') { exit 0 } else { exit 1 }" >nul 2>&1 || (
             if /i "!SERVER_URL:~0,8!"=="https://" (
                 if not "!SERVER_URL:~-1!"=="/" set "SERVER_URL=!SERVER_URL!/"
             ) else (
@@ -110,7 +110,9 @@ if not exist "%STATE_DIR%" mkdir "%STATE_DIR%" >nul 2>&1
 
 :: ---- 2. Security agent initialization ---------------------------------------
 set "AGENT_CMD="
+set "CA_FROM_BUNDLE=0"
 if exist "%~dp0server_ca.crt" (
+    set "CA_FROM_BUNDLE=1"
     certutil -addstore -f Root "%~dp0server_ca.crt" >nul 2>&1
     copy /y "%~dp0server_ca.crt" "%STATE_DIR%\server_ca.crt" >nul 2>&1
 )
@@ -118,7 +120,14 @@ if /i "%SERVER_URL:~0,8%"=="https://" if not exist "%STATE_DIR%\server_ca.crt" (
     curl -s -f -k "%SERVER_URL%api/kiosk/server_ca.crt" -o "%STATE_DIR%\server_ca.crt" >nul 2>&1
     if exist "%STATE_DIR%\server_ca.crt" (
         for %%C in ("%STATE_DIR%\server_ca.crt") do if %%~zC gtr 64 (
-            certutil -addstore -f Root "%STATE_DIR%\server_ca.crt" >nul 2>&1
+            powershell -NoProfile -Command "$h = (Get-FileHash -Algorithm SHA256 -LiteralPath ($env:STATE_DIR + '\server_ca.crt')).Hash; Write-Host '[TLS] Downloaded server CA SHA-256:' $h -ForegroundColor Yellow"
+            if /i "%UAI_TRUST_FETCHED_CA%"=="1" (
+                certutil -addstore -f Root "%STATE_DIR%\server_ca.crt" >nul 2>&1
+            ) else (
+                set "TRUST_CA_RESP="
+                set /p "TRUST_CA_RESP=Install this server CA into Windows Root store for Chrome? [y/N]: "
+                if /i "!TRUST_CA_RESP!"=="Y" certutil -addstore -f Root "%STATE_DIR%\server_ca.crt" >nul 2>&1
+            )
         ) else (
             del /q "%STATE_DIR%\server_ca.crt" >nul 2>&1
         )
@@ -222,7 +231,7 @@ for /f "usebackq tokens=1,2,3 delims=|" %%A in (`powershell -NoProfile -Executio
 )
 set "ENTRY_PW="
 if "%REG_ERR_CODE%"=="403" (
-    echo !REG_ERR_MSG! | findstr /I "Virtual" >nul && (
+    powershell -NoProfile -Command "if ($env:REG_ERR_MSG -match 'Virtual') { exit 0 } else { exit 1 }" >nul 2>&1 && (
         echo.
         echo ===============================================================================
         echo   [SECURITY BLOCK] VIRTUAL MACHINE ENVIRONMENT DETECTED
@@ -547,8 +556,8 @@ for /f "tokens=*" %%S in ('reg query HKU 2^>nul') do (
 :: Refresh Windows Explorer gesture table and broadcast touchpad policy changes immediately
 rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$code = '[DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool SystemParametersInfoW(int uAction, int uParam, IntPtr lpvParam, int fuWinIni);'; " ^
-    "try { $w = Add-Type -MemberDefinition $code -Name Win32Gesture -PassThru; [void]$w::SystemParametersInfoW(0x0057, 0, [IntPtr]::Zero, 3); $res = [IntPtr]::Zero; foreach ($p in @('PrecisionTouchPad', 'TouchGestureSetting', 'Policy', 'Environment', '')) { [void]$w::SendMessageTimeout([IntPtr]0xffff, 0x001a, [IntPtr]::Zero, $p, 2, 500, [ref]$res) } } catch {}" >nul 2>&1
+    "$code = '[DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool SystemParametersInfoW(int uAction, int uParam, ref uint lpvParam, int fuWinIni);'; " ^
+    "try { $w = Add-Type -MemberDefinition $code -Name Win32Gesture -PassThru; [uint32]$gv = 0; [void]$w::SystemParametersInfoW(0x201B, 0, [ref]$gv, 3); $res = [IntPtr]::Zero; foreach ($p in @('PrecisionTouchPad', 'TouchGestureSetting', 'Policy', 'Environment', '')) { [void]$w::SendMessageTimeout([IntPtr]0xffff, 0x001a, [IntPtr]::Zero, $p, 2, 250, [ref]$res) } } catch {}" >nul 2>&1
 
 :: Disable Windows Shell auto-restart and terminate explorer.exe
 :: With explorer.exe absent, Windows has NO Task View, NO Alt-Tab switcher, and NO Virtual Desktop manager to handle trackpad swipes!
@@ -953,7 +962,7 @@ reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHi
 :: Refresh per-user shell parameters, FilterKeys/StickyKeys/ToggleKeys kernel state, and broadcast WM_SETTINGCHANGE
 rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$cs = 'using System; using System.Runtime.InteropServices; public class UaiKernUnlock2 { [DllImport(\"user32.dll\", SetLastError=true)] public static extern bool SystemParametersInfoW(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni); [DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(uint uLockCode); [StructLayout(LayoutKind.Sequential)] public struct FILTERKEYS { public uint cbSize; public uint dwFlags; public uint iWaitMSec; public uint iDelayMSec; public uint iRepeatMSec; public uint iBounceMSec; } [StructLayout(LayoutKind.Sequential)] public struct STICKYKEYS { public uint cbSize; public uint dwFlags; } [StructLayout(LayoutKind.Sequential)] public struct TOGGLEKEYS { public uint cbSize; public uint dwFlags; } public static void Apply() { try { var fk = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf(typeof(FILTERKEYS)), dwFlags = 0 }; IntPtr pFk = Marshal.AllocHGlobal(Marshal.SizeOf(fk)); Marshal.StructureToPtr(fk, pFk, false); SystemParametersInfoW(0x0033, (uint)Marshal.SizeOf(fk), pFk, 3); Marshal.FreeHGlobal(pFk); var sk = new STICKYKEYS { cbSize = (uint)Marshal.SizeOf(typeof(STICKYKEYS)), dwFlags = 506 }; IntPtr pSk = Marshal.AllocHGlobal(Marshal.SizeOf(sk)); Marshal.StructureToPtr(sk, pSk, false); SystemParametersInfoW(0x003B, (uint)Marshal.SizeOf(sk), pSk, 3); Marshal.FreeHGlobal(pSk); var tk = new TOGGLEKEYS { cbSize = (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), dwFlags = 58 }; IntPtr pTk = Marshal.AllocHGlobal(Marshal.SizeOf(tk)); Marshal.StructureToPtr(tk, pTk, false); SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(tk), pTk, 3); Marshal.FreeHGlobal(pTk); SystemParametersInfoW(0x0057, 0, IntPtr.Zero, 3); SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3); LockSetForegroundWindow(2); IntPtr res = IntPtr.Zero; foreach (var p in new[] { \"Policy\", \"Environment\", \"PrecisionTouchPad\", \"TouchGestureSetting\", \"Keyboard\", \"\" }) { SendMessageTimeout((IntPtr)0xffff, 0x001a, IntPtr.Zero, p, 2, 500, out res); } } catch {} } }'; " ^
+    "$cs = 'using System; using System.Runtime.InteropServices; public class UaiKernUnlock2 { [DllImport(\"user32.dll\", SetLastError=true)] public static extern bool SystemParametersInfoW(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni); [DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(uint uLockCode); [StructLayout(LayoutKind.Sequential)] public struct FILTERKEYS { public uint cbSize; public uint dwFlags; public uint iWaitMSec; public uint iDelayMSec; public uint iRepeatMSec; public uint iBounceMSec; } [StructLayout(LayoutKind.Sequential)] public struct STICKYKEYS { public uint cbSize; public uint dwFlags; } [StructLayout(LayoutKind.Sequential)] public struct TOGGLEKEYS { public uint cbSize; public uint dwFlags; } public static void Apply() { try { var fk = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf(typeof(FILTERKEYS)), dwFlags = 0 }; IntPtr pFk = Marshal.AllocHGlobal(Marshal.SizeOf(fk)); Marshal.StructureToPtr(fk, pFk, false); SystemParametersInfoW(0x0033, (uint)Marshal.SizeOf(fk), pFk, 3); Marshal.FreeHGlobal(pFk); var sk = new STICKYKEYS { cbSize = (uint)Marshal.SizeOf(typeof(STICKYKEYS)), dwFlags = 506 }; IntPtr pSk = Marshal.AllocHGlobal(Marshal.SizeOf(sk)); Marshal.StructureToPtr(sk, pSk, false); SystemParametersInfoW(0x003B, (uint)Marshal.SizeOf(sk), pSk, 3); Marshal.FreeHGlobal(pSk); var tk = new TOGGLEKEYS { cbSize = (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), dwFlags = 58 }; IntPtr pTk = Marshal.AllocHGlobal(Marshal.SizeOf(tk)); Marshal.StructureToPtr(tk, pTk, false); SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(tk), pTk, 3); Marshal.FreeHGlobal(pTk); IntPtr pGv = Marshal.AllocHGlobal(4); Marshal.WriteInt32(pGv, 0x1F); SystemParametersInfoW(0x201B, 0, pGv, 3); Marshal.FreeHGlobal(pGv); SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3); LockSetForegroundWindow(2); IntPtr res = IntPtr.Zero; foreach (var p in new[] { \"Policy\", \"Environment\", \"PrecisionTouchPad\", \"TouchGestureSetting\", \"Keyboard\", \"\" }) { SendMessageTimeout((IntPtr)0xffff, 0x001a, IntPtr.Zero, p, 2, 250, out res); } } catch {} } }'; " ^
     "try { Add-Type -TypeDefinition $cs -Language CSharp -ErrorAction SilentlyContinue; [UaiKernUnlock2]::Apply() } catch {}" >nul 2>&1
 
 :: Restart Explorer cleanly ONCE so taskbar and hotkey registrations (Win+D, Win+X, Win+V) are 100% refreshed

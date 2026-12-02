@@ -89,7 +89,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh /app/*.sh \
     && chmod 600 /app/backend/*.py \
     && chmod 755 /app/backend/sandbox_hooks \
     && chmod 644 /app/backend/sandbox_hooks/*.py \
-    && (chmod 700 /app/tests /app/scripts 2>/dev/null || true)
+    && (chmod 700 /app/agent /app/client_agent /opt/client_agent_dist /app/tests /app/scripts 2>/dev/null || true)
 
 ENV HOST=0.0.0.0 \
     PORT=8000 \

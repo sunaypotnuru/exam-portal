@@ -23,187 +23,222 @@ import threading
 # =============================================================================
 # 1. NETWORK ISOLATION (Defense-in-depth against outbound socket / DNS leakage)
 # =============================================================================
-_orig_connect = socket.socket.connect
-_orig_connect_ex = socket.socket.connect_ex
-_orig_sendto = socket.socket.sendto
-_orig_sendmsg = getattr(socket.socket, "sendmsg", None)
-_orig_getaddrinfo = socket.getaddrinfo
-_orig_gethostbyname = socket.gethostbyname
-_orig_gethostbyname_ex = socket.gethostbyname_ex
-_orig_gethostbyaddr = socket.gethostbyaddr
-_orig_getnameinfo = socket.getnameinfo
+def _build_network_guard():
+    _orig_connect = socket.socket.connect
+    _orig_connect_ex = socket.socket.connect_ex
+    _orig_sendto = socket.socket.sendto
+    _orig_sendmsg = getattr(socket.socket, "sendmsg", None)
+    _orig_getaddrinfo = socket.getaddrinfo
+    _orig_gethostbyname = socket.gethostbyname
+    _orig_gethostbyname_ex = socket.gethostbyname_ex
+    _orig_gethostbyaddr = socket.gethostbyaddr
+    _orig_getnameinfo = socket.getnameinfo
 
-_ALLOWED_HOSTS = {
-    "127.0.0.1",
-    "::1",
-    "localhost",
-}
+    _ALLOWED_HOSTS = {
+        "127.0.0.1",
+        "::1",
+        "localhost",
+    }
 
+    for _env_key in ("EXAM_DB_HOST", "MYSQL_HOST", "POSTGRES_HOST"):
+        _val = os.environ.get(_env_key, "").strip().lower()
+        if _val:
+            _ALLOWED_HOSTS.add(_val)
+    _ALLOWED_HOSTS.add("exam-mysql")
+    _ALLOWED_HOSTS.add("exam-postgres")
 
-def _add_allowed_target(target: str) -> None:
-    if not target or not isinstance(target, str):
-        return
-    t = target.strip().lower()
-    if not t:
-        return
-    _ALLOWED_HOSTS.add(t)
-
-
-# Add configured lab database targets from environment
-for _env_key in ("EXAM_DB_HOST", "MYSQL_HOST", "POSTGRES_HOST"):
-    _val = os.environ.get(_env_key, "").strip()
-    if _val:
-        _add_allowed_target(_val)
-# Defaults for Docker container networking
-_add_allowed_target("exam-mysql")
-_add_allowed_target("exam-postgres")
-
-
-def _is_unix_socket(sock_obj) -> bool:
-    af_unix = getattr(socket, "AF_UNIX", None)
-    return af_unix is not None and getattr(sock_obj, "family", None) == af_unix
-
-
-def _is_allowed(host) -> bool:
-    if isinstance(host, (bytes, bytearray)):
-        host = host.decode("ascii", "ignore")
-    if not host or not isinstance(host, str):
-        return False
-    h = host.strip().lower()
-    return h in _ALLOWED_HOSTS or h.startswith("127.")
-
-
-def _extract_host(address):
     try:
-        if isinstance(address, (tuple, list)) and len(address) > 0:
-            return address[0]
-        return address
-    except Exception:
-        return None
+        _BLOCKED_SERVER_PORT = int(os.environ.get("EXAM_SERVER_PORT", "8000") or "8000")
+    except (TypeError, ValueError):
+        _BLOCKED_SERVER_PORT = 8000
 
+    def _is_unix_socket(sock_obj) -> bool:
+        af_unix = getattr(socket, "AF_UNIX", None)
+        return af_unix is not None and getattr(sock_obj, "family", None) == af_unix
 
-def _sandboxed_connect(self, address):
-    if _is_unix_socket(self):
-        return _orig_connect(self, address)
-    host = _extract_host(address)
-    if _is_allowed(host):
-        return _orig_connect(self, address)
-    raise OSError(
-        101,
-        "Network is unreachable: external network access is strictly prohibited during examinations.",
-    )
+    def _is_loopback_host(h: str) -> bool:
+        return h in ("127.0.0.1", "::1", "localhost") or h.startswith("127.")
 
+    def _is_allowed(host, port=None) -> bool:
+        if isinstance(host, (bytes, bytearray)):
+            host = host.decode("ascii", "ignore")
+        if not host or not isinstance(host, str):
+            return False
+        h = host.strip().lower()
+        if port is not None and _BLOCKED_SERVER_PORT > 0:
+            try:
+                if int(port) == _BLOCKED_SERVER_PORT and _is_loopback_host(h):
+                    return False
+            except (TypeError, ValueError):
+                pass
+        return h in _ALLOWED_HOSTS or h.startswith("127.")
 
-def _sandboxed_connect_ex(self, address):
-    if _is_unix_socket(self):
-        return _orig_connect_ex(self, address)
-    host = _extract_host(address)
-    if _is_allowed(host):
-        return _orig_connect_ex(self, address)
-    return 101  # ENETUNREACH
+    def _extract_host_port(address):
+        try:
+            if isinstance(address, (tuple, list)) and len(address) > 0:
+                host = address[0]
+                port = address[1] if len(address) > 1 else None
+                return host, port
+            return address, None
+        except Exception:
+            return None, None
 
+    def _sandboxed_connect(self, address):
+        if _is_unix_socket(self):
+            return _orig_connect(self, address)
+        host, port = _extract_host_port(address)
+        if _is_allowed(host, port):
+            return _orig_connect(self, address)
+        raise OSError(
+            101,
+            "Network is unreachable: external network access is strictly prohibited during examinations.",
+        )
 
-def _sandboxed_sendto(self, *args, **kwargs):
-    address = None
-    if len(args) >= 2:
-        address = args[-1]
-    elif "address" in kwargs:
-        address = kwargs["address"]
-    if address is not None and not _is_unix_socket(self):
-        host = _extract_host(address)
-        if not _is_allowed(host):
-            raise OSError(
-                101,
-                "Network is unreachable: external network access is strictly prohibited during examinations.",
-            )
-    return _orig_sendto(self, *args, **kwargs)
+    def _sandboxed_connect_ex(self, address):
+        if _is_unix_socket(self):
+            return _orig_connect_ex(self, address)
+        host, port = _extract_host_port(address)
+        if _is_allowed(host, port):
+            return _orig_connect_ex(self, address)
+        return 101  # ENETUNREACH
 
+    def _sandboxed_sendto(self, *args, **kwargs):
+        address = None
+        if len(args) >= 2:
+            address = args[-1]
+        elif "address" in kwargs:
+            address = kwargs["address"]
+        if address is not None and not _is_unix_socket(self):
+            host, port = _extract_host_port(address)
+            if not _is_allowed(host, port):
+                raise OSError(
+                    101,
+                    "Network is unreachable: external network access is strictly prohibited during examinations.",
+                )
+        return _orig_sendto(self, *args, **kwargs)
 
-def _sandboxed_sendmsg(self, *args, **kwargs):
-    address = None
-    if len(args) >= 4:
-        address = args[3]
-    elif "address" in kwargs:
-        address = kwargs["address"]
-    if address is not None and not _is_unix_socket(self):
-        host = _extract_host(address)
-        if not _is_allowed(host):
-            raise OSError(
-                101,
-                "Network is unreachable: external network access is strictly prohibited during examinations.",
-            )
-    return _orig_sendmsg(self, *args, **kwargs)
+    def _sandboxed_sendmsg(self, *args, **kwargs):
+        address = None
+        if len(args) >= 4:
+            address = args[3]
+        elif "address" in kwargs:
+            address = kwargs["address"]
+        if address is not None and not _is_unix_socket(self):
+            host, port = _extract_host_port(address)
+            if not _is_allowed(host, port):
+                raise OSError(
+                    101,
+                    "Network is unreachable: external network access is strictly prohibited during examinations.",
+                )
+        return _orig_sendmsg(self, *args, **kwargs)
 
+    def _sandboxed_getaddrinfo(host, port, *args, **kwargs):
+        if host is None or _is_allowed(host, port):
+            return _orig_getaddrinfo(host, port, *args, **kwargs)
+        raise socket.gaierror(
+            -2,
+            "Name or service not known: external network lookups are prohibited during examinations.",
+        )
 
-def _sandboxed_getaddrinfo(host, port, *args, **kwargs):
-    if host is None or _is_allowed(host):
-        return _orig_getaddrinfo(host, port, *args, **kwargs)
-    raise socket.gaierror(
-        -2,
-        "Name or service not known: external network lookups are prohibited during examinations.",
-    )
+    def _sandboxed_gethostbyname(hostname):
+        if _is_allowed(hostname):
+            return _orig_gethostbyname(hostname)
+        raise socket.gaierror(
+            -2,
+            "Name or service not known: external network lookups are prohibited during examinations.",
+        )
 
+    def _sandboxed_gethostbyname_ex(hostname):
+        if _is_allowed(hostname):
+            return _orig_gethostbyname_ex(hostname)
+        raise socket.gaierror(
+            -2,
+            "Name or service not known: external network lookups are prohibited during examinations.",
+        )
 
-def _sandboxed_gethostbyname(hostname):
-    if _is_allowed(hostname):
-        return _orig_gethostbyname(hostname)
-    raise socket.gaierror(
-        -2,
-        "Name or service not known: external network lookups are prohibited during examinations.",
-    )
+    def _sandboxed_gethostbyaddr(ip_address):
+        if _is_allowed(ip_address):
+            return _orig_gethostbyaddr(ip_address)
+        raise socket.herror(1, "Unknown host")
 
+    def _sandboxed_getnameinfo(sockaddr, flags):
+        host, port = _extract_host_port(sockaddr)
+        if _is_allowed(host, port):
+            return _orig_getnameinfo(sockaddr, flags)
+        raise socket.gaierror(
+            -2,
+            "Name or service not known: external network lookups are prohibited during examinations.",
+        )
 
-def _sandboxed_gethostbyname_ex(hostname):
-    if _is_allowed(hostname):
-        return _orig_gethostbyname_ex(hostname)
-    raise socket.gaierror(
-        -2,
-        "Name or service not known: external network lookups are prohibited during examinations.",
-    )
+    def _apply():
+        try:
+            socket.socket.connect = _sandboxed_connect
+            socket.socket.connect_ex = _sandboxed_connect_ex
+            socket.socket.sendto = _sandboxed_sendto
+            if _orig_sendmsg:
+                socket.socket.sendmsg = _sandboxed_sendmsg
+            socket.getaddrinfo = _sandboxed_getaddrinfo
+            socket.gethostbyname = _sandboxed_gethostbyname
+            socket.gethostbyname_ex = _sandboxed_gethostbyname_ex
+            socket.gethostbyaddr = _sandboxed_gethostbyaddr
+            socket.getnameinfo = _sandboxed_getnameinfo
 
+            if "_socket" in sys.modules:
+                _sock_mod = sys.modules["_socket"]
+                _sock_mod.getaddrinfo = _sandboxed_getaddrinfo
+                _sock_mod.gethostbyname = _sandboxed_gethostbyname
+                _sock_mod.gethostbyname_ex = _sandboxed_gethostbyname_ex
+                _sock_mod.gethostbyaddr = _sandboxed_gethostbyaddr
+                _sock_mod.getnameinfo = _sandboxed_getnameinfo
+        except Exception:
+            pass
 
-def _sandboxed_gethostbyaddr(ip_address):
-    if _is_allowed(ip_address):
-        return _orig_gethostbyaddr(ip_address)
-    raise socket.herror(1, "Unknown host")
+    def _audit_hook(event, args):
+        if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
+            sock_obj = args[0] if len(args) > 0 else None
+            addr = args[1] if len(args) > 1 else None
+            if sock_obj is not None and _is_unix_socket(sock_obj):
+                return
+            if addr is not None:
+                host, port = _extract_host_port(addr)
+                if not _is_allowed(host, port):
+                    raise OSError(
+                        101,
+                        "Network is unreachable: external network access is strictly prohibited during examinations.",
+                    )
+        elif event == "socket.getaddrinfo":
+            host = args[0] if len(args) > 0 else None
+            port = args[1] if len(args) > 1 else None
+            if host is not None and not _is_allowed(host, port):
+                raise socket.gaierror(
+                    -2,
+                    "Name or service not known: external network lookups are prohibited during examinations.",
+                )
+        elif event == "socket.gethostbyname":
+            host = args[0] if len(args) > 0 else None
+            if not _is_allowed(host):
+                raise socket.gaierror(
+                    -2,
+                    "Name or service not known: external network lookups are prohibited during examinations.",
+                )
+        elif event == "socket.getnameinfo":
+            addr = args[0] if len(args) > 0 else None
+            host, port = _extract_host_port(addr)
+            if not _is_allowed(host, port):
+                raise socket.gaierror(
+                    -2,
+                    "Name or service not known: external network lookups are prohibited during examinations.",
+                )
 
-
-def _sandboxed_getnameinfo(sockaddr, flags):
-    host = _extract_host(sockaddr)
-    if _is_allowed(host):
-        return _orig_getnameinfo(sockaddr, flags)
-    raise socket.gaierror(
-        -2,
-        "Name or service not known: external network lookups are prohibited during examinations.",
-    )
-
-
-def _apply_socket_patches():
+    _apply()
     try:
-        socket.socket.connect = _sandboxed_connect
-        socket.socket.connect_ex = _sandboxed_connect_ex
-        socket.socket.sendto = _sandboxed_sendto
-        if _orig_sendmsg:
-            socket.socket.sendmsg = _sandboxed_sendmsg
-        socket.getaddrinfo = _sandboxed_getaddrinfo
-        socket.gethostbyname = _sandboxed_gethostbyname
-        socket.gethostbyname_ex = _sandboxed_gethostbyname_ex
-        socket.gethostbyaddr = _sandboxed_gethostbyaddr
-        socket.getnameinfo = _sandboxed_getnameinfo
-
-        # Also patch underlying _socket C extension module functions
-        if "_socket" in sys.modules:
-            _sock_mod = sys.modules["_socket"]
-            _sock_mod.getaddrinfo = _sandboxed_getaddrinfo
-            _sock_mod.gethostbyname = _sandboxed_gethostbyname
-            _sock_mod.gethostbyname_ex = _sandboxed_gethostbyname_ex
-            _sock_mod.gethostbyaddr = _sandboxed_gethostbyaddr
-            _sock_mod.getnameinfo = _sandboxed_getnameinfo
+        sys.addaudithook(_audit_hook)
     except Exception:
         pass
+    return _apply
 
 
-_apply_socket_patches()
+_apply_socket_patches = _build_network_guard()
 
 # =============================================================================
 # 2. HEADLESS PLOT CAPTURE (Matplotlib / Seaborn / Pandas)

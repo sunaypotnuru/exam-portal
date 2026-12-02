@@ -218,7 +218,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           }
         }
         const payload = live
-          ? Object.fromEntries(['faculty_in_charge', 'faculty_email', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
+          ? Object.fromEntries(['faculty_in_charge', 'faculty_email', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'block_vm', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');

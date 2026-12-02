@@ -1,5 +1,32 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Inbox } from 'lucide-react';
+import { facultyApi } from '../../services/api';
+
+export function AuthImage({ path, alt = '', onLoad, onError, ...rest }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    if (!path) return undefined;
+    let revoked = false;
+    let url = '';
+    const ac = new AbortController();
+    facultyApi.fetchBlobUrl(path, ac.signal)
+      .then((u) => {
+        if (revoked) { window.URL.revokeObjectURL(u); return; }
+        url = u;
+        setSrc(u);
+      })
+      .catch((err) => {
+        if (!revoked && err?.name !== 'AbortError' && onError) onError(err);
+      });
+    return () => {
+      revoked = true;
+      ac.abort();
+      if (url) window.URL.revokeObjectURL(url);
+    };
+  }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!src) return null;
+  return <img src={src} alt={alt} onLoad={onLoad} onError={onError} {...rest} />;
+}
 
 // ---------------------------------------------------------------- badges
 export function StatusBadge({ status }) {
@@ -52,7 +79,7 @@ export function Modal({ title, subtitle, onClose, children, width = 640, footer 
 export function Drawer({ title, subtitle, onClose, children, width = 880, actions }) {
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape' && onClose) onClose();
+      if (e.key === 'Escape' && onClose && !document.querySelector('.f-modal-bg')) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

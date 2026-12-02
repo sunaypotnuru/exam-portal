@@ -51,7 +51,7 @@ COMMON_PASSWORDS = {
     "admin123",
     "1qaz2wsx",
     "password1!",
-    "Admin@123",
+    "admin@123",
     "letmein",
     "monkey",
     "1234567890",
@@ -419,6 +419,10 @@ class RateLimiter:
         ]:
             del self._hits[k]
 
+    def _evict_oldest(self, target_size: int) -> None:
+        while len(self._hits) > target_size:
+            self._hits.pop(next(iter(self._hits)))
+
     def hit(self, key: str) -> bool:
         now = time.time()
         with self._lock:
@@ -426,7 +430,7 @@ class RateLimiter:
             if self._calls % 200 == 0:
                 self._sweep(now)
                 if len(self._hits) > self.max_keys:
-                    self._hits.clear()
+                    self._evict_oldest(min(100, self.max_keys // 4))
             q = self._hits.get(key)
             if q is not None:
                 while q and now - q[0] > self.window:
@@ -440,8 +444,11 @@ class RateLimiter:
                 if len(self._hits) >= self.max_keys:
                     self._sweep(now)
                     if len(self._hits) >= self.max_keys:
-                        self._hits.clear()
+                        self._evict_oldest(min(100, self.max_keys // 4))
                 q = self._hits[key] = deque()
+            else:
+                # Refresh LRU position in insertion-ordered dict in O(1)
+                self._hits[key] = self._hits.pop(key)
             q.append(now)
             return True
 
@@ -473,6 +480,9 @@ class RateLimiter:
             # Clean expired hits
             while q and now - q[0] > self.window:
                 q.popleft()
+            if not q:
+                del self._hits[key]
+                return 0
             return len(q)
 
     def clear(self, key: str) -> None:
@@ -669,7 +679,12 @@ def is_allowed_chrome_browser(
     if headers is not None:
         try:
             x_browser = str(headers.get("x-client-browser", "")).strip()
-            if x_browser.lower().startswith("non-chrome:") or x_browser.lower() == "blocked":
+            x_browser_low = x_browser.lower()
+            if (
+                x_browser_low.startswith("non-chrome:")
+                or x_browser_low.startswith("blocked:")
+                or x_browser_low == "blocked"
+            ):
                 label = x_browser.split(":", 1)[1].strip() if ":" in x_browser else "Unsupported Browser"
                 return False, f"{label or 'Non-Chrome browser'} is strictly prohibited. Use official Google Chrome."
             sec_ch_ua = str(headers.get("sec-ch-ua", "")).strip().lower()

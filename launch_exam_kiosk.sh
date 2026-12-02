@@ -107,10 +107,14 @@ command -v curl >/dev/null 2>&1 || fail "curl is required but was not found."
 STATE_DIR="$REAL_HOME/.uai_exam"
 PROFILE_DIR="$STATE_DIR/kiosk_profile"
 run_as_user mkdir -p "$STATE_DIR" 2>/dev/null || mkdir -p "$STATE_DIR"
+if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
+    chown "$REAL_USER" "$STATE_DIR" >/dev/null 2>&1 || true
+fi
 chmod 700 "$STATE_DIR"
 
 CA_SRC=""
-[ -f "$HERE/server_ca.crt" ] && CA_SRC="$HERE/server_ca.crt"
+CA_FROM_BUNDLE=0
+[ -f "$HERE/server_ca.crt" ] && { CA_SRC="$HERE/server_ca.crt"; CA_FROM_BUNDLE=1; }
 CA_FILE=""
 if [ -n "$CA_SRC" ]; then cp -f "$CA_SRC" "$STATE_DIR/server_ca.crt" && CA_FILE="$STATE_DIR/server_ca.crt"; fi
 if [ -z "$CA_FILE" ]; then
@@ -140,21 +144,46 @@ sudo -v || fail "Administrator (sudo) rights are required to run the secure exam
 ( while true; do sudo -n true 2>/dev/null; sleep 60; kill -0 "$$" 2>/dev/null || exit; done ) 2>/dev/null &
 SUDO_KEEPALIVE_PID=$!
 
-# ---- 3. agent files (prefer compiled native binary; fall back to Python agent if absent) ---
+# ---- 3. agent files (prefer native runnable binary; fall back to Python agent on mismatch) ---
 AGENT_DIR="$STATE_DIR/agent"
 run_as_user mkdir -p "$AGENT_DIR" 2>/dev/null || mkdir -p "$AGENT_DIR"
+if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
+    chown "$REAL_USER" "$AGENT_DIR" >/dev/null 2>&1 || true
+fi
 AGENT_BIN=""
 AGENT=""
 BIN_CANDIDATE="$AGENT_DIR/exam_proctor_agent"
-if [ -f "$HERE/exam_proctor_agent" ]; then
-    cp -f "$HERE/exam_proctor_agent" "$BIN_CANDIDATE" && chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
+HOST_ARCH="$(uname -m)"
+_try_bin() {
+    local src="$1"
+    if cp -f "$src" "$BIN_CANDIDATE" && chmod 755 "$BIN_CANDIDATE"; then
+        [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+        if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then
+            AGENT_BIN="$BIN_CANDIDATE"
+            return 0
+        fi
+        rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+    fi
+    return 1
+}
+if [ -f "$HERE/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" ]; then
+    _try_bin "$HERE/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" || true
+elif [ -f "$HERE/exam_proctor_agent" ]; then
+    _try_bin "$HERE/exam_proctor_agent" || true
 elif [ -f "$HERE/exam_proctor_agent_${PLATFORM}" ]; then
-    cp -f "$HERE/exam_proctor_agent_${PLATFORM}" "$BIN_CANDIDATE" && chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
+    _try_bin "$HERE/exam_proctor_agent_${PLATFORM}" || true
 elif [ -f "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}" ]; then
-    cp -f "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}" "$BIN_CANDIDATE" && chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
+    _try_bin "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}" || true
 elif curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
-    chmod 755 "$BIN_CANDIDATE" && AGENT_BIN="$BIN_CANDIDATE"
-else
+    chmod 755 "$BIN_CANDIDATE"
+    [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+    if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then
+        AGENT_BIN="$BIN_CANDIDATE"
+    else
+        rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+    fi
+fi
+if [ -z "$AGENT_BIN" ]; then
     rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true
     for f in proctor_agent.py proctor_agent_posix.py; do
         if [ -f "$HERE/$f" ]; then
@@ -166,9 +195,6 @@ else
         fi
     done
     AGENT="$AGENT_DIR/proctor_agent.py"
-fi
-if [ "$PLATFORM" = "macos" ] && [ -n "$AGENT_BIN" ]; then
-    xattr -d com.apple.quarantine "$AGENT_BIN" >/dev/null 2>&1 || true
 fi
 
 run_agent() {
@@ -200,6 +226,21 @@ CA_TRUSTED=""
 trust_ca() {
     [ -n "$CA_SRC" ] || return 0
     case "$SERVER_URL" in https://*) ;; *) return 0 ;; esac
+    if [ "$CA_FROM_BUNDLE" -eq 0 ] && [ "${UAI_TRUST_FETCHED_CA:-0}" != "1" ]; then
+        local fp="" ans=""
+        if command -v openssl >/dev/null 2>&1; then
+            fp="$(openssl x509 -in "$CA_SRC" -noout -fingerprint -sha256 2>/dev/null || true)"
+        elif command -v shasum >/dev/null 2>&1; then
+            fp="$(shasum -a 256 "$CA_SRC" 2>/dev/null || true)"
+        fi
+        echo "[TLS] Fetched server CA certificate (${fp:-unverified})."
+        printf 'Install downloaded server CA into OS trust store for Chrome? [y/N]: '
+        read -r ans || true
+        case "$ans" in
+            y|Y|yes|YES) ;;
+            *) echo "[TLS] Skipping system trust store install for fetched CA."; return 0 ;;
+        esac
+    fi
     if [ "$PLATFORM" = "macos" ]; then
         sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$CA_SRC" >/dev/null 2>&1 && CA_TRUSTED="mac"
     else

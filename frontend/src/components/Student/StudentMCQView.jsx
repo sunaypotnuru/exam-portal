@@ -144,6 +144,14 @@ export default function StudentMCQView({
   useProctoring({
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
+    onThresholdExceeded: (reason) => {
+      voiceAnnouncer.announceQuarantineLock();
+      setState((prev) => ({
+        ...prev,
+        is_locked: true,
+        lock_reason: reason || 'Automated lockdown: maximum proctoring violation threshold reached.',
+      }));
+    },
     onServerResult: (res) => {
       if (!res || res.throttled) return;
       if (res.is_locked) {
@@ -1101,7 +1109,7 @@ export default function StudentMCQView({
               </div>
             )}
 
-            <form data-allow-paste="true" onSubmit={handleSubmitConfirm}>
+            <form onSubmit={handleSubmitConfirm}>
               <div style={{ marginBottom: 18 }}>
                 <label style={{ display: 'block', fontSize: '.82rem', fontWeight: 600, color: mcqColors.muted, marginBottom: 6 }}>
                   Invigilator Finish Password (if required):

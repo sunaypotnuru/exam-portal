@@ -19,8 +19,8 @@ services:
               count: 1
               capabilities: [gpu, compute, utility]
     environment:
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
-      - GPU_ENABLED=true
-      - GPU_MEMORY_LIMIT_MB=4096
-      - MAX_CONCURRENT_GPU_JOBS=4
+      NVIDIA_VISIBLE_DEVICES: "all"
+      NVIDIA_DRIVER_CAPABILITIES: "compute,utility"
+      GPU_ENABLED: "true"
+      GPU_MEMORY_LIMIT_MB: "4096"
+      MAX_CONCURRENT_GPU_JOBS: "4"

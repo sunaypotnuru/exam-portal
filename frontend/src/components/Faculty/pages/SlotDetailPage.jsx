@@ -14,7 +14,7 @@ import SlotAnomaliesTab from './slot/SlotAnomaliesTab';
 import ResultsTab from './slot/ResultsTab';
 import SimilarityTab from './slot/SimilarityTab';
 import ActivityTab from './slot/ActivityTab';
-import { facultyApi, downloadUrl } from '../../../services/api';
+import { facultyApi } from '../../../services/api';
 import { useLiveEvent } from '../../../hooks/useFacultySocket';
 
 const TABS = [
@@ -210,8 +210,8 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
           <div className="f-btn-row">
             {isOwner && slot.status !== 'COMPLETED' && <button className="f-btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>}
             {isOwner && <button className="f-btn" onClick={doClone}><Copy size={14} /> Clone</button>}
-            {editor && <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/export.zip`)}><Download size={14} /> Archive ZIP</a>}
-            {editor && <a className="f-btn" href={downloadUrl(`/faculty/slots/${slot.id}/results.xlsx`)}><FileSpreadsheet size={14} /> Results</a>}
+            {isOwner && <button className="f-btn" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/export.zip`, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> Archive ZIP</button>}
+            {isOwner && <button className="f-btn" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={14} /> Results</button>}
             {isOwner && slot.status === 'COMPLETED' && (
               <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')} title="Delete slot and free storage">
                 <Trash2 size={14} /> Delete slot

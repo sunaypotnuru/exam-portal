@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 ===============================================================================
-ExamProctor v7 - Multi-Platform Release Asset Packager
+ExamProctor v1 - Multi-Platform Release Asset Packager
 ===============================================================================
 Packages standalone student kiosk launchers and security watchdog agents for:
-  - Windows 10/11: .bat launcher, .exe binary / python agent, admin restore tools
-  - Linux (Ubuntu/Debian/Fedora, X11/Wayland): .sh launcher, posix agent, restore script
-  - macOS 12+ (Monterey, Ventura, Sonoma, Sequoia): .command launcher, posix agent, restore script
+  - Windows 10/11: .bat launcher, .exe binary / python agent, RESTORE_STUDENT_LAPTOP.bat, unlock.ps1
+  - Linux (Ubuntu/Debian/Fedora, X11/Wayland): .sh launcher, native/posix agent, restore_workstation.sh
+  - macOS 12+ (Monterey, Ventura, Sonoma, Sequoia): .command/.sh launcher, native/posix agent, restore_workstation.sh
 
 Outputs zip bundles and standalone scripts to release-assets/ along with SHA256SUMS.txt.
 Can be executed in GitHub Actions CI or locally on any development host.
@@ -29,36 +29,42 @@ CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
 
 
 WINDOWS_README = """==========================================================
-   ONLINE EXAMINATION SYSTEM - SECURE KIOSK
-   SECURE KIOSK WORKSTATION LAUNCHER (WINDOWS 10/11)
+   UAI LAB EXAMINATIONS - SECURE KIOSK WORKSTATION LAUNCHER
+   PLATFORM: WINDOWS 10 / 11
 ==========================================================
 
 QUICK START INSTRUCTIONS:
 1. Extract this entire zip file to a folder on your computer
-   (e.g., Downloads or Desktop).
+   (e.g., Downloads or Desktop). Do NOT run directly inside the ZIP.
 2. Right-click on 'launch_exam_kiosk.bat' and select:
    'Run as administrator'
-3. If prompted with Server IP setup, verify the URL:
+3. If prompted for Server URL / IP, verify or enter your lab server URL:
    Default: http://localhost:8080/
-   For lab network: http://<server-ip>:8080/
-4. Enter your Student Roll Number and Slot Password to begin.
+   For lab LAN: http://<server-ip>:8080/
+4. Enter your Student Roll Number, Exam Lab ID, and Entry Password
+   (when using the generic launcher). Personalized bundles pre-fill these.
 
-ANTIVIRUS / DEFENDER NOTICES:
+REQUIREMENTS:
+- Official Google Chrome must be installed (Microsoft Edge, Opera, Brave,
+  and Firefox are blocked during the examination).
+
+IF ANTIVIRUS OR SMARTSCREEN BLOCKS EXECUTION:
+- Right-click 'launch_exam_kiosk.bat' -> Properties -> check 'Unblock' -> OK.
 - Windows SmartScreen: Click 'More info' -> 'Run anyway'.
 - McAfee / Defender: Select 'Allow this file' or 'Exclude from scan'.
-  The kiosk launcher requires administrative rights to configure
-  isolated browser kiosk policies and keyboard shortcuts lock.
+  (Administrator rights are required to enforce browser policies and keyboard locks.)
 
-AFTER EXAM SUBMISSION:
-- The exam session will automatically unlock, clean up temporary files, and exit.
-- In case of an unexpected power cut or abort, lab staff or students can run
-  'RESTORE_STUDENT_LAPTOP.bat'.
+AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
+- The exam session automatically unlocks, restores workstation policies/audio,
+  cleans up temporary files, and exits.
+- If an unexpected power cut or crash interrupted restoration, run
+  'RESTORE_STUDENT_LAPTOP.bat' as Administrator (or visit '/unlock' on the portal).
 ==========================================================
 """
 
 LINUX_README = """==========================================================
-   ONLINE EXAMINATION SYSTEM - SECURE KIOSK
-   SECURE KIOSK WORKSTATION LAUNCHER (LINUX X11 / WAYLAND)
+   UAI LAB EXAMINATIONS - SECURE KIOSK WORKSTATION LAUNCHER
+   PLATFORM: LINUX (X11 / WAYLAND)
 ==========================================================
 
 QUICK START INSTRUCTIONS:
@@ -68,43 +74,46 @@ QUICK START INSTRUCTIONS:
 2. Make sure execution permissions are set:
    chmod +x launch_exam_kiosk.sh restore_workstation.sh
 3. Run the launcher:
-   ./launch_exam_kiosk.sh
-   (Or: bash launch_exam_kiosk.sh http://<server-ip>:8080/)
+   bash ./launch_exam_kiosk.sh
+   (Or: bash ./launch_exam_kiosk.sh http://<server-ip>:8080/)
+4. Enter your sudo password when prompted (elevates only the keyboard/evdev
+   lockdown agent; Chrome runs as your normal desktop user).
 
 PREREQUISITES:
-- Google Chrome browser installed (Edge, Opera, Brave, Firefox, and Chromium are blocked)
-- Sudo privileges (required for evdev low-level keyboard grab)
+- Official Google Chrome installed (Edge, Opera, Brave, Firefox, and Chromium forks are blocked)
+- Sudo privileges (required for evdev low-level keyboard grab and /etc managed policies)
+- Recommended session: Xorg (on Wayland, focus tracking is limited while evdev keyboard lock remains active)
 
-AFTER EXAM SUBMISSION:
+AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
 - Workstation settings and keyboard grab are restored automatically upon exit.
-- In case of emergency or unexpected crash, run:
-  sudo bash ./restore_workstation.sh
+- In case of an unexpected crash or power loss, run:
+  sudo bash ./restore_workstation.sh   (or visit '/unlock' on the portal)
 ==========================================================
 """
 
 MACOS_README = """==========================================================
-   ONLINE EXAMINATION SYSTEM - SECURE KIOSK
-   SECURE KIOSK WORKSTATION LAUNCHER (macOS 12+)
+   UAI LAB EXAMINATIONS - SECURE KIOSK WORKSTATION LAUNCHER
+   PLATFORM: macOS 12+ (INTEL & APPLE SILICON)
 ==========================================================
 
 QUICK START INSTRUCTIONS:
 1. Extract this entire zip archive in Downloads or Desktop.
-2. Run the launcher (requires Official Google Chrome; Edge/Brave/Opera/Safari/Firefox are blocked):
+2. Run the launcher (requires Official Google Chrome; Safari/Edge/Brave/Opera/Firefox are blocked):
    Option A (Terminal): Open Terminal in the extracted folder and run:
      bash ./launch_exam_kiosk.sh
-   Option B (Finder): Right-click 'launch_exam_kiosk.command' -> Open.
-3. Enter your Mac administrator (sudo) password when prompted inside the script.
+   Option B (Finder): Right-click 'launch_exam_kiosk.command' -> Open (confirm Gatekeeper if prompted).
+3. Enter your Mac administrator (sudo) password when prompted inside Terminal.
 
 FIRST-TIME ACCESSIBILITY & INPUT MONITORING PERMISSIONS:
 - macOS requires Accessibility AND Input Monitoring permissions for keyboard enforcement.
   When prompted, open:
   System Settings -> Privacy & Security -> Accessibility (and Input Monitoring)
-  and toggle ON Terminal (or iTerm2) and exam_proctor_agent.
+  and enable Terminal (or iTerm2). The exam cannot start until permission is granted.
 
-AFTER EXAM SUBMISSION:
-- The kiosk window will close and settings will restore automatically.
-- In case of emergency or unexpected termination, run:
-  sudo bash ./restore_workstation.sh
+AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
+- The kiosk window will close and Dock/trackpad/audio settings restore automatically.
+- In case of unexpected termination or power loss, run:
+  bash ./restore_workstation.sh   (or visit '/unlock' on the portal)
 ==========================================================
 """
 

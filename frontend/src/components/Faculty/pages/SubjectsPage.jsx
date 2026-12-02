@@ -14,6 +14,7 @@ export default function SubjectsPage({ user, embedded = false }) {
   const [editingId, setEditingId] = useState(null);
   const [q, setQ] = useState('');
   const [confirmModal, setConfirmModal] = useState(null);
+  const [busy, setBusy] = useState(false);
   const editor = user?.role === 'SUPER_ADMIN';
 
   useEffect(() => {
@@ -31,6 +32,8 @@ export default function SubjectsPage({ user, embedded = false }) {
 
   const save = async (e) => {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     try {
       const payload = editingId ? { ...f, id: editingId } : f;
       setData(await facultyApi.addSubject(payload));
@@ -39,6 +42,8 @@ export default function SubjectsPage({ user, embedded = false }) {
       setEditingId(null);
     } catch (ex) {
       toast(ex.message, 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -144,8 +149,8 @@ export default function SubjectsPage({ user, embedded = false }) {
                 {departments.map((d) => <option key={d} value={d}>{d}</option>)}
               </select>
             </Field>
-            <button className="f-btn f-btn-primary f-btn-block">
-              {editingId ? 'Update subject' : 'Save subject'}
+            <button className="f-btn f-btn-primary f-btn-block" disabled={busy}>
+              {busy ? 'Saving…' : editingId ? 'Update subject' : 'Save subject'}
             </button>
           </form>
         )}

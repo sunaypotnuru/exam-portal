@@ -36,6 +36,12 @@ if not defined TARGET_PORT if exist "%~dp0.env" (
     )
 )
 if not defined TARGET_PORT set "TARGET_PORT=8080"
+powershell -NoProfile -Command "if ($env:TARGET_PORT -match '^\d+$' -and [int]$env:TARGET_PORT -ge 1 -and [int]$env:TARGET_PORT -le 65535) { exit 0 } else { exit 1 }" >nul 2>&1
+if %errorLevel% neq 0 (
+    echo [ERROR] Invalid target port specified. Expected integer 1-65535.
+    pause
+    exit /b 1
+)
 
 :: Clean up any obsolete rules
 netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Outbound" >nul 2>&1

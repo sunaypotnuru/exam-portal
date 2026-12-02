@@ -68,6 +68,12 @@ def purge_database(dry_run: bool = False):
     if dry_run:
         logger.info("[DRY RUN] No records were deleted.")
         return
+
+    if not ("--yes" in sys.argv or "--force" in sys.argv):
+        reply = input("Type CONFIRM to permanently purge all exam data (SUPER_ADMIN preserved): ").strip()
+        if reply != "CONFIRM":
+            logger.info("Purge cancelled by user.")
+            return
         
     # 3. Perform Deletion
     logger.info("Purging records...")

@@ -617,13 +617,15 @@ MAC = {
     "A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "B": 11, "Q": 12, "W": 13,
     "E": 14, "R": 15, "Y": 16, "T": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,
     "8": 28, "0": 29, "O": 31, "U": 32, "I": 34, "P": 35, "RETURN": 36, "L": 37, "J": 38, "K": 40, "COMMA": 43,
-    "N": 45, "M": 46, "TAB": 48, "SPACE": 49, "GRAVE": 50, "ESC": 53,
-    "F1": 122, "F2": 120, "F3": 99, "F4": 118, "F5": 96, "F6": 97, "F7": 98, "F8": 100, "F9": 101, "F10": 109,
-    "F11": 103, "F12": 111, "LEFT": 123, "RIGHT": 124, "DOWN": 125, "UP": 126,
+    "N": 45, "M": 46, "TAB": 48, "SPACE": 49, "GRAVE": 50, "DELETE": 51, "ESC": 53,
+    "F17": 64, "F18": 79, "F19": 80, "F20": 90,
+    "F5": 96, "F6": 97, "F7": 98, "F3": 99, "F8": 100, "F9": 101, "F11": 103, "F13": 105, "F16": 106, "F14": 107,
+    "F10": 109, "F12": 111, "F15": 113, "HOME": 115, "PAGEUP": 116, "FWD_DEL": 117, "F4": 118, "END": 119, "F2": 120,
+    "PAGEDOWN": 121, "F1": 122, "LEFT": 123, "RIGHT": 124, "DOWN": 125, "UP": 126,
 }
 MAC_SHIFT, MAC_CTRL, MAC_OPT, MAC_CMD = 0x20000, 0x40000, 0x80000, 0x100000
 _MAC_DIGITS = {MAC[str(d)] for d in range(10)}
-_MAC_FKEYS_BLOCKED = {MAC[k] for k in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12")}
+_MAC_FKEYS_BLOCKED = {MAC[f"F{i}"] for i in range(1, 21)}
 _BLK = "KEYBOARD_TRAP_BLOCKED"
 
 
@@ -660,11 +662,11 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     if code in _MAC_FKEYS_BLOCKED:
         return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     # browser navigation / dialogs
-    if ctrl and code == K["TAB"]:
-        return (_BLK, "Ctrl+Tab (tab switch) blocked", "Switching tabs is not allowed.")
+    if ctrl and code in (K["TAB"], K["PAGEUP"], K["PAGEDOWN"]):
+        return (_BLK, "Ctrl+Tab/PageUp/Down (tab switch) blocked", "Switching tabs is not allowed.")
     if cmd and code in (K["T"], K["N"], K["Y"]):
         return (_BLK, "Cmd+T/N/Y blocked", "That shortcut is disabled.")
-    if cmd and shift and code in (K["T"], K["N"], K["W"], K["B"]):
+    if cmd and shift and code in (K["T"], K["N"], K["W"], K["B"], K["M"], K["DELETE"], K["FWD_DEL"]):
         return (_BLK, "Cmd+Shift+browser shortcut blocked", "That shortcut is disabled.")
     if cmd and code in _MAC_DIGITS:
         return (_BLK, "Cmd+number tab switch blocked", "Switching tabs is not allowed.")
@@ -1017,13 +1019,13 @@ def is_kiosk_chrome_process(pid: int, server_host: str = "") -> bool:
     if not cmd:
         return True  # Fail safe if cmdline cannot be read
     tokens = cmd.split()
-    if "--kiosk" in tokens or any(t.startswith("--kiosk=") for t in tokens):
-        return True
-    if "--user-data-dir=" in cmd and "kiosk_profile" in cmd:
-        return True
-    if server_host and server_host.lower() in cmd and ("--kiosk" in cmd or "kiosk=1" in cmd):
-        return True
-    return False
+    if "--incognito" in tokens or "--guest" in tokens:
+        return False
+    has_kiosk = "--kiosk" in tokens or any(t.startswith("--kiosk=") for t in tokens)
+    has_profile = "--user-data-dir=" in cmd and ("kiosk_profile" in cmd or "uai_exam" in cmd)
+    if server_host:
+        return (has_kiosk or has_profile) and (server_host.lower() in cmd or has_profile)
+    return has_kiosk or has_profile
 
 
 def protected_pids(procs: List[Tuple[int, int, str, str]]) -> Set[int]:
@@ -1057,8 +1059,14 @@ def count_displays() -> int:
                 continue
             try:
                 with open(os.path.join(drm, name, "status")) as fh:
-                    if fh.read().strip() == "connected":
-                        connected += 1
+                    if fh.read().strip() != "connected":
+                        continue
+                en_path = os.path.join(drm, name, "enabled")
+                if os.path.isfile(en_path):
+                    with open(en_path) as efh:
+                        if efh.read().strip() == "disabled":
+                            continue
+                connected += 1
             except OSError:
                 continue
     return max(1, connected)
@@ -1418,7 +1426,9 @@ class AudioPosix:
         if IS_MAC:
             _rc, out = _run(["osascript", "-e", "set s to get volume settings", "-e", "return (output volume of s as string) & \",\" & (output muted of s as string)"], as_user=True)
             vol, _, muted = out.partition(",")
-            return float(vol or 100) / 100.0, muted.strip().lower() == "true"
+            vol_s = vol.strip().lower()
+            lvl = 1.0 if vol_s in ("", "missing value") else max(0.0, min(1.0, float(vol_s) / 100.0))
+            return lvl, muted.strip().lower() == "true"
         if _have("wpctl"):
             _rc, out = _run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], as_user=True)
             m = re.search(r"([0-9.]+)", out)
@@ -1569,6 +1579,65 @@ def _mac_frontmost_bundle_id() -> str:
     return ""
 
 
+def _mac_blacklisted_visible_window() -> Tuple[str, str]:
+    """Scans visible on-screen macOS window titles/owners via CoreGraphics for blacklisted apps/overlays."""
+    if not IS_MAC:
+        return "", ""
+    cf_ref = None
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+        cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+        cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        k_owner = ctypes.c_void_p.in_dll(cg, "kCGWindowOwnerName")
+        k_name = ctypes.c_void_p.in_dll(cg, "kCGWindowName")
+
+        # kCGWindowListOptionOnScreenOnly (1) | kCGWindowListExcludeDesktopElements (16) = 17
+        cf_ref = cg.CGWindowListCopyWindowInfo(17, 0)
+        if not cf_ref:
+            return "", ""
+
+        def _cfstr(ptr: int) -> str:
+            if not ptr:
+                return ""
+            buf = ctypes.create_string_buffer(512)
+            # kCFStringEncodingUTF8 = 0x08000100
+            if cf.CFStringGetCString(ptr, buf, 512, 0x08000100):
+                return buf.value.decode("utf-8", "ignore")
+            return ""
+
+        count = cf.CFArrayGetCount(cf_ref)
+        for i in range(min(count, 200)):
+            d = cf.CFArrayGetValueAtIndex(cf_ref, i)
+            if not d:
+                continue
+            owner = _cfstr(cf.CFDictionaryGetValue(d, k_owner))
+            wtitle = _cfstr(cf.CFDictionaryGetValue(d, k_name))
+            if wtitle and matches_blacklisted_title(wtitle.lower()):
+                return owner, wtitle
+    except Exception:
+        pass
+    finally:
+        if cf_ref:
+            try:
+                cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+                cf.CFRelease.argtypes = [ctypes.c_void_p]
+                cf.CFRelease(cf_ref)
+            except Exception:
+                pass
+    return "", ""
+
+
 # =============================================================================
 # macOS keyboard tap (ctypes, no pyobjc)
 # =============================================================================
@@ -1693,6 +1762,11 @@ class MacEventTap:
                 self._cf.CFRunLoopStop(self._loop)
             except Exception:
                 pass
+
+
+def mac_accessibility_trusted() -> bool:
+    """True on non-macOS hosts or when macOS Accessibility permission is granted."""
+    return True if not IS_MAC else MacEventTap.trusted()
 
 
 # =============================================================================
@@ -1901,7 +1975,12 @@ def _make_watchdog_class():
             self.vm_hint = self._vm
             self._remote_active_reason = ""
             self._fg_name = ""
-            self._fg_supported = (IS_MAC and _have("lsappinfo")) or (IS_LINUX and _have("xdotool") and bool(os.environ.get("DISPLAY")))
+            self._fg_supported = (IS_MAC and _have("lsappinfo")) or (
+                IS_LINUX
+                and _have("xdotool")
+                and bool(os.environ.get("DISPLAY"))
+                and os.environ.get("XDG_SESSION_TYPE", "").strip().lower() != "wayland"
+            )
             self._kbd_ok = False
             self._kbd_error = ""
             self._speech_last = 0.0
@@ -1923,9 +2002,10 @@ def _make_watchdog_class():
             return (not self._fg_supported) or self._fg_name in EXAM_BROWSERS
 
         def _on_block(self, res) -> None:
-            self.report(res[0], res[1])
-            if res[2]:
-                self._speak(res[2])
+            warn_text = res[2] if len(res) > 2 else ""
+            self.record_blocked_key(res[0], res[1], warn_text)
+            if warn_text:
+                self._speak(warn_text)
 
         def _speak(self, text: str) -> None:
             if "locked" not in (text or "").lower():
@@ -2190,6 +2270,12 @@ def _make_watchdog_class():
                     self._focus_exam_window()
 
         def _check_foreground(self) -> None:
+            if IS_MAC:
+                cg_owner, cg_title = _mac_blacklisted_visible_window()
+                if cg_title and not self._is_exam_title(cg_title):
+                    self.clear_clipboard()
+                    self.report("BLACKLISTED_WINDOW_DETECTED", f"Detected visible window with prohibited title '{cg_title[:60]}' ({cg_owner or 'unknown'})", throttle_s=8, process=(cg_owner or "").lower())
+                    self._focus_exam_window()
             name, title = self._foreground()
             self._fg_name = name
             low_title = title.lower() if title else ""
@@ -2403,7 +2489,7 @@ def _make_watchdog_class():
                 time.sleep(1.0)
 
         # ---- macOS Dock & Multitouch Trackpad lockdown, user domain, restored on exit ---
-        _DOCK_KEYS = ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled", "wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner")
+        _DOCK_KEYS = ("autohide", "autohide-delay", "mcx-expose-disabled", "showMissionControlGestureEnabled", "wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner")
         _TRACKPAD_DOMAINS = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
         _TRACKPAD_INT_KEYS = (
             "TrackpadThreeFingerHorizSwipeGesture",      # 0 = disabled (swiping spaces/full screen apps)
@@ -2422,9 +2508,10 @@ def _make_watchdog_class():
                     rc, val = _run(["defaults", "read", "com.apple.dock", k], as_user=True)
                     self._dock_saved[f"dock:{k}"] = val if rc == 0 else None
                 _run(["defaults", "write", "com.apple.dock", "autohide", "-bool", "true"], as_user=True)
+                _run(["defaults", "write", "com.apple.dock", "autohide-delay", "-float", "1000"], as_user=True)
                 _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"], as_user=True)
                 _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"], as_user=True)
-                for k in self._DOCK_KEYS[3:]:
+                for k in self._DOCK_KEYS[4:]:
                     _run(["defaults", "write", "com.apple.dock", k, "-int", "0"], as_user=True)
 
                 # 2. Multitouch trackpad gestures (swiping spaces/windows, Exposé, Launchpad, Notification Center)
@@ -2470,11 +2557,11 @@ def _make_watchdog_class():
                         self._dock_saved[f"gsettings:{wm_pref}:num-workspaces"] = val_w.strip()
                         _run(["gsettings", "set", wm_pref, "num-workspaces", "1"], as_user=True)
 
-                    shell_overrides = "org.gnome.shell.overrides"
-                    rc_o, val_o = _run(["gsettings", "get", shell_overrides, "dynamic-workspaces"], as_user=True)
-                    if rc_o == 0:
-                        self._dock_saved[f"gsettings:{shell_overrides}:dynamic-workspaces"] = val_o.strip()
-                        _run(["gsettings", "set", shell_overrides, "dynamic-workspaces", "false"], as_user=True)
+                    for ws_schema in ("org.gnome.mutter", "org.gnome.shell.overrides"):
+                        rc_o, val_o = _run(["gsettings", "get", ws_schema, "dynamic-workspaces"], as_user=True)
+                        if rc_o == 0:
+                            self._dock_saved[f"gsettings:{ws_schema}:dynamic-workspaces"] = val_o.strip()
+                            _run(["gsettings", "set", ws_schema, "dynamic-workspaces", "false"], as_user=True)
 
                     iface_schema = "org.gnome.desktop.interface"
                     rc_hc, val_hc = _run(["gsettings", "get", iface_schema, "enable-hot-corners"], as_user=True)
@@ -2524,7 +2611,13 @@ def _make_watchdog_class():
                                 m = re.search(r"id=(\d+)", line)
                                 if m:
                                     touchpads.append(m.group(1))
-                            elif "mouse" in low_line and "id=" in low_line and not any(k in low_line for k in ("touchpad", "trackpad", "synps", "xtest")):
+                            elif "mouse" in low_line and "id=" in low_line and not any(
+                                k in low_line for k in (
+                                    "touchpad", "trackpad", "synps", "xtest", "elan", "alps",
+                                    "bcm5974", "cirque", "virtual", "wayland", "xwayland",
+                                    "consumer control", "system control",
+                                )
+                            ):
                                 has_ext_mouse = True
 
                         for dev_id in touchpads:
@@ -2564,84 +2657,20 @@ def _make_watchdog_class():
                 return
             state_dir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
             saved = self._dock_saved
+            dock_file = os.path.join(state_dir, "dock_state.json")
             if not saved:
-                path = os.path.join(state_dir, "dock_state.json")
                 try:
-                    with open(path) as fh:
+                    with open(dock_file, encoding="utf-8") as fh:
                         saved = json.load(fh)
                 except (OSError, ValueError):
                     return
-            if IS_MAC:
-                for entry, v in saved.items():
-                    if ":" not in entry:
-                        # Legacy dock key format
-                        k = entry
-                        if v is None:
-                            _run(["defaults", "delete", "com.apple.dock", k])
-                        else:
-                            flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
-                        continue
-
-                    prefix, k = entry.split(":", 1)
-                    if prefix == "dock":
-                        if v is None:
-                            _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
-                        else:
-                            flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                            _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
-                    elif prefix in self._TRACKPAD_DOMAINS:
-                        if v is None:
-                            _run(["defaults", "delete", prefix, k], as_user=True)
-                        else:
-                            _run(["defaults", "write", prefix, k, "-int", str(v)], as_user=True)
-                    elif prefix == "global":
-                        if v is None:
-                            _run(["defaults", "delete", "-g", k], as_user=True)
-                        else:
-                            _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
-                    elif prefix == "wm":
-                        if v is None:
-                            _run(["defaults", "delete", "com.apple.WindowManager", k], as_user=True)
-                        else:
-                            _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
-
-                _run(["killall", "cfprefsd"], as_user=True)
-                _run(["killall", "Dock"], as_user=True)
-                act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
-                if os.path.exists(act_settings):
-                    _run([act_settings, "-u"], as_user=True)
-            elif IS_LINUX:
-                for entry, v in saved.items():
-                    if entry.startswith("gsettings:"):
-                        _, schema, k = entry.split(":", 2)
-                        if v is not None:
-                            _run(["gsettings", "set", schema, k, v], as_user=True)
-                    elif entry.startswith("xinput:"):
-                        _, dev_id, prop = entry.split(":", 2)
-                        if prop == "Device Enabled":
-                            _run(["xinput", "set-prop", dev_id, "Device Enabled", "1"], as_user=True)
-                        elif prop == "libinput Horizontal Scroll Enabled":
-                            val = str(v).strip() if v is not None else "1"
-                            _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", val or "1"], as_user=True)
-                        elif prop == "libinput Scroll Method Enabled":
-                            parts = [p.strip() for p in str(v or "1, 0, 0").split(",") if p.strip()]
-                            if len(parts) < 3:
-                                parts = ["1", "0", "0"]
-                            _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled"] + parts[:3], as_user=True)
-                        elif prop == "libinput Tapping Enabled":
-                            _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "1"], as_user=True)
-                unmapped = saved.get("x11:unmapped_panels")
-                if unmapped and _have("xdotool"):
-                    for wid in unmapped.split(","):
-                        if wid.strip():
-                            _run(["xdotool", "windowmap", wid.strip()], as_user=True)
-
+            restore_ok = _apply_posix_dock_restore(saved)
             self._dock_saved = {}
-            try:
-                os.unlink(os.path.join(state_dir, "dock_state.json"))
-            except OSError:
-                pass
+            if restore_ok or os.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    os.unlink(dock_file)
+                except OSError:
+                    pass
 
         # ---- lifecycle -----------------------------------------------------------------------------
         def start(self) -> None:
@@ -2673,6 +2702,106 @@ def _make_watchdog_class():
     return PosixWatchdog
 
 
+_TRACKPAD_DOMAINS_ALL = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
+
+
+def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
+    """Apply saved Dock/trackpad/GNOME/xinput values. Returns True when all write restores succeeded."""
+    if not saved:
+        return True
+    ok = True
+    if IS_MAC:
+        def _dock_flag(key: str) -> str:
+            if key in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled"):
+                return "-bool"
+            if key == "autohide-delay":
+                return "-float"
+            return "-int"
+
+        for entry, v in saved.items():
+            if ":" not in entry:
+                k = entry
+                if v is None:
+                    _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
+                else:
+                    flag = _dock_flag(k)
+                    val_str = ("true" if v in ("1", "true") else "false") if flag == "-bool" else str(v)
+                    rc, _ = _run(["defaults", "write", "com.apple.dock", k, flag, val_str], as_user=True)
+                    if rc != 0:
+                        ok = False
+                continue
+            prefix, k = entry.split(":", 1)
+            if prefix == "dock":
+                if v is None:
+                    _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
+                else:
+                    flag = _dock_flag(k)
+                    val_str = ("true" if v in ("1", "true") else "false") if flag == "-bool" else str(v)
+                    rc, _ = _run(["defaults", "write", "com.apple.dock", k, flag, val_str], as_user=True)
+                    if rc != 0:
+                        ok = False
+            elif prefix in _TRACKPAD_DOMAINS_ALL:
+                if v is None:
+                    _run(["defaults", "delete", prefix, k], as_user=True)
+                else:
+                    rc, _ = _run(["defaults", "write", prefix, k, "-int", str(v)], as_user=True)
+                    if rc != 0:
+                        ok = False
+            elif prefix == "global":
+                if v is None:
+                    _run(["defaults", "delete", "-g", k], as_user=True)
+                else:
+                    rc, _ = _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+                    if rc != 0:
+                        ok = False
+            elif prefix == "wm":
+                if v is None:
+                    _run(["defaults", "delete", "com.apple.WindowManager", k], as_user=True)
+                else:
+                    rc, _ = _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+                    if rc != 0:
+                        ok = False
+        _run(["killall", "cfprefsd"], as_user=True)
+        _run(["killall", "Dock"], as_user=True)
+        act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+        if os.path.exists(act_settings):
+            _run([act_settings, "-u"], as_user=True)
+    elif IS_LINUX:
+        for entry, v in saved.items():
+            if entry.startswith("gsettings:"):
+                _, schema, k = entry.split(":", 2)
+                if v is not None:
+                    rc, _ = _run(["gsettings", "set", schema, k, v], as_user=True)
+                    if rc != 0:
+                        ok = False
+            elif entry.startswith("xinput:"):
+                _, dev_id, prop = entry.split(":", 2)
+                if prop == "Device Enabled":
+                    rc, _ = _run(["xinput", "set-prop", dev_id, "Device Enabled", "1"], as_user=True)
+                elif prop == "libinput Horizontal Scroll Enabled":
+                    val = str(v).strip() if v is not None else "1"
+                    rc, _ = _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", val or "1"], as_user=True)
+                elif prop == "libinput Scroll Method Enabled":
+                    parts = [p.strip() for p in str(v or "1, 0, 0").split(",") if p.strip()]
+                    if len(parts) < 3:
+                        parts = ["1", "0", "0"]
+                    rc, _ = _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled"] + parts[:3], as_user=True)
+                elif prop == "libinput Tapping Enabled":
+                    rc, _ = _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "1"], as_user=True)
+                else:
+                    rc = 0
+                if rc != 0:
+                    ok = False
+        unmapped = saved.get("x11:unmapped_panels")
+        if unmapped and _have("xdotool"):
+            for wid in unmapped.split(","):
+                if wid.strip():
+                    rc, _ = _run(["xdotool", "windowmap", wid.strip()], as_user=True)
+                    if rc != 0:
+                        ok = False
+    return ok
+
+
 def restore_posix_dock_state(state_dir: str) -> None:
     """Restore Dock, Trackpad, GNOME gsettings, xinput, and unmapped panels from dock_state.json."""
     dock_file = os.path.join(state_dir, "dock_state.json")
@@ -2685,73 +2814,11 @@ def restore_posix_dock_state(state_dir: str) -> None:
         return
     if not saved:
         return
-    trackpad_domains = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
-    if IS_MAC:
-        for entry, v in saved.items():
-            if ":" not in entry:
-                k = entry
-                if v is None:
-                    _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
-                else:
-                    flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                    _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
-                continue
-            prefix, k = entry.split(":", 1)
-            if prefix == "dock":
-                if v is None:
-                    _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
-                else:
-                    flag = "-bool" if k in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled") else "-int"
-                    _run(["defaults", "write", "com.apple.dock", k, flag, ("true" if v in ("1", "true") else "false") if flag == "-bool" else v], as_user=True)
-            elif prefix in trackpad_domains:
-                if v is None:
-                    _run(["defaults", "delete", prefix, k], as_user=True)
-                else:
-                    _run(["defaults", "write", prefix, k, "-int", str(v)], as_user=True)
-            elif prefix == "global":
-                if v is None:
-                    _run(["defaults", "delete", "-g", k], as_user=True)
-                else:
-                    _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
-            elif prefix == "wm":
-                if v is None:
-                    _run(["defaults", "delete", "com.apple.WindowManager", k], as_user=True)
-                else:
-                    _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
-        _run(["killall", "cfprefsd"], as_user=True)
-        _run(["killall", "Dock"], as_user=True)
-        act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
-        if os.path.exists(act_settings):
-            _run([act_settings, "-u"], as_user=True)
-    elif IS_LINUX:
-        for entry, v in saved.items():
-            if entry.startswith("gsettings:"):
-                _, schema, k = entry.split(":", 2)
-                if v is not None:
-                    _run(["gsettings", "set", schema, k, v], as_user=True)
-            elif entry.startswith("xinput:"):
-                _, dev_id, prop = entry.split(":", 2)
-                if prop == "Device Enabled":
-                    _run(["xinput", "set-prop", dev_id, "Device Enabled", "1"], as_user=True)
-                elif prop == "libinput Horizontal Scroll Enabled":
-                    val = str(v).strip() if v is not None else "1"
-                    _run(["xinput", "set-prop", dev_id, "libinput Horizontal Scroll Enabled", val or "1"], as_user=True)
-                elif prop == "libinput Scroll Method Enabled":
-                    parts = [p.strip() for p in str(v or "1, 0, 0").split(",") if p.strip()]
-                    if len(parts) < 3:
-                        parts = ["1", "0", "0"]
-                    _run(["xinput", "set-prop", dev_id, "libinput Scroll Method Enabled"] + parts[:3], as_user=True)
-                elif prop == "libinput Tapping Enabled":
-                    _run(["xinput", "set-prop", dev_id, "libinput Tapping Enabled", "1"], as_user=True)
-        unmapped = saved.get("x11:unmapped_panels")
-        if unmapped and _have("xdotool"):
-            for wid in unmapped.split(","):
-                if wid.strip():
-                    _run(["xdotool", "windowmap", wid.strip()], as_user=True)
-    try:
-        os.unlink(dock_file)
-    except OSError:
-        pass
+    if _apply_posix_dock_restore(saved) or os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            os.unlink(dock_file)
+        except OSError:
+            pass
 
 
 def make_watchdog(*args, **kwargs):

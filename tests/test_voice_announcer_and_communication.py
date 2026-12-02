@@ -296,3 +296,117 @@ def test_warn_candidate_single_event_dispatch(client, fac, monkeypatch):
     assert dispatched_events[0][3]["message"] == warn_text
     # Ensure NO duplicate 'message' or 'broadcast' event was sent
     assert not any(ev[2] == "message" for ev in dispatched_events)
+
+
+def test_agent_blocked_key_relays_student_notification_and_continuous_flag(client, fac, monkeypatch):
+    """Verifies AGENT FUNCTION_KEY_ATTEMPT / KEYBOARD_TRAP_BLOCKED relays 'blocked_action' to student WS without adding points."""
+    from events import hub
+    from exam_service import service
+
+    dispatched = []
+
+    def fake_send_student(slot_id, roll, event_type, **data):
+        dispatched.append((slot_id, roll, event_type, data))
+
+    monkeypatch.setattr(hub, "send_student", fake_send_student)
+
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "VOICE-KEY-RELAY-01",
+            "exam_title": "Key Notification Exam",
+            "faculty_in_charge": "Prof. Test",
+            "faculty_email": "admin@example.test",
+            "target_year": "3rd Year",
+            "subject_id": "sub-key-01",
+            "duration_mins": 60,
+            "entry_password": "key-entry-123",
+            "viva_password": "key-viva-123",
+            "finish_password": "key-finish-123",
+        },
+    )
+    assert r.status_code == 200, r.text
+    slot_id = r.json()["slot"]["id"]
+    cand_roll = "2026CS-KEY-01"
+    client.post(
+        f"/api/faculty/slots/{slot_id}/candidates",
+        headers=fac,
+        json={
+            "roll_number": cand_roll,
+            "full_name": "Test Key Student",
+            "password": "exam2026Password#",
+            "assigned_set": "SET_A",
+        },
+    )
+    client.post(f"/api/faculty/slots/{slot_id}/launch", headers=fac)
+    service._update_candidate(slot_id, cand_roll, {"status": "ACTIVE"})
+    slot = service.get_slot(slot_id, use_cache=False)
+    cand = service.get_candidate(slot_id, cand_roll, fresh=True)
+
+    dispatched.clear()
+    res1 = service.log_event(
+        slot,
+        cand,
+        "KEYBOARD_TRAP_BLOCKED",
+        {"detail": "Alt+Tab blocked", "warn_text": "Window switching is not allowed."},
+        source="AGENT",
+    )
+    assert res1["violation_points"] == 0
+    assert any(
+        ev[2] == "blocked_action"
+        and ev[3].get("is_function_key") is False
+        and "Window switching" in ev[3].get("detail", "")
+        for ev in dispatched
+    )
+
+    dispatched.clear()
+    res2 = service.log_event(
+        slot,
+        cand,
+        "FUNCTION_KEY_ATTEMPT",
+        {"detail": "Function key F1 pressed (OS)", "warn_text": "Function key F1 is disabled.", "continuous": True},
+        source="AGENT",
+    )
+    assert res2["violation_points"] == 0
+    assert any(
+        ev[2] == "blocked_action"
+        and ev[3].get("is_function_key") is True
+        and ev[3].get("continuous") is True
+        for ev in dispatched
+    )
+
+
+def test_watchdog_record_blocked_key_continuous_detection():
+    """Verifies Watchdog.record_blocked_key marks continuous=True on 3+ restricted/function presses in 12s."""
+    import sys
+    from pathlib import Path
+
+    ca_dir = str(Path(__file__).resolve().parent.parent / "client_agent")
+    if ca_dir not in sys.path:
+        sys.path.insert(0, ca_dir)
+    import proctor_agent as pa
+
+    wd = pa.Watchdog.__new__(pa.Watchdog)
+    import threading
+    from collections import deque
+    wd._lock = threading.Lock()
+    wd.throttle = {}
+    wd.events = deque(maxlen=50)
+    wd._wake_event = threading.Event()
+    wd._fn_key_hits = deque(maxlen=32)
+    wd._restricted_key_hits = deque(maxlen=32)
+    wd._last_fn_hit_ts = 0.0
+    wd._last_restricted_hit_ts = 0.0
+
+    # Bypass 0.35s repeat debounce cleanly by resetting _last_fn_hit_ts for rapid distinct key presses
+    for i in range(3):
+        wd._last_fn_hit_ts = 0.0
+        wd.throttle.clear()
+        wd.record_blocked_key("FUNCTION_KEY_ATTEMPT", f"Function key F{i+1} pressed", f"F{i+1} disabled")
+
+    ev_list = list(wd.events)
+    assert len(ev_list) == 3
+    assert ev_list[0]["details"]["continuous"] is False
+    assert ev_list[2]["details"]["continuous"] is True
+    assert ev_list[2]["details"]["warn_text"] == "F3 disabled"

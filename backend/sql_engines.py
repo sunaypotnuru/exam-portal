@@ -162,7 +162,18 @@ def split_sql(script):
                 j += 1
             word = script[i:j].upper()
             if word == 'BEGIN':
-                begin_depth += 1
+                # Distinguish compound block BEGIN ... END (triggers) from transaction BEGIN [DEFERRED|IMMEDIATE|EXCLUSIVE|TRANSACTION];
+                k = j
+                while k < n and script[k] in ' \t\r\n':
+                    k += 1
+                next_ch = script[k:k+1]
+                k2 = k
+                while k2 < n and (script[k2].isalnum() or script[k2] == '_'):
+                    k2 += 1
+                next_word = script[k:k2].upper()
+                is_tx = next_ch == ';' or next_word in ('TRANSACTION', 'DEFERRED', 'IMMEDIATE', 'EXCLUSIVE')
+                if not is_tx:
+                    begin_depth += 1
             elif word == 'END' and begin_depth > 0:
                 begin_depth -= 1
             buf.append(script[i:j])
@@ -409,16 +420,17 @@ class SqlEngines:
                         )
                         try:
                             cur.execute(
-                                "ALTER USER %s@'%%' WITH MAX_USER_CONNECTIONS 4",
+                                "ALTER USER %s@'%%' WITH MAX_USER_CONNECTIONS 2",
                                 (user,),
                             )
                         except Exception:
                             pass
-                        # Database name in GRANT must be backtick-quoted; omit EVENT to prevent background jobs
+                        # Database name in GRANT must be backtick-quoted with '_' escaped against LIKE wildcards; omit EVENT
+                        db_grant = db_name.replace("_", "\\_")
                         cur.execute(
                             f"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, "
                             f"REFERENCES, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, "
-                            f"EXECUTE, TRIGGER ON `{db_name}`.* TO %s@'%%'",
+                            f"EXECUTE, TRIGGER ON `{db_grant}`.* TO %s@'%%'",
                             (user,),
                         )
                 finally:
@@ -455,7 +467,7 @@ class SqlEngines:
                         from psycopg2 import sql
 
                         cur.execute(
-                            sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD %s CONNECTION LIMIT 4").format(
+                            sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD %s CONNECTION LIMIT 2").format(
                                 sql.Identifier(user)
                             ),
                             (password,),
@@ -465,7 +477,7 @@ class SqlEngines:
 
                         cur.execute(
                             sql.SQL(
-                                "CREATE ROLE {} WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 4"
+                                "CREATE ROLE {} WITH LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 2"
                             ).format(sql.Identifier(user)),
                             (password,),
                         )
@@ -539,16 +551,23 @@ class SqlEngines:
                     from psycopg2 import sql
 
                     cur = conn.cursor()
-                    cur.execute(
-                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s",
-                        (db_name,),
-                    )
-                    # CRITICAL-001 FIX: Use psycopg2's sql.Identifier
-                    cur.execute(
-                        sql.SQL("DROP DATABASE IF EXISTS {}").format(
-                            sql.Identifier(db_name)
+                    try:
+                        # PostgreSQL 13+ atomic DROP DATABASE ... WITH (FORCE)
+                        cur.execute(
+                            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                                sql.Identifier(db_name)
+                            )
                         )
-                    )
+                    except Exception:
+                        cur.execute(
+                            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s",
+                            (db_name,),
+                        )
+                        cur.execute(
+                            sql.SQL("DROP DATABASE IF EXISTS {}").format(
+                                sql.Identifier(db_name)
+                            )
+                        )
                 finally:
                     conn.close()
             elif wdir is not None:
@@ -773,33 +792,51 @@ class SqlEngines:
                     return None
                 f = wdir / "lab_workspace.sqlite"
                 if f.is_file() and not f.is_symlink():
-                    # Open safely with O_NOFOLLOW before checkpoint/read on POSIX
-                    if os.name != "nt" and hasattr(os, "O_NOFOLLOW"):
-                        try:
-                            fd = os.open(str(f), os.O_RDONLY | os.O_NOFOLLOW)
-                            os.close(fd)
-                        except OSError:
-                            return None
-                    try:
-                        import sqlite3
+                    import shutil
+                    import sqlite3
+                    import tempfile
 
-                        c = sqlite3.connect(str(f), timeout=5)
-                        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                        c.close()
-                    except Exception:
-                        pass
-                    if os.name != "nt" and hasattr(os, "O_NOFOLLOW"):
-                        fd = os.open(str(f), os.O_RDONLY | os.O_NOFOLLOW)
-                        try:
-                            with os.fdopen(fd, "rb") as fh:
-                                return fh.read()
-                        except Exception:
-                            try:
-                                os.close(fd)
-                            except OSError:
-                                pass
+                    def _read_nofollow(p: Path) -> Optional[bytes]:
+                        if not p.is_file() or p.is_symlink():
                             return None
-                    return f.read_bytes()
+                        if os.name != "nt" and hasattr(os, "O_NOFOLLOW"):
+                            try:
+                                fd = os.open(str(p), os.O_RDONLY | os.O_NOFOLLOW)
+                            except OSError:
+                                return None
+                            try:
+                                with os.fdopen(fd, "rb") as fh:
+                                    return fh.read()
+                            except Exception:
+                                try:
+                                    os.close(fd)
+                                except OSError:
+                                    pass
+                                return None
+                        return p.read_bytes()
+
+                    main_bytes = _read_nofollow(f)
+                    if main_bytes is None:
+                        return None
+                    wal_bytes = _read_nofollow(wdir / "lab_workspace.sqlite-wal")
+                    shm_bytes = _read_nofollow(wdir / "lab_workspace.sqlite-shm")
+                    if not wal_bytes and not shm_bytes:
+                        return main_bytes
+                    # Checkpoint WAL inside a private root-owned temp directory (never open student-writable path as root)
+                    with tempfile.TemporaryDirectory(prefix="uai_sqlite_dump_") as tmp_dir:
+                        tmp_db = Path(tmp_dir) / "lab_workspace.sqlite"
+                        tmp_db.write_bytes(main_bytes)
+                        if wal_bytes is not None:
+                            (Path(tmp_dir) / "lab_workspace.sqlite-wal").write_bytes(wal_bytes)
+                        if shm_bytes is not None:
+                            (Path(tmp_dir) / "lab_workspace.sqlite-shm").write_bytes(shm_bytes)
+                        try:
+                            c = sqlite3.connect(str(tmp_db), timeout=5)
+                            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                            c.close()
+                        except Exception:
+                            pass
+                        return tmp_db.read_bytes()
                 return None
         except Exception as exc:
             logger.warning(f"Dump failed for {roll}: {exc}")
@@ -813,28 +850,119 @@ _SQL_LINE_DIRECTIVE_RE = re.compile(
     r"^[ \t]*(?:"
     r"\\!"
     r"|\\\."
-    r"|\\(?:i|ir|o|w|cd|setenv|copy|gexec)\b"
-    r"|system\b"
-    r"|source\b"
-    r"|\.(?:shell|system|read|open|save|cd|once|output|import|excel)\b"
-    r"|set\s+(?:session\s+|local\s+)?(?:max_statement_time|statement_timeout)\b"
+    r"|\\(?:i|ir|include|include_relative|o|out|w|write|cd|setenv|copy|gexec|c|connect|p|edit|e|ef|ev|!)\b"
+    r"|\\(?:set|echo)\b[^\n]*`"
+    r"|\\g(?:x)?[ \t]*\|"
+    r"|\\P\b"
+    r"|\\T\b"
+    r"|(?:system|source|pager|tee)\b"
+    r"|\.(?:shell|system|read|open|save|cd|once|output|import|excel|load|backup|restore|clone|log|trace)\b"
     r")",
     re.IGNORECASE | re.MULTILINE,
 )
 _SQL_INLINE_DIRECTIVE_RE = re.compile(
-    r"(?:^|[;\s])(?:\\!|\\\.|\\(?:i|ir|o|w|cd|setenv|copy|gexec)\b)"
-    r"|(?:^|;)[ \t]*(?:system\b|source\b|\.(?:shell|system|read|open|save|cd|once|output|import|excel)\b)"
-    r"|\bset\s+(?:session\s+|local\s+)?(?:max_statement_time|statement_timeout)\b",
+    r"(?:^|[;\s])(?:\\!|\\\.|\\(?:i|ir|include|include_relative|o|out|w|write|cd|setenv|copy|gexec|c|connect)\b|\\g(?:x)?[ \t]*\||\\P\b|\\T\b)"
+    r"|(?:^|;)[ \t]*(?:system\b|source\b|pager\b|tee\b|\.(?:shell|system|read|open|save|cd|once|output|import|excel|load|backup|restore|clone|log|trace)\b)"
+    r"|\bset\s+(?:session\s+|local\s+|global\s+|persist\s+|@@)?(?:max_statement_time|max_execution_time|statement_timeout|lock_wait_timeout)\b"
+    r"|\balter\s+(?:role|user|database)\b[^\n;]*\b(?:statement_timeout|max_statement_time)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+_SQL_SET_CONFIG_RE = re.compile(
+    r"\bset_config\s*\(\s*['\"](?:statement_timeout|lock_wait_timeout)['\"]",
     re.IGNORECASE | re.MULTILINE,
 )
 
 
+def _strip_sql_strings_and_comments(
+    sql_text: str, *, strip_strings: bool = True, allow_backslash_escape: bool = True
+) -> str:
+    """Blank out SQL comments (and optionally single-quoted string literals) while preserving newlines."""
+    out = []
+    i = 0
+    n = len(sql_text)
+    in_single = False
+    in_block = False
+    in_line = False
+    while i < n:
+        c = sql_text[i]
+        nxt = sql_text[i + 1] if i + 1 < n else ""
+        if in_line:
+            if c == "\n":
+                in_line = False
+                out.append("\n")
+            else:
+                out.append(" ")
+            i += 1
+            continue
+        if in_block:
+            if c == "*" and nxt == "/":
+                in_block = False
+                out.append("  ")
+                i += 2
+                continue
+            out.append("\n" if c == "\n" else " ")
+            i += 1
+            continue
+        if in_single:
+            if allow_backslash_escape and c == "\\" and nxt:
+                out.append("  " if strip_strings else sql_text[i : i + 2])
+                i += 2
+                continue
+            if c == "'" and nxt == "'":
+                out.append("  " if strip_strings else "''")
+                i += 2
+                continue
+            if c == "'":
+                in_single = False
+                out.append("'")
+                i += 1
+                continue
+            out.append("\n" if c == "\n" else (" " if strip_strings else c))
+            i += 1
+            continue
+        if c == "-" and nxt == "-":
+            in_line = True
+            out.append("  ")
+            i += 2
+            continue
+        if c == "/" and nxt == "*":
+            in_block = True
+            out.append("  ")
+            i += 2
+            continue
+        if c == "'":
+            in_single = True
+            out.append("'")
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def sanitize_sql_script(sql_text: str) -> str:
     """Reject client-side shell escapes / local file commands in student SQL scripts."""
-    for lineno, line in enumerate(sql_text.splitlines(), 1):
-        stripped = re.sub(r"'(?:''|\\.|[^'\\])*'", "''", line)
-        if _SQL_LINE_DIRECTIVE_RE.match(stripped) or _SQL_INLINE_DIRECTIVE_RE.search(stripped):
-            raise ValueError(
-                f"Disallowed SQL client directive on line {lineno}: {line.strip()[:80]}"
-            )
+    raw_lines = sql_text.splitlines()
+    # Check both backslash-escape (MySQL) and standard_conforming_strings (PostgreSQL/SQLite) modes
+    for allow_bs in (True, False):
+        cleaned = _strip_sql_strings_and_comments(
+            sql_text, strip_strings=True, allow_backslash_escape=allow_bs
+        )
+        for lineno, line in enumerate(cleaned.splitlines(), 1):
+            if _SQL_LINE_DIRECTIVE_RE.match(line) or _SQL_INLINE_DIRECTIVE_RE.search(line):
+                raw_line = raw_lines[lineno - 1] if lineno - 1 < len(raw_lines) else line
+                raise ValueError(
+                    f"Disallowed SQL client directive on line {lineno}: {raw_line.strip()[:80]}"
+                )
+        collapsed = re.sub(r"\s+", " ", cleaned)
+        if _SQL_INLINE_DIRECTIVE_RE.search(collapsed):
+            raise ValueError("Disallowed SQL directive or timeout override in script")
+    # Match set_config('statement_timeout' / 'lock_wait_timeout', ...) on comment-stripped SQL with string args intact
+    for allow_bs in (True, False):
+        comments_stripped = _strip_sql_strings_and_comments(
+            sql_text, strip_strings=False, allow_backslash_escape=allow_bs
+        )
+        collapsed_comments = re.sub(r"\s+", " ", comments_stripped)
+        if _SQL_SET_CONFIG_RE.search(collapsed_comments):
+            raise ValueError("Disallowed SQL timeout override (set_config) in script")
     return sql_text

@@ -85,7 +85,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
     sudo rm -f "/Library/Managed Preferences/com.google.Chrome.plist" "/Library/Managed Preferences/com.microsoft.Edge.plist"
     sudo killall cfprefsd >/dev/null 2>&1
     # Mission Control / hot corners / Stage Manager / trackpad gestures (user domain)
-    for key in autohide mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
+    for key in autohide autohide-delay mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
         run_as_user defaults delete com.apple.dock "$key" >/dev/null 2>&1
     done
     run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
@@ -118,6 +118,7 @@ else
         run_as_user gsettings set org.gnome.desktop.peripherals.touchpad send-events 'enabled' >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.desktop.peripherals.touchpad disable-while-typing false >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 >/dev/null 2>&1 || true
+        run_as_user gsettings set org.gnome.mutter dynamic-workspaces true >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.shell.overrides dynamic-workspaces true >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.shell.extensions.dash-to-dock dock-fixed true >/dev/null 2>&1 || true
         run_as_user gsettings set org.gnome.desktop.interface enable-hot-corners true >/dev/null 2>&1 || true

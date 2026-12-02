@@ -9,6 +9,9 @@ class VoiceAnnouncer {
     this.synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
     this.audioCtx = null;
     this.lastSpokenAt = 0;
+    this.lastKeyWarnAt = 0;
+    this.lastAnomalyWarnAt = 0;
+    this.lastExamStartAt = 0;
     this.minIntervalMs = 2500;
     this.voices = [];
     this.isUnlocked = false;
@@ -21,6 +24,15 @@ class VoiceAnnouncer {
           this.loadVoices();
         };
       }
+    }
+    if (typeof document !== 'undefined') {
+      const autoUnlock = () => {
+        this.unlockAudio();
+        document.removeEventListener('pointerdown', autoUnlock, true);
+        document.removeEventListener('keydown', autoUnlock, true);
+      };
+      document.addEventListener('pointerdown', autoUnlock, { capture: true, once: true });
+      document.addEventListener('keydown', autoUnlock, { capture: true, once: true });
     }
   }
 
@@ -106,8 +118,14 @@ class VoiceAnnouncer {
   speak(text, priority = false, chimeFreq = 580) {
     if (!text || !String(text).trim()) return;
     const lower = String(text).toLowerCase();
-    // Voice announcements are strictly restricted to screen / window switching, lock events, and critical room broadcasts
-    const isAllowedSpeech = lower.includes('switch') || lower.includes('screen') || lower.includes('window') || lower.includes('fullscreen') || lower.includes('lock') || lower.includes('attention') || lower.includes('announcement') || lower.includes('warning') || lower.includes('broadcast') || lower.includes('tab');
+    // Voice announcements are restricted to exam start, window/focus, key/anomaly warnings, lock events, and room broadcasts
+    const isAllowedSpeech = (
+      lower.includes('switch') || lower.includes('screen') || lower.includes('window')
+      || lower.includes('fullscreen') || lower.includes('lock') || lower.includes('attention')
+      || lower.includes('announcement') || lower.includes('warning') || lower.includes('broadcast')
+      || lower.includes('tab') || lower.includes('exam started') || lower.includes('restricted')
+      || lower.includes('functional key') || lower.includes('anomaly')
+    );
     if (!isAllowedSpeech) return;
 
     const now = Date.now();
@@ -164,8 +182,29 @@ class VoiceAnnouncer {
   }
 
   announceExamStart(_examTitle) {
-    // Subtle start chime instead of loud speech in quiet exam room
-    this.playChime(660, 0.3, 'sine');
+    const now = Date.now();
+    if (now - this.lastExamStartAt < 5000) return;
+    this.lastExamStartAt = now;
+    this.speak('Exam started. Please remain in fullscreen and begin your examination.', true, 660);
+  }
+
+  announceRestrictedKeyWarning(kind = 'restricted') {
+    const now = Date.now();
+    if (now - this.lastKeyWarnAt < 8000) return;
+    this.lastKeyWarnAt = now;
+    if (kind === 'function') {
+      this.speak('Please do not click restricted keys. You are clicking functional keys which are restricted during the exam.', true, 780);
+    } else {
+      this.speak('Please do not click restricted keys. Keyboard shortcuts are restricted during the exam.', true, 780);
+    }
+  }
+
+  announceAnomalyEscalation(points, maxPoints = null) {
+    const now = Date.now();
+    if (now - this.lastAnomalyWarnAt < 6000) return;
+    this.lastAnomalyWarnAt = now;
+    const cap = maxPoints ? ` out of ${maxPoints}` : '';
+    this.speak(`Warning: Your anomaly score has reached ${points}${cap}. Please do not click restricted keys or switch windows.`, true, 720);
   }
 
   announceFullscreenExit() {
