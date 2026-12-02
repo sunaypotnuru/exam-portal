@@ -1496,6 +1496,8 @@ if IS_WINDOWS:
         dwmapi = None
 else:
     ULONG_PTR = ctypes.c_size_t
+    GetWindowLongPtrW = lambda *_args, **_kwargs: 0  # noqa: E731
+    SetWindowLongPtrW = lambda *_args, **_kwargs: 0  # noqa: E731
 
     class KBDLLHOOKSTRUCT(ctypes.Structure):
         _fields_ = [
@@ -1891,7 +1893,10 @@ def _keyboard_proc(n_code, w_param, l_param):
                     except Exception:
                         pass
                 else:
-                    _agent.record_blocked_key(blocked[0], blocked[1], warn_text)
+                    if hasattr(type(_agent), "record_blocked_key"):
+                        _agent.record_blocked_key(blocked[0], blocked[1], warn_text)
+                    else:
+                        _agent.report(blocked[0], blocked[1])
                     try:
                         _agent.clear_clipboard()
                     except Exception:
