@@ -134,10 +134,10 @@ def fingerprints(code: str, k: int = 6, w: int = 4) -> set:
     toks = _tokens(code)
     if len(toks) < k:
         return (
-            {hashlib.md5(" ".join(toks).encode()).hexdigest()[:12]} if toks else set()
+            {hashlib.md5(" ".join(toks).encode(), usedforsecurity=False).hexdigest()[:12]} if toks else set()
         )
     grams = [
-        hashlib.md5(" ".join(toks[i : i + k]).encode()).hexdigest()[:12]
+        hashlib.md5(" ".join(toks[i : i + k]).encode(), usedforsecurity=False).hexdigest()[:12]
         for i in range(len(toks) - k + 1)
     ]
     if len(grams) <= w:
