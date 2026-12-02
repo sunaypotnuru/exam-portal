@@ -83,3 +83,26 @@ except OSError as e:
     stdout = res.get("stdout", "")
     assert "LOOPBACK_ALLOWED_SUCCESS" in stdout
     assert "Network is unreachable" not in stdout
+
+
+@pytest.mark.asyncio
+async def test_sandbox_getaddrinfo_allowed_hosts_no_recursion():
+    """Verify socket.getaddrinfo works cleanly on allowed hosts without RecursionError."""
+    code = """
+import socket
+
+for h, p in (("127.0.0.1", 3306), ("localhost", 5432)):
+    infos = socket.getaddrinfo(h, p, 0, socket.SOCK_STREAM)
+    assert infos, f"No addrinfo for {h}"
+print("GETADDRINFO_ALLOWED_OK")
+"""
+    res = await ps.execute(
+        slot_id="net-test-slot",
+        roll="NETROLL04",
+        files=[{"file_path": "main.py", "file_content": code}],
+        entry_file="main.py",
+        stdin_data="",
+    )
+
+    assert res["exit_code"] == 0, res
+    assert "GETADDRINFO_ALLOWED_OK" in res.get("stdout", "")

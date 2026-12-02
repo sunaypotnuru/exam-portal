@@ -34,8 +34,12 @@ RUN find /etc/apt -type f -exec sed -i 's|http://|https://|g' {} + \
         php-cli \
         ruby \
         r-base-core \
-        mariadb-client postgresql-client sqlite3 \
+        mariadb-client sqlite3 \
         iptables curl ca-certificates tini procps \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/pgdg.asc \
+    && chmod 644 /usr/share/keyrings/pgdg.asc \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client-16 \
     && npm install -g typescript@5 @types/node@20 \
     && rm -rf /var/lib/apt/lists/* /root/.npm \
     && mkdir -p /opt/uai_pch/bits \
@@ -55,9 +59,10 @@ COPY client_agent/ /app/client_agent/
 RUN mkdir -p /app/client_agent/dist /opt/client_agent_dist \
     && if [ -n "$(ls -A /app/client_agent/dist 2>/dev/null)" ]; then cp -a /app/client_agent/dist/. /opt/client_agent_dist/; fi
 COPY tests/ /app/tests/
-COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat restore_workstation.sh RESTORE_STUDENT_LAPTOP.bat pre_exam_check.bat build_agent_posix.sh unlock.ps1 README.md pytest.ini /app/
+COPY supabase_schema.sql launch_exam_kiosk.sh launch_exam_kiosk.bat restore_workstation.sh RESTORE_STUDENT_LAPTOP.bat pre_exam_check.bat stop_server.bat build_agent_posix.sh unlock.ps1 README.md pytest.ini /app/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --from=web /web/dist /app/frontend/dist
+COPY frontend/package.json /app/frontend/package.json
 COPY frontend/src/ /app/frontend/src/
 COPY scripts/ /app/scripts/
 RUN ln -s /app/frontend /app/frontend-react

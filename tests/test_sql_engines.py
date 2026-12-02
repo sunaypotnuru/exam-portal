@@ -123,5 +123,13 @@ def test_sql_dialect_lab(client, fac, dialect):
     assert (
         "error" in (rb["stderr"] + rb["stdout"]).lower()
     ), rb  # labs continue after an error (--force), but it is shown
+    # evidence dump works for every SQL dialect (ensures pg_dump/mariadb-dump compatibility)
+    import polyglot_sandbox as sandbox
+
+    wdir = sandbox.workspace_dir(slot["id"], r0)
+    dumped = sql_engines.dump(dialect, slot["id"], r0, wdir=wdir)
+    assert dumped, f"{dialect} evidence dump returned empty/None"
+    if dialect in ("mysql", "postgresql"):
+        assert b"emp" in dumped, f"{dialect} dump missing table emp"
     # reset wipes the database
     assert client.post("/api/student/sql/reset", headers=h1).status_code == 200

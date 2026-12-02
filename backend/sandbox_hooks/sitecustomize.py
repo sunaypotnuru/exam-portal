@@ -24,15 +24,18 @@ import threading
 # 1. NETWORK ISOLATION (Defense-in-depth against outbound socket / DNS leakage)
 # =============================================================================
 def _build_network_guard():
+    import _socket as _raw_socket_mod
+
     _orig_connect = socket.socket.connect
     _orig_connect_ex = socket.socket.connect_ex
     _orig_sendto = socket.socket.sendto
     _orig_sendmsg = getattr(socket.socket, "sendmsg", None)
     _orig_getaddrinfo = socket.getaddrinfo
-    _orig_gethostbyname = socket.gethostbyname
-    _orig_gethostbyname_ex = socket.gethostbyname_ex
-    _orig_gethostbyaddr = socket.gethostbyaddr
-    _orig_getnameinfo = socket.getnameinfo
+    _orig_c_getaddrinfo = getattr(_raw_socket_mod, "getaddrinfo", None)
+    _orig_gethostbyname = _raw_socket_mod.gethostbyname
+    _orig_gethostbyname_ex = _raw_socket_mod.gethostbyname_ex
+    _orig_gethostbyaddr = _raw_socket_mod.gethostbyaddr
+    _orig_getnameinfo = _raw_socket_mod.getnameinfo
 
     _ALLOWED_HOSTS = {
         "127.0.0.1",
@@ -44,6 +47,13 @@ def _build_network_guard():
         _val = os.environ.get(_env_key, "").strip().lower()
         if _val:
             _ALLOWED_HOSTS.add(_val)
+            if not all(c in "0123456789abcdefABCDEF:." for c in _val):
+                try:
+                    for _info in _orig_getaddrinfo(_val, None):
+                        if isinstance(_info[4], tuple) and _info[4]:
+                            _ALLOWED_HOSTS.add(str(_info[4][0]).strip().lower())
+                except Exception:
+                    pass
     _ALLOWED_HOSTS.add("exam-mysql")
     _ALLOWED_HOSTS.add("exam-postgres")
 
@@ -140,6 +150,14 @@ def _build_network_guard():
             "Name or service not known: external network lookups are prohibited during examinations.",
         )
 
+    def _sandboxed_c_getaddrinfo(host, port, *args, **kwargs):
+        if host is None or _is_allowed(host, port):
+            return _orig_c_getaddrinfo(host, port, *args, **kwargs)
+        raise socket.gaierror(
+            -2,
+            "Name or service not known: external network lookups are prohibited during examinations.",
+        )
+
     def _sandboxed_gethostbyname(hostname):
         if _is_allowed(hostname):
             return _orig_gethostbyname(hostname)
@@ -185,7 +203,8 @@ def _build_network_guard():
 
             if "_socket" in sys.modules:
                 _sock_mod = sys.modules["_socket"]
-                _sock_mod.getaddrinfo = _sandboxed_getaddrinfo
+                if _orig_c_getaddrinfo is not None:
+                    _sock_mod.getaddrinfo = _sandboxed_c_getaddrinfo
                 _sock_mod.gethostbyname = _sandboxed_gethostbyname
                 _sock_mod.gethostbyname_ex = _sandboxed_gethostbyname_ex
                 _sock_mod.gethostbyaddr = _sandboxed_gethostbyaddr

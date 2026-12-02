@@ -18,6 +18,7 @@ _to_delete
 !launch_exam_kiosk.bat
 !RESTORE_STUDENT_LAPTOP.bat
 !pre_exam_check.bat
+!stop_server.bat
 !client_agent/*.bat
 .agents/
 screenshots/
