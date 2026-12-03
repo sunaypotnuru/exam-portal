@@ -49,6 +49,8 @@ RUN find /etc/apt -type f -exec sed -i 's|http://|https://|g' {} + \
 WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r /app/backend/requirements.txt \
+    && find /usr/local/lib/python*/site-packages/nvidia/*/lib -maxdepth 0 -type d 2>/dev/null > /etc/ld.so.conf.d/00-nvidia-pip.conf || true \
+    && ldconfig \
     && mkdir -p /opt/uai_mpl_cache \
     && (MPLBACKEND=Agg MPLCONFIGDIR=/opt/uai_mpl_cache python3 -c "import matplotlib.font_manager" 2>/dev/null || true) \
     && chmod -R a+rX /opt/uai_mpl_cache
@@ -102,6 +104,8 @@ ENV HOST=0.0.0.0 \
     SQLITE_PATH=/app/data/local_exam_store_v7.sqlite3 \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    CUDA_MODULE_LOADING=LAZY \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     TF_FORCE_GPU_ALLOW_GROWTH=true
 EXPOSE 8000
 WORKDIR /app/backend

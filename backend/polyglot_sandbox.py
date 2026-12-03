@@ -61,6 +61,12 @@ from config import (
     SANDBOX_UID_RANGE,
     WORKSPACES_DIR,
 )
+from gpu_config import (
+    HAS_GPU,
+    MAX_CONCURRENT_GPU_JOBS,
+    effective_gpu_memory_fraction,
+    effective_gpu_memory_limit_mb,
+)
 
 IS_POSIX = os.name == "posix"
 if IS_POSIX:
@@ -78,6 +84,9 @@ _compile_sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
 _interactive_semaphore: Optional[asyncio.Semaphore] = None
 _interactive_sem_loop: Optional[asyncio.AbstractEventLoop] = None
+
+_gpu_semaphore: Optional[asyncio.Semaphore] = None
+_gpu_sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
 MAX_INTERACTIVE_SESSIONS = int(os.environ.get("MAX_INTERACTIVE_SESSIONS", "320"))
 
@@ -120,6 +129,72 @@ def _interactive_sem() -> asyncio.Semaphore:
         _interactive_semaphore = asyncio.Semaphore(MAX_INTERACTIVE_SESSIONS)
         _interactive_sem_loop = loop
     return _interactive_semaphore
+
+
+def _gpu_sem() -> asyncio.Semaphore:
+    """Dedicated semaphore bounding concurrent GPU ML jobs to prevent VRAM OOM."""
+    global _gpu_semaphore, _gpu_sem_loop
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if _gpu_semaphore is None or _gpu_sem_loop is not loop:
+        _gpu_semaphore = asyncio.Semaphore(MAX_CONCURRENT_GPU_JOBS)
+        _gpu_sem_loop = loop
+    return _gpu_semaphore
+
+
+_GPU_ML_IMPORT_RE = re.compile(
+    r"(?m)^\s*(?:import|from)\s+(?:torch|tensorflow|keras|jax|cupy|pycuda|numba\.cuda|transformers|diffusers|accelerate|ultralytics|onnxruntime)\b"
+    r"|(?:\btorch\.cuda\b|\btf\.config\.list_physical_devices\b|\bcuda\b)",
+)
+
+
+def _uses_gpu_ml_frameworks(lang: str, wdir: Path) -> bool:
+    """Detect whether a Python project imports GPU-accelerated ML/DL frameworks."""
+    if lang != "python" or not wdir or not wdir.is_dir():
+        return False
+    try:
+        for idx, py_file in enumerate(wdir.rglob("*.py")):
+            if idx >= 40:
+                break
+            try:
+                if py_file.is_symlink() or py_file.stat().st_size > 262144:
+                    continue
+                if _GPU_ML_IMPORT_RE.search(py_file.read_text(encoding="utf-8", errors="ignore")):
+                    return True
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return False
+
+
+def _discover_cuda_library_paths() -> List[str]:
+    """Return existing trusted system directories holding NVIDIA CUDA / WSL libraries."""
+    candidates: List[str] = []
+    for base in (
+        "/usr/lib/wsl/lib",
+        "/usr/local/cuda/lib64",
+        "/usr/local/nvidia/lib64",
+        "/usr/local/nvidia/lib",
+    ):
+        if os.path.isdir(base):
+            candidates.append(base)
+    try:
+        import sysconfig
+
+        platlib = sysconfig.get_path("platlib")
+        if platlib:
+            nvidia_root = os.path.join(platlib, "nvidia")
+            if os.path.isdir(nvidia_root):
+                for entry in sorted(os.listdir(nvidia_root)):
+                    lib_dir = os.path.join(nvidia_root, entry, "lib")
+                    if os.path.isdir(lib_dir) and lib_dir not in candidates:
+                        candidates.append(lib_dir)
+    except Exception:
+        pass
+    return candidates
 
 
 # =============================================================================
@@ -996,6 +1071,8 @@ _BLOCKED_ENV_KEYS = {
     "LD_LIBRARY_PATH",
     "DYLD_LIBRARY_PATH",
     "DYLD_INSERT_LIBRARIES",
+    "UAI_GPU_MEMORY_LIMIT_MB",
+    "UAI_GPU_MEMORY_FRACTION",
 }
 
 
@@ -1026,9 +1103,14 @@ def _clean_extra_env(extra: Optional[Dict[str, str]]) -> Dict[str, str]:
     return clean
 
 
-def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+def _sandbox_env(
+    wdir: Path,
+    extra: Optional[Dict[str, str]] = None,
+    gpu_mode: Optional[bool] = None,
+) -> Dict[str, str]:
     hooks_dir = str(Path(__file__).resolve().parent / "sandbox_hooks")
     pythonpath = hooks_dir if hooks_dir else ""
+    use_gpu = bool(HAS_GPU) if gpu_mode is None else (bool(HAS_GPU) and bool(gpu_mode))
 
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -1069,6 +1151,25 @@ def _sandbox_env(wdir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str
         "NO_PROXY": "",
         "NODE_OPTIONS": f"--max-old-space-size={min(256, max(64, MEMORY_LIMIT_MB // 2))}",
     }
+    if use_gpu:
+        env["NVIDIA_VISIBLE_DEVICES"] = os.environ.get("NVIDIA_VISIBLE_DEVICES", "all") or "all"
+        env["NVIDIA_DRIVER_CAPABILITIES"] = os.environ.get("NVIDIA_DRIVER_CAPABILITIES", "compute,utility") or "compute,utility"
+        env["CUDA_MODULE_LOADING"] = "LAZY"
+        env["TF_FORCE_GPU_ALLOW_GROWTH"] = "true"
+        env["PYTORCH_CUDA_ALLOC_CONF"] = os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        env["UAI_GPU_MEMORY_LIMIT_MB"] = str(effective_gpu_memory_limit_mb())
+        env["UAI_GPU_MEMORY_FRACTION"] = str(effective_gpu_memory_fraction())
+        cuda_vis = os.environ.get("CUDA_VISIBLE_DEVICES", "").strip()
+        if cuda_vis:
+            env["CUDA_VISIBLE_DEVICES"] = cuda_vis
+        cuda_libs = _discover_cuda_library_paths()
+        if cuda_libs:
+            existing_ld = os.environ.get("LD_LIBRARY_PATH", "").strip()
+            env["LD_LIBRARY_PATH"] = os.pathsep.join(
+                cuda_libs + ([existing_ld] if existing_ld else [])
+            )
+    else:
+        env["CUDA_VISIBLE_DEVICES"] = ""
     for rust_var, default_sub in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
         rust_val = os.environ.get(rust_var)
         if not rust_val:
@@ -1120,11 +1221,13 @@ def _probe_rustc_bin() -> Optional[str]:
 LANGUAGES["rust"]["bin"] = _probe_rustc_bin()
 
 
-def _compute_rlimit_as_bytes() -> int:
+def _compute_rlimit_as_bytes(gpu_mode: bool = False) -> int:
     """Compute a safe RLIMIT_AS virtual address space cap respecting MEMORY_LIMIT_MB.
-    Note: RLIMIT_AS limits virtual address space (mmap reservations for TensorFlow/Eigen/OpenBLAS),
-    not physical RSS, so allow >= 6 GiB virtual address space when MEMORY_LIMIT_MB >= 1024."""
+    Note: RLIMIT_AS limits virtual address space (mmap reservations for TensorFlow/Eigen/OpenBLAS);
+    CUDA/cuDNN UVM mappings reserve tens of GiB of virtual address space cleanly, so gpu_mode uses a 32 GiB ceiling."""
     limit_mb = max(int(MEMORY_LIMIT_MB or 512), 512)
+    if gpu_mode:
+        return max(limit_mb * 8, 32768) * 1024 * 1024
     return max(limit_mb * 4, 6144) * 1024 * 1024
 
 
@@ -1133,6 +1236,7 @@ def _make_preexec(
     cpu_seconds: int,
     limit_memory: bool,
     controlling_tty: bool = False,
+    gpu_mode: bool = False,
 ) -> Optional[Callable[[], None]]:
     if not IS_POSIX:
         return None
@@ -1144,16 +1248,17 @@ def _make_preexec(
                 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
             except OSError:
                 pass
+        nofile = 2048 if gpu_mode else 256
         limits = [
             (resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1)),
             (resource.RLIMIT_FSIZE, (32 * 1024 * 1024, 32 * 1024 * 1024)),
-            (resource.RLIMIT_NOFILE, (256, 256)),
+            (resource.RLIMIT_NOFILE, (nofile, nofile)),
             (resource.RLIMIT_CORE, (0, 0)),
         ]
         if uid is not None:
             limits.append((resource.RLIMIT_NPROC, (128, 128)))
         if limit_memory:
-            as_limit = _compute_rlimit_as_bytes()
+            as_limit = _compute_rlimit_as_bytes(gpu_mode=gpu_mode)
             limits.append((resource.RLIMIT_AS, (as_limit, as_limit)))
         else:
             # Languages with large virtual reservations (JVM/V8/Go/Rust/R) still get a physical heap (DATA) cap
@@ -1356,6 +1461,7 @@ async def _run_capture(
     limit_memory: bool,
     candidate_key: Optional[Tuple[str, str]] = None,
     cleanup_uid: bool = True,
+    gpu_mode: bool = False,
 ) -> Dict[str, Any]:
     """Run a command to completion with output caps and timeouts."""
     import logging
@@ -1385,7 +1491,7 @@ async def _run_capture(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            preexec_fn=_make_preexec(uid, cpu_seconds, limit_memory),
+            preexec_fn=_make_preexec(uid, cpu_seconds, limit_memory, gpu_mode=gpu_mode),
             **kwargs,
         )
         logger.debug(f"[RUN_CAPTURE] Process started with PID {proc.pid}")
@@ -2420,25 +2526,34 @@ async def execute(
                 f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes"
             )
 
+        use_gpu = bool(HAS_GPU) and _uses_gpu_ml_frameworks(lang, wdir)
         limit = timeout or EXECUTION_TIMEOUT_SECONDS
         logger.info(
-            f"[RUN START] {exec_id} - Timeout: {limit}s, Memory limit: {plan.limit_memory}"
+            f"[RUN START] {exec_id} - Timeout: {limit}s, Memory limit: {plan.limit_memory}, GPU: {use_gpu}"
         )
         run_start = time.monotonic()
 
         try:
-            res = await _run_capture(
-                plan.run_cmd,
-                wdir,
-                _sandbox_env(wdir, plan.env),
-                stdin_text,
-                limit,
-                uid,
-                int(limit) + 1,
-                plan.limit_memory,
-                candidate_key=(slot_id, roll),
-                cleanup_uid=cleanup_uid,
-            )
+            async def _run_proc():
+                return await _run_capture(
+                    plan.run_cmd,
+                    wdir,
+                    _sandbox_env(wdir, plan.env, gpu_mode=use_gpu),
+                    stdin_text,
+                    limit,
+                    uid,
+                    int(limit) + 1,
+                    plan.limit_memory,
+                    candidate_key=(slot_id, roll),
+                    cleanup_uid=cleanup_uid,
+                    gpu_mode=use_gpu,
+                )
+
+            if use_gpu:
+                async with _gpu_sem():
+                    res = await _run_proc()
+            else:
+                res = await _run_proc()
             run_duration = time.monotonic() - run_start
 
             logger.info(
@@ -2585,7 +2700,8 @@ async def interactive_session(
                     on_finish({"phase": "run", "exit_code": 1, "language": lang})
                 return
 
-        env = _sandbox_env(wdir, plan.env)
+        use_gpu = bool(HAS_GPU) and _uses_gpu_ml_frameworks(lang, wdir)
+        env = _sandbox_env(wdir, plan.env, gpu_mode=use_gpu)
         await send(
             {
                 "type": "started",
@@ -2603,9 +2719,23 @@ async def interactive_session(
                 }
             )
 
-        if not plan.interactive or not IS_POSIX:
-            # Pipe mode: stream output, forward stdin lines (Windows / SQL batch).
-            await _pipe_session(
+        async def _launch_interactive():
+            if not plan.interactive or not IS_POSIX:
+                await _pipe_session(
+                    websocket,
+                    plan,
+                    wdir,
+                    env,
+                    uid,
+                    entry_rel,
+                    lang,
+                    on_finish,
+                    slot_id=slot_id,
+                    roll=roll,
+                    gpu_mode=use_gpu,
+                )
+                return
+            await _pty_session(
                 websocket,
                 plan,
                 wdir,
@@ -2613,25 +2743,19 @@ async def interactive_session(
                 uid,
                 entry_rel,
                 lang,
+                cols,
+                rows,
                 on_finish,
                 slot_id=slot_id,
                 roll=roll,
+                gpu_mode=use_gpu,
             )
-            return
-        await _pty_session(
-            websocket,
-            plan,
-            wdir,
-            env,
-            uid,
-            entry_rel,
-            lang,
-            cols,
-            rows,
-            on_finish,
-            slot_id=slot_id,
-            roll=roll,
-        )
+
+        if use_gpu:
+            async with _gpu_sem():
+                await _launch_interactive()
+        else:
+            await _launch_interactive()
 
 
 async def _pipe_session(
@@ -2645,6 +2769,7 @@ async def _pipe_session(
     on_finish,
     slot_id: str = "",
     roll: str = "",
+    gpu_mode: bool = False,
 ):
     send = websocket.send_json
     start = time.monotonic()
@@ -2671,7 +2796,7 @@ async def _pipe_session(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            preexec_fn=_make_preexec(uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory),
+            preexec_fn=_make_preexec(uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, gpu_mode=gpu_mode),
             **kwargs,
         )
         if slot_id and roll:
@@ -2883,6 +3008,7 @@ async def _pty_session(
     on_finish,
     slot_id: str = "",
     roll: str = "",
+    gpu_mode: bool = False,
 ):
     import subprocess
 
@@ -2914,7 +3040,7 @@ async def _pty_session(
                 stderr=slave,
                 close_fds=True,
                 preexec_fn=_make_preexec(
-                    uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, controlling_tty=True
+                    uid, INTERACTIVE_CPU_SECONDS, plan.limit_memory, controlling_tty=True, gpu_mode=gpu_mode
                 ),
             )
 

@@ -476,6 +476,91 @@ def _atexit_handler():
 
 atexit.register(_atexit_handler)
 
+# =============================================================================
+# 3. LAZY GPU MEMORY QUOTA ENFORCEMENT (PyTorch & TensorFlow)
+# =============================================================================
+_TORCH_GPU_HOOKED = False
+_TF_GPU_HOOKED = False
+_GPU_HOOK_LOCK = threading.Lock()
+
+
+def _install_torch_gpu_hook():
+    """Wrap torch.cuda._lazy_init so VRAM fraction caps apply only if student code uses CUDA."""
+    global _TORCH_GPU_HOOKED
+    if _TORCH_GPU_HOOKED or "torch.cuda" not in sys.modules:
+        return
+    frac_raw = os.environ.get("UAI_GPU_MEMORY_FRACTION", "").strip()
+    if not frac_raw:
+        return
+    try:
+        frac = float(frac_raw)
+    except (TypeError, ValueError):
+        return
+    if not (0.05 <= frac <= 0.98):
+        return
+    with _GPU_HOOK_LOCK:
+        if _TORCH_GPU_HOOKED:
+            return
+        try:
+            torch_cuda = sys.modules.get("torch.cuda")
+            orig_lazy_init = getattr(torch_cuda, "_lazy_init", None)
+            if callable(orig_lazy_init) and not getattr(torch_cuda, "_uai_gpu_hooked", False):
+                def _uai_lazy_init(*args, **kwargs):
+                    res = orig_lazy_init(*args, **kwargs)
+                    if not getattr(torch_cuda, "_uai_vram_capped", False):
+                        torch_cuda._uai_vram_capped = True
+                        try:
+                            if hasattr(torch_cuda, "set_per_process_memory_fraction"):
+                                torch_cuda.set_per_process_memory_fraction(frac)
+                        except Exception:
+                            pass
+                    return res
+
+                torch_cuda._lazy_init = _uai_lazy_init
+                torch_cuda._uai_gpu_hooked = True
+            _TORCH_GPU_HOOKED = True
+        except Exception:
+            pass
+
+
+def _install_tf_gpu_hook():
+    """Apply memory growth + soft logical VRAM cap once when TensorFlow initializes."""
+    global _TF_GPU_HOOKED
+    if _TF_GPU_HOOKED or "tensorflow" not in sys.modules:
+        return
+    limit_raw = os.environ.get("UAI_GPU_MEMORY_LIMIT_MB", "").strip()
+    if not limit_raw:
+        return
+    try:
+        limit_mb = int(limit_raw)
+    except (TypeError, ValueError):
+        return
+    if limit_mb < 256:
+        return
+    with _GPU_HOOK_LOCK:
+        if _TF_GPU_HOOKED:
+            return
+        try:
+            tf = sys.modules.get("tensorflow")
+            if tf is not None and hasattr(tf, "config"):
+                gpus = tf.config.list_physical_devices("GPU")
+                for gpu in gpus:
+                    try:
+                        tf.config.experimental.set_memory_growth(gpu, True)
+                    except Exception:
+                        pass
+                    try:
+                        tf.config.set_logical_device_configuration(
+                            gpu,
+                            [tf.config.LogicalDeviceConfiguration(memory_limit=limit_mb)],
+                        )
+                    except Exception:
+                        pass
+            _TF_GPU_HOOKED = True
+        except Exception:
+            pass
+
+
 # Intercept imports to hook matplotlib as soon as it is loaded and maintain socket lockdown
 _orig_import = builtins.__import__
 
@@ -490,6 +575,10 @@ def _sandbox_import(name, *args, **kwargs):
         or "pyplot" in name
     ):
         _install_pyplot_hook()
+    if "torch.cuda" in sys.modules or name.startswith("torch"):
+        _install_torch_gpu_hook()
+    if "tensorflow" in sys.modules or name.startswith("tensorflow"):
+        _install_tf_gpu_hook()
     if name in ("socket", "_socket"):
         _apply_socket_patches()
     return mod

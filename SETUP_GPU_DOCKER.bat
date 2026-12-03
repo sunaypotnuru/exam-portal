@@ -194,7 +194,7 @@ if "%WRITE_ENV%"=="1" (
       "}; " ^
       "$hmac = New-Secret 48; $appKey = New-Secret 64; $mysqlPw = New-Secret 24; $pgPw = New-Secret 24; " ^
       "$lines = if ($basePath) { Get-Content $basePath } else { @() }; " ^
-      "$kv = @{ DB_BACKEND=$dbBackend; EXAM_HMAC_SECRET=$hmac; APP_SECRET_KEY=$appKey; SUPER_ADMIN_EMAIL=$adminEmail.Trim(); SUPER_ADMIN_PASSWORD=$adminPass; HOST_PORT=$hostPort; MYSQL_ROOT_PASSWORD=$mysqlPw; POSTGRES_PASSWORD=$pgPw; GPU_ENABLED='true'; GPU_MEMORY_LIMIT_MB='4096'; MAX_CONCURRENT_GPU_JOBS='4' }; " ^
+      "$kv = @{ DB_BACKEND=$dbBackend; EXAM_HMAC_SECRET=$hmac; APP_SECRET_KEY=$appKey; SUPER_ADMIN_EMAIL=$adminEmail.Trim(); SUPER_ADMIN_PASSWORD=$adminPass; HOST_PORT=$hostPort; MYSQL_ROOT_PASSWORD=$mysqlPw; POSTGRES_PASSWORD=$pgPw; GPU_ENABLED='true'; GPU_MEMORY_LIMIT_MB='2048'; MAX_CONCURRENT_GPU_JOBS='3' }; " ^
       "if ($supaUrl) { $kv['SUPABASE_URL'] = $supaUrl.Trim() }; " ^
       "if ($supaRef) { $kv['SUPABASE_PROJECT_REF'] = $supaRef.Trim() }; " ^
       "if ($supaKey) { $kv['SUPABASE_SERVICE_ROLE_KEY'] = $supaKey.Trim() }; " ^
@@ -274,12 +274,14 @@ echo [OK] uai-exam-server is healthy!
 :after_health
 echo.
 echo [INFO] Verifying GPU visibility inside uai-exam-server container...
-docker exec uai-exam-server nvidia-smi >nul 2>&1
+docker exec uai-exam-server nvidia-smi
 if errorlevel 1 (
     echo [WARNING] Container started, but nvidia-smi inside container returned an error.
-    echo           Ensure NVIDIA Container Toolkit / Docker Desktop GPU integration is enabled and restart Docker Desktop.
+    echo           Ensure Docker Desktop GPU / WSL2 integration is enabled, NVIDIA drivers are up to date, and restart Docker Desktop.
 ) else (
-    echo [OK] GPU passthrough confirmed inside uai-exam-server!
+    echo [OK] GPU passthrough confirmed via nvidia-smi!
+    echo [INFO] Verifying PyTorch CUDA inside uai-exam-server...
+    docker exec uai-exam-server python -c "import torch; print('PyTorch:', torch.__version__, 'CUDA available:', torch.cuda.is_available(), 'Device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'N/A')"
 )
 
 set "LAN_IP="

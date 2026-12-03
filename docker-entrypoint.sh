@@ -78,6 +78,24 @@ if ! ( set -e; setup_firewall ); then
 fi
 mkdir -p "${EXAM_DATA_DIR:-/app/data}/workspaces"
 chmod 711 "${EXAM_DATA_DIR:-/app/data}" "${EXAM_DATA_DIR:-/app/data}/workspaces" 2>/dev/null || true
+
+# Register any runtime-mounted NVIDIA / WSL2 CUDA shared library directories cleanly
+# so TensorFlow, PyTorch, and dropped-privilege sandbox UIDs (200000+) resolve libcuda/libcudnn.
+{
+    for _nv_dir in /usr/lib/wsl/lib /usr/local/cuda/lib64 /usr/local/nvidia/lib64 /usr/local/nvidia/lib; do
+        [ -d "$_nv_dir" ] && printf '%s\n' "$_nv_dir"
+    done
+    for _pip_nv in /usr/local/lib/python*/site-packages/nvidia/*/lib; do
+        [ -d "$_pip_nv" ] && printf '%s\n' "$_pip_nv"
+    done
+} > /etc/ld.so.conf.d/01-nvidia-runtime.conf 2>/dev/null || true
+ldconfig 2>/dev/null || true
+
+# Allow dynamically allocated unprivileged sandbox UIDs (200000+) to access /dev/nvidia* GPU nodes cleanly.
+for _nv_dev in /dev/nvidia* /dev/dri/renderD*; do
+    [ -e "$_nv_dev" ] && chmod a+rw "$_nv_dev" 2>/dev/null || true
+done
+
 chmod 600 "${EXAM_DATA_DIR:-/app/data}"/*.sqlite3* \
           "${EXAM_DATA_DIR:-/app/data}"/*.log* \
           "${EXAM_DATA_DIR:-/app/data}"/.*secret* \

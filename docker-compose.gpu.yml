@@ -1,11 +1,12 @@
 # GPU-enabled deployment for TensorFlow/PyTorch model training during exams
-# Prerequisites: NVIDIA GPU + NVIDIA Container Toolkit installed
-# Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+# Prerequisites: NVIDIA GPU + latest NVIDIA Drivers (+ NVIDIA Container Toolkit on Linux / WSL2 on Windows)
+# Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 
 name: uai-exam
 
 services:
   uai-exam-server:
+    shm_size: "2gb"
     deploy:
       resources:
         limits:
@@ -21,6 +22,9 @@ services:
     environment:
       NVIDIA_VISIBLE_DEVICES: "all"
       NVIDIA_DRIVER_CAPABILITIES: "compute,utility"
-      GPU_ENABLED: "true"
-      GPU_MEMORY_LIMIT_MB: "4096"
-      MAX_CONCURRENT_GPU_JOBS: "4"
+      GPU_ENABLED: "${GPU_ENABLED:-true}"
+      GPU_MEMORY_LIMIT_MB: "${GPU_MEMORY_LIMIT_MB:-2048}"
+      MAX_CONCURRENT_GPU_JOBS: "${MAX_CONCURRENT_GPU_JOBS:-3}"
+      CUDA_MODULE_LOADING: "LAZY"
+      TF_FORCE_GPU_ALLOW_GROWTH: "true"
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
