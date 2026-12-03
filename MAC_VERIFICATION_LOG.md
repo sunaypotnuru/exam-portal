@@ -2,8 +2,8 @@
 
 ## 1. Environment & Toolchain Baseline
 - **Start Timestamp:** 2026-12-03 12:15 IST (`+05:30`)
-- **Final Verification Timestamp:** 2026-12-03 18:35 IST (`+05:30`)
-- **Latest Verified Upstream Commit:** `bca73e1` (`main`; earlier macOS commits `e23551c`, `1a0e43b`, `b2f3653`, `10e3179`, `bdf22be`, `24f49bc`)
+- **Final Verification Timestamp:** 2026-12-03 19:36 IST (`+05:30`)
+- **Latest Verified Upstream Commit:** `1f380da` (`main`; earlier commits `e23551c`..`a01a568`)
 - **Mac Hardware / Model:** Apple Silicon (`arm64`), `Mac14,2` (MacBook Air M2, FaceTime HD Camera, MacBook Air Microphone & Speakers)
 - **macOS Version (`sw_vers`):** `26.6.2` (`BuildVersion: 25G83`)
 - **Xcode Command Line Tools (`xcode-select -p`):** `26.6` (`/Library/Developer/CommandLineTools`)
@@ -179,3 +179,29 @@ Run these final interactive checks as a real student on a dedicated test Mac (se
   - Executed `sudo ./client_agent/dist/exam_proctor_agent_macos --policy apply --server http://localhost:8080 --state-dir ~/.uai_exam`: wrote 4 system + per-user `/Library/Managed Preferences/` Chrome/Edge plists; verified Chrome `158` loaded policies (`CFPreferencesCopyAppValue`, `403 Target is not inspectable` on CDP due to `DeveloperToolsAvailability=2`, `http://localhost:8080/` loaded, `https://chatgpt.com/` blocked from `NetworkDelegate`).
   - Verified live `_dock_lock()` + `PosixWatchdog.stop()` AND simulated unclean crash + `sudo bash ./restore_workstation.sh`: removed all `.json` state files (`dock_state.json`, `volume_state.json`, `bt_state.json`, `policy_state.json`) and `/Library/Managed Preferences/*.plist` targets; restored Dock (`autohide='0'`, `wvous-br-corner='14'`, `workspaces-auto-swoosh` removed), Stage Manager (`GloballyEnabled` removed), all Trackpad gestures (`2,2,2,2,2,2` + Bluetooth trackpad `2` + right-edge `3`), and Audio volume (`35`, unmuted `false`).
   - Verified live GUI Chrome `158` student E2E walkthrough: rejected `HeadlessChrome` (`Google Chrome Required`), then with real GUI Chrome `158` signed in as `MACTEST01`, entered exam (`ENTER LOCKDOWN & BEGIN EXAMINATION`), loaded Monaco + `xterm` (`main.py`), executed `print(6 * 7)`, observed `42`, and deleted temporary slot cleanly.
+
+---
+
+## 6. Universal2 Dual-Architecture Upgrade (Commit `1f380da`, 2026-12-03 19:36 IST)
+
+- **Reason & `build_agent_posix.sh` Fix:**
+  - Pulled `1f380da` (`Enable universal2 (arm64 + x86_64) macOS agent builds in build_agent_posix.sh`) to ship a single `universal2` fat binary in `UAI_Exam_Kiosk_macOS.zip` supporting both Apple Silicon (`arm64`) and Intel (`x86_64`) Macs without Python.
+  - On initial run, PyPI only offered a single-arch `macosx_11_0_arm64` wheel for `psutil`, causing universal2 PyInstaller to reject `_psutil_osx.abi3.so` (`IncompatibleBinaryArchError`) and fall back to `arm64`.
+  - Updated `build_agent_posix.sh` to compile `psutil` from source with `ARCHFLAGS="-arch arm64 -arch x86_64" --no-binary psutil` when `_psutil_osx*.so` is non-fat (falling back to binary wheels only if source build is unavailable). Rebuilt cleanly with `Detected universal2 Python (python3) - building fat arm64 + x86_64 Mach-O binary...` and zero fallback.
+- **Rebuilt `universal2` Binary Metrics (`client_agent/dist/exam_proctor_agent_macos`):**
+  - `file`: `Mach-O universal binary with 2 architectures: [x86_64:Mach-O 64-bit executable x86_64] [arm64:Mach-O 64-bit executable arm64]`
+  - `lipo -archs`: `x86_64 arm64`
+  - Size: `14,975,184` bytes (`chmod 755`, quarantine stripped)
+  - SHA-256: `9fd8248de80b690145c95eec54c9784d20ff19830b29914da0c95f0b653b9662`
+- **Dual-Architecture, Policy & Fallback Verification:**
+  - Native `arm64`: `arch -arm64 ./client_agent/dist/exam_proctor_agent_macos --help` (exit `0`), `--preflight-check` (`ARM64_PREFLIGHT_OK=0`).
+  - Rosetta 2 `x86_64` (`ROSETTA2_AVAILABLE=1`): `arch -x86_64 ./client_agent/dist/exam_proctor_agent_macos --help` (exit `0`), `--preflight-check` (`X86_64_PREFLIGHT_OK=0`).
+  - Policy & cleanup: `sudo ./client_agent/dist/exam_proctor_agent_macos --policy apply --server http://localhost:8080 --state-dir ~/.uai_exam` (`4` plists written) -> `sudo bash ./restore_workstation.sh` (`RESTORE_CLEAN_OK`).
+  - Python fallback path intact: `PYTHONDONTWRITEBYTECODE=1 python3 client_agent/proctor_agent.py --preflight-check` (`PY_PREFLIGHT_OK=0`) and `import proctor_agent, proctor_agent_posix` (`PY_FALLBACK_OK`).
+- **Single-ZIP Packaging & Live Docker Server Verification:**
+  - `python3 scripts/package_kiosk_releases.py` built a single macOS ZIP (`release-assets/UAI_Exam_Kiosk_macOS.zip`, `14,740,434` bytes, SHA-256 prefix `f4e8b5a007f29af8`) containing `exam_proctor_agent` (`14,975,184` bytes, SHA-256 `9fd8248d...`).
+  - `docker compose up -d --build` -> `/api/health` (`200`), `HEAD /api/kiosk/exam_proctor_agent_macos` (`HTTP/1.1 200 OK`, `content-length: 14975184`), `GET /api/kiosk/download.zip?os=macos` (`15,008,702` bytes containing `exam_proctor_agent` `14,975,184` bytes, SHA-256 `9fd8248d...`).
+- **Post-Final-Edit Test Counts (`build_agent_posix.sh` + `universal2` binary):**
+  - `bash -n` (6 scripts): exit `0`; `oxlint`: `0` warnings, `0` errors (`69` files); `vite` build: `2.16s`; `validate_frontend_and_system.py`: `PASSED`.
+  - **Host `pytest` (`tests`):** **`701 passed, 26 skipped, 0 failed`** (`168.79s`).
+  - **Docker Linux `pytest` (`uai-exam-server` `/app/tests`):** **`708 passed, 19 skipped, 0 failed`** (`213.75s`).

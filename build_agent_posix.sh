@@ -65,18 +65,22 @@ if ! "$PY_BIN" -m PyInstaller --version >/dev/null 2>&1; then
     echo "[*] Installing PyInstaller..."
     "$PY_BIN" -m pip install --no-cache-dir pyinstaller psutil
 elif [ "$OS_NAME" = "Darwin" ] && [ "${#PY_ARCH_FLAG[@]}" -gt 0 ]; then
-    # Ensure psutil is a universal2 wheel if installed (or install universal2 wheel cleanly)
+    # PyPI ships single-arch macOS wheels for psutil; compile universal2 from source when non-fat so universal2 PyInstaller succeeds.
+    _install_universal2_psutil() {
+        ARCHFLAGS="-arch arm64 -arch x86_64" "$PY_BIN" -m pip install --no-cache-dir --force-reinstall --no-binary psutil psutil \
+            || "$PY_BIN" -m pip install --no-cache-dir --force-reinstall --only-binary :all: psutil || true
+    }
     if "$PY_BIN" -c 'import psutil' >/dev/null 2>&1; then
         PSUTIL_SO="$("$PY_BIN" -c 'import psutil, pathlib; p=list(pathlib.Path(psutil.__file__).parent.glob("_psutil_osx*.so")); print(p[0] if p else "")' 2>/dev/null || true)"
         if [ -n "$PSUTIL_SO" ]; then
             PS_ARCHS="$(lipo -archs "$PSUTIL_SO" 2>/dev/null || file "$PSUTIL_SO" 2>/dev/null || true)"
             case "$PS_ARCHS" in
                 *x86_64*arm64*|*arm64*x86_64*) ;;
-                *) "$PY_BIN" -m pip install --no-cache-dir --force-reinstall --only-binary :all: psutil || true ;;
+                *) _install_universal2_psutil ;;
             esac
         fi
     else
-        "$PY_BIN" -m pip install --no-cache-dir --only-binary :all: psutil || true
+        _install_universal2_psutil
     fi
 fi
 
