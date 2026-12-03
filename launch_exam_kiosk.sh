@@ -525,7 +525,8 @@ cleanup() {
                         rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
                         ;;
                     *)
-                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command "$HERE"/.DS_Store "$HERE"/._* "$HERE"/finished*.flag "$HERE"/*.log >/dev/null 2>&1 || true
+                        rm -rf "$HERE"/__pycache__ >/dev/null 2>&1 || true
                         rmdir "$HERE" >/dev/null 2>&1 || true
                         ;;
                 esac

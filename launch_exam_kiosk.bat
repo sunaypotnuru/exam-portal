@@ -993,9 +993,10 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
     :: Move cmd.exe working directory to TEMP BEFORE deleting extracted files or parent folder
     cd /d "%TEMP%"
 
-    for %%F in (exam_proctor_agent.exe uai_proctor_agent.exe proctor_agent.py proctor_agent_posix.py server_ca.crt README_INSTRUCTIONS.txt restore_workstation.bat RESTORE_STUDENT_LAPTOP.bat EMERGENCY_UNLOCK.bat pre_exam_check.bat unlock.ps1 remote_check.txt) do (
+    for %%F in (exam_proctor_agent.exe uai_proctor_agent.exe proctor_agent.py proctor_agent_posix.py server_ca.crt README_INSTRUCTIONS.txt README.txt restore_workstation.bat RESTORE_STUDENT_LAPTOP.bat EMERGENCY_UNLOCK.bat pre_exam_check.bat unlock.ps1 remote_check.txt preflight_check.txt vm_check.txt finished.flag) do (
         if exist "!SELF_FOLDER!\%%F" del /f /q "!SELF_FOLDER!\%%F" >nul 2>&1
     )
+    if exist "!SELF_FOLDER!\finished*.flag" del /f /q "!SELF_FOLDER!\finished*.flag" >nul 2>&1
     for %%D in ("%USERPROFILE%\Downloads" "%USERPROFILE%\Desktop" "%USERPROFILE%\Documents" "!SELF_FOLDER!" "!PARENT_FOLDER!") do (
         if exist "%%~D\UAI_Exam_Kiosk*.zip" del /f /q "%%~D\UAI_Exam_Kiosk*.zip" >nul 2>&1
         if exist "%%~D\Exam_Kiosk*.zip" del /f /q "%%~D\Exam_Kiosk*.zip" >nul 2>&1
@@ -1004,12 +1005,12 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
     echo [DONE] Workstation unlocked and cleaned up successfully.
     echo        All exam files, ZIP archives, and temporary folders are being removed.
     echo        You may collect your belongings and exit the examination hall.
-    ping -n 4 127.0.0.1 >nul
+    ping -n 3 127.0.0.1 >nul
 
     if "!IS_SPECIAL_DIR!"=="1" (
-        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue"
+        start "" powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; for ($r = 0; $r -lt 12; $r++) { Start-Sleep -Milliseconds 500; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath $env:SELF_BAT)) { break } }"
     ) else (
-        start "" /b powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue; $f = $env:SELF_FOLDER; $bn = Split-Path -Leaf $f; if ($f -and ((Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) -or ($bn -match '^(UAI_Exam_Kiosk|Exam_Kiosk_)' -and (Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(remote_check|preflight_check|vm_check|finished.*|.*\.log|.*\.txt)$' } | Measure-Object).Count -eq 0)) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }"
+        start "" powershell -NoProfile -WindowStyle Hidden -Command "[Environment]::CurrentDirectory = $env:TEMP; Set-Location -LiteralPath $env:TEMP; $f = $env:SELF_FOLDER; $pDir = if ($f) { Split-Path -Parent $f } else { '' }; for ($r = 0; $r -lt 15; $r++) { Start-Sleep -Milliseconds 600; if ($env:SELF_BAT -and (Test-Path -LiteralPath $env:SELF_BAT)) { Remove-Item -LiteralPath $env:SELF_BAT -Force -ErrorAction SilentlyContinue }; foreach ($zd in @($pDir, (Join-Path $env:USERPROFILE 'Downloads'), (Join-Path $env:USERPROFILE 'Desktop'), (Join-Path $env:USERPROFILE 'Documents'))) { if ($zd -and (Test-Path -LiteralPath $zd)) { Get-ChildItem -LiteralPath $zd -Filter 'UAI_Exam_Kiosk*.zip' -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath $zd -Filter 'Exam_Kiosk*.zip' -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue } }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { break }; $rem = @(Get-ChildItem -LiteralPath $f -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(remote_check|preflight_check|vm_check|finished.*|desktop\.ini|thumbs\.db|.*\.log|.*\.txt|UAI_Exam_Kiosk.*\.bat|launch_exam_kiosk.*\.bat|RESTORE_STUDENT_LAPTOP\.bat|restore_workstation\.bat|EMERGENCY_UNLOCK\.bat|pre_exam_check\.bat|unlock\.ps1|server_ca\.crt|exam_proctor_agent.*|uai_proctor_agent.*|proctor_agent.*\.py)$' }); if ($rem.Count -eq 0) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }; if (-not (Test-Path -LiteralPath $f)) { break } }"
     )
     exit /b
 )
