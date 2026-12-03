@@ -153,9 +153,12 @@ STATE_DIR="$REAL_HOME/.uai_exam"
 PROFILE_DIR="$STATE_DIR/kiosk_profile"
 run_as_user mkdir -p "$STATE_DIR" 2>/dev/null || mkdir -p "$STATE_DIR"
 if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
-    chown "$REAL_USER" "$STATE_DIR" >/dev/null 2>&1 || true
+    chown -R "$REAL_USER" "$STATE_DIR" >/dev/null 2>&1 || chown "$REAL_USER" "$STATE_DIR" >/dev/null 2>&1 || true
 fi
 chmod 700 "$STATE_DIR"
+if [ "$PLATFORM" = "macos" ] && command -v xattr >/dev/null 2>&1; then
+    xattr -dr com.apple.quarantine "$HERE" >/dev/null 2>&1 || true
+fi
 
 CA_SRC=""
 CA_FROM_BUNDLE=0
@@ -260,6 +263,14 @@ run_agent() {
         "$AGENT_BIN" "$@"
     else
         PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" "$@"
+    fi
+}
+
+run_agent_as_user() {
+    if [ -n "$AGENT_BIN" ]; then
+        run_as_user "$AGENT_BIN" "$@"
+    else
+        run_as_user env PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" "$@"
     fi
 }
 
@@ -484,14 +495,14 @@ cleanup() {
     pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
     # stop the agent: SIGTERM lets it release the keyboard, volume, and Dock/trackpad settings itself
     if [ -n "${AGENT_PROC_MATCH:-}" ]; then
-        if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
+        pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1 || sudo pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1 || true
         _t_wait=0
         while [ "$_t_wait" -lt 40 ]; do
             pgrep -f "$AGENT_PROC_MATCH" >/dev/null 2>&1 || break
             sleep 0.25
             _t_wait=$((_t_wait + 1))
         done
-        if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
+        pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1 || sudo pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1 || true
     fi
     if [ "$PLATFORM" = "linux" ]; then
         sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1 || true
@@ -524,7 +535,7 @@ cleanup() {
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
     rm -f /tmp/uai_exam/finished*.flag >/dev/null 2>&1 || true
     rmdir /tmp/uai_exam >/dev/null 2>&1 || true
-    if [ "$EXAM_LAUNCHED" -eq 1 ]; then
+    if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
         sudo rm -rf "$STATE_DIR" >/dev/null 2>&1 || rm -rf "$STATE_DIR" >/dev/null 2>&1
         for zdir in "$REAL_HOME/Downloads" "$REAL_HOME/Desktop" "$REAL_HOME/Documents" "$HERE" "$(dirname "$HERE")"; do
             [ -d "$zdir" ] && rm -f "$zdir"/UAI_Exam_Kiosk*.zip "$zdir"/Exam_Kiosk*.zip >/dev/null 2>&1 || true
@@ -534,10 +545,10 @@ cleanup() {
             if [ "$POLICY_RESTORE_OK" -eq 1 ]; then
                 case "$HERE" in
                     "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
-                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/Restore_Student_Mac.command "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
                         ;;
                     *)
-                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command "$HERE"/.DS_Store "$HERE"/._* "$HERE"/finished*.flag "$HERE"/*.log >/dev/null 2>&1 || true
+                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/Restore_Student_Mac.command "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command "$HERE"/.DS_Store "$HERE"/._* "$HERE"/finished*.flag "$HERE"/*.log >/dev/null 2>&1 || true
                         rm -rf "$HERE"/__pycache__ >/dev/null 2>&1 || true
                         rmdir "$HERE" >/dev/null 2>&1 || true
                         ;;
@@ -547,7 +558,7 @@ cleanup() {
             fi
         fi
     else
-        echo "[INFO] Preserving installer files and agent log ($STATE_DIR/agent.log) for troubleshooting."
+        echo "[INFO] Preserving installer & restore scripts ($HERE/restore_workstation.sh) and log ($STATE_DIR/agent.log)."
     fi
     echo "[DONE] Workstation unlocked and cleaned up successfully."
 }
@@ -573,7 +584,7 @@ fi
 
 if [ "$PLATFORM" = "macos" ]; then
     IS_TRUSTED="0"
-    run_agent --check-ax >/dev/null 2>&1 && IS_TRUSTED="1"
+    run_agent_as_user --check-ax >/dev/null 2>&1 && IS_TRUSTED="1"
     while [ "$IS_TRUSTED" != "1" ]; do
         echo
         echo "==============================================================================="
@@ -584,7 +595,7 @@ if [ "$PLATFORM" = "macos" ]; then
         printf "  Press Enter after granting Accessibility permission (or Ctrl+C to abort)... "
         read -r _ || exit 130
         IS_TRUSTED="0"
-        run_agent --check-ax >/dev/null 2>&1 && IS_TRUSTED="1"
+        run_agent_as_user --check-ax >/dev/null 2>&1 && IS_TRUSTED="1"
         if [ "$IS_TRUSTED" != "1" ]; then
             echo "[ERROR] Accessibility permission is still NOT granted. Keyboard lock cannot be enforced."
         fi
@@ -595,7 +606,7 @@ fi
 # ---- 10. kiosk browser prep (on macOS, raise Chrome first so agent 2ms guard never penalises launch) ----
 trap '' INT TSTP QUIT   # prevent background Ctrl+C / Ctrl+Z aborts once the kiosk exam starts
 KIOSK_URL="${SERVER_URL}?kiosk=1&lab=${LAB_ID}&roll=${ROLL}"
-rm -rf "$PROFILE_DIR" >/dev/null 2>&1
+rm -rf "$PROFILE_DIR" >/dev/null 2>&1 || sudo rm -rf "$PROFILE_DIR" >/dev/null 2>&1 || true
 run_as_user mkdir -p "$PROFILE_DIR" 2>/dev/null || mkdir -p "$PROFILE_DIR"
 EXTRA_FLAGS=""
 [ "$PLATFORM" = "macos" ] && EXTRA_FLAGS="--use-mock-keychain --password-store=basic"
@@ -603,14 +614,26 @@ EXTRA_FLAGS=""
 [ "$PLATFORM" = "linux" ] && [ -z "${DISPLAY:-}" ] && EXTRA_FLAGS="--password-store=basic --ozone-platform-hint=auto"
 
 _launch_chrome() {
-    # shellcheck disable=SC2086
-    run_as_user "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --disable-extensions \
-        --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
-        --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
-        --autoplay-policy=no-user-gesture-required \
-        --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
-        --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
-        --disable-component-update $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
+    if [ "$PLATFORM" = "macos" ]; then
+        # macOS Chrome 158 ignores true fullscreen under --kiosk; --app=... --start-fullscreen hides tabs, URL bar, Dock, and enters native Space fullscreen.
+        # shellcheck disable=SC2086
+        run_as_user "$BROWSER" --app="$KIOSK_URL" --start-fullscreen --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --noerrdialogs --disable-extensions \
+            --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
+            --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
+            --autoplay-policy=no-user-gesture-required \
+            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
+            --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
+            --disable-component-update $EXTRA_FLAGS >/dev/null 2>&1 &
+    else
+        # shellcheck disable=SC2086
+        run_as_user "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --noerrdialogs --disable-extensions \
+            --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
+            --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
+            --autoplay-policy=no-user-gesture-required \
+            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
+            --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
+            --disable-component-update $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
+    fi
     BROWSER_PID=$!
 }
 
@@ -651,10 +674,15 @@ if [ "$PLATFORM" = "linux" ]; then
             "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} </dev/null >"$STATE_DIR/agent.log" 2>&1 &
     fi
 else
+    # Run the macOS agent inside the active user's Aqua session so Accessibility & EventTap match Terminal/user TCC even if launcher used sudo.
     if [ -n "$AGENT_BIN" ]; then
-        "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
+        run_as_user env "HOME=${REAL_HOME}" "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
+            "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} \
+            >"$STATE_DIR/agent.log" 2>&1 &
     else
-        PYTHONDONTWRITEBYTECODE=1 "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} >"$STATE_DIR/agent.log" 2>&1 &
+        run_as_user env PYTHONDONTWRITEBYTECODE=1 "HOME=${REAL_HOME}" "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
+            "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} \
+            >"$STATE_DIR/agent.log" 2>&1 &
     fi
 fi
 AGENT_PID=$!

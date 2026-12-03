@@ -1568,5 +1568,69 @@ def test_macos_top_bar_pointer_blocking_and_launchservices_snapback():
     assert m_notif.call_count == 1
 
 
+def test_macos_sequential_speech_queue_notch_topbar_and_restore_bundle(tmp_path):
+    """Verify macOS speech executes sequentially without overlap, notched top-bar clamping works, and restore bundle exists."""
+    import threading
+    import time as pytime
+    from unittest import mock
+
+    # 1. Verify PosixWatchdog._speak runs queued messages one-by-one (max_active == 1) in FIFO order
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+    events = []
+    active = 0
+    max_active = 0
+    gate = threading.Lock()
+    done_ev = threading.Event()
+
+    def slow_run(cmd, **kw):
+        nonlocal active, max_active
+        with gate:
+            active += 1
+            max_active = max(max_active, active)
+            events.append(("start", cmd[-1]))
+        pytime.sleep(0.03)
+        with gate:
+            events.append(("end", cmd[-1]))
+            active -= 1
+            if sum(1 for k, _ in events if k == "end") >= 4:
+                done_ev.set()
+        return 0, ""
+
+    with mock.patch.object(px, "IS_MAC", True), mock.patch.object(px, "_run", side_effect=slow_run):
+        wd._speak("Warning 1 of 3: You are trying to switch tabs or windows.", force=True)
+        wd._speak("Warning 2 of 3: You are trying to switch tabs or windows.", force=True)
+        wd._speak("Final warning 3 of 3: You are trying to switch tabs or windows.", force=True)
+        wd._speak("System is locked. Please contact the invigilator.", force=True)
+        assert done_ev.wait(timeout=3.0), f"Timed out waiting for sequential speech: {events}"
+
+    assert max_active == 1, f"Concurrent overlapping native speech detected: {events}"
+    starts = [msg for kind, msg in events if kind == "start"]
+    ends = [msg for kind, msg in events if kind == "end"]
+    assert starts == ends and len(starts) == 4
+    # Strictly start0 -> end0 -> start1 -> end1 ordering
+    for idx in range(0, 8, 2):
+        assert events[idx][0] == "start" and events[idx + 1][0] == "end"
+        assert events[idx][1] == events[idx + 1][1]
+
+    # 2. Notched display trigger_h / clamp_y & Chrome --app --start-fullscreen detection
+    act, nx, ny = px.mac_top_bar_pointer_action(5, 300.0, 20.0, 0.0, 0.0, browser_fg=True, trigger_h=36.0, clamp_y=39.0)
+    assert act == "clamp" and ny == 39.0 and nx == 300.0
+    assert px.mac_top_bar_pointer_action(1, 30.0, 60.0, 0.0, 0.0, browser_fg=True, trigger_h=36.0, clamp_y=39.0)[0] == "block_click"
+    assert px.mac_top_bar_pointer_action(1, 800.0, 50.0, 0.0, 0.0, browser_fg=True, trigger_h=36.0, clamp_y=39.0)[0] == "allow"
+
+    with mock.patch.object(px, "get_process_cmdline", return_value="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --app=http://localhost:8080/?kiosk=1 --start-fullscreen --user-data-dir=/Users/u/.uai_exam/kiosk_profile"):
+        assert px.is_kiosk_chrome_process(1234, "localhost:8080") is True
+
+    # 3. Launcher + packaging include --app=... --start-fullscreen on macOS and Restore_Student_Mac.command
+    launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    packager = (PROJECT_ROOT / "scripts" / "package_kiosk_releases.py").read_text(encoding="utf-8")
+    main_py = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
+    assert '--app="$KIOSK_URL" --start-fullscreen' in launch_sh
+    assert "Restore_Student_Mac.command" in packager
+    assert "Restore_Student_Mac.command" in main_py
+
+
+
 
 

@@ -2292,15 +2292,15 @@ def _posix_instructions(script_name: str, target: str) -> str:
     if target == "macos":
         steps = (
             "1. Extract this zip into a folder (e.g. Downloads or Desktop).\n"
-            f"2. Run the launcher in your normal user Terminal (Chrome stays in your user profile):\n"
+            f"2. Run the launcher in your normal user Terminal (do NOT type 'sudo' upfront; Chrome stays in your user profile):\n"
             f"   - Option A (Terminal): Open Terminal in the extracted folder and run:\n"
             f"     bash ./launch_exam_kiosk.sh   (or: bash ./{script_name})\n"
             f"   - Option B (Finder): Right-click '{script_name}' > Open (first time: confirm Gatekeeper).\n"
-            "3. Enter your Mac administrator password only if prompted for system lockdown hooks.\n"
+            "3. Enter your Mac administrator password only when prompted inside the script for Chrome system policies.\n"
             "4. System Settings > Privacy & Security > Accessibility AND Input Monitoring: enable 'Terminal'.\n"
             "   (The launcher opens this page for you.) The exam cannot start until the agent reports in.\n"
-            "5. After the exam, the kiosk unlocks automatically. To unlock manually, run:\n"
-            "   bash ./restore_workstation.sh\n\n"
+            "5. After the exam, the kiosk unlocks automatically. If a launch fails or gets stuck, recover anytime by running:\n"
+            "   bash ./restore_workstation.sh --force   (or double-click 'Restore_Student_Mac.command')\n\n"
             "Requires: Official Google Chrome (Edge, Opera, Brave, Firefox, and Safari are blocked).\n"
             "The package uses the standalone native agent binary when bundled (falls back to Python 3.8+ if omitted).\n"
         )
@@ -2507,6 +2507,15 @@ def _kiosk_zip(
                 r_info.compress_type = zipfile.ZIP_DEFLATED
                 r_bytes = restore_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").encode("utf-8")
                 zf.writestr(r_info, r_bytes)
+                if target == "macos":
+                    cmd_info = zipfile.ZipInfo("Restore_Student_Mac.command", date_time=time.localtime()[:6])
+                    cmd_info.create_system = 3
+                    cmd_info.external_attr = 0o755 << 16
+                    cmd_info.compress_type = zipfile.ZIP_DEFLATED
+                    zf.writestr(
+                        cmd_info,
+                        b'#!/usr/bin/env bash\ncd "$(dirname "$0")" || exit 1\nbash ./restore_workstation.sh --force\nprintf \'\\nPress Enter to close...\'\nread -r _\n',
+                    )
 
             if posix_bytes:
                 bin_info = zipfile.ZipInfo("exam_proctor_agent", date_time=time.localtime()[:6])

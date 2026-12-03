@@ -112,9 +112,18 @@ FIRST-TIME ACCESSIBILITY & INPUT MONITORING PERMISSIONS:
 
 AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
 - The kiosk window will close and Dock/trackpad/audio settings restore automatically.
-- In case of unexpected termination or power loss, run:
-  bash ./restore_workstation.sh   (or visit '/unlock' on the portal)
+- Note: you do NOT need to type 'sudo' before running the launcher — just run:
+  bash ./launch_exam_kiosk.sh   (it prompts for your Mac password only for Chrome policies).
+- In case of unexpected termination, failed launch, or power loss, run:
+  bash ./restore_workstation.sh --force   (or double-click Restore_Student_Mac.command, or visit '/unlock').
 ==========================================================
+"""
+
+MACOS_RESTORE_COMMAND = """#!/usr/bin/env bash
+cd "$(dirname "$0")" || exit 1
+bash ./restore_workstation.sh --force
+printf '\\nPress Enter to close...'
+read -r _
 """
 
 
@@ -248,6 +257,7 @@ def package_macos(dist_dir: Path):
         _add_file_to_zip(zf, "launch_exam_kiosk.command", command_launcher_lf, is_exec=True)
         _add_file_to_zip(zf, "launch_exam_kiosk.sh", command_launcher_lf, is_exec=True)
         _add_file_to_zip(zf, "restore_workstation.sh", restore_sh_lf, is_exec=True)
+        _add_file_to_zip(zf, "Restore_Student_Mac.command", _normalize_line_endings(MACOS_RESTORE_COMMAND.encode("utf-8"), crlf=False), is_exec=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(MACOS_README.encode("utf-8"), crlf=False))
 
         mac_bin = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent_macos"

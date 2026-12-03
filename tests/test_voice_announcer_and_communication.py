@@ -581,5 +581,13 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     # Windows launcher confirms finished state with server/flag before ever relaunching browser
     assert "api/agent/heartbeat" in win_bat and "exam_finished" in win_bat
 
+    # VoiceAnnouncer queues announcements sequentially rather than interrupting mid-sentence
+    voice_js = (root / "frontend" / "src" / "services" / "voice.js").read_text(encoding="utf-8")
+    assert "this._queue = [];" in voice_js
+    assert "_drainNext()" in voice_js
+    assert "this.synth.cancel()" not in voice_js
+    assert "this._hasAnnouncedLock" in voice_js
+
+
 
 

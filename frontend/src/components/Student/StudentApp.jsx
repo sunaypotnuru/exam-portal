@@ -274,7 +274,9 @@ export default function StudentApp() {
             lock_reason: msg.is_locked ? (msg.lock_reason || prev.lock_reason || '') : '',
           };
         });
-        if (msg.is_locked) voiceAnnouncer.announceQuarantineLock();
+        if (msg.is_locked && !(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
+          voiceAnnouncer.announceQuarantineLock();
+        }
         break;
       }
       case 'slot_updated': {
@@ -305,7 +307,12 @@ export default function StudentApp() {
         break;
       }
       case 'lock':
-      case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
+      case 'locked':
+        applyPatch({ is_locked: true, lock_reason: msg.reason || '' });
+        if (!(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
+          voiceAnnouncer.announceQuarantineLock();
+        }
+        break;
       case 'unlock':
       case 'unlocked':
         applyPatch({ is_locked: false, lock_reason: '' });

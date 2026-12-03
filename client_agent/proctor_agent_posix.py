@@ -37,6 +37,7 @@ import json
 import os
 import platform
 import plistlib
+import queue
 import re
 import select
 import shutil
@@ -1122,7 +1123,11 @@ def is_kiosk_chrome_process(pid: int, server_host: str = "") -> bool:
     tokens = cmd.split()
     if "--incognito" in tokens or "--guest" in tokens:
         return False
-    has_kiosk = "--kiosk" in tokens or any(t.startswith("--kiosk=") for t in tokens)
+    has_kiosk = (
+        "--kiosk" in tokens
+        or any(t.startswith("--kiosk=") for t in tokens)
+        or (any(t.startswith("--app=") for t in tokens) and "--start-fullscreen" in tokens)
+    )
     has_profile = "--user-data-dir=" in cmd and ("kiosk_profile" in cmd or "uai_exam" in cmd)
     if server_host:
         return (has_kiosk or has_profile) and (server_host.lower() in cmd or has_profile)
@@ -2236,35 +2241,102 @@ def mac_top_bar_pointer_action(
     disp_x: float = 0.0,
     disp_y: float = 0.0,
     browser_fg: bool = True,
+    trigger_h: float = 8.0,
+    clamp_y: float = 12.0,
 ) -> Tuple[str, float, float]:
     """Enforce macOS kiosk top-edge barrier: prevent menu-bar/traffic-light reveal & clicks.
 
     Returns `(action, new_x, new_y)` where `action` is `'allow'`, `'clamp'`, or `'block_click'`.
+    `trigger_h` and `clamp_y` adapt dynamically per display (e.g. ~36/39 on notched MacBooks vs 8/12 otherwise).
     """
     if not browser_fg:
         return ("allow", x, y)
     dx = x - disp_x
     dy = y - disp_y
     if etype in (1, 3):  # kCGEventLeftMouseDown / kCGEventRightMouseDown
-        # Block clicks on the top 10px menu bar trigger strip and top-left Close/Min/Zoom traffic-light zone
-        if dy < 10.0 or (dy < 44.0 and 0.0 <= dx < 110.0):
-            return ("block_click", x, disp_y + 52.0)
+        # Block clicks on the menu-bar/notch trigger strip and top-left Close/Min/Zoom traffic-light zone
+        if dy < (trigger_h + 2.0) or (dy < (trigger_h + 36.0) and 0.0 <= dx < 110.0):
+            return ("block_click", x, disp_y + max(clamp_y + 20.0, trigger_h + 40.0))
     elif etype in (5, 6, 7):  # kCGEventMouseMoved / LeftMouseDragged / RightMouseDragged
-        # Keep pointer below the 0..7px screen-top hover zone that slides down macOS fullscreen titlebar & traffic lights
-        if dy < 8.0:
-            return ("clamp", x, disp_y + 12.0)
+        # Keep pointer below the screen-top hover zone that slides down macOS menu bar & window controls
+        if dy < trigger_h:
+            return ("clamp", x, disp_y + clamp_y)
     return ("allow", x, y)
 
 
+def _mac_screen_notch_insets() -> Dict[int, float]:
+    """Map CGDirectDisplayID -> safeAreaInsets.top (points, >=32 on notched MacBooks, 0 otherwise)."""
+    out: Dict[int, float] = {}
+    if not IS_MAC:
+        return out
+    pool = None
+    send_0 = None
+    sel_drain = None
+    try:
+        objc, msg_addr = _mac_objc_runtime()
+        ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
+        sel_drain = objc.sel_registerName(b"drain")
+        send_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        if cls_pool:
+            pool_raw = send_0(cls_pool, objc.sel_registerName(b"alloc"))
+            if pool_raw:
+                pool = send_0(pool_raw, objc.sel_registerName(b"init"))
+        cls_scr = objc.objc_getClass(b"NSScreen")
+        cls_str = objc.objc_getClass(b"NSString")
+        if not cls_scr or not cls_str:
+            return out
+        send_idx = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(msg_addr)
+        send_cnt = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_bool_sel = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_cstr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p)(msg_addr)
+        send_obj = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_u32 = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+
+        class _NSEdgeInsets(ctypes.Structure):
+            _fields_ = [("top", ctypes.c_double), ("left", ctypes.c_double), ("bottom", ctypes.c_double), ("right", ctypes.c_double)]
+
+        send_insets = ctypes.CFUNCTYPE(_NSEdgeInsets, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        sel_safe = objc.sel_registerName(b"safeAreaInsets")
+        sel_resp = objc.sel_registerName(b"respondsToSelector:")
+        screens = send_0(cls_scr, objc.sel_registerName(b"screens"))
+        if not screens:
+            return out
+        key = send_cstr(cls_str, objc.sel_registerName(b"stringWithUTF8String:"), b"NSScreenNumber")
+        cnt = int(send_cnt(screens, objc.sel_registerName(b"count")))
+        for i in range(cnt):
+            scr = send_idx(screens, objc.sel_registerName(b"objectAtIndex:"), i)
+            if not scr:
+                continue
+            desc = send_0(scr, objc.sel_registerName(b"deviceDescription"))
+            num = send_obj(desc, objc.sel_registerName(b"objectForKey:"), key) if desc and key else None
+            did = int(send_u32(num, objc.sel_registerName(b"unsignedIntValue"))) if num else 0
+            top = 0.0
+            if send_bool_sel(scr, sel_resp, sel_safe):
+                ins = send_insets(scr, sel_safe)
+                top = max(0.0, float(ins.top))
+            if did:
+                out[did] = top
+    except Exception:
+        pass
+    finally:
+        if pool and sel_drain:
+            try:
+                ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)(pool, sel_drain)
+            except Exception:
+                pass
+    return out
+
+
 class MacEventTap:
-    EVENT_LEFT_MOUSE_DOWN, EVENT_RIGHT_MOUSE_DOWN = 1, 3
+    EVENT_LEFT_MOUSE_DOWN, EVENT_LEFT_MOUSE_UP = 1, 2
+    EVENT_RIGHT_MOUSE_DOWN, EVENT_RIGHT_MOUSE_UP = 3, 4
     EVENT_MOUSE_MOVED, EVENT_LEFT_MOUSE_DRAGGED, EVENT_RIGHT_MOUSE_DRAGGED = 5, 6, 7
     EVENT_KEY_DOWN, EVENT_KEY_UP, EVENT_SYSTEM_DEFINED = 10, 11, 14
     EVENT_MAGNIFY, EVENT_SWIPE = 30, 31
     TAP_DISABLED_TIMEOUT, TAP_DISABLED_USER = 0xFFFFFFFE, 0xFFFFFFFF
 
     def __init__(self, on_block, is_browser_fg):
-        import queue
         self.on_block, self.is_browser_fg = on_block, is_browser_fg
         self.ok = False
         self._tap = None
@@ -2310,6 +2382,10 @@ class MacEventTap:
         cg_gfx.CGMainDisplayID.restype = ctypes.c_uint32
         cg_gfx.CGDisplayBounds.restype = _CGRect
         cg_gfx.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+        cg_gfx.CGGetActiveDisplayList.restype = ctypes.c_int32
+        cg_gfx.CGGetActiveDisplayList.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]
+        cg_gfx.CGEventCreate.restype = ctypes.c_void_p
+        cg_gfx.CGEventCreate.argtypes = [ctypes.c_void_p]
         cg_gfx.CGEventGetLocation.restype = _CGPoint
         cg_gfx.CGEventGetLocation.argtypes = [ctypes.c_void_p]
         cg_gfx.CGEventSetLocation.restype = None
@@ -2317,12 +2393,51 @@ class MacEventTap:
         cg_gfx.CGWarpMouseCursorPosition.restype = ctypes.c_int32
         cg_gfx.CGWarpMouseCursorPosition.argtypes = [_CGPoint]
 
-        try:
-            disp_bounds = cg_gfx.CGDisplayBounds(cg_gfx.CGMainDisplayID())
-            disp_x = float(disp_bounds.origin.x)
-            disp_y = float(disp_bounds.origin.y)
-        except Exception:
-            disp_x, disp_y = 0.0, 0.0
+        disp_cache: Dict[str, Any] = {"ts": 0.0, "rects": []}
+
+        def _refresh_displays(now: float) -> List[Tuple[float, float, float, float, float, float]]:
+            if disp_cache["rects"] and (now - disp_cache["ts"]) < 1.5:
+                return disp_cache["rects"]
+            rects: List[Tuple[float, float, float, float, float, float]] = []
+            try:
+                insets = _mac_screen_notch_insets()
+                ids = (ctypes.c_uint32 * 16)()
+                cnt = ctypes.c_uint32(0)
+                if cg_gfx.CGGetActiveDisplayList(16, ids, ctypes.byref(cnt)) == 0 and cnt.value > 0:
+                    for idx in range(int(cnt.value)):
+                        did = int(ids[idx])
+                        b = cg_gfx.CGDisplayBounds(did)
+                        notch_top = float(insets.get(did, 0.0))
+                        # On notched displays macOS reveals titlebar/menu at y <= safeAreaInsets.top + 1
+                        trig_h = max(8.0, notch_top + 4.0) if notch_top > 0.0 else 8.0
+                        clamp_off = max(12.0, notch_top + 7.0) if notch_top > 0.0 else 12.0
+                        rects.append((
+                            float(b.origin.x),
+                            float(b.origin.y),
+                            float(b.origin.x + b.size.width),
+                            float(b.origin.y + b.size.height),
+                            trig_h,
+                            clamp_off,
+                        ))
+            except Exception:
+                pass
+            if not rects:
+                try:
+                    b = cg_gfx.CGDisplayBounds(cg_gfx.CGMainDisplayID())
+                    rects.append((float(b.origin.x), float(b.origin.y), float(b.origin.x + b.size.width), float(b.origin.y + b.size.height), 8.0, 12.0))
+                except Exception:
+                    rects.append((0.0, 0.0, 9999.0, 9999.0, 8.0, 12.0))
+            disp_cache["rects"] = rects
+            disp_cache["ts"] = now
+            return rects
+
+        def _display_params_for(px: float, py: float) -> Tuple[float, float, float, float]:
+            rects = _refresh_displays(time.monotonic())
+            for x0, y0, x1, y1, th, cy in rects:
+                if x0 <= px <= x1 and y0 <= py <= y1:
+                    return (x0, y0, th, cy)
+            x0, y0, _x1, _y1, th, cy = rects[0]
+            return (x0, y0, th, cy)
 
         cf.CFMachPortCreateRunLoopSource.restype = ctypes.c_void_p
         cf.CFMachPortCreateRunLoopSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
@@ -2332,8 +2447,10 @@ class MacEventTap:
         cf.CFRunLoopStop.restype = None
         cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
         cf.CFRunLoopRunInMode.restype = ctypes.c_int32
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
         modes = ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes")
         keycode_field = 9  # kCGKeyboardEventKeycode
+        swallow_next_mouse_up: Dict[int, bool] = {1: False, 3: False}
 
         def _drain_blocks():
             while True:
@@ -2348,7 +2465,14 @@ class MacEventTap:
         def tap_cb(_proxy, etype, event, _refcon):
             try:
                 if etype in (self.TAP_DISABLED_TIMEOUT, self.TAP_DISABLED_USER):
-                    cg.CGEventTapEnable(self._tap, True)
+                    if self.ok and self._tap and running():
+                        cg.CGEventTapEnable(self._tap, True)
+                    return event
+                if etype in (self.EVENT_LEFT_MOUSE_UP, self.EVENT_RIGHT_MOUSE_UP):
+                    down_type = self.EVENT_LEFT_MOUSE_DOWN if etype == self.EVENT_LEFT_MOUSE_UP else self.EVENT_RIGHT_MOUSE_DOWN
+                    if swallow_next_mouse_up.get(down_type):
+                        swallow_next_mouse_up[down_type] = False
+                        return None
                     return event
                 if etype in (
                     self.EVENT_MOUSE_MOVED,
@@ -2358,8 +2482,9 @@ class MacEventTap:
                     self.EVENT_RIGHT_MOUSE_DOWN,
                 ):
                     loc = cg_gfx.CGEventGetLocation(event)
+                    dx0, dy0, trig_h, clamp_off = _display_params_for(float(loc.x), float(loc.y))
                     act, nx, ny = mac_top_bar_pointer_action(
-                        etype, float(loc.x), float(loc.y), disp_x, disp_y, self.is_browser_fg()
+                        etype, float(loc.x), float(loc.y), dx0, dy0, self.is_browser_fg(), trig_h, clamp_off
                     )
                     if act == "clamp":
                         pt = _CGPoint(nx, ny)
@@ -2367,6 +2492,7 @@ class MacEventTap:
                         cg_gfx.CGWarpMouseCursorPosition(pt)
                         return event
                     if act == "block_click":
+                        swallow_next_mouse_up[etype] = True
                         pt = _CGPoint(nx, ny)
                         cg_gfx.CGWarpMouseCursorPosition(pt)
                         self._block_q.put((
@@ -2377,17 +2503,30 @@ class MacEventTap:
                         return None
                     return event
                 if etype == self.EVENT_SYSTEM_DEFINED:
+                    pool = None
                     try:
                         objc, msg_addr = _mac_objc_runtime()
+                        fn_ev = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+                        fn_sub = ctypes.CFUNCTYPE(ctypes.c_short, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+                        fn_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+                        fn_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+                        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
+                        if cls_pool:
+                            praw = fn_0(cls_pool, objc.sel_registerName(b"alloc"))
+                            pool = fn_0(praw, objc.sel_registerName(b"init")) if praw else None
                         cls_nsevent = objc.objc_getClass(b"NSEvent")
                         sel_with_cg = objc.sel_registerName(b"eventWithCGEvent:")
                         sel_subtype = objc.sel_registerName(b"subtype")
-                        fn_ev = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
-                        fn_sub = ctypes.CFUNCTYPE(ctypes.c_short, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
                         ns_ev = fn_ev(cls_nsevent, sel_with_cg, event) if cls_nsevent else None
                         subtype = int(fn_sub(ns_ev, sel_subtype)) if ns_ev else 8
                     except Exception:
                         subtype = 8
+                    finally:
+                        if pool:
+                            try:
+                                fn_void(pool, objc.sel_registerName(b"drain"))
+                            except Exception:
+                                pass
                     if subtype == 8:
                         self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
                         return None
@@ -2412,18 +2551,37 @@ class MacEventTap:
             (1 << self.EVENT_KEY_DOWN)
             | (1 << self.EVENT_SYSTEM_DEFINED)
             | (1 << self.EVENT_LEFT_MOUSE_DOWN)
+            | (1 << self.EVENT_LEFT_MOUSE_UP)
             | (1 << self.EVENT_RIGHT_MOUSE_DOWN)
+            | (1 << self.EVENT_RIGHT_MOUSE_UP)
             | (1 << self.EVENT_MOUSE_MOVED)
             | (1 << self.EVENT_LEFT_MOUSE_DRAGGED)
             | (1 << self.EVENT_RIGHT_MOUSE_DRAGGED)
         )
         gesture_mask = base_mask | (1 << self.EVENT_SWIPE) | (1 << self.EVENT_MAGNIFY)
-        # kCGSessionEventTap=1, kCGHeadInsertEventTap=0, kCGEventTapOptionDefault=0 (active: may swallow events)
-        self._tap = cg.CGEventTapCreate(1, 0, 0, gesture_mask, self._cb, None)
-        if not self._tap:
-            self._tap = cg.CGEventTapCreate(1, 0, 0, base_mask, self._cb, None)
+        # Prefer kCGHIDEventTap=0 (intercepts top-edge pointer before WindowServer hover reveals),
+        # falling back to kCGSessionEventTap=1 if HID tap is unavailable.
+        for tap_loc in (0, 1):
+            for mask in (gesture_mask, base_mask):
+                self._tap = cg.CGEventTapCreate(tap_loc, 0, 0, mask, self._cb, None)
+                if self._tap:
+                    break
+            if self._tap:
+                break
         if not self._tap:
             return "CGEventTapCreate failed - grant Accessibility (and Input Monitoring) permission to Terminal/Python in System Settings > Privacy & Security"
+        # Ensure cursor does not start parked inside the top-bar hover strip when fullscreen kiosk opens
+        try:
+            if self.is_browser_fg():
+                probe = cg_gfx.CGEventCreate(None)
+                if probe:
+                    loc = cg_gfx.CGEventGetLocation(probe)
+                    cf.CFRelease(probe)
+                    dx0, dy0, trig_h, clamp_off = _display_params_for(float(loc.x), float(loc.y))
+                    if (float(loc.y) - dy0) < trig_h:
+                        cg_gfx.CGWarpMouseCursorPosition(_CGPoint(float(loc.x), dy0 + clamp_off))
+        except Exception:
+            pass
         source = cf.CFMachPortCreateRunLoopSource(None, self._tap, 0)
         loop = cf.CFRunLoopGetCurrent()
         self._loop = loop
@@ -2447,15 +2605,33 @@ class MacEventTap:
         except Exception:
             pass
         if self._tap:
+            tap_ref = self._tap
+            self._tap = None
             try:
                 cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
-                cg.CGEventTapEnable(self._tap, False)
+                cg.CGEventTapEnable.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+                cg.CGEventTapEnable.restype = None
+                cg.CGEventTapEnable(tap_ref, False)
+                inv_fn = getattr(self._cf, "CFMachPortInvalidate", None) if self._cf else None
+                if callable(inv_fn):
+                    try:
+                        inv_fn.argtypes = [ctypes.c_void_p]
+                        inv_fn.restype = None
+                    except Exception:
+                        pass
+                    inv_fn(tap_ref)
             except Exception:
                 pass
-            self._tap = None
         if self._cf and self._loop:
             try:
-                self._cf.CFRunLoopStop(self._loop)
+                stop_fn = getattr(self._cf, "CFRunLoopStop", None)
+                if callable(stop_fn):
+                    try:
+                        stop_fn.argtypes = [ctypes.c_void_p]
+                        stop_fn.restype = None
+                    except Exception:
+                        pass
+                    stop_fn(self._loop)
             except Exception:
                 pass
 
@@ -2680,6 +2856,10 @@ def _make_watchdog_class():
             self._kbd_ok = False
             self._kbd_error = ""
             self._speech_last = 0.0
+            self._speech_queue: "queue.Queue[List[str]]" = queue.Queue()
+            self._speech_queued_texts: Set[str] = set()
+            self._speech_lock = threading.RLock()
+            self._speech_thread: Optional[threading.Thread] = None
             self._clip_tool = self._pick_clip_tool()
             self._tap: Optional[MacEventTap] = None
             self._guard: Optional[LinuxKeyboardGuard] = None
@@ -2690,7 +2870,7 @@ def _make_watchdog_class():
             self._mac_switch_last_ts: float = 0.0
             self._mac_switch_locked: bool = False
             self._mac_browser_seen: bool = False
-            self._mac_grace_deadline: float = time.monotonic() + 12.0
+            self._mac_grace_deadline: float = time.monotonic() + 25.0
             self._last_chrome_win_check_ts: float = 0.0
             self._last_clip_async_ts: float = 0.0
             self._kiosk_chrome_pid: Optional[int] = None
@@ -2818,6 +2998,22 @@ def _make_watchdog_class():
             if IS_MAC and warn_text:
                 self._speak(warn_text)
 
+        def _drain_speech_queue(self) -> None:
+            """Speak queued native TTS alerts strictly sequentially (one finishes before next begins)."""
+            while True:
+                with self._speech_lock:
+                    try:
+                        cmd = self._speech_queue.get_nowait()
+                    except queue.Empty:
+                        self._speech_thread = None
+                        return
+                    if cmd:
+                        self._speech_queued_texts.discard(cmd[-1])
+                try:
+                    _run(cmd, timeout=12, as_user=True)
+                except Exception:
+                    pass
+
         def _speak(self, text: str, force: bool = False) -> None:
             low = (text or "").lower()
             is_lock = "locked" in low
@@ -2828,29 +3024,41 @@ def _make_watchdog_class():
                 )
                 if not (is_lock or is_switch_warn):
                     return
+                tool = ["say"]
+                throttle_s = 2.0
+            else:
+                if not is_lock:
+                    return
+                tool = next(([t] for t in ("spd-say", "espeak-ng", "espeak") if _have(t)), None)
+                if not tool:
+                    return
+                throttle_s = 4.0
+
+            start_thread: Optional[threading.Thread] = None
+            with self._speech_lock:
                 if is_lock and not force and getattr(self, "_has_announced_lock", False):
                     return
                 if is_lock:
                     self._has_announced_lock = True
                 now = time.time()
-                if not force and (now - self._speech_last < 2.0):
+                if not force and (now - self._speech_last < throttle_s):
+                    return
+                if text in self._speech_queued_texts:
+                    return
+                # Cap non-lock backlog so old warnings never pile up indefinitely
+                if not is_lock and self._speech_queue.qsize() >= 3:
                     return
                 self._speech_last = now
-                tool = ["say"]
-            else:
-                if not is_lock:
-                    return
-                if not force and getattr(self, "_has_announced_lock", False):
-                    return
-                self._has_announced_lock = True
-                now = time.time()
-                if not force and (now - self._speech_last < 4.0):
-                    return
-                self._speech_last = now
-                tool = next(([t] for t in ("spd-say", "espeak-ng", "espeak") if _have(t)), None)
-                if not tool:
-                    return
-            threading.Thread(target=_run, args=(tool + [text],), kwargs={"timeout": 8, "as_user": True}, daemon=True).start()
+                self._speech_queued_texts.add(text)
+                self._speech_queue.put(tool + [text])
+                alive = self._speech_thread is not None and bool(
+                    getattr(self._speech_thread, "is_alive", lambda: False)()
+                )
+                if not alive:
+                    start_thread = threading.Thread(target=self._drain_speech_queue, daemon=True, name="posix-speech-worker")
+                    self._speech_thread = start_thread
+            if start_thread is not None:
+                start_thread.start()
 
         def capture_webcam_frame(self) -> Optional[bytes]:
             frame = super().capture_webcam_frame()

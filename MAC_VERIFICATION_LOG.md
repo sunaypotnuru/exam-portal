@@ -234,3 +234,34 @@ Run these final interactive checks as a real student on a dedicated test Mac (se
   - `arch -arm64` `--preflight-check` (`0`), Rosetta 2 `arch -x86_64` `--preflight-check` (`0`), background-thread `TextEdit -> Google Chrome` snapback (`BG_THREAD_INSTANT_SNAPBACK` passed), stuck-Trackpad recovery via `restore_workstation.sh` (`tp=1`, `mcx=1` cleared), `release-assets/UAI_Exam_Kiosk_macOS.zip` (`15,016,021` bytes served live via Docker `/api/kiosk/download.zip?os=macos` with exact binary SHA-256 `d422c475...`).
   - **Host `pytest` (`tests`):** **`703 passed, 26 skipped, 0 failed`** (`153.51s`).
   - **Docker Linux `pytest` (`uai-exam-server` `/app/tests`):** **`710 passed, 19 skipped, 0 failed`** (`154.76s`).
+
+---
+
+## 8. Chrome Kiosk, Top-Bar Notch Blocking, Sequential Voice & Restore UX Audit (2026-12-04 00:05 IST)
+
+- **Root Causes Diagnosed Live on Apple Silicon M2 (`macOS 26.6.2`, Chrome `158.0.8127.89`):**
+  1. **Chrome `--kiosk` Ignored Fullscreen on macOS (`(22, 55, 1200x817)`):**
+     - Chrome 158 on macOS ignores `--kiosk` fullscreen and opens a standard `1200x817` window with traffic lights + menu bar visible.
+     - Launching macOS Chrome with `--app="$KIOSK_URL" --start-fullscreen --noerrdialogs` enters true macOS native fullscreen `(0, 33, 1470x923)` with zero tab strip and zero address bar.
+  2. **Notched Top-Edge Slide-Down Menu Bar & `MacEventTap.close()` ARM64 `SIGSEGV`:**
+     - On M2 MacBook Air (`NSScreen.safeAreaInsets.top == 32.0`, menu bar height `33.0`), macOS slides down Control Centre + Chrome's `(0, 33, 1470, 32)` Red/Yellow/Green titlebar whenever cursor `y <= 33.0`. The previous static `dy < 8.0 -> 12.0` clamp remained inside the notch reveal zone, did not support multi-display bounds, and tapped `kCGSessionEventTap=1`.
+     - `MacEventTap.close()` previously opened a fresh `ctypes.CDLL` handle without `argtypes`, truncating `tap_ref` on 64-bit ARM64 (`SIGSEGV` exit `139`, causing `"Python quit unexpectedly"` on tap teardown) and accessed `self._tap` inside `TAP_DISABLED_USER` after clearing it.
+  3. **Simultaneous Overlapping Voice Warnings:**
+     - `PosixWatchdog._speak()` spawned concurrent daemon `say` threads with no queue (`force=True` warnings spoke on top of each other), and browser `VoiceAnnouncer.speak()` (`frontend/src/services/voice.js`) called `this.synth.cancel()` mid-sentence and spoke alongside macOS `say` on lock events.
+  4. **Launch (`sudo`/UID) & Failed-Launch Restore UX:**
+     - If launched with `sudo bash ./launch_exam_kiosk.sh`, the macOS agent previously ran as `root` outside the Aqua GUI session (mismatching user Accessibility TCC & leaving root-owned state/profile locks), and `cleanup()` deleted `restore_workstation.sh` on 5-crash exit (`FAST_FAILS -ge 5`).
+- **Implemented Fixes:**
+  1. **`client_agent/proctor_agent_posix.py`:**
+     - Added `_mac_screen_notch_insets()` + dynamic active-display tracking (`CGGetActiveDisplayList` + per-display `safeAreaInsets.top`) passing `(trigger_h=36.0, clamp_y=39.0)` on notched displays and `(8.0, 12.0)` otherwise, installed `MacEventTap` at `kCGHIDEventTap=0` (session `1` fallback), swallowed paired `MouseUp` after blocked clicks, warped initial cursor out of top edge, wrapped `NSEvent` in `NSAutoreleasePool`, fixed `MacEventTap.close()` ARM64 `argtypes` + `TAP_DISABLED_USER` guard, added `--app=...+--start-fullscreen` in `is_kiosk_chrome_process`, extended startup grace deadline to `25s`, and replaced concurrent `say` threads in `PosixWatchdog._speak()` with a strict sequential FIFO worker (`_speech_queue`, `RLock`, `_drain_speech_queue`).
+  2. **`frontend/src/services/voice.js`, `StudentApp.jsx`, `StudentMCQView.jsx`:**
+     - Replaced `synth.cancel()` in `VoiceAnnouncer` with sequential FIFO queue `_queue` + `_drainNext()` and `_hasAnnouncedLock` lock dedup (reset on `uai:unlock`); gated `announceQuarantineLock()` when macOS native `say` is online (`!(isMac() && window.__uaiAgentOnline)`).
+  3. **`launch_exam_kiosk.sh`, `restore_workstation.sh`, `scripts/package_kiosk_releases.py`, `backend/main.py`, `PreExamBriefing.jsx`, `UnlockPortal.jsx`:**
+     - Switched macOS Chrome launch to `--app="$KIOSK_URL" --start-fullscreen --noerrdialogs` (keeping Linux `--kiosk`), ensured macOS agent/`--check-ax` execute inside `run_as_user` (`launchctl asuser`), stripped `com.apple.quarantine` in `$HERE`, fixed `PROFILE_DIR` root-leftover cleanup, preserved recovery scripts if `FAST_FAILS -ge 5`, added distributed Multitouch notifications in `restore_workstation.sh` fallback, bundled double-clickable `Restore_Student_Mac.command` (`bash ./restore_workstation.sh --force`) into `UAI_Exam_Kiosk_macOS.zip` & backend ZIP generator, and clarified non-`sudo` launch + restore instructions.
+- **Post-Final-Edit Build & Verification:**
+  - `bash -n` (`4` scripts): exit `0`; `oxlint`: `0` warnings/`0` errors; `vite build`: `2.12s`.
+  - `client_agent/dist/exam_proctor_agent_macos`: `Mach-O universal binary` (`x86_64 arm64`), **`14,987,984`** bytes, SHA-256 **`7ec90945ac8e979cb51a3de8fc475889d4d88ef99fe5474b7fdb8fa31ffbe44a`**.
+  - Native `arm64 --preflight-check` (`0`), Rosetta 2 `arch -x86_64 --preflight-check` (`0`), `release-assets/UAI_Exam_Kiosk_macOS.zip` (`14,756,103` bytes), live Docker `/api/kiosk/download.zip?os=macos` verified matching `7ec90945...` + `Restore_Student_Mac.command`.
+  - Live M2 Chrome `--app=http://localhost:8080/?kiosk=1 --start-fullscreen --noerrdialogs` + real `MacEventTap`: `_mac_screen_notch_insets` returned `{1: 32.0}`, hovering `y = 35, 25, 10, 0` kept top toolbar & Control Centre hidden (`alpha = 0.0`), and teardown exited `0` cleanly with zero crash.
+  - **Host `pytest` (`tests`):** **`704 passed, 26 skipped, 0 failed`** (`160.31s`).
+  - **Docker Linux `pytest` (`TMPDIR=/app/.test_tmp` on executable `/app`):** **`696 passed, 34 skipped, 0 failed`** (`119.17s`).
+  - *(Local work ready; NOT pushed to `origin/main` yet per user request.)*

@@ -71,7 +71,7 @@ export default function UnlockPortal() {
   };
 
   const handleCopyCommand = async () => {
-    const cmd = 'chmod +x restore_workstation.sh && ./restore_workstation.sh';
+    const cmd = 'bash ./restore_workstation.sh --force';
     let ok = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -829,7 +829,7 @@ export default function UnlockPortal() {
                       gap: 8,
                     }}
                   >
-                    <span>chmod +x restore_workstation.sh && ./restore_workstation.sh</span>
+                    <span>bash ./restore_workstation.sh --force</span>
                     <button
                       type="button"
                       onClick={handleCopyCommand}

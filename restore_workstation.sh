@@ -242,6 +242,11 @@ if [ "$OS_NAME" = "Darwin" ]; then
         if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
             run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
         fi
+        # Broadcast DistributedNotificationCenter gesture reload so System Settings / WindowServer sync immediately
+        for _py in /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /Library/Frameworks/Python.framework/Versions/3.*/bin/python3; do
+            [ -x "$_py" ] || continue
+            run_as_user "$_py" -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); cf.CFNotificationCenterGetDistributedCenter.restype=ctypes.c_void_p; cf.CFNotificationCenterPostNotification.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_bool]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; dc=cf.CFNotificationCenterGetDistributedCenter(); [cf.CFNotificationCenterPostNotification(dc,cf.CFStringCreateWithCString(None,n,0x08000100),None,None,True) for n in (b'com.apple.trackpad.gesturesChanged',b'com.apple.trackpad.behaviorChanged',b'com.apple.MultitouchSupport.HIDDriver.prefsChanged',b'com.apple.BezelServices.BMTrackpadPreferencesChanged') if dc]" >/dev/null 2>&1 && break || true
+        done
     fi
     [ "$POLICY_RESTORE_RC" -eq 0 ] || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
     sudo security remove-trusted-cert -d "$REAL_HOME/.uai_exam/server_ca.crt" >/dev/null 2>&1 || true

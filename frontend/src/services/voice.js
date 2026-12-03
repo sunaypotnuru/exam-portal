@@ -18,6 +18,15 @@ class VoiceAnnouncer {
     this._hasAnnouncedLock = false;
     this._pendingSpeech = null;
     this._retryTimer = null;
+    this._queue = [];
+    this._safetyDrainTimer = null;
+    this.currentUtterance = null;
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('uai:unlock', () => {
+        this._hasAnnouncedLock = false;
+      });
+    }
 
     if (this.synth) {
       this.loadVoices();
@@ -149,20 +158,53 @@ class VoiceAnnouncer {
     }
 
     // Play attention chime only when announcement passes throttle check
+    if (!this.synth) {
+      this.playChime(chimeFreq, 0.22, 'triangle');
+      return;
+    }
+
+    const cleanText = String(text).trim();
+    const currentlySpeaking = Boolean(this.currentUtterance || this.synth.speaking || this.synth.pending);
+    if (currentlySpeaking) {
+      if (this.currentUtterance?.text === cleanText || this._queue.some((q) => q.text === cleanText)) {
+        return;
+      }
+      // Cap non-critical queue depth so announcements never lag indefinitely
+      if (this._queue.length < 5) {
+        this._queue.push({ text: cleanText, chimeFreq });
+      }
+      return;
+    }
+
     this.playChime(chimeFreq, 0.22, 'triangle');
+    this._startUtterance(cleanText, chimeFreq, now);
+  }
 
-    if (!this.synth) return;
+  _clearTimers() {
+    if (this._retryTimer) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+    if (this._safetyDrainTimer) {
+      clearTimeout(this._safetyDrainTimer);
+      this._safetyDrainTimer = null;
+    }
+  }
 
+  _drainNext() {
+    this._clearTimers();
+    if (!this._queue.length || !this.synth) return;
+    if (this.currentUtterance || this.synth.speaking || this.synth.pending) return;
+    const nextItem = this._queue.shift();
+    if (!nextItem) return;
+    this.playChime(nextItem.chimeFreq, 0.22, 'triangle');
+    this._startUtterance(nextItem.text, nextItem.chimeFreq, Date.now());
+  }
+
+  _startUtterance(text, chimeFreq, now) {
     try {
       if (typeof this.synth.resume === 'function') this.synth.resume();
-      const wasBusy = Boolean(this.synth.speaking || this.synth.pending);
-      if (wasBusy) {
-        this.synth.cancel();
-      }
-      if (this._retryTimer) {
-        clearTimeout(this._retryTimer);
-        this._retryTimer = null;
-      }
+      this._clearTimers();
 
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = 1.0;
@@ -174,11 +216,18 @@ class VoiceAnnouncer {
         window.__uaiCurrentUtterance = utterance;
       }
       let started = false;
+      let settled = false;
       const clearRefs = () => {
         if (this.currentUtterance === utterance) this.currentUtterance = null;
         if (typeof window !== 'undefined' && window.__uaiCurrentUtterance === utterance) {
           window.__uaiCurrentUtterance = null;
         }
+      };
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearRefs();
+        this._drainNext();
       };
       utterance.onstart = () => {
         started = true;
@@ -186,14 +235,14 @@ class VoiceAnnouncer {
       };
       utterance.onend = () => {
         this._pendingSpeech = null;
-        clearRefs();
+        finish();
       };
       utterance.onerror = (ev) => {
-        clearRefs();
         const err = ev?.error || '';
-        if (!started && (err === 'not-allowed' || err === 'interrupted')) {
+        if (!started && err === 'not-allowed') {
           this._pendingSpeech = { text, chimeFreq };
         }
+        finish();
       };
 
       if (this.voices.length === 0) {
@@ -210,29 +259,30 @@ class VoiceAnnouncer {
       }
 
       this.lastSpokenAt = now;
-      const dispatchSpeak = () => {
-        try {
-          if (this.currentUtterance === utterance) {
-            this.synth.speak(utterance);
-            if (typeof this.synth.resume === 'function') this.synth.resume();
-          }
-        } catch { /* ignore */ }
-      };
-      if (wasBusy) {
-        setTimeout(dispatchSpeak, 60);
-      } else {
-        dispatchSpeak();
-      }
+      try {
+        if (this.currentUtterance === utterance) {
+          this.synth.speak(utterance);
+          if (typeof this.synth.resume === 'function') this.synth.resume();
+        }
+      } catch { /* ignore */ }
+
       // Retry once if browser was busy switching fullscreen / loading voices and never started speaking
       this._retryTimer = setTimeout(() => {
         this._retryTimer = null;
-        if (!started && this.currentUtterance === utterance && this.synth && !this.synth.speaking) {
+        if (!started && !settled && this.currentUtterance === utterance && this.synth && !this.synth.speaking) {
           try {
             if (typeof this.synth.resume === 'function') this.synth.resume();
             this.synth.speak(utterance);
           } catch { /* ignore */ }
         }
       }, 650);
+
+      // Guard against browser engines that occasionally omit onend so queued items never freeze
+      this._safetyDrainTimer = setTimeout(() => {
+        if (!settled && this.currentUtterance === utterance && (!this.synth || (!this.synth.speaking && !this.synth.pending))) {
+          finish();
+        }
+      }, 15000);
     } catch (e) {
       console.warn('Voice announcement error:', e);
     }
@@ -281,6 +331,8 @@ class VoiceAnnouncer {
   }
 
   announceQuarantineLock() {
+    if (this._hasAnnouncedLock) return;
+    this._hasAnnouncedLock = true;
     this.speak('Your examination workstation is locked. Please contact the invigilator.', true, 440);
   }
 }

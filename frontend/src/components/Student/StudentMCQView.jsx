@@ -8,7 +8,7 @@ import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import LockdownOverlay from './LockdownOverlay';
 import useProctoring from '../../hooks/useProctoring';
-import { studentApi } from '../../services/api';
+import { studentApi, isMac } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
 
@@ -145,7 +145,9 @@ export default function StudentMCQView({
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onThresholdExceeded: (reason) => {
-      voiceAnnouncer.announceQuarantineLock();
+      if (!(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
+        voiceAnnouncer.announceQuarantineLock();
+      }
       setState((prev) => ({
         ...prev,
         is_locked: true,
@@ -154,7 +156,7 @@ export default function StudentMCQView({
     },
     onServerResult: (res) => {
       if (!res || res.throttled) return;
-      if (res.is_locked) {
+      if (res.is_locked && !(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
         voiceAnnouncer.announceQuarantineLock();
       }
       setState((prev) => ({
