@@ -1,12 +1,13 @@
 # ===============================================================================
 # ExamProctor v1.0 - Enterprise CI/CD Pipeline
 # ===============================================================================
-# Architecture & Responsibilities:
-# 1. Frontend: Node.js 20 build, lint, and distribution verification
-# 2. Backend Matrix: Python 3.12 across ubuntu-latest, windows-latest, macos-latest
-# 3. Docker Verification: Multi-stage container build & runtime healthcheck validation
-# 4. Release Assets: Windows (bat/exe/zip), Linux (sh/zip), macOS (command/zip)
-# 5. Release Publisher: Automated GitHub Release creation on semver tags
+# Compute-Budget Aware Architecture:
+# 1. Change Detection: Runs expensive macOS (10x) & Windows (2x) matrices only on
+#    PRs, release tags (v*), manual dispatch, or cross-platform/agent changes.
+# 2. Frontend: Node.js 22 lint, hook validation, unit tests, and Vite bundle.
+# 3. Backend Matrix: Python 3.12 (ubuntu-latest always; windows/macos gated).
+# 4. Docker Verification: Buildx GHA-cached container + GPU compose/runtime checks.
+# 5. Native Agents & Release Assets: Windows/Linux/macOS binaries & ZIP bundles.
 # ===============================================================================
 
 name: CI/CD Pipeline
@@ -20,6 +21,7 @@ on:
       - 'docs/**'
       - '.vscode/**'
       - 'screenshots/**'
+      - 'release-assets/**'
   pull_request:
     branches: [main, master, develop]
     paths-ignore:
@@ -27,6 +29,7 @@ on:
       - 'docs/**'
       - '.vscode/**'
       - 'screenshots/**'
+      - 'release-assets/**'
   workflow_dispatch:
     inputs:
       run_docker_verification:
@@ -34,10 +37,15 @@ on:
         required: false
         type: boolean
         default: true
+      full_os_matrix:
+        description: 'Run full Linux + Windows + macOS test & agent build matrix'
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: write
@@ -46,21 +54,80 @@ permissions:
 
 jobs:
   # =============================================================================
+  # 0. FAST PREFLIGHT / COMPUTE-BUDGET GATE
+  # =============================================================================
+  detect-changes:
+    name: Detect Scope & Compute Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_cross_os: ${{ steps.scope.outputs.run_cross_os }}
+      run_agent_builds: ${{ steps.scope.outputs.run_agent_builds }}
+      test_os_matrix: ${{ steps.scope.outputs.test_os_matrix }}
+
+    steps:
+      - name: Checkout git history for diff
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine minimal required matrix scope
+        id: scope
+        run: |
+          RUN_CROSS_OS="false"
+          RUN_AGENTS="false"
+
+          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
+            RUN_CROSS_OS="true"
+            RUN_AGENTS="true"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.full_os_matrix }}" = "true" ]; then
+            RUN_CROSS_OS="true"
+            RUN_AGENTS="true"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            RUN_CROSS_OS="true"
+          fi
+
+          CHANGED_FILES=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED_FILES=$(git diff --name-only "origin/${{ github.base_ref }}" "${{ github.sha }}" 2>/dev/null || true)
+          elif [ "${{ github.event.before }}" != "" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${{ github.event.before }}" 2>/dev/null; then
+            CHANGED_FILES=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)
+          else
+            CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
+          fi
+
+          if echo "$CHANGED_FILES" | grep -qE '^(client_agent/|build_agent|launch_exam_kiosk|restore_workstation|RESTORE_STUDENT_LAPTOP|scripts/package_kiosk_releases\.py|backend/requirements\.txt|\.github/workflows/ci\.yml)'; then
+            RUN_CROSS_OS="true"
+            RUN_AGENTS="true"
+          fi
+
+          if [ "$RUN_CROSS_OS" = "true" ]; then
+            MATRIX='["ubuntu-latest","windows-latest","macos-latest"]'
+          else
+            MATRIX='["ubuntu-latest"]'
+          fi
+
+          echo "run_cross_os=$RUN_CROSS_OS" >> "$GITHUB_OUTPUT"
+          echo "run_agent_builds=$RUN_AGENTS" >> "$GITHUB_OUTPUT"
+          echo "test_os_matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "Detected scope: cross_os=$RUN_CROSS_OS, agent_builds=$RUN_AGENTS, matrix=$MATRIX"
+
+  # =============================================================================
   # 1. FRONTEND BUILD & TEST JOB
   # =============================================================================
   frontend-build-test:
-    name: Frontend Build & Test (Node.js 20)
+    name: Frontend Build & Test (Node.js 22)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -73,6 +140,10 @@ jobs:
         working-directory: frontend
         run: |
           npm run lint
+
+      - name: Validate React hook imports
+        run: |
+          python3 tests/validate_frontend_and_system.py
 
       - name: Run frontend unit tests
         working-directory: frontend
@@ -107,12 +178,12 @@ jobs:
   backend-matrix-test:
     name: Backend Tests (${{ matrix.os }} · Python 3.12)
     runs-on: ${{ matrix.os }}
-    needs: [frontend-build-test]
+    needs: [detect-changes, frontend-build-test]
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJson(needs.detect-changes.outputs.test_os_matrix) }}
 
     env:
       DB_BACKEND: sqlite
@@ -138,6 +209,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
 
       - name: Upgrade pip & build tools
         run: |
@@ -146,7 +218,7 @@ jobs:
       - name: Install backend requirements
         run: |
           pip install -r backend/requirements.txt
-          pip install pytest-xdist pytest-cov
+          pip install pytest-xdist pytest-cov httpx
 
       - name: Install platform-specific build tooling (Windows)
         if: runner.os == 'Windows'
@@ -161,7 +233,7 @@ jobs:
             --ignore=tests/test_docker_comprehensive.py \
             --ignore=tests/test_docker_privilege_and_runtime.py \
             --ignore=tests/test_client_agent_and_scripts.py \
-            -v --tb=short --junitxml=test-results-${{ runner.os }}.xml
+            -q --tb=short --junitxml=test-results-${{ runner.os }}.xml
 
       - name: Run comprehensive pytest suite (Windows)
         if: runner.os == 'Windows'
@@ -169,7 +241,7 @@ jobs:
           python -m pytest tests/ `
             --ignore=tests/test_docker_comprehensive.py `
             --ignore=tests/test_docker_privilege_and_runtime.py `
-            -v --tb=short --junitxml=test-results-${{ runner.os }}.xml
+            -q --tb=short --junitxml=test-results-${{ runner.os }}.xml
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -179,7 +251,7 @@ jobs:
           path: |
             test-results-*.xml
             backend/test-results-*.xml
-          retention-days: 14
+          retention-days: 7
 
   # =============================================================================
   # 3. DOCKER BUILD & CONTAINER VERIFICATION JOB
@@ -194,6 +266,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate GPU Docker Compose configuration
+        run: |
+          EXAM_HMAC_SECRET=ci-dummy-hmac APP_SECRET_KEY=ci-dummy-app MYSQL_ROOT_PASSWORD=ci-mysql POSTGRES_PASSWORD=ci-pg \
+            docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -242,30 +319,32 @@ jobs:
             docker logs examproctor-verify || true
             exit 1
           fi
-          # Direct HTTP check to ensure endpoint responsiveness (retry ECONNRESET/56 as well as ECONNREFUSED)
           curl --retry 15 --retry-delay 2 --retry-all-errors -fs http://localhost:8000/api/health
 
-      - name: Verify API endpoints and frontend serving
+      - name: Verify API endpoints, toolchains, and GPU readiness
         run: |
-          echo "[1/4] Verifying health endpoint..."
+          echo "[1/5] Verifying health endpoint..."
           curl -fs http://localhost:8000/api/health | grep -q "status"
 
-          echo "[2/4] Verifying public platforms..."
+          echo "[2/5] Verifying public platforms..."
           curl -fs http://localhost:8000/api/public/platforms | grep -q "windows"
 
-          echo "[3/4] Verifying kiosk script downloads..."
+          echo "[3/5] Verifying kiosk script downloads..."
           curl -fs http://localhost:8000/api/kiosk/launcher.sh | grep -q "SECURE STUDENT KIOSK LAUNCHER"
           curl -fs http://localhost:8000/api/kiosk/launcher.bat | grep -q "UAI LAB EXAMINATIONS"
 
-          echo "[4/4] Verifying frontend static distribution..."
+          echo "[4/5] Verifying frontend static distribution..."
           curl -fs http://localhost:8000/ | grep -qi "html"
+
+          echo "[5/5] Verifying PHP & polyglot runtimes inside container..."
+          docker exec examproctor-verify bash -c 'for b in python3 gcc g++ javac node tsc go rustc php ruby Rscript bash mysql psql sqlite3; do command -v "$b" >/dev/null || { echo "MISSING $b"; exit 1; }; done'
 
       - name: Execute in-container verification tests
         run: |
-          echo "Running cross-platform download verification inside container..."
-          docker exec examproctor-verify python -m pytest /app/tests/test_cross_platform_downloads.py -q
-          echo "Running privilege dropping and polyglot runtime checks inside container..."
-          docker exec examproctor-verify python -m pytest /app/tests/test_docker_privilege_and_runtime.py -q
+          docker exec examproctor-verify python -m pytest \
+            /app/tests/test_cross_platform_downloads.py \
+            /app/tests/test_docker_privilege_and_runtime.py \
+            /app/tests/test_gpu_support.py -q
 
       - name: Dump container logs on failure
         if: failure()
@@ -279,13 +358,14 @@ jobs:
           docker rm examproctor-verify || true
 
   # =============================================================================
-  # 3B. NATIVE AGENT BINARY BUILDERS (Linux ELF, macOS Mach-O & Windows EXE)
+  # 3B. NATIVE AGENT BINARY BUILDERS (Gated by agent/tag changes for budget)
   # =============================================================================
   build-posix-agents:
     name: Build Native Agent (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    needs: [frontend-build-test]
+    timeout-minutes: 25
+    needs: [detect-changes, frontend-build-test]
+    if: needs.detect-changes.outputs.run_agent_builds == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -305,6 +385,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
 
       - name: Build native POSIX agent binary
         if: runner.os != 'Windows'
@@ -331,13 +412,14 @@ jobs:
           retention-days: 7
 
   # =============================================================================
-  # 4. RELEASE ASSET PACKAGING JOB
+  # 4. RELEASE ASSET PACKAGING JOB (Runs when native agents were built)
   # =============================================================================
   package-release-assets:
     name: Package Kiosk Release Assets (Win/Linux/macOS)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs: [backend-matrix-test, build-posix-agents]
+    timeout-minutes: 10
+    needs: [detect-changes, backend-matrix-test, build-posix-agents]
+    if: needs.detect-changes.outputs.run_agent_builds == 'true' && needs.backend-matrix-test.result == 'success' && needs.build-posix-agents.result == 'success'
 
     steps:
       - name: Checkout repository
@@ -382,27 +464,35 @@ jobs:
                   assert corrupt is None, f'Corrupted file in {arc}: {corrupt}'
                   print(f'Verified {arc.name}: {len(zf.namelist())} files, {arc.stat().st_size:,} bytes')
 
-          # Check POSIX executable bits inside Linux/macOS zips
+          with zipfile.ZipFile(rel / 'UAI_Exam_Kiosk_Windows.zip') as zf:
+              assert 'unlock.ps1' not in zf.namelist(), 'Windows zip must not bundle unlock.ps1'
+              assert 'RESTORE_STUDENT_LAPTOP.bat' in zf.namelist()
+
           with zipfile.ZipFile(rel / 'UAI_Exam_Kiosk_Linux.zip') as zf:
               info = zf.getinfo('launch_exam_kiosk.sh')
               assert (info.external_attr >> 16) & 0o111 != 0, 'Linux launcher missing executable bit'
 
           with zipfile.ZipFile(rel / 'UAI_Exam_Kiosk_macOS.zip') as zf:
+              names = set(zf.namelist())
               info = zf.getinfo('launch_exam_kiosk.command')
               assert (info.external_attr >> 16) & 0o111 != 0, 'macOS launcher missing executable bit'
+              assert 'Restore_Student_Mac.command' not in names
+              readme = zf.read('README_INSTRUCTIONS.txt').decode('utf-8')
+              assert 'bash ./launch_exam_kiosk.sh' in readme
+              assert 'bash ./restore_workstation.sh --force' in readme
 
           print('All archive checksums and permissions verified successfully.')
           "
 
       - name: Append checksums to step summary
         run: |
-          echo "### 📦 Generated Kiosk Release Assets" >> $GITHUB_STEP_SUMMARY
-          echo "| Checksum (SHA-256) | File | Size |" >> $GITHUB_STEP_SUMMARY
-          echo "| --- | --- | --- |" >> $GITHUB_STEP_SUMMARY
+          echo "### Generated Kiosk Release Assets" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Checksum (SHA-256) | File | Size |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
           while read -r hash file; do
             if [ -n "$hash" ] && [ -n "$file" ]; then
               SIZE=$(stat -c%s "release-assets/$file" 2>/dev/null || stat -f%z "release-assets/$file")
-              echo "| \`$hash\` | **$file** | $SIZE bytes |" >> $GITHUB_STEP_SUMMARY
+              echo "| \`$hash\` | **$file** | $SIZE bytes |" >> "$GITHUB_STEP_SUMMARY"
             fi
           done < release-assets/SHA256SUMS.txt
 
@@ -411,7 +501,7 @@ jobs:
         with:
           name: kiosk-release-assets
           path: release-assets/*
-          retention-days: 30
+          retention-days: 14
 
   # =============================================================================
   # 5. GITHUB RELEASE ATTACHMENT JOB (ON RELEASE TAGS)
@@ -419,6 +509,7 @@ jobs:
   publish-github-release:
     name: Publish GitHub Release (Tags Only)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [docker-build-verify, package-release-assets]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -452,8 +543,6 @@ jobs:
             release-assets/launch_exam_kiosk_mac.sh
             release-assets/RESTORE_STUDENT_LAPTOP.bat
             release-assets/restore_workstation.sh
-            release-assets/pre_exam_check.bat
-            release-assets/unlock.ps1
             release-assets/exam_proctor_agent.exe
             release-assets/exam_proctor_agent_linux
             release-assets/exam_proctor_agent_macos
@@ -467,28 +556,36 @@ jobs:
   pipeline-summary:
     name: Pipeline Summary & Quality Gate
     runs-on: ubuntu-latest
-    needs: [frontend-build-test, backend-matrix-test, docker-build-verify, package-release-assets]
+    timeout-minutes: 5
+    needs: [detect-changes, frontend-build-test, backend-matrix-test, docker-build-verify, package-release-assets]
     if: always()
 
     steps:
       - name: Compile Pipeline Status
         run: |
-          echo "# CI/CD Pipeline Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Job | Result |" >> $GITHUB_STEP_SUMMARY
-          echo "| --- | --- |" >> $GITHUB_STEP_SUMMARY
-          echo "| Frontend Build & Test | ${{ needs.frontend-build-test.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Backend Matrix Tests | ${{ needs.backend-matrix-test.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Docker Build & Verification | ${{ needs.docker-build-verify.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Release Asset Packaging | ${{ needs.package-release-assets.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "# CI/CD Pipeline Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Job | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Detect Scope | ${{ needs.detect-changes.result }} (cross_os=${{ needs.detect-changes.outputs.run_cross_os }}, agents=${{ needs.detect-changes.outputs.run_agent_builds }}) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Frontend Build & Test | ${{ needs.frontend-build-test.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Backend Matrix Tests | ${{ needs.backend-matrix-test.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Docker Build & Verification | ${{ needs.docker-build-verify.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Release Asset Packaging | ${{ needs.package-release-assets.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          PKG_OK="false"
+          if [ "${{ needs.package-release-assets.result }}" = "success" ] || \
+             { [ "${{ needs.package-release-assets.result }}" = "skipped" ] && [ "${{ needs.detect-changes.outputs.run_agent_builds }}" != "true" ]; }; then
+            PKG_OK="true"
+          fi
 
           if [ "${{ needs.frontend-build-test.result }}" != "success" ] || \
              [ "${{ needs.backend-matrix-test.result }}" != "success" ] || \
              ( [ "${{ needs.docker-build-verify.result }}" != "success" ] && [ "${{ needs.docker-build-verify.result }}" != "skipped" ] ) || \
-             [ "${{ needs.package-release-assets.result }}" != "success" ]; then
-            echo "❌ **One or more critical pipeline jobs failed.**" >> $GITHUB_STEP_SUMMARY
+             [ "$PKG_OK" != "true" ]; then
+            echo "One or more critical pipeline jobs failed." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           else
-            echo "✅ **All CI/CD quality gates passed successfully!**" >> $GITHUB_STEP_SUMMARY
+            echo "All CI/CD quality gates passed successfully!" >> "$GITHUB_STEP_SUMMARY"
           fi

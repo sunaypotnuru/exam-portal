@@ -1,17 +1,10 @@
 # ===============================================================================
 # ExamProctor v1.0 - Automated Security Vulnerability Scanning
 # ===============================================================================
-# LOW-005 Security Fix: Continuous security monitoring for dependencies
-#
-# Industry Standards:
-# - OWASP: Regular dependency scanning is essential for supply chain security
-# - NIST: Automated vulnerability detection should run on every commit
-# - ProctorU/Examity: Weekly security scans of all dependencies
-#
-# This workflow runs:
-# 1. On every push to main/develop branches
-# 2. On all pull requests
-# 3. Weekly schedule (Sundays at 2 AM UTC)
+# Runs lightweight static security checks cleanly on pushes while gating heavy
+# dependency/container image vulnerability audits (2 GB+ PyTorch/TF + Trivy)
+# to dependency/Dockerfile changes, PRs, release tags, and weekly schedule so
+# GitHub Actions compute minutes stay well within budget.
 # ===============================================================================
 
 name: Security Vulnerability Scan
@@ -19,12 +12,28 @@ name: Security Vulnerability Scan
 on:
   push:
     branches: [main, develop, master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.vscode/**'
+      - 'screenshots/**'
+      - 'release-assets/**'
   pull_request:
     branches: [main, develop, master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.vscode/**'
+      - 'screenshots/**'
+      - 'release-assets/**'
   schedule:
     # Run weekly on Sundays at 2 AM UTC
     - cron: '0 2 * * 0'
-  workflow_dispatch:  # Allow manual triggering
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -32,148 +41,174 @@ permissions:
   security-events: write
 
 jobs:
-  python-security:
-    name: Python Dependency Security Scan
+  scan-scope:
+    name: Determine Security Scan Scope
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 5
+    outputs:
+      run_heavy_deps: ${{ steps.chk.outputs.run_heavy_deps }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: chk
+        run: |
+          HEAVY="false"
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
+            HEAVY="true"
+          else
+            CHANGED=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
+            if echo "$CHANGED" | grep -qE '^(backend/requirements\.txt|Dockerfile|frontend/package(-lock)?\.json|\.github/workflows/security-scan\.yml)'; then
+              HEAVY="true"
+            fi
+          fi
+          echo "run_heavy_deps=$HEAVY" >> "$GITHUB_OUTPUT"
+
+  python-security:
+    name: Python Security Scan (Bandit + Conditional pip-audit)
+    runs-on: ubuntu-latest
+    needs: [scan-scope]
+    timeout-minutes: 15
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
-      - name: Set up Python
+
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      
-      - name: Install dependencies
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install lightweight security scanners
         run: |
-          cd backend
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pip-audit bandit
-      
-      - name: Run pip-audit check (known vulnerabilities)
-        run: |
-          cd backend
-          pip-audit -r requirements.txt -f json -o safety-report.json || true
-          pip-audit -r requirements.txt || echo "::warning::pip-audit found vulnerabilities"
-        continue-on-error: true
-      
-      - name: Run Bandit (security linting)
+          pip install bandit pip-audit
+
+      - name: Run Bandit (static security linting)
         run: |
           cd backend
           bandit -r . -f json -o bandit-report.json || true
           bandit -r . -ll || echo "::warning::Bandit found security issues"
         continue-on-error: true
-      
-      - name: Upload Safety report
+
+      - name: Run pip-audit check (when dependencies changed or scheduled/PR)
+        if: needs.scan-scope.outputs.run_heavy_deps == 'true'
+        run: |
+          cd backend
+          pip-audit -r requirements.txt -f json -o safety-report.json || true
+          pip-audit -r requirements.txt || echo "::warning::pip-audit found vulnerabilities"
+        continue-on-error: true
+
+      - name: Upload Security reports
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: safety-report
-          path: backend/safety-report.json
-          retention-days: 30
-      
-      - name: Upload Bandit report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: bandit-report
-          path: backend/bandit-report.json
-          retention-days: 30
+          name: python-security-reports
+          path: |
+            backend/bandit-report.json
+            backend/safety-report.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   npm-security:
     name: NPM Dependency Security Scan
     runs-on: ubuntu-latest
-    
+    needs: [scan-scope]
+    timeout-minutes: 10
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
-      - name: Set up Node.js
+
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      
-      - name: Install frontend dependencies
-        run: |
-          cd frontend
-          npm ci --legacy-peer-deps
-      
-      - name: Run npm audit
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run npm audit directly from lockfile
         run: |
           cd frontend
           npm audit --audit-level=moderate --json > npm-audit-report.json || true
           npm audit --audit-level=moderate || echo "::warning::npm audit found vulnerabilities"
         continue-on-error: true
-      
+
       - name: Upload npm audit report
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: npm-audit-report
           path: frontend/npm-audit-report.json
-          retention-days: 30
+          retention-days: 14
 
   docker-security:
-    name: Docker Image Security Scan
+    name: Docker Image Security Scan (Trivy)
     runs-on: ubuntu-latest
-    
+    needs: [scan-scope]
+    if: needs.scan-scope.outputs.run_heavy_deps == 'true'
+    timeout-minutes: 25
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
-      - name: Build Docker image
-        run: docker build -t examproctorv7:test .
-      
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image with GHA cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          tags: examproctor-cloud:sec-scan
+          cache-from: type=gha
+
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: 'examproctorv7:test'
+          image-ref: 'examproctor-cloud:sec-scan'
           format: 'json'
           output: 'trivy-report.json'
           severity: 'CRITICAL,HIGH'
         continue-on-error: true
-      
+
       - name: Upload Trivy report
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: trivy-report
           path: trivy-report.json
-          retention-days: 30
+          retention-days: 14
 
   security-summary:
     name: Generate Security Summary
     runs-on: ubuntu-latest
-    needs: [python-security, npm-security, docker-security]
+    needs: [scan-scope, python-security, npm-security, docker-security]
     if: always()
-    
+    timeout-minutes: 5
+
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      
       - name: Download all reports
         uses: actions/download-artifact@v4
         continue-on-error: true
-      
+
       - name: Generate summary
         run: |
-          echo "# Security Scan Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Scan Date:** $(date -u)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## Scan Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- Python security (`pip-audit` & `Bandit`): ${{ needs.python-security.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "- NPM dependencies (`npm audit`): ${{ needs.npm-security.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "- Docker image (`Trivy`): ${{ needs.docker-security.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "📊 Download detailed reports from the workflow artifacts." >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## Next Steps" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "1. Review artifact reports for vulnerabilities" >> $GITHUB_STEP_SUMMARY
-          echo "2. Update dependencies with known security issues" >> $GITHUB_STEP_SUMMARY
-          echo "3. Test thoroughly after updates" >> $GITHUB_STEP_SUMMARY
-          echo "4. Re-run security scan to verify fixes" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "# Security Scan Summary"
+            echo ""
+            echo "**Scan Date:** $(date -u)"
+            echo "**Full Dependency/Container Mode:** ${{ needs.scan-scope.outputs.run_heavy_deps }}"
+            echo ""
+            echo "## Scan Results"
+            echo ""
+            echo '- Python security (Bandit & conditional `pip-audit`): ${{ needs.python-security.result }}'
+            echo '- NPM dependencies (`npm audit`): ${{ needs.npm-security.result }}'
+            echo '- Docker image (`Trivy`): ${{ needs.docker-security.result }}'
+          } >> "$GITHUB_STEP_SUMMARY"
