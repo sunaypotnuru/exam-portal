@@ -2,8 +2,8 @@
 
 ## 1. Environment & Toolchain Baseline
 - **Start Timestamp:** 2026-12-03 12:15 IST (`+05:30`)
-- **Final Verification Timestamp:** 2026-12-03 14:32 IST (`+05:30`)
-- **Base Git Commit:** `e23551c` (`main`, intermediate push `1a0e43b`)
+- **Final Verification Timestamp:** 2026-12-03 14:50 IST (`+05:30`)
+- **Base Git Commit:** `e23551c` (`main`, intermediate pushes `1a0e43b`, `b2f3653`)
 - **Mac Hardware / Model:** Apple Silicon (`arm64`), `Mac14,2` (MacBook Air M2, FaceTime HD Camera, MacBook Air Microphone & Speakers)
 - **macOS Version (`sw_vers`):** `26.6.2` (`BuildVersion: 25G83`)
 - **Xcode Command Line Tools (`xcode-select -p`):** `26.6` (`/Library/Developer/CommandLineTools`)
@@ -29,8 +29,8 @@
 - **Binary rebuild (`bash ./build_agent_posix.sh`):** Built `client_agent/dist/exam_proctor_agent_macos` (`8,432,720` bytes, `Mach-O 64-bit executable arm64`)
   - SHA-256: `3f0c3a1fa0134974dd08688c3bb59c6c083b5873c177b9962198ee08fde23e7a`
 - **Release packaging (`python3 scripts/package_kiosk_releases.py`):**
-  - `release-assets/UAI_Exam_Kiosk_macOS.zip` (`8,315,810` bytes, SHA-256: `48e5ce38002f96cca435622ad242b5740fb47f80f912f94184e1bdfa7d0abeac`)
-  - `release-assets/SHA256SUMS.txt` regenerated with all 15 artifact digests.
+  - `release-assets/UAI_Exam_Kiosk_macOS.zip` (`8,315,835` bytes, SHA-256: `5718e972f80adea7...`)
+  - `release-assets/SHA256SUMS.txt` regenerated with all 15 artifact digests (including `restore_workstation.sh` `12,644` bytes).
 - **Intel (`x86_64`) Mac compatibility:**
   - Verified `_try_bin` in `launch_exam_kiosk.sh` detects `Bad CPU type in executable` (`OSError: [Errno 86]` / exit code non-zero) on incompatible binaries and automatically falls back to `proctor_agent.py` + `proctor_agent_posix.py` downloaded using `User-Agent: UAIExamLauncher/macos` (permitted by `_is_raw_agent_source_blocked` in `backend/main.py`).
   - Verified `launch_exam_kiosk.sh` skips Apple's `/usr/bin/python3` CLT stub unless `xcode-select -p` is active, and now also checks `exam_proctor_agent_macos_<arch>` / `exam_proctor_agent_darwin_<arch>` (from optional `build_agent_unix.sh`).
@@ -72,6 +72,15 @@
    - Verified `IOBluetoothPreferenceGetControllerPowerState()` / `IOBluetoothPreferenceSetControllerPowerState()` live on macOS `26.6.2`: toggled radio `1 -> 0` and restored cleanly to `1`.
    - Verified `_mac_running_regular_apps()` AppKit `arm64` ABI enumeration live across 19 active macOS regular GUI apps (`activationPolicy == 0`) with zero crashes.
    - Verified `kill_tree()` terminated an isolated dummy test subprocess cleanly (`rc = -9`) without touching Antigravity or Docker Desktop.
+6. **Live `sudo` Chrome Managed Preferences & `restore_workstation.sh` Recovery Cycle:**
+   - Executed `sudo ./client_agent/dist/exam_proctor_agent_macos --policy apply --server http://localhost:8080 --state-dir ~/.uai_exam` (`rc = 0`, wrote all 4 system + per-user `/Library/Managed Preferences/` plists).
+   - Verified `CFPreferencesAppValueIsForced("URLBlocklist", "com.google.Chrome") == True` and `DeveloperToolsAvailability` forced (`HTTP 403` on CDP until allowed).
+   - Verified real Google Chrome `158.0.8127.89` enforced `URLBlocklist` live: `https://chatgpt.com` rendered `"This page is blocked — Your organisation doesn't allow you to view this site"`, while `http://localhost:8080/api/health` returned `HEALTH_OK: True`.
+   - Executed `sudo bash ./restore_workstation.sh` (`rc = 0`) and verified clean restoration afterwards:
+     - `com.apple.AppleMultitouchTrackpad` & Bluetooth trackpad gestures restored (`['2', '2', '2', '2', '2', '2', '3']`).
+     - Dock (`autohide=0`, `wvous-br-corner=14`), Audio (`0.35`, unmuted), and Bluetooth (`1`) untouched/restored.
+     - Both `/Library/Managed Preferences/` plists removed (`False`), `CFPreferences` in fresh process `(False, False)`, and `~/.uai_exam` cleanly removed (`False`).
+   - Post-final `restore_workstation.sh` edit suite (`tests/test_cross_platform_agent.py`, `tests/test_kiosk_restoration_guarantee.py`, `tests/test_docker_comprehensive.py`, `tests/test_client_agent_and_scripts.py`): **222 passed, 4 Windows-only skipped, 0 failed** (`81.49s`).
 
 ---
 
@@ -114,7 +123,7 @@
    - Positioned hidden `<video>`/`<canvas>` at `bottom: 0, right: 0, width: 2, height: 2, opacity: 0.01` instead of `top: -9999, opacity: 0` to prevent Chrome compositor offscreen video throttling.
 8. **`launch_exam_kiosk.sh` & `restore_workstation.sh`**
    - `launch_exam_kiosk.sh` (~L192, ~L390): Added arch-specific candidate search across `$HERE` and `$HERE/client_agent/dist/` for `exam_proctor_agent_${PLATFORM}_${HOST_ARCH}` and `exam_proctor_agent_darwin_${HOST_ARCH}` before generic fallbacks, and expanded macOS pre-exam process cleanup to include `Antigravity` + built-in productivity/messaging apps.
-   - `restore_workstation.sh` (~L21, ~L91, ~L98, ~L137): Updated `pgrep -f` pattern from `python` to `[Pp]ython`; stripped `com.apple.quarantine` before probing binaries; added `bt_state.json` trigger and per-user `/Library/Managed Preferences/$REAL_USER/*.plist` cleanup fallback.
+   - `restore_workstation.sh` (~L21, ~L91, ~L98, ~L137, ~L152, ~L214): Updated `pgrep -f` pattern from `python` to `[Pp]ython`; stripped `com.apple.quarantine` before probing binaries; added `bt_state.json` trigger, `workspaces-auto-swoosh` fallback reset, per-user `/Library/Managed Preferences/$REAL_USER/*.plist` cleanup fallback, and `sudo rm -rf` fallback for root-owned `~/.uai_exam` files.
 9. **Tests (`tests/test_cross_platform_agent.py`, `tests/test_voice_announcer_and_communication.py`, `tests/test_audit_comprehensive_pass.py`, `tests/test_audit_fixes.py`, `tests/test_online_system.py`, `tests/validate_frontend_and_system.py`)**
    - Added `test_macos_switch_3_warnings_then_lock_and_mac_only_speech`, `test_macos_workspaces_auto_swoosh_lock_and_restore`, `test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock`, `test_macos_bluetooth_audit_disable_and_restore`, `test_macos_antigravity_and_regular_gui_app_termination`, `test_macos_chrome_managed_policy_targets_and_url_blocklist`, `test_macos_chrome_minimize_triggers_restore_and_strike`, and `test_macos_coreparsec_not_flagged_as_remote_desktop`.
    - Fixed `tests/validate_frontend_and_system.py` to skip ambient TypeScript `declare module` declarations inside `main.jsx`, `test_focus_exam_window_strictly_chrome`, JDK-less `build_plan()` tests, and `test_sandbox_isolation` monotonic timing.
@@ -122,11 +131,10 @@
 ---
 
 ## 4. macOS Caveats & Notes for Windows/Linux Pull
-- **Items requiring an interactive unlocked desktop + `sudo` session (not run unattended here):**
-  1. `sudo` writes to `/Library/Managed Preferences/com.google.Chrome.plist` & `com.microsoft.Edge.plist` and `sudo bash ./restore_workstation.sh --force` (cannot run non-interactively without a `sudo` password).
-  2. Live macOS **Accessibility** TCC grant (`System Settings > Privacy & Security > Accessibility`) + `CGEventTap` shortcut interception (`Cmd+Tab`, `Cmd+Q`, `Cmd+Shift+3/4/5`, `Ctrl+Arrows`, `F1–F20`) and mid-exam revocation (`ACCESSIBILITY_REVOKED`).
-  3. Live **FaceTime HD Camera** `getUserMedia` frame verification in unlocked Google Chrome (`getUserMedia` returned `NotFoundError` while the Mac screen was locked at `loginwindow`).
-  4. Note when testing `launch_exam_kiosk.sh` on the same Mac hosting Docker Desktop: `Docker Desktop` is on the student `BLACKLIST_POSIX`, so running the live watchdog on the same Mac will terminate Docker Desktop. Run the server natively or on another host when testing live kiosk lockdown.
+- **Items requiring an interactive unlocked desktop GUI session (not clickable in headless CLI):**
+  1. Live macOS **Accessibility** TCC grant (`System Settings > Privacy & Security > Accessibility`) + hardware `CGEventTap` shortcut interception (`Cmd+Tab`, `Cmd+Q`, `Cmd+Shift+3/4/5`, `Ctrl+Arrows`, `F1–F20`) and mid-exam revocation (`ACCESSIBILITY_REVOKED`).
+  2. Live **FaceTime HD Camera** `getUserMedia` frame verification in an awake, unlocked Google Chrome window (`getUserMedia` returns `NotFoundError` when the Mac display is at `loginwindow`).
+  3. Note when testing `launch_exam_kiosk.sh` on the same Mac hosting Docker Desktop or an IDE: both `Docker Desktop` and `Antigravity` are terminated by the live exam watchdog on a student machine; run the server natively or on another host during live kiosk lockdown tests.
 - **When pulling onto Windows/Linux:**
   - `client_agent/dist/exam_proctor_agent_macos` is updated for `arm64` macOS; Windows (`exam_proctor_agent.exe`) and Linux (`exam_proctor_agent_linux`) binaries were untouched and remain valid.
   - Re-run `npm --prefix frontend run build` (or `docker compose up -d --build`) on Windows/Linux so the updated `WebcamCapture.jsx` bundle is active in production.

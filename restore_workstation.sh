@@ -149,7 +149,7 @@ fi
 # Fallback defaults/gsettings/xinput reset runs ONLY if a dock_state.json snapshot still exists and agent restore failed or was unavailable
 if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
-        for key in autohide autohide-delay mcx-expose-disabled showMissionControlGestureEnabled wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
+        for key in autohide autohide-delay mcx-expose-disabled showMissionControlGestureEnabled workspaces-auto-swoosh wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
             run_as_user defaults delete com.apple.dock "$key" >/dev/null 2>&1 || true
         done
         run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
@@ -209,9 +209,9 @@ fi
 rm -f /tmp/uai_exam/finished*.flag >/dev/null 2>&1 || true
 rmdir /tmp/uai_exam >/dev/null 2>&1 || true
 if [ "$KEEP_LOGS" -eq 1 ] && [ -d "$REAL_HOME/.uai_exam" ]; then
-    find "$REAL_HOME/.uai_exam" -mindepth 1 -maxdepth 1 ! -name 'agent.log' -exec rm -rf {} + >/dev/null 2>&1 || true
+    find "$REAL_HOME/.uai_exam" -mindepth 1 -maxdepth 1 ! -name 'agent.log' -exec rm -rf {} + >/dev/null 2>&1 || sudo find "$REAL_HOME/.uai_exam" -mindepth 1 -maxdepth 1 ! -name 'agent.log' -exec rm -rf {} + >/dev/null 2>&1 || true
 else
-    rm -rf "$REAL_HOME/.uai_exam"
+    rm -rf "$REAL_HOME/.uai_exam" >/dev/null 2>&1 || sudo rm -rf "$REAL_HOME/.uai_exam" >/dev/null 2>&1 || true
 fi
 
 echo "[DONE] Workstation restored. Log out and back in if the keyboard or Dock still behaves oddly."
