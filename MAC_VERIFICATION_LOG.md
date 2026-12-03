@@ -2,8 +2,8 @@
 
 ## 1. Environment & Toolchain Baseline
 - **Start Timestamp:** 2026-12-03 12:15 IST (`+05:30`)
-- **Final Verification Timestamp:** 2026-12-03 14:50 IST (`+05:30`)
-- **Base Git Commit:** `e23551c` (`main`, intermediate pushes `1a0e43b`, `b2f3653`)
+- **Final Verification Timestamp:** 2026-12-03 18:35 IST (`+05:30`)
+- **Latest Verified Upstream Commit:** `bca73e1` (`main`; earlier macOS commits `e23551c`, `1a0e43b`, `b2f3653`, `10e3179`, `bdf22be`, `24f49bc`)
 - **Mac Hardware / Model:** Apple Silicon (`arm64`), `Mac14,2` (MacBook Air M2, FaceTime HD Camera, MacBook Air Microphone & Speakers)
 - **macOS Version (`sw_vers`):** `26.6.2` (`BuildVersion: 25G83`)
 - **Xcode Command Line Tools (`xcode-select -p`):** `26.6` (`/Library/Developer/CommandLineTools`)
@@ -150,3 +150,32 @@ Run these final interactive checks as a real student on a dedicated test Mac (se
 4. **When Pulling onto Windows/Linux Hosts:**
    - `client_agent/dist/exam_proctor_agent_macos` is updated for `arm64` macOS; Windows (`exam_proctor_agent.exe`) and Linux (`exam_proctor_agent_linux`) binaries remain valid (`launch_exam_kiosk.sh` falls back to Python on Intel `x86_64` Macs automatically).
    - Run `git pull origin main && docker compose up -d --build` (or `npm --prefix frontend run build`) on Windows/Linux to activate all backend/frontend updates.
+
+---
+
+## 5. Post-Pull Cross-Platform Re-Verification (Commit `bca73e1`, 2026-12-03 18:35 IST)
+
+- **Upstream Pull & Non-Regression Check:**
+  - Pulled `bca73e1` (`Harden Windows/macOS/Linux agents, launchers, restore flows, voice TTS parity, and rebuild Win/Linux binaries`).
+  - Confirmed `frontend/src/components/Student/StudentApp.jsx` (`!msg.agent_spoken`, `window.__uaiAgentOnline`), `frontend/src/hooks/useProctoring.js` (`!window.__uaiAgentOnline`), Windows launcher/unlock fixes, and Linux `finished*.flag` fixes remain completely intact.
+- **Rebuilt Native macOS Binary & Release Packaging:**
+  - Rebuilt `client_agent/dist/exam_proctor_agent_macos` (`Mach-O 64-bit executable arm64`, mode `755`, quarantine stripped):
+    - Size: `8,435,504` bytes
+    - SHA-256: `e76fc1d9eeda0ea16ce99f6a87f228cdd088c927a33b6d508cd318a0d2d1873e`
+    - `./client_agent/dist/exam_proctor_agent_macos --help` -> exit `0`; `--preflight-check` -> exit `0` (`PREFLIGHT_OK`).
+  - Rebuilt `release-assets/UAI_Exam_Kiosk_macOS.zip` (`8,319,564` bytes, SHA-256 prefix `4c5691144071910e`), containing `exam_proctor_agent` (`8,435,504` bytes, `0o755`), `launch_exam_kiosk.command`, `launch_exam_kiosk.sh`, `restore_workstation.sh`, and `README_INSTRUCTIONS.txt`.
+  - Verified live Docker kiosk endpoints (`http://localhost:8080`, `User-Agent: UAIExamLauncher/macos`): `/api/kiosk/exam_proctor_agent_macos` (`200`, `8,435,504` bytes matching local binary), `/api/kiosk/download.zip?os=macos` (`200`, `8,469,022` bytes), `/api/kiosk/agent/proctor_agent.py` (`200`, `229,699` bytes), and `/api/kiosk/agent/proctor_agent_posix.py` (`200`, `181,671` bytes).
+- **Script, Frontend & Automated Test Suites (`bca73e1` + rebuilt binary):**
+  - `bash -n` on `launch_exam_kiosk.sh`, `restore_workstation.sh`, `build_agent_posix.sh`, `build_agent_unix.sh`, `stop_server.sh`, `docker-entrypoint.sh`: **PASS** (exit `0`).
+  - `python3 tests/validate_frontend_and_system.py`: **PASS** (`PASSED: All React hooks across all JSX/JS files are properly imported!`).
+  - `npm --prefix frontend run lint` (`oxlint`): **PASS** (`Found 0 warnings and 0 errors.` across 69 files).
+  - `npm --prefix frontend run build`: **PASS** (`vite v8.3.5`, built 3,264 modules in `3.05s`).
+  - **Host `pytest` Suite (`PATH="/opt/homebrew/bin:$PATH" python3 -m pytest tests -rs -q --tb=short`):** **701 passed, 26 skipped, 0 failed** (`161.12s`).
+  - **Docker Linux Container `pytest` Suite (`docker exec uai-exam-server ... pytest /app/tests -rs -q --tb=short`):** **708 passed, 19 skipped, 0 failed** (`177.38s`).
+  - **Live API & WebSocket Suite (`TEST_BASE_URL=http://localhost:8080 python3 backend/run_comprehensive_tests.py`):** **23/23 passed (100%), 0 failed**.
+- **Live macOS Hardening & Google Chrome `158.0.8127.89` Checks:**
+  - Verified Apple daemon allowlist (`CursorUIViewService.app`, `CoreParsec.framework/parsecd`, `UserNotificationCenter.app`, `CoreServicesUIAgent.app`) vs 3rd-party app blocking (`/Applications/Parsec.app/.../parsecd`, `/Applications/Cursor.app/.../Cursor`).
+  - Verified `MacEventTap` & `mac_key_policy` rules (`Cmd+Shift+P` -> `DEVTOOLS_ATTEMPT`; `Cmd+Shift+]` / `[` and `Cmd+Opt+Right` / `Left` -> `TAB_SWITCH_ATTEMPT`; `EVENT_MAGNIFY=30`, `EVENT_SWIPE=31`), `_mac_fg_armed()` startup grace preventing false startup strikes before Chrome visibility/deadline, and 3-warning -> 4th-strike `MAC_SWITCH_LIMIT_LOCK` (`force_lock=True`).
+  - Executed `sudo ./client_agent/dist/exam_proctor_agent_macos --policy apply --server http://localhost:8080 --state-dir ~/.uai_exam`: wrote 4 system + per-user `/Library/Managed Preferences/` Chrome/Edge plists; verified Chrome `158` loaded policies (`CFPreferencesCopyAppValue`, `403 Target is not inspectable` on CDP due to `DeveloperToolsAvailability=2`, `http://localhost:8080/` loaded, `https://chatgpt.com/` blocked from `NetworkDelegate`).
+  - Verified live `_dock_lock()` + `PosixWatchdog.stop()` AND simulated unclean crash + `sudo bash ./restore_workstation.sh`: removed all `.json` state files (`dock_state.json`, `volume_state.json`, `bt_state.json`, `policy_state.json`) and `/Library/Managed Preferences/*.plist` targets; restored Dock (`autohide='0'`, `wvous-br-corner='14'`, `workspaces-auto-swoosh` removed), Stage Manager (`GloballyEnabled` removed), all Trackpad gestures (`2,2,2,2,2,2` + Bluetooth trackpad `2` + right-edge `3`), and Audio volume (`35`, unmuted `false`).
+  - Verified live GUI Chrome `158` student E2E walkthrough: rejected `HeadlessChrome` (`Google Chrome Required`), then with real GUI Chrome `158` signed in as `MACTEST01`, entered exam (`ENTER LOCKDOWN & BEGIN EXAMINATION`), loaded Monaco + `xterm` (`main.py`), executed `print(6 * 7)`, observed `42`, and deleted temporary slot cleanly.
