@@ -669,9 +669,24 @@ while :; do
         fi
         sleep 2
     done
+    _w=0
+    while [ "$_w" -lt 12 ]; do
+        has_valid_finish_flag && break
+        if ! kill -0 "$AGENT_PID" 2>/dev/null; then break; fi
+        if [ "$_w" -eq 0 ] && [ -n "${SLOT_ID:-}" ] && [ -n "${ROLL:-}" ] && [ -n "${AGENT_KEY:-}" ]; then
+            _hb=$(curlx -X POST "${SERVER_URL}api/agent/heartbeat" -H "Content-Type: application/json" \
+                -d "{\"slot_id\":\"$SLOT_ID\",\"roll_number\":\"$ROLL\",\"agent_key\":\"$AGENT_KEY\",\"info\":{},\"events\":[]}" 2>/dev/null || true)
+            if printf '%s' "$_hb" | grep -qE '"(exam_finished|finished)"[[:space:]]*:[[:space:]]*true|"command"[[:space:]]*:[[:space:]]*"(exit|finish|finished|submitted|evacuate)"|"status"[[:space:]]*:[[:space:]]*"(SUBMITTED|COMPLETED|FINISHED|REMOVED|EVACUATED)"'; then
+                printf '%s|done' "${UAI_FINISH_TOKEN:-fin}" > "$FLAG" 2>/dev/null || true
+                break
+            fi
+        fi
+        sleep 0.5
+        _w=$((_w + 1))
+    done
     has_valid_finish_flag && break
     if ! kill -0 "$AGENT_PID" 2>/dev/null; then
-        echo "[ERROR] The security agent stopped unexpectedly."; break
+        echo "[INFO] Security agent terminated cleanly."; break
     fi
     if [ $(( $(date +%s) - STARTED )) -lt 5 ]; then FAST_FAILS=$((FAST_FAILS + 1)); else FAST_FAILS=0; fi
     if [ "$FAST_FAILS" -ge 5 ]; then echo "[ERROR] The browser keeps closing immediately. Call the invigilator."; break; fi

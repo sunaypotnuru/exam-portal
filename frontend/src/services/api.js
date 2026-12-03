@@ -467,7 +467,8 @@ export const facultyApi = {
   enroll: (id, body) => f('POST', `/faculty/slots/${enc(id)}/candidates/enroll`, body),
   removeCandidate: (id, roll) => f('DELETE', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}`),
   cand: (id, roll, action, body = {}) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/${action}`, body),
-  candWarn: (id, roll, message) => f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/warn`, { message }),
+  candWarn: (id, roll, message, announceAudio = false) =>
+    f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/warn`, { message, announce_audio: !!announceAudio }),
   candRisk: (id, roll) => f('GET', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/risk`),
   candIncident: (id, roll, remarks, severity = 'HIGH', category = 'UNAUTHORIZED_MATERIALS') =>
     f('POST', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/incident`, { remarks, severity, category }),
@@ -498,7 +499,8 @@ export const facultyApi = {
   marks: (id, roll, faculty_marks, faculty_remarks) => f('PUT', `/faculty/slots/${enc(id)}/candidates/${enc(roll)}/marks`, { faculty_marks, faculty_remarks }),
   shuffle: (id, mode) => f('POST', `/faculty/slots/${enc(id)}/shuffle`, { mode }),
   extendAll: (id, minutes) => f('POST', `/faculty/slots/${enc(id)}/extend`, { minutes }),
-  broadcast: (id, message) => f('POST', `/faculty/slots/${enc(id)}/message`, { message }),
+  broadcast: (id, message, announceAudio = false) =>
+    f('POST', `/faculty/slots/${enc(id)}/message`, { message, announce_audio: !!announceAudio }),
   messages: (id) => f('GET', `/faculty/slots/${enc(id)}/messages`),
   papers: (id) => f('GET', `/faculty/slots/${enc(id)}/papers`),
   savePaper: (id, set, body) => f('PUT', `/faculty/slots/${enc(id)}/papers/${enc(set)}`, body),

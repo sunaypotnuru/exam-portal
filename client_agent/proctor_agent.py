@@ -2141,6 +2141,7 @@ class Watchdog:
                 )
                 if is_finished:
                     self._clean_exit = True
+                    self._write_flag()
                     if is_evac:
                         print("[AGENT] Workstation evacuation ordered by invigilator — releasing all locks and restrictions.")
                         self.report("AGENT_EVACUATED_CLEANLY", "Emergency evacuation ordered by invigilator; workstation released.")
@@ -2202,6 +2203,8 @@ class Watchdog:
                         self.stop()
                         return
                 if exc.code in (404, 410):
+                    self._clean_exit = True
+                    self._write_flag()
                     print(f"[AGENT] Exam concluded or candidate removed on server (HTTP {exc.code}) — releasing workstation.")
                     self.report("AGENT_STOPPED_CLEANLY", "Exam concluded or candidate removed; agent exiting.")
                     self._flush_final()
@@ -2233,7 +2236,7 @@ class Watchdog:
             wait_s = (
                 0.25
                 if (failures == 0 and has_pending)
-                else (5.0 if failures == 0 else min(10.0, 2.0 + failures))
+                else (2.5 if failures == 0 else min(10.0, 2.0 + failures))
             )
             if wake is not None:
                 wake.wait(timeout=wait_s)

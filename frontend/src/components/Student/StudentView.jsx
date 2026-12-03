@@ -1098,7 +1098,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   };
 
   const unreadMsgs = messages.filter((m) => m.fresh).length;
-  const lastToastedMsgIdRef = useRef(null);
 
   const questions = useMemo(() => {
     if (paper?.questions && Array.isArray(paper.questions) && paper.questions.length > 0) {
@@ -1193,16 +1192,6 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   useEffect(() => {
     if (side === 'messages' && unreadMsgs) setMessages((ms) => ms.map((m) => ({ ...m, fresh: false })));
   }, [side, unreadMsgs, setMessages]);
-  useEffect(() => {
-    const freshList = messages.filter((m) => m.fresh && !m.is_warning);
-    if (freshList.length > 0) {
-      const latest = freshList[freshList.length - 1];
-      if (latest.id !== lastToastedMsgIdRef.current) {
-        lastToastedMsgIdRef.current = latest.id;
-        toast(`Invigilator: ${latest.message}`, 'info');
-      }
-    }
-  }, [messages, toast]);
 
   const hasPreviewable = useMemo(() => files.some((f) => isPreviewable(f.file_path)) || isPreviewable(activeFile), [files, activeFile]);
   const canRun = !!runLang(activeFile) && workable && !timeOver;

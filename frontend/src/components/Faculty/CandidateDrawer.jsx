@@ -4,7 +4,7 @@ import {
   Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
   Send, Download, FlaskConical, Code2, History, ShieldAlert, ShieldCheck, ShieldOff,
   AlertTriangle, Info, RefreshCw, Undo2, LifeBuoy, Award, CheckCircle, Save, Camera,
-  Play, Terminal, Copy, Check, Loader2, X,
+  Play, Terminal, Copy, Check, Loader2, X, Volume2, VolumeX,
 } from 'lucide-react';
 import { Drawer, CandidateStatus, SetBadge, Modal, AuthImage } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
@@ -39,6 +39,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [snapErrors, setSnapErrors] = useState({});
   const [dialog, setDialog] = useState(null);
   const [text, setText] = useState('');
+  const [announceAudio, setAnnounceAudio] = useState(false);
   const [incidentRemarks, setIncidentRemarks] = useState('');
   const [incidentSeverity, setIncidentSeverity] = useState('HIGH');
   const [incidentCategory, setIncidentCategory] = useState('UNAUTHORIZED_MATERIALS');
@@ -323,10 +324,11 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     if (!text.trim()) return;
     setBusy(true);
     try {
-      await facultyApi.candWarn(slot.id, roll, text.trim());
+      await facultyApi.candWarn(slot.id, roll, text.trim(), announceAudio);
       toast(`Warning dispatched to ${roll}`, 'success');
       setDialog(null);
       setText('');
+      setAnnounceAudio(false);
       await load();
       await loadTelemetry();
       if (onChanged) onChanged();
@@ -415,7 +417,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             <button
               className={`f-btn sm f-btn-warning ${isExamConcluded ? 'banned' : ''}`}
               disabled={busy || isExamConcluded}
-              onClick={isExamConcluded ? undefined : () => { setText('Warning: Please keep your eyes focused on your screen and avoid suspicious gestures.'); setDialog('warn'); }}
+              onClick={isExamConcluded ? undefined : () => { setText('Warning: Please keep your eyes focused on your screen and avoid suspicious gestures.'); setAnnounceAudio(false); setDialog('warn'); }}
               style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
               title={isExamConcluded ? "Warning alert disabled: Examination has concluded" : "Send high-priority warning modal directly to student screen"}
             >
@@ -491,7 +493,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 className={`f-btn sm f-btn-warning ${isExamConcluded ? 'banned' : ''}`}
                 style={{ background: '#b45309', color: '#fff', borderColor: '#f59e0b', ...(isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}) }}
                 disabled={busy || isExamConcluded}
-                onClick={isExamConcluded ? undefined : () => { setText('Malpractice suspicion detected. Please face the screen and cease all unauthorized actions.'); setDialog('warn'); }}
+                onClick={isExamConcluded ? undefined : () => { setText('Malpractice suspicion detected. Please face the screen and cease all unauthorized actions.'); setAnnounceAudio(false); setDialog('warn'); }}
                 title={isExamConcluded ? "Warnings disabled: Examination has concluded" : "Send official warning directly to student's screen in real time"}
               >
                 <ShieldAlert size={14} /> Warn Candidate
@@ -512,7 +514,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               <button
                 className={`f-btn sm ${isExamConcluded ? 'banned' : ''}`}
                 disabled={busy || isExamConcluded}
-                onClick={isExamConcluded ? undefined : () => { setText(''); setDialog('message'); }}
+                onClick={isExamConcluded ? undefined : () => { setText(''); setAnnounceAudio(false); setDialog('message'); }}
                 style={isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}}
                 title={isExamConcluded ? "Messaging disabled: Examination has concluded" : "Send broadcast message to candidate"}
               >
@@ -1172,12 +1174,22 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       {dialog === 'warn' && (
         <Modal
           title={`Send Official Warning to ${roll}`}
-          subtitle="This warning appears as an urgent modal on the candidate's screen and is announced via audio."
-          onClose={() => setDialog(null)}
+          subtitle="Appears as a visual alert on the candidate's screen. Audio announcement is OFF by default."
+          onClose={() => { setDialog(null); setAnnounceAudio(false); }}
           width={520}
           footer={
             <>
-              <button className="f-btn" onClick={() => setDialog(null)}>Cancel</button>
+              <button
+                type="button"
+                className={`f-btn ${announceAudio ? 'f-btn-primary' : ''}`}
+                onClick={() => setAnnounceAudio((v) => !v)}
+                aria-pressed={announceAudio}
+                title={announceAudio ? 'Speaker ON: Audio will be announced on student screen' : 'Speaker OFF (default): Visual message only, no audio'}
+              >
+                {announceAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                <span>{announceAudio ? 'Audio ON' : 'Audio OFF'}</span>
+              </button>
+              <button className="f-btn" onClick={() => { setDialog(null); setAnnounceAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={submitWarn}>
                 <Send size={14} /> Send Official Warning
               </button>
@@ -1284,8 +1296,28 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
         </Modal>
       )}
       {dialog === 'message' && (
-        <Modal title={`Message ${roll}`} onClose={() => setDialog(null)} width={480}
-          footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={() => run('message', { message: text }, 'Message delivered')}>Send</button></>}>
+        <Modal
+          title={`Message ${roll}`}
+          subtitle="Appears on the candidate's screen. Audio announcement is OFF by default."
+          onClose={() => { setDialog(null); setAnnounceAudio(false); }}
+          width={480}
+          footer={
+            <>
+              <button
+                type="button"
+                className={`f-btn ${announceAudio ? 'f-btn-primary' : ''}`}
+                onClick={() => setAnnounceAudio((v) => !v)}
+                aria-pressed={announceAudio}
+                title={announceAudio ? 'Speaker ON: Audio will be announced on student screen' : 'Speaker OFF (default): Visual message only, no audio'}
+              >
+                {announceAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                <span>{announceAudio ? 'Audio ON' : 'Audio OFF'}</span>
+              </button>
+              <button className="f-btn" onClick={() => { setDialog(null); setAnnounceAudio(false); }}>Cancel</button>
+              <button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={() => { const play = announceAudio; setAnnounceAudio(false); run('message', { message: text, announce_audio: play }, 'Message delivered'); }}>Send</button>
+            </>
+          }
+        >
           <textarea className="f-textarea" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
         </Modal>
       )}

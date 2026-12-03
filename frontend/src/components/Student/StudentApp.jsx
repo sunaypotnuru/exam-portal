@@ -98,13 +98,15 @@ export default function StudentApp() {
     return () => window.removeEventListener('uai:proctor-notice', onNotice);
   }, [pushProctorToast]);
 
-  // Speak "Exam started" once when entering/starting an ACTIVE exam session
+  // Speak "Exam started" once on macOS when entering/starting an ACTIVE exam session
   useEffect(() => {
     if (state?.status === 'ACTIVE' && !state?.is_locked && state?.roll_number) {
       const key = `${state.slot?.id || ''}|${state.roll_number}`;
       if (examStartVoiceKeyRef.current !== key) {
         examStartVoiceKeyRef.current = key;
-        voiceAnnouncer.announceExamStart(state.slot?.exam_title || 'examination');
+        if (isMac()) {
+          voiceAnnouncer.announceExamStart(state.slot?.exam_title || 'examination');
+        }
       }
     } else if (!state) {
       examStartVoiceKeyRef.current = '';
@@ -355,7 +357,9 @@ export default function StudentApp() {
           if (msg.id && prev.some((x) => x.id === msg.id)) return prev;
           return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: false }];
         });
-        voiceAnnouncer.speak(`Attention: Official warning from invigilator: ${msg.message}`, true, 660);
+        if (msg.announce_audio === true) {
+          voiceAnnouncer.speak(`Attention: Official warning from invigilator: ${msg.message}`, true, 660);
+        }
         break;
       }
       case 'message': {
@@ -371,7 +375,9 @@ export default function StudentApp() {
           if (msg.id && prev.some((x) => x.id === msg.id)) return prev;
           return [...prev, { id: msgPayload.id, message: msg.message, sender: msg.sender, created_at: msgPayload.created_at, fresh: true }];
         });
-        voiceAnnouncer.speak(`Attention all candidates: Announcement from invigilator: ${msg.message}`, true, 660);
+        if (msg.announce_audio === true) {
+          voiceAnnouncer.speak(`Attention all candidates: Announcement from invigilator: ${msg.message}`, true, 660);
+        }
         break;
       }
       case 'agent_status':
@@ -592,11 +598,6 @@ export default function StudentApp() {
             >
               Close Window
             </button>
-            {closeAttempted && (
-              <button className="stu-btn stu-btn-primary" onClick={logout}>
-                <LogOut size={16} /> Return to Login
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -642,7 +643,7 @@ export default function StudentApp() {
             >
               Close Window
             </button>
-            {((!isFinished && !isEvac) || closeAttempted) && (
+            {!isFinished && !isEvac && (
               <button className="stu-btn stu-btn-primary" onClick={logout}>
                 <LogOut size={16} /> Sign in again
               </button>

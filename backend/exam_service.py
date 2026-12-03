@@ -5094,6 +5094,7 @@ class ExamService:
         message: str,
         actor: Dict[str, Any],
         roll: Optional[str] = None,
+        announce_audio: bool = False,
     ) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
         self._assert_actor_slot_access(slot, actor)
@@ -5117,6 +5118,7 @@ class ExamService:
                 message=message,
                 sender=actor["full_name"],
                 id=row["id"],
+                announce_audio=bool(announce_audio),
             )
         else:
             hub.broadcast_slot(
@@ -5125,6 +5127,7 @@ class ExamService:
                 message=message,
                 sender=actor["full_name"],
                 id=row["id"],
+                announce_audio=bool(announce_audio),
             )
         self.audit(
             actor["email"],

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search, Megaphone, TimerReset, Lock, Unlock, ShieldCheck, ShieldOff, Wifi, WifiOff,
   AlertTriangle, Users, Radio, CheckCircle2, UserX, Camera, LayoutGrid, List, RefreshCw, Send,
+  Volume2, VolumeX,
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Stat, Empty, Modal, AuthImage } from '../../common';
 import { useAsync, useToast, fmtClock, timeAgo, useThrottled } from '../../facultyUtils';
@@ -45,6 +46,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const activeRoll = open ?? focusRoll ?? null;
   const [broadcast, setBroadcast] = useState(false);
   const [msg, setMsg] = useState('');
+  const [broadcastAudio, setBroadcastAudio] = useState(false);
   const [extendAll, setExtendAll] = useState(false);
   const [mins, setMins] = useState(10);
   const [flash, setFlash] = useState({});
@@ -62,6 +64,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   // Quick action modals
   const [warnCand, setWarnCand] = useState(null);
   const [warnText, setWarnText] = useState('');
+  const [warnAudio, setWarnAudio] = useState(false);
   const [lockCand, setLockCand] = useState(null);
   const [lockReason, setLockReason] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
@@ -282,10 +285,11 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
     if (!warnCand || !warnText.trim()) return;
     setActionBusy(true);
     try {
-      await facultyApi.candWarn(slot.id, warnCand.roll_number, warnText.trim());
+      await facultyApi.candWarn(slot.id, warnCand.roll_number, warnText.trim(), warnAudio);
       toast(`Warning dispatched to ${warnCand.roll_number}`, 'success');
       setWarnCand(null);
       setWarnText('');
+      setWarnAudio(false);
       reload();
     } catch (e) {
       toast(e.message, 'error');
@@ -312,10 +316,11 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
   const sendBroadcast = async () => {
     try {
-      await facultyApi.broadcast(slot.id, msg);
+      await facultyApi.broadcast(slot.id, msg, broadcastAudio);
       toast('Message sent to all candidates.', 'success');
       setBroadcast(false);
       setMsg('');
+      setBroadcastAudio(false);
     } catch (e) {
       toast(e.message, 'error');
     }
@@ -420,7 +425,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
           )}
           {slot.status === 'LAUNCHED' && (
             <>
-              <button className="f-btn sm" onClick={() => setBroadcast(true)}><Megaphone size={14} /> Message all</button>
+              <button className="f-btn sm" onClick={() => { setBroadcastAudio(false); setBroadcast(true); }}><Megaphone size={14} /> Message all</button>
               <button className="f-btn sm" onClick={() => setExtendAll(true)}><TimerReset size={14} /> Time for all</button>
               <button
                 className="f-btn sm f-btn-danger"
@@ -534,6 +539,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                         onClick={candConcluded ? undefined : () => {
                           setWarnCand(c);
                           setWarnText('Please keep your eyes focused on your screen and avoid suspicious gestures.');
+                          setWarnAudio(false);
                         }}
                       >
                         <AlertTriangle size={12} /> Warn
@@ -586,12 +592,22 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       {warnCand && (
         <Modal
           title={`Send Official Warning to ${warnCand.roll_number}`}
-          subtitle="This warning will instantly pop up on the candidate screen and be announced via high-priority audio."
-          onClose={() => { setWarnCand(null); setWarnText(''); }}
+          subtitle="Appears on the candidate screen. Audio announcement is OFF by default."
+          onClose={() => { setWarnCand(null); setWarnText(''); setWarnAudio(false); }}
           width={520}
           footer={
             <>
-              <button className="f-btn" onClick={() => { setWarnCand(null); setWarnText(''); }}>Cancel</button>
+              <button
+                type="button"
+                className={`f-btn ${warnAudio ? 'f-btn-primary' : ''}`}
+                onClick={() => setWarnAudio((v) => !v)}
+                aria-pressed={warnAudio}
+                title={warnAudio ? 'Speaker ON: Audio will be announced on student screen' : 'Speaker OFF (default): Visual warning only, no audio'}
+              >
+                {warnAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                <span>{warnAudio ? 'Audio ON' : 'Audio OFF'}</span>
+              </button>
+              <button className="f-btn" onClick={() => { setWarnCand(null); setWarnText(''); setWarnAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={actionBusy || !warnText.trim()} onClick={submitQuickWarn}>
                 <Send size={14} /> Send Official Warning
               </button>
@@ -643,12 +659,22 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       {broadcast && (
         <Modal
           title="Message every candidate"
-          subtitle="Appears instantly on all screens in this exam and is read aloud."
-          onClose={() => setBroadcast(false)}
+          subtitle="Appears instantly on all screens in this exam. Audio announcement is OFF by default."
+          onClose={() => { setBroadcast(false); setBroadcastAudio(false); }}
           width={520}
           footer={
             <>
-              <button className="f-btn" onClick={() => setBroadcast(false)}>Cancel</button>
+              <button
+                type="button"
+                className={`f-btn ${broadcastAudio ? 'f-btn-primary' : ''}`}
+                onClick={() => setBroadcastAudio((v) => !v)}
+                aria-pressed={broadcastAudio}
+                title={broadcastAudio ? 'Speaker ON: Audio will be announced on student screens' : 'Speaker OFF (default): Visual announcement only, no audio'}
+              >
+                {broadcastAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                <span>{broadcastAudio ? 'Audio ON' : 'Audio OFF'}</span>
+              </button>
+              <button className="f-btn" onClick={() => { setBroadcast(false); setBroadcastAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={!msg.trim()} onClick={sendBroadcast}>
                 <Megaphone size={14} /> Send
               </button>

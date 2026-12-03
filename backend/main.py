@@ -954,6 +954,7 @@ class MinutesReq(BaseModel):
 
 class MessageReq(BaseModel):
     message: str
+    announce_audio: bool = False
 
 
 class ShuffleReq(BaseModel):
@@ -1025,6 +1026,7 @@ class UserActive(BaseModel):
 
 class WarningIn(BaseModel):
     message: str
+    announce_audio: bool = False
 
 
 class IncidentIn(BaseModel):
@@ -4777,7 +4779,15 @@ def cand_message(slot_id: str, roll: str, req: MessageReq, user=Depends(faculty_
     if not cand:
         raise HTTPException(404, "Candidate not found.")
     _assert_live_proctoring_allowed(slot, cand)
-    return {"message": service.send_message(slot_id, req.message, user, roll=roll)}
+    return {
+        "message": service.send_message(
+            slot_id,
+            req.message,
+            user,
+            roll=roll,
+            announce_audio=bool(req.announce_audio),
+        )
+    }
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/warn")
@@ -4814,6 +4824,7 @@ def cand_warn(slot_id: str, roll: str, req: WarningIn, user=Depends(faculty_auth
         sender=user.get("full_name") or "Invigilator",
         id=msg_id,
         at=utcnow(),
+        announce_audio=bool(req.announce_audio),
     )
 
     evt = service.log_event(
@@ -5341,7 +5352,11 @@ def slot_extend(slot_id: str, req: MinutesReq, user=Depends(faculty_auth)):
 def slot_message(slot_id: str, req: MessageReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"message": service.send_message(slot_id, req.message, user)}
+    return {
+        "message": service.send_message(
+            slot_id, req.message, user, announce_audio=bool(req.announce_audio)
+        )
+    }
 
 
 @app.get("/api/faculty/slots/{slot_id}/messages")

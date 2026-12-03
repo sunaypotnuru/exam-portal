@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Rocket, Flag, Pencil, Copy, Trash2, Download, FileSpreadsheet, Eye, EyeOff, RotateCcw, UserCheck, MapPin, Clock, Layers, Activity,
-  Users, FileText, ShieldAlert, Award, GitCompare, ScrollText, Radio,
+  Users, FileText, ShieldAlert, Award, GitCompare, ScrollText, Radio, Volume2, VolumeX,
 } from 'lucide-react';
 import { StatusBadge, Modal } from '../common';
 import { useAsync, useToast, fmtDateTime, useThrottled } from '../facultyUtils';
@@ -56,6 +56,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const [prevSlotId, setPrevSlotId] = useState(slotId);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastMsg, setBroadcastMsg] = useState('');
+  const [broadcastAudio, setBroadcastAudio] = useState(false);
 
   if (slotId !== prevSlotId) {
     setPrevSlotId(slotId);
@@ -150,10 +151,11 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
     if (!broadcastMsg.trim()) return;
     setBusy(true);
     try {
-      await facultyApi.broadcast(slot.id, broadcastMsg.trim());
+      await facultyApi.broadcast(slot.id, broadcastMsg.trim(), broadcastAudio);
       toast('Announcement broadcasted to all active candidates.', 'success');
       setBroadcastOpen(false);
       setBroadcastMsg('');
+      setBroadcastAudio(false);
     } catch (e) {
       toast(e.message, 'error');
     } finally {
@@ -201,7 +203,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
         <div className="f-slot-actions">
           {isOwner && slot.status === 'DRAFT' && <button className="f-btn f-btn-success" disabled={busy} onClick={() => setConfirm('launch')}><Rocket size={15} /> Launch exam</button>}
           {slot.status === 'LAUNCHED' && (
-            <button className="f-btn f-btn-primary" onClick={() => setBroadcastOpen(true)} title="Send broadcast announcement to all candidates"><Radio size={14} /> Broadcast</button>
+            <button className="f-btn f-btn-primary" onClick={() => { setBroadcastAudio(false); setBroadcastOpen(true); }} title="Send broadcast announcement to all candidates"><Radio size={14} /> Broadcast</button>
           )}
           {isOwner && slot.status === 'LAUNCHED' && (
             <button className="f-btn f-btn-danger" disabled={busy} onClick={() => setConfirm('complete')}><Flag size={15} /> Conclude exam</button>
@@ -256,12 +258,22 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       {broadcastOpen && (
         <Modal
           title={`Broadcast announcement to ${slot.exam_lab_id}`}
-          subtitle="All active candidate screens will immediately display this announcement alert."
-          onClose={() => { setBroadcastOpen(false); setBroadcastMsg(''); }}
+          subtitle="All active candidate screens will immediately display this announcement alert. Audio announcement is OFF by default."
+          onClose={() => { setBroadcastOpen(false); setBroadcastMsg(''); setBroadcastAudio(false); }}
           width={560}
           footer={
             <>
-              <button className="f-btn" onClick={() => { setBroadcastOpen(false); setBroadcastMsg(''); }}>Cancel</button>
+              <button
+                type="button"
+                className={`f-btn ${broadcastAudio ? 'f-btn-primary' : ''}`}
+                onClick={() => setBroadcastAudio((v) => !v)}
+                aria-pressed={broadcastAudio}
+                title={broadcastAudio ? 'Speaker ON: Audio will be announced on student screens' : 'Speaker OFF (default): Visual announcement only, no audio'}
+              >
+                {broadcastAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                <span>{broadcastAudio ? 'Audio ON' : 'Audio OFF'}</span>
+              </button>
+              <button className="f-btn" onClick={() => { setBroadcastOpen(false); setBroadcastMsg(''); setBroadcastAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={busy || !broadcastMsg.trim()} onClick={doBroadcast}>
                 <Radio size={14} /> Send broadcast
               </button>

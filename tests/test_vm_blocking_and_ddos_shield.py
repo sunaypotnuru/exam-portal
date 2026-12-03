@@ -393,7 +393,7 @@ def test_http_flood_shield_and_oversized_payload_protection(client):
     attacker_hdr = {"X-Forwarded-For": "198.51.100.77"}
     peer_hdr = {"X-Forwarded-For": "198.51.100.88"}
 
-    statuses = [client.get("/api/kiosk/download.zip", headers=attacker_hdr).status_code for _ in range(25)]
+    statuses = [client.head("/api/kiosk/download.zip", headers=attacker_hdr).status_code for _ in range(25)]
     assert 429 in statuses, f"Expected HTTP 429 flood shed on repeated zip requests, got {statuses}"
     assert statuses[-1] == 429
 

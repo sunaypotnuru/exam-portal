@@ -659,18 +659,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    Start-Sleep -Seconds 2; " ^
     "}"
 
-:: Check for verified finished flag across all state directories
+:: Check for verified finished flag across all state directories and confirm with server/agent before any browser relaunch
 set "IS_FINISHED=0"
-for /f "usebackq tokens=*" %%F in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$ftok = $env:UAI_FINISH_TOKEN; $dirs = @($env:STATE_DIR, (Join-Path $env:ProgramData 'ExamProctor'), (Join-Path $env:ProgramData 'UAIExam'), (Join-Path $env:USERPROFILE '.uai_exam')); $ok = '0'; foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath $d)) { foreach ($f in (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue)) { $txt = (Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue); if (-not $ftok -or ($txt -and $txt.Contains($ftok))) { $ok = '1'; break } } } if ($ok -eq '1') { break } }; $ok"`) do set "IS_FINISHED=%%F"
-if "!IS_FINISHED!"=="0" timeout /t 2 >nul
+for /f "usebackq tokens=*" %%F in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$ftok = $env:UAI_FINISH_TOKEN; $dirs = @($env:STATE_DIR, (Join-Path $env:ProgramData 'ExamProctor'), (Join-Path $env:ProgramData 'UAIExam'), (Join-Path $env:USERPROFILE '.uai_exam')); function FlagOk { foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath $d)) { foreach ($f in (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue)) { $txt = (Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue); if (-not $ftok -or ($txt -and $txt.Contains($ftok))) { return $true } } } }; return $false }; function AgentUp { [bool](Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }) }; $ok = '0'; for ($w = 0; $w -lt 12; $w++) { if (FlagOk) { $ok = '1'; break }; if ($w -eq 0 -and $env:SERVER_URL -and $env:SLOT_ID -and $env:ROLL -and $env:AGENT_KEY) { try { $hb = @{slot_id=$env:SLOT_ID; roll_number=$env:ROLL; agent_key=$env:AGENT_KEY; info=@{}; events=@()} | ConvertTo-Json; $r = Invoke-RestMethod -Method Post -Uri ($env:SERVER_URL + 'api/agent/heartbeat') -ContentType 'application/json' -Body $hb -TimeoutSec 4; if ($r.exam_finished -eq $true -or $r.finished -eq $true -or $r.command -in @('exit','finish','finished','submitted','evacuate') -or $r.status -in @('SUBMITTED','COMPLETED','FINISHED','REMOVED','EVACUATED') -or $r.slot_status -in @('COMPLETED','ARCHIVED','DELETED')) { $ok = '1'; break } } catch {} }; if (-not (AgentUp)) { $ok = '1'; break }; Start-Sleep -Milliseconds 500 }; $ok"`) do set "IS_FINISHED=%%F"
+:: If finished flag/server confirmed exit OR if proctor agent process is no longer running, proceed straight to cleanup and restore
 if "!IS_FINISHED!"=="0" (
-    for /f "usebackq tokens=*" %%F in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$ftok = $env:UAI_FINISH_TOKEN; $dirs = @($env:STATE_DIR, (Join-Path $env:ProgramData 'ExamProctor'), (Join-Path $env:ProgramData 'UAIExam'), (Join-Path $env:USERPROFILE '.uai_exam')); $ok = '0'; foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath $d)) { foreach ($f in (Get-ChildItem -Path $d -Filter 'finished*.flag' -ErrorAction SilentlyContinue)) { $txt = (Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue); if (-not $ftok -or ($txt -and $txt.Contains($ftok))) { $ok = '1'; break } } } if ($ok -eq '1') { break } }; $ok"`) do set "IS_FINISHED=%%F"
-)
-:: If finished flag found OR if proctor agent process is no longer running, proceed to cleanup and restore
-powershell -NoProfile -Command ^
-    "$agent = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }; if (-not $agent) { exit 0 } else { exit 1 }"
-if errorlevel 1 (
-    if "!IS_FINISHED!"=="0" (
+    powershell -NoProfile -Command "$agent = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'exam_proctor_agent.exe' -or $_.Name -eq 'uai_proctor_agent.exe' -or ($_.CommandLine -and $_.CommandLine.ToLower().Contains('proctor_agent.py')) }; if (-not $agent) { exit 0 } else { exit 1 }"
+    if errorlevel 1 (
         if !LAUNCHES! lss 6 (
             echo [KIOSK] Exam display was closed unexpectedly while agent is active. Re-launching locked display...
             goto :launch

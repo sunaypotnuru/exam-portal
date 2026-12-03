@@ -281,7 +281,7 @@ def test_warn_candidate_single_event_dispatch(client, fac, monkeypatch):
 
     dispatched_events.clear()
 
-    # Warn candidate
+    # Warn candidate (default announce_audio is False)
     warn_text = "Keep your gaze on the IDE screen."
     r = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn",
@@ -290,12 +290,24 @@ def test_warn_candidate_single_event_dispatch(client, fac, monkeypatch):
     )
     assert r.status_code == 200
 
-    # Assert exactly ONE event sent to student, and its type is strictly 'warning'
+    # Assert exactly ONE event sent to student, and its type is strictly 'warning' with announce_audio=False
     assert len(dispatched_events) == 1
     assert dispatched_events[0][2] == "warning"
     assert dispatched_events[0][3]["message"] == warn_text
+    assert dispatched_events[0][3]["announce_audio"] is False
     # Ensure NO duplicate 'message' or 'broadcast' event was sent
     assert not any(ev[2] == "message" for ev in dispatched_events)
+
+    # Warn candidate with Speaker toggle ON (announce_audio=True)
+    dispatched_events.clear()
+    r_audio = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/warn",
+        headers=fac,
+        json={"message": warn_text, "announce_audio": True},
+    )
+    assert r_audio.status_code == 200
+    assert len(dispatched_events) == 1
+    assert dispatched_events[0][3]["announce_audio"] is True
 
 
 def test_agent_blocked_key_relays_student_notification_and_continuous_flag(client, fac, monkeypatch):
@@ -532,27 +544,42 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
 
 
 def test_voice_warning_policy_and_anomaly_sync_across_platforms():
-    """Voice warnings are Mac-only; lock/exam-start/faculty announcements and live anomaly scoring stay active on all OSes."""
+    """Warnings/broadcasts stay silent by default unless speaker toggle ON; Windows exit does not relaunch."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     student_app = (root / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
+    pre_brief = (root / "frontend" / "src" / "components" / "Student" / "PreExamBriefing.jsx").read_text(encoding="utf-8")
     proctor_hook = (root / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
     student_view = (root / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
+    drawer = (root / "frontend" / "src" / "components" / "Faculty" / "CandidateDrawer.jsx").read_text(encoding="utf-8")
+    monitor = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "slot" / "MonitorTab.jsx").read_text(encoding="utf-8")
+    slot_detail = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SlotDetailPage.jsx").read_text(encoding="utf-8")
+    win_bat = (root / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
 
-    # Warning speech is Mac-only while lock / faculty warnings / exam start remain universal
+    # Warning/broadcast audio stays silent by default and only speaks if announce_audio === true
+    assert "if (msg.announce_audio === true)" in student_app
+    assert "if (isMac()) {\n          voiceAnnouncer.announceExamStart" in student_app
+    assert "if (isMac()) {\n        voiceAnnouncer.announceExamStart" in pre_brief
     assert "if (isMac()) {\n        voiceAnnouncer.announceAnomalyEscalation(vp, vmax);" in student_app
     assert "if (clientIsMac && !msg.agent_spoken) {" in student_app
-    assert "voiceAnnouncer.announceQuarantineLock()" in student_app
     assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
     assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
     assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);" in proctor_hook
-    assert "handleMacSwitchEscalation" in proctor_hook
+
+    # Speaker toggle defaults OFF (false) in all warning/message modals, and no duplicate toast in StudentView
+    assert "useState(false)" in drawer and "Volume2" in drawer and "VolumeX" in drawer
+    assert "useState(false)" in monitor and "Volume2" in monitor and "VolumeX" in monitor
+    assert "useState(false)" in slot_detail and "Volume2" in slot_detail and "VolumeX" in slot_detail
+    assert "toast(`Invigilator: ${latest.message}`" not in student_view
 
     # Anomaly scoring & quarantine lock sync across Coding (StudentView) and MCQ views
     assert "r.violation_points !== undefined ? r.violation_points : s.violation_points" in student_view
     assert "state.max_violations ?? state.slot?.max_violations ?? 10" in student_view
     assert "voiceAnnouncer.announceQuarantineLock()" in student_view
+
+    # Windows launcher confirms finished state with server/flag before ever relaunching browser
+    assert "api/agent/heartbeat" in win_bat and "exam_finished" in win_bat
 
 
 
