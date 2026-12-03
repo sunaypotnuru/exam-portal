@@ -518,7 +518,7 @@ def _install_torch_gpu_hook():
 
                 torch_cuda._lazy_init = _uai_lazy_init
                 torch_cuda._uai_gpu_hooked = True
-            _TORCH_GPU_HOOKED = True
+                _TORCH_GPU_HOOKED = True
         except Exception:
             pass
 
@@ -542,21 +542,21 @@ def _install_tf_gpu_hook():
             return
         try:
             tf = sys.modules.get("tensorflow")
-            if tf is not None and hasattr(tf, "config"):
-                gpus = tf.config.list_physical_devices("GPU")
+            tf_cfg = getattr(tf, "config", None) if tf is not None else None
+            if tf_cfg is not None and hasattr(tf_cfg, "list_physical_devices"):
+                gpus = tf_cfg.list_physical_devices("GPU")
                 for gpu in gpus:
                     try:
-                        tf.config.experimental.set_memory_growth(gpu, True)
-                    except Exception:
-                        pass
-                    try:
-                        tf.config.set_logical_device_configuration(
+                        tf_cfg.set_logical_device_configuration(
                             gpu,
-                            [tf.config.LogicalDeviceConfiguration(memory_limit=limit_mb)],
+                            [tf_cfg.LogicalDeviceConfiguration(memory_limit=limit_mb)],
                         )
                     except Exception:
-                        pass
-            _TF_GPU_HOOKED = True
+                        try:
+                            tf_cfg.experimental.set_memory_growth(gpu, True)
+                        except Exception:
+                            pass
+                _TF_GPU_HOOKED = True
         except Exception:
             pass
 

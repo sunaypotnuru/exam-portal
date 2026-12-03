@@ -141,3 +141,109 @@ def test_live_gpu_pytorch_and_tensorflow_when_hardware_present():
         assert len(gpus) >= 1, "HAS_GPU=True but TensorFlow sees zero GPU devices"
     except ImportError:
         pass
+
+
+def test_sitecustomize_lazy_torch_and_tf_vram_hooks(tmp_path):
+    """Verify sandbox_hooks/sitecustomize.py applies PyTorch fraction & TF logical VRAM cap without eager CUDA init."""
+    fake_pkg_dir = tmp_path / "fake_ml"
+    (fake_pkg_dir / "torch").mkdir(parents=True)
+    (fake_pkg_dir / "tensorflow").mkdir(parents=True)
+
+    (fake_pkg_dir / "torch" / "__init__.py").write_text("from . import cuda\n", encoding="utf-8")
+    (fake_pkg_dir / "torch" / "cuda.py").write_text(
+        "calls = []\n"
+        "def _lazy_init():\n"
+        "    calls.append('lazy_init')\n"
+        "def set_per_process_memory_fraction(frac):\n"
+        "    calls.append(('fraction', frac))\n",
+        encoding="utf-8",
+    )
+    (fake_pkg_dir / "tensorflow" / "__init__.py").write_text(
+        "calls = []\n"
+        "class config:\n"
+        "    class LogicalDeviceConfiguration:\n"
+        "        def __init__(self, memory_limit=None):\n"
+        "            self.memory_limit = memory_limit\n"
+        "    @staticmethod\n"
+        "    def list_physical_devices(kind):\n"
+        "        return ['GPU:0'] if kind == 'GPU' else []\n"
+        "    @staticmethod\n"
+        "    def set_logical_device_configuration(dev, cfgs):\n"
+        "        calls.append(('tf_limit', dev, cfgs[0].memory_limit))\n"
+        "    class experimental:\n"
+        "        @staticmethod\n"
+        "        def set_memory_growth(dev, val):\n"
+        "            raise AssertionError('Should not call set_memory_growth when set_logical_device_configuration succeeded')\n",
+        encoding="utf-8",
+    )
+
+    runner = tmp_path / "check_hooks.py"
+    runner.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {repr(str(fake_pkg_dir))})\n"
+        "import torch\n"
+        "assert torch.cuda.calls == [], f'Eager init happened: {torch.cuda.calls}'\n"
+        "torch.cuda._lazy_init()\n"
+        "assert torch.cuda.calls == ['lazy_init', ('fraction', 0.25)], torch.cuda.calls\n"
+        "import tensorflow as tf\n"
+        "assert tf.calls == [('tf_limit', 'GPU:0', 2048)], tf.calls\n"
+        "print('HOOKS_OK')\n",
+        encoding="utf-8",
+    )
+
+    hooks_dir = str(BACKEND_DIR / "sandbox_hooks")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = hooks_dir
+    env["UAI_GPU_MEMORY_FRACTION"] = "0.25"
+    env["UAI_GPU_MEMORY_LIMIT_MB"] = "2048"
+    res = subprocess.run([sys.executable, str(runner)], env=env, capture_output=True, text=True, timeout=15)
+    assert res.returncode == 0, res.stderr + res.stdout
+    assert "HOOKS_OK" in res.stdout
+
+
+@pytest.mark.asyncio
+async def test_gpu_semaphore_bounds_gpu_jobs_without_starving_cpu_runs(monkeypatch):
+    """Even if 8 GPU jobs burst simultaneously, at most MAX_CONCURRENT_GPU_JOBS enter GPU/sandbox at once while CPU runs proceed immediately."""
+    import asyncio
+    import polyglot_sandbox as ps
+
+    monkeypatch.setattr(ps, "HAS_GPU", True)
+    monkeypatch.setattr(ps, "MAX_CONCURRENT_GPU_JOBS", 2)
+    ps._gpu_semaphore = None
+    ps._gpu_sem_loop = None
+
+    active_gpu = 0
+    peak_gpu = 0
+    cpu_finished_while_gpu_busy = False
+
+    async def fake_run_capture(cmd, cwd, env, stdin_data, timeout, uid, cpu_seconds, limit_memory, **kwargs):
+        nonlocal active_gpu, peak_gpu, cpu_finished_while_gpu_busy
+        is_gpu = bool(kwargs.get("gpu_mode"))
+        if is_gpu:
+            active_gpu += 1
+            peak_gpu = max(peak_gpu, active_gpu)
+            await asyncio.sleep(0.08)
+            active_gpu -= 1
+        else:
+            if active_gpu > 0:
+                cpu_finished_while_gpu_busy = True
+            await asyncio.sleep(0.01)
+        return {"stdout": "ok\n", "stderr": "", "exit_code": 0, "duration": 0.01, "timed_out": False, "truncated": False}
+
+    monkeypatch.setattr(ps, "_run_capture", fake_run_capture)
+
+    gpu_files = [{"file_path": "train.py", "file_content": "import torch\nprint('hi')\n"}]
+    cpu_files = [{"file_path": "plain.py", "file_content": "print('hi')\n"}]
+
+    tasks = [
+        ps.execute("slot-gpu", f"GPU{i}", gpu_files, "train.py")
+        for i in range(6)
+    ] + [
+        ps.execute("slot-gpu", f"CPU{i}", cpu_files, "plain.py")
+        for i in range(4)
+    ]
+    results = await asyncio.gather(*tasks)
+    assert all(r["success"] for r in results)
+    assert peak_gpu == 2, f"Expected peak GPU concurrency 2, got {peak_gpu}"
+    assert cpu_finished_while_gpu_busy is True
+

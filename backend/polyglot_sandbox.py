@@ -150,23 +150,39 @@ _GPU_ML_IMPORT_RE = re.compile(
 )
 
 
-def _uses_gpu_ml_frameworks(lang: str, wdir: Path) -> bool:
+def _uses_gpu_ml_frameworks(
+    lang: str,
+    wdir: Optional[Path] = None,
+    files: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
     """Detect whether a Python project imports GPU-accelerated ML/DL frameworks."""
-    if lang != "python" or not wdir or not wdir.is_dir():
+    if lang != "python":
         return False
-    try:
-        for idx, py_file in enumerate(wdir.rglob("*.py")):
-            if idx >= 40:
-                break
+    if files:
+        for item in files[:40]:
             try:
-                if py_file.is_symlink() or py_file.stat().st_size > 262144:
-                    continue
-                if _GPU_ML_IMPORT_RE.search(py_file.read_text(encoding="utf-8", errors="ignore")):
-                    return True
-            except OSError:
+                fp = str(item.get("file_path") or "")
+                if fp.lower().endswith(".py"):
+                    content = item.get("file_content")
+                    if isinstance(content, str) and len(content) <= 262144:
+                        if _GPU_ML_IMPORT_RE.search(content):
+                            return True
+            except Exception:
                 continue
-    except Exception:
-        pass
+    if wdir is not None and wdir.is_dir():
+        try:
+            for idx, py_file in enumerate(wdir.rglob("*.py")):
+                if idx >= 40:
+                    break
+                try:
+                    if py_file.is_symlink() or py_file.stat().st_size > 262144:
+                        continue
+                    if _GPU_ML_IMPORT_RE.search(py_file.read_text(encoding="utf-8", errors="ignore")):
+                        return True
+                except OSError:
+                    continue
+        except Exception:
+            pass
     return False
 
 
@@ -2413,194 +2429,202 @@ async def execute(
             "diagnostics": [],
         }
 
-    async with _sem():
-        logger.info(f"[EXECUTE] {exec_id} - Preparing workspace...")
-        workspace_start = time.monotonic()
-        wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
-        workspace_duration = time.monotonic() - workspace_start
-        logger.info(
-            f"[EXECUTE] {exec_id} - Workspace prepared in {workspace_duration:.3f}s, uid={uid}"
-        )
+    pre_detected_gpu = bool(HAS_GPU) and _uses_gpu_ml_frameworks(lang, files=files)
 
-        if not (wdir / entry_rel).exists():
-            logger.error(
-                f"[EXECUTE ERROR] {exec_id} - Entry file not found: {entry_rel}"
-            )
-            return {
-                "success": False,
-                "stdout": "",
-                "stderr": f"Entry file '{entry_rel}' not found.",
-                "exit_code": -1,
-                "diagnostics": [],
-            }
-
-        try:
-            logger.info(f"[EXECUTE] {exec_id} - Building execution plan...")
-            sql_ctx = (
-                await asyncio.to_thread(sql_ctx_factory, wdir)
-                if (lang == "sql" and sql_ctx_factory)
-                else None
-            )
-            plan = await asyncio.to_thread(build_plan, lang, entry_rel, wdir, sql_ctx)
+    async def _execute_inner():
+        async with _sem():
+            logger.info(f"[EXECUTE] {exec_id} - Preparing workspace...")
+            workspace_start = time.monotonic()
+            wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
+            workspace_duration = time.monotonic() - workspace_start
             logger.info(
-                f"[EXECUTE] {exec_id} - Execution plan: compile_cmds={len(plan.compile_cmds)}, run_cmd={plan.run_cmd[0] if plan.run_cmd else 'none'}"
-            )
-        except Exception as exc:
-            logger.error(
-                f"[EXECUTE ERROR] {exec_id} - Failed to build plan: {exc}",
-                exc_info=True,
-            )
-            return {
-                "success": False,
-                "stdout": "",
-                "stderr": f"[SYSTEM] {exc}",
-                "exit_code": -1,
-                "diagnostics": [],
-            }
-
-        if extra_env:
-            plan.env = {**extra_env, **plan.env}
-            logger.debug(
-                f"[EXECUTE] {exec_id} - Extra env vars: {list(extra_env.keys())}"
+                f"[EXECUTE] {exec_id} - Workspace prepared in {workspace_duration:.3f}s, uid={uid}"
             )
 
-        # Compilation phase
-        if plan.compile_cmds:
-            logger.info(
-                f"[COMPILE START] {exec_id} - {len(plan.compile_cmds)} command(s)"
-            )
-            compile_start = time.monotonic()
-            err = await compile_plan(
-                plan,
-                wdir,
-                uid,
-                entry_rel,
-                candidate_key=(slot_id, roll),
-                cleanup_uid=cleanup_uid,
-            )
-            compile_duration = time.monotonic() - compile_start
-
-            if err:
+            if not (wdir / entry_rel).exists():
                 logger.error(
-                    f"[COMPILE FAILED] {exec_id} - Duration: {compile_duration:.3f}s, Exit code: {err['exit_code']}"
+                    f"[EXECUTE ERROR] {exec_id} - Entry file not found: {entry_rel}"
                 )
-                logger.error(f"[COMPILE STDERR] {exec_id} - {err['stderr'][:500]}")
-                err["language"] = lang
-                return err
-            else:
+                return {
+                    "success": False,
+                    "stdout": "",
+                    "stderr": f"Entry file '{entry_rel}' not found.",
+                    "exit_code": -1,
+                    "diagnostics": [],
+                }
+
+            try:
+                logger.info(f"[EXECUTE] {exec_id} - Building execution plan...")
+                sql_ctx = (
+                    await asyncio.to_thread(sql_ctx_factory, wdir)
+                    if (lang == "sql" and sql_ctx_factory)
+                    else None
+                )
+                plan = await asyncio.to_thread(build_plan, lang, entry_rel, wdir, sql_ctx)
                 logger.info(
-                    f"[COMPILE SUCCESS] {exec_id} - Duration: {compile_duration:.3f}s"
+                    f"[EXECUTE] {exec_id} - Execution plan: compile_cmds={len(plan.compile_cmds)}, run_cmd={plan.run_cmd[0] if plan.run_cmd else 'none'}"
                 )
-        else:
-            logger.info(f"[EXECUTE] {exec_id} - No compilation required for {lang}")
+            except Exception as exc:
+                logger.error(
+                    f"[EXECUTE ERROR] {exec_id} - Failed to build plan: {exc}",
+                    exc_info=True,
+                )
+                return {
+                    "success": False,
+                    "stdout": "",
+                    "stderr": f"[SYSTEM] {exc}",
+                    "exit_code": -1,
+                    "diagnostics": [],
+                }
 
-        # Execution phase
-        stdin_text = normalize_stdin(stdin_data or "")
-        if plan.stdin_file is not None:
-            stdin_text = normalize_stdin(
-                await asyncio.to_thread(_read_regular_text_nofollow, plan.stdin_file)
-            )
-            if lang == "sql":
-                try:
-                    from sql_engines import sanitize_sql_script
+            if extra_env:
+                plan.env = {**extra_env, **plan.env}
+                logger.debug(
+                    f"[EXECUTE] {exec_id} - Extra env vars: {list(extra_env.keys())}"
+                )
 
-                    stdin_text = sanitize_sql_script(stdin_text)
-                except ValueError as sql_err:
-                    return {
-                        "success": False,
-                        "phase": "compile",
-                        "language": lang,
-                        "compiled": False,
-                        "exit_code": 1,
-                        "stdout": "",
-                        "stderr": str(sql_err),
-                        "duration": 0.0,
-                        "duration_ms": 0,
-                        "timed_out": False,
-                        "truncated": False,
-                        "diagnostics": [],
-                        "artifacts": [],
-                        "error_kind": "SECURITY_POLICY",
-                    }
-            logger.info(
-                f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes"
-            )
-
-        use_gpu = bool(HAS_GPU) and _uses_gpu_ml_frameworks(lang, wdir)
-        limit = timeout or EXECUTION_TIMEOUT_SECONDS
-        logger.info(
-            f"[RUN START] {exec_id} - Timeout: {limit}s, Memory limit: {plan.limit_memory}, GPU: {use_gpu}"
-        )
-        run_start = time.monotonic()
-
-        try:
-            async def _run_proc():
-                return await _run_capture(
-                    plan.run_cmd,
+            # Compilation phase
+            if plan.compile_cmds:
+                logger.info(
+                    f"[COMPILE START] {exec_id} - {len(plan.compile_cmds)} command(s)"
+                )
+                compile_start = time.monotonic()
+                err = await compile_plan(
+                    plan,
                     wdir,
-                    _sandbox_env(wdir, plan.env, gpu_mode=use_gpu),
-                    stdin_text,
-                    limit,
                     uid,
-                    int(limit) + 1,
-                    plan.limit_memory,
+                    entry_rel,
                     candidate_key=(slot_id, roll),
                     cleanup_uid=cleanup_uid,
-                    gpu_mode=use_gpu,
                 )
+                compile_duration = time.monotonic() - compile_start
 
-            if use_gpu:
-                async with _gpu_sem():
-                    res = await _run_proc()
+                if err:
+                    logger.error(
+                        f"[COMPILE FAILED] {exec_id} - Duration: {compile_duration:.3f}s, Exit code: {err['exit_code']}"
+                    )
+                    logger.error(f"[COMPILE STDERR] {exec_id} - {err['stderr'][:500]}")
+                    err["language"] = lang
+                    return err
+                else:
+                    logger.info(
+                        f"[COMPILE SUCCESS] {exec_id} - Duration: {compile_duration:.3f}s"
+                    )
             else:
-                res = await _run_proc()
-            run_duration = time.monotonic() - run_start
+                logger.info(f"[EXECUTE] {exec_id} - No compilation required for {lang}")
 
-            logger.info(
-                f"[RUN END] {exec_id} - Duration: {run_duration:.3f}s, Exit code: {res['exit_code']}, Timed out: {res['timed_out']}, Truncated: {res['truncated']}"
-            )
-
-            if res["exit_code"] != 0:
-                logger.warning(
-                    f"[RUN FAILED] {exec_id} - Exit code: {res['exit_code']}"
+            # Execution phase
+            stdin_text = normalize_stdin(stdin_data or "")
+            if plan.stdin_file is not None:
+                stdin_text = normalize_stdin(
+                    await asyncio.to_thread(_read_regular_text_nofollow, plan.stdin_file)
                 )
-                if res["stderr"]:
-                    logger.warning(f"[RUN STDERR] {exec_id} - {res['stderr'][:500]}")
+                if lang == "sql":
+                    try:
+                        from sql_engines import sanitize_sql_script
 
-            if res["timed_out"]:
-                logger.error(f"[RUN TIMEOUT] {exec_id} - Exceeded {limit}s limit")
+                        stdin_text = sanitize_sql_script(stdin_text)
+                    except ValueError as sql_err:
+                        return {
+                            "success": False,
+                            "phase": "compile",
+                            "language": lang,
+                            "compiled": False,
+                            "exit_code": 1,
+                            "stdout": "",
+                            "stderr": str(sql_err),
+                            "duration": 0.0,
+                            "duration_ms": 0,
+                            "timed_out": False,
+                            "truncated": False,
+                            "diagnostics": [],
+                            "artifacts": [],
+                            "error_kind": "SECURITY_POLICY",
+                        }
+                logger.info(
+                    f"[EXECUTE] {exec_id} - Using stdin from file: {plan.stdin_file.name}, size={len(stdin_text)} bytes"
+                )
 
-        except Exception as exc:
-            run_duration = time.monotonic() - run_start
-            logger.error(
-                f"[RUN EXCEPTION] {exec_id} - After {run_duration:.3f}s: {exc}",
-                exc_info=True,
+            use_gpu = bool(HAS_GPU) and (pre_detected_gpu or _uses_gpu_ml_frameworks(lang, wdir))
+            limit = timeout or EXECUTION_TIMEOUT_SECONDS
+            logger.info(
+                f"[RUN START] {exec_id} - Timeout: {limit}s, Memory limit: {plan.limit_memory}, GPU: {use_gpu}"
             )
-            raise
+            run_start = time.monotonic()
 
-        stdout = _scrub(res["stdout"], wdir)
-        stderr = _scrub(res["stderr"], wdir)
-        if include_banner and plan.pre_message:
-            stdout = plan.pre_message + "\n" + stdout
+            try:
+                async def _run_proc():
+                    return await _run_capture(
+                        plan.run_cmd,
+                        wdir,
+                        _sandbox_env(wdir, plan.env, gpu_mode=use_gpu),
+                        stdin_text,
+                        limit,
+                        uid,
+                        int(limit) + 1,
+                        plan.limit_memory,
+                        candidate_key=(slot_id, roll),
+                        cleanup_uid=cleanup_uid,
+                        gpu_mode=use_gpu,
+                    )
 
-        total_duration = time.monotonic() - start_time
-        logger.info(
-            f"[EXECUTE END] {exec_id} - Total duration: {total_duration:.3f}s, Success: {res['exit_code'] == 0 and not res['timed_out']}"
-        )
+                if use_gpu and not pre_detected_gpu:
+                    async with _gpu_sem():
+                        res = await _run_proc()
+                else:
+                    res = await _run_proc()
+                run_duration = time.monotonic() - run_start
 
-        return {
-            "success": res["exit_code"] == 0 and not res["timed_out"],
-            "phase": "run",
-            "language": lang,
-            "stdout": stdout,
-            "stderr": stderr,
-            "pre_message": plan.pre_message,
-            "exit_code": res["exit_code"],
-            "duration": res["duration"],
-            "timed_out": res["timed_out"],
-            "truncated": res["truncated"],
-            "diagnostics": parse_diagnostics(stderr, entry_rel),
-        }
+                logger.info(
+                    f"[RUN END] {exec_id} - Duration: {run_duration:.3f}s, Exit code: {res['exit_code']}, Timed out: {res['timed_out']}, Truncated: {res['truncated']}"
+                )
+
+                if res["exit_code"] != 0:
+                    logger.warning(
+                        f"[RUN FAILED] {exec_id} - Exit code: {res['exit_code']}"
+                    )
+                    if res["stderr"]:
+                        logger.warning(f"[RUN STDERR] {exec_id} - {res['stderr'][:500]}")
+
+                if res["timed_out"]:
+                    logger.error(f"[RUN TIMEOUT] {exec_id} - Exceeded {limit}s limit")
+
+            except Exception as exc:
+                run_duration = time.monotonic() - run_start
+                logger.error(
+                    f"[RUN EXCEPTION] {exec_id} - After {run_duration:.3f}s: {exc}",
+                    exc_info=True,
+                )
+                raise
+
+            stdout = _scrub(res["stdout"], wdir)
+            stderr = _scrub(res["stderr"], wdir)
+            if include_banner and plan.pre_message:
+                stdout = plan.pre_message + "\n" + stdout
+
+            total_duration = time.monotonic() - start_time
+            logger.info(
+                f"[EXECUTE END] {exec_id} - Total duration: {total_duration:.3f}s, Success: {res['exit_code'] == 0 and not res['timed_out']}"
+            )
+
+            return {
+                "success": res["exit_code"] == 0 and not res["timed_out"],
+                "phase": "run",
+                "language": lang,
+                "stdout": stdout,
+                "stderr": stderr,
+                "pre_message": plan.pre_message,
+                "exit_code": res["exit_code"],
+                "duration": res["duration"],
+                "timed_out": res["timed_out"],
+                "truncated": res["truncated"],
+                "diagnostics": parse_diagnostics(stderr, entry_rel),
+            }
+
+    if pre_detected_gpu:
+        async with _gpu_sem():
+            return await _execute_inner()
+    return await _execute_inner()
 
 
 # =============================================================================

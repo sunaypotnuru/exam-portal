@@ -1633,7 +1633,9 @@ function System() {
             />
           </div>
           <div style={{ fontSize: '.75rem', color: 'var(--muted, #9ca3af)', marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={m.gpu?.name || m.gpu?.detail || 'Integrated / CPU host'}>
-            {m.gpu?.available ? (m.gpu.name || 'CUDA Acceleration Active') : (m.gpu?.detail || 'No dedicated GPU / CPU execution')}
+            {m.gpu?.available
+              ? `${m.gpu.name || 'CUDA Acceleration Active'}${m.gpu.memory_total_mb ? ` · ${m.gpu.memory_used_mb || 0}/${m.gpu.memory_total_mb} MB VRAM` : ''}${m.gpu.gpu_config?.max_concurrent_jobs ? ` · ${m.gpu.gpu_config.effective_per_job_mb || 2048} MB×${m.gpu.gpu_config.max_concurrent_jobs}` : ''}`
+              : (m.gpu?.detail || 'No dedicated GPU / CPU execution')}
           </div>
         </div>
       </div>
