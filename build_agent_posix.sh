@@ -29,38 +29,100 @@ case "$OS_NAME" in
         ;;
 esac
 
+PY_ARCH_FLAG=()
+if [ "$OS_NAME" = "Darwin" ]; then
+    _is_universal2_py() {
+        local bin="$1"
+        local exe archs
+        exe="$("$bin" -c 'import sys; print(sys.executable)' 2>/dev/null || echo "$bin")"
+        archs="$(lipo -archs "$exe" 2>/dev/null || file "$exe" 2>/dev/null || true)"
+        case "$archs" in
+            *x86_64*arm64*|*arm64*x86_64*|*"2 architectures"*) return 0 ;;
+        esac
+        return 1
+    }
+    if [ -z "${PYTHON_BIN:-}" ] && ! _is_universal2_py "$PY_BIN"; then
+        for u_py in \
+            /Library/Frameworks/Python.framework/Versions/Current/bin/python3 \
+            /Library/Frameworks/Python.framework/Versions/3.*/bin/python3 \
+            /usr/local/bin/python3; do
+            if [ -x "$u_py" ] && _is_universal2_py "$u_py"; then
+                PY_BIN="$u_py"
+                break
+            fi
+        done
+    fi
+    if _is_universal2_py "$PY_BIN"; then
+        PY_ARCH_FLAG=(--target-architecture universal2)
+        echo "[*] Detected universal2 Python ($PY_BIN) - building fat arm64 + x86_64 Mach-O binary..."
+    else
+        echo "[WARN] Only single-arch Python detected ($PY_BIN) - building host-arch macOS binary."
+    fi
+fi
+
 echo "[1/3] Checking PyInstaller installation ($TARGET)..."
 if ! "$PY_BIN" -m PyInstaller --version >/dev/null 2>&1; then
     echo "[*] Installing PyInstaller..."
     "$PY_BIN" -m pip install --no-cache-dir pyinstaller psutil
+elif [ "$OS_NAME" = "Darwin" ] && [ "${#PY_ARCH_FLAG[@]}" -gt 0 ]; then
+    # Ensure psutil is a universal2 wheel if installed (or install universal2 wheel cleanly)
+    if "$PY_BIN" -c 'import psutil' >/dev/null 2>&1; then
+        PSUTIL_SO="$("$PY_BIN" -c 'import psutil, pathlib; p=list(pathlib.Path(psutil.__file__).parent.glob("_psutil_osx*.so")); print(p[0] if p else "")' 2>/dev/null || true)"
+        if [ -n "$PSUTIL_SO" ]; then
+            PS_ARCHS="$(lipo -archs "$PSUTIL_SO" 2>/dev/null || file "$PSUTIL_SO" 2>/dev/null || true)"
+            case "$PS_ARCHS" in
+                *x86_64*arm64*|*arm64*x86_64*) ;;
+                *) "$PY_BIN" -m pip install --no-cache-dir --force-reinstall --only-binary :all: psutil || true ;;
+            esac
+        fi
+    else
+        "$PY_BIN" -m pip install --no-cache-dir --only-binary :all: psutil || true
+    fi
 fi
 
 mkdir -p "$AGENT_DIR/dist"
 BUILD_TMP="$(mktemp -d)"
 trap 'rm -rf "$BUILD_TMP"' EXIT
 
+_run_pyinstaller() {
+    "$PY_BIN" -m PyInstaller \
+        --onefile \
+        --clean \
+        --noconfirm \
+        --name "$OUT_NAME" \
+        --paths "$AGENT_DIR" \
+        --distpath "$AGENT_DIR/dist" \
+        --workpath "$BUILD_TMP/work" \
+        --specpath "$BUILD_TMP/spec" \
+        --hidden-import=proctor_agent_posix \
+        --hidden-import=psutil \
+        --hidden-import=secrets \
+        --exclude-module=cv2 \
+        --exclude-module=numpy \
+        --exclude-module=scipy \
+        --exclude-module=matplotlib \
+        --exclude-module=pandas \
+        --exclude-module=tensorflow \
+        --exclude-module=PIL \
+        --exclude-module=tkinter \
+        "$@" \
+        "$AGENT_DIR/proctor_agent.py"
+}
+
 echo "[2/3] Compiling $OUT_NAME from client_agent/proctor_agent.py..."
-"$PY_BIN" -m PyInstaller \
-    --onefile \
-    --clean \
-    --noconfirm \
-    --name "$OUT_NAME" \
-    --paths "$AGENT_DIR" \
-    --distpath "$AGENT_DIR/dist" \
-    --workpath "$BUILD_TMP/work" \
-    --specpath "$BUILD_TMP/spec" \
-    --hidden-import=proctor_agent_posix \
-    --hidden-import=psutil \
-    --hidden-import=secrets \
-    --exclude-module=cv2 \
-    --exclude-module=numpy \
-    --exclude-module=scipy \
-    --exclude-module=matplotlib \
-    --exclude-module=pandas \
-    --exclude-module=tensorflow \
-    --exclude-module=PIL \
-    --exclude-module=tkinter \
-    "$AGENT_DIR/proctor_agent.py"
+if ! _run_pyinstaller "${PY_ARCH_FLAG[@]+"${PY_ARCH_FLAG[@]}"}"; then
+    if [ "${#PY_ARCH_FLAG[@]}" -gt 0 ]; then
+        echo "[WARN] universal2 PyInstaller build failed; falling back to native host architecture..." >&2
+        rm -rf "$BUILD_TMP/work" "$BUILD_TMP/spec"
+        _run_pyinstaller
+    else
+        exit 1
+    fi
+fi
 
 chmod 755 "$AGENT_DIR/dist/$OUT_NAME"
-echo "[3/3] Built native binary: $AGENT_DIR/dist/$OUT_NAME ($(wc -c < "$AGENT_DIR/dist/$OUT_NAME") bytes)"
+if [ "$OS_NAME" = "Darwin" ] && command -v lipo >/dev/null 2>&1; then
+    echo "[3/3] Built macOS binary: $AGENT_DIR/dist/$OUT_NAME ($(wc -c < "$AGENT_DIR/dist/$OUT_NAME") bytes, archs: $(lipo -archs "$AGENT_DIR/dist/$OUT_NAME" 2>/dev/null || uname -m))"
+else
+    echo "[3/3] Built native binary: $AGENT_DIR/dist/$OUT_NAME ($(wc -c < "$AGENT_DIR/dist/$OUT_NAME") bytes)"
+fi
