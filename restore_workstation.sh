@@ -89,12 +89,13 @@ sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1
 DOCK_STATE_FILE="$REAL_HOME/.uai_exam/dock_state.json"
 VOL_STATE_FILE="$REAL_HOME/.uai_exam/volume_state.json"
 POLICY_STATE_FILE="$REAL_HOME/.uai_exam/policy_state.json"
+BT_STATE_FILE="$REAL_HOME/.uai_exam/bt_state.json"
 HAS_DOCK_SNAPSHOT=0
 [ -f "$DOCK_STATE_FILE" ] && HAS_DOCK_SNAPSHOT=1
 POLICY_RESTORE_RAN=0
 POLICY_RESTORE_RC=1
 
-if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ -f "$VOL_STATE_FILE" ] || [ -f "$POLICY_STATE_FILE" ]; then
+if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ -f "$VOL_STATE_FILE" ] || [ -f "$POLICY_STATE_FILE" ] || [ -f "$BT_STATE_FILE" ]; then
     for bin in "$REAL_HOME/.uai_exam/agent/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent_macos" "$(dirname "$0")/exam_proctor_agent_linux"; do
         [ "$OS_NAME" = "Darwin" ] && [ -e "$bin" ] && xattr -d com.apple.quarantine "$bin" >/dev/null 2>&1 || true
         if [ -x "$bin" ] && "$bin" --help >/dev/null 2>&1; then
@@ -135,6 +136,7 @@ fi
 if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
         sudo rm -f "/Library/Managed Preferences/com.google.Chrome.plist" "/Library/Managed Preferences/com.microsoft.Edge.plist"
+        [ -n "${REAL_USER:-}" ] && sudo rm -f "/Library/Managed Preferences/$REAL_USER/com.google.Chrome.plist" "/Library/Managed Preferences/$REAL_USER/com.microsoft.Edge.plist"
         sudo killall cfprefsd >/dev/null 2>&1 || true
     else
         for d in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed \

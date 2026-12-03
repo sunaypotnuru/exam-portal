@@ -85,7 +85,7 @@ BLACKLIST_POSIX = {
     # ---------------------------------------------------------------------------
     # AI assistants, AI-enabled editors, and AI desktop apps (v7.4 — 80+ entries)
     # ---------------------------------------------------------------------------
-    "chatgpt", "claude", "cursor", "windsurf", "ollama", "ollama app", "lmstudio", "lm studio", "lm-studio",
+    "antigravity", "chatgpt", "claude", "cursor", "windsurf", "ollama", "ollama app", "lmstudio", "lm studio", "lm-studio",
     "gpt4all", "github-copilot", "trae", "zed", "zed-editor", "perplexity", "gemini",
     "deepseek", "deepseek-coder", "deepseek-chat", "grok", "cluely", "interviewcoder", "interview coder", "interviewai", "boltai", "msty", "kiro",
     "cody", "sourcegraph cody", "supermaven",
@@ -363,7 +363,7 @@ BLACKLIST_MAC_APPS = {
     "microsoft edge", "opera", "opera gx", "brave", "vivaldi", "arc", "chromium", "chromium-browser",
     "google chrome beta", "google chrome dev", "google chrome canary", "ungoogled-chromium", "floorp", "zen", "orion", "comet", "dia", "caret", "yandex", "maxthon", "colibri",
     # AI tools (macOS-specific app bundles)
-    "chatgpt", "claude", "copilot", "gemini", "perplexity", "ollama",
+    "antigravity", "antigravity helper", "chatgpt", "claude", "copilot", "gemini", "perplexity", "ollama",
     "cursor", "windsurf", "jan", "lm studio", "gpt4all", "cody", "supermaven", "continue",
     "cluely", "interviewcoder", "finalroundai", "deepseek", "grok", "chatbox", "cherrystudio", "warp",
     # communication
@@ -378,8 +378,10 @@ BLACKLIST_MAC_APPS = {
     "anydesk", "teamviewer", "microsoft remote desktop", "rustdesk", "parsec", "nomachine",
     "airdroid", "airdroid cast", "apowermirror", "letsview", "airserver", "reflector", "reflector 4",
     "duet", "duet display", "deskreen", "scrcpy", "vysor", "kde connect", "chrome remote desktop",
-    # macOS system tools that could aid cheating
+    # macOS system/productivity tools that could aid cheating
     "activity monitor", "terminal-notifier", "iphone mirroring", "siri", "preview", "stickies",
+    "calculator", "calendar", "reminders", "maps", "photos", "music", "tv", "podcasts", "app store",
+    "system settings", "system preferences",
     # notes / documents
     "notes", "obsidian", "notion", "bear", "craft", "ulysses",
     "goodnotes", "notability", "devonthink 3",
@@ -422,7 +424,7 @@ def app_bundle_name(path: str) -> str:
 
 BLACKLIST_WINDOW_TITLES = (
     # AI assistants
-    "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
+    "antigravity", "chatgpt", "openai", "gemini", "bard", "claude", "anthropic", "copilot", "perplexity", "deepseek", "grok",
     "mistral", "le chat", "poe.com", "character.ai", "huggingface", "hugging face", "phind", "you.com", "blackbox ai",
     "meta ai", "v0.dev", "kimi", "qwen", "chatgpt desktop", "claude desktop", "gemini desktop",
     "cluely", "interviewcoder", "interview coder", "finalroundai", "final round ai",
@@ -777,6 +779,36 @@ MAC_POLICY_PLISTS = (
 )
 
 
+def _mac_console_user() -> str:
+    """Resolve the active macOS GUI console user when running via sudo or root."""
+    su = (os.environ.get("SUDO_USER") or "").strip()
+    if su and su != "root":
+        return su
+    if IS_MAC and os.path.exists("/dev/console"):
+        try:
+            import pwd
+            uid = os.stat("/dev/console").st_uid
+            if uid != 0:
+                return pwd.getpwuid(uid).pw_name
+        except Exception:
+            pass
+    return ""
+
+
+def _mac_policy_plist_targets(user_name: Optional[str] = None) -> List[str]:
+    """Return system + per-user /Library/Managed Preferences targets for macOS Chrome/Edge."""
+    targets = list(MAC_POLICY_PLISTS)
+    if not any(p.startswith("/Library/Managed Preferences/") for p in targets):
+        return targets
+    u = user_name if user_name is not None else _mac_console_user()
+    if u and u != "root":
+        for fname in ("com.google.Chrome.plist", "com.microsoft.Edge.plist"):
+            p = f"/Library/Managed Preferences/{u}/{fname}"
+            if p not in targets:
+                targets.append(p)
+    return targets
+
+
 def server_origin(server_url: str) -> str:
     """'http://10.0.0.5:8000/x' -> 'http://10.0.0.5:8000' (a valid Chromium URL-filter pattern)."""
     m = re.match(r"^(https?://[^/\s]+)", (server_url or "").strip())
@@ -789,6 +821,10 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "DeveloperToolsAvailability": 2,
         "PrintingEnabled": False,
         "BrowserGuestModeEnabled": False,
+        "BrowserAddPersonEnabled": False,
+        "BrowserSignin": 0,
+        "SyncDisabled": True,
+        "AllowDeletingBrowserHistory": False,
         "IncognitoModeAvailability": 1,
         "InPrivateModeAvailability": 1,
         "SearchSuggestEnabled": False,
@@ -854,7 +890,7 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
         backups[target_path] = bak_path
 
     if IS_MAC:
-        for path in MAC_POLICY_PLISTS:
+        for path in _mac_policy_plist_targets():
             os.makedirs(os.path.dirname(path), exist_ok=True)
             _backup_existing(path)
             with open(path, "wb") as fh:
@@ -883,7 +919,7 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
 
 def policy_restore(state_dir: str = "") -> List[str]:
     """Removes every policy file this agent wrote, or restores any pre-existing MDM policy backup."""
-    targets: Set[str] = set(MAC_POLICY_PLISTS if IS_MAC else ())
+    targets: Set[str] = set(_mac_policy_plist_targets() if IS_MAC else ())
     targets.update(os.path.join(d, POLICY_FILE) for d in LINUX_POLICY_DIRS)
     backups: Dict[str, str] = {}
     state_file = os.path.join(state_dir, "policy_state.json") if state_dir else ""
@@ -1769,6 +1805,304 @@ def _mac_mission_control_active() -> bool:
     return False
 
 
+_MAC_ALLOWED_REGULAR_BUNDLES = frozenset(
+    {
+        "com.google.chrome",
+        "com.apple.finder",
+        "com.apple.loginwindow",
+        "com.apple.securityagent",
+        "com.apple.usernotificationcenter",
+    }
+)
+
+
+def _mac_running_regular_apps() -> List[Tuple[int, str, str]]:
+    """Return [(pid, bundle_id, localized_name)] for GUI apps (NSApplicationActivationPolicyRegular == 0)."""
+    if not IS_MAC or os.environ.get("PYTEST_CURRENT_TEST"):
+        return []
+    out: List[Tuple[int, str, str]] = []
+    pool = None
+    send_void = None
+    sel_drain = None
+    try:
+        objc, msg_addr = _mac_objc_runtime()
+        send_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_ulong = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_idx = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(msg_addr)
+        send_int = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_long = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        c_str_func = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+
+        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
+        sel_alloc = objc.sel_registerName(b"alloc")
+        sel_init = objc.sel_registerName(b"init")
+        sel_drain = objc.sel_registerName(b"drain")
+        if cls_pool:
+            pool_raw = send_0(cls_pool, sel_alloc)
+            if pool_raw:
+                pool = send_0(pool_raw, sel_init)
+
+        cls_ws = objc.objc_getClass(b"NSWorkspace")
+        if not cls_ws:
+            return out
+        ws = send_0(cls_ws, objc.sel_registerName(b"sharedWorkspace"))
+        if not ws:
+            return out
+        apps = send_0(ws, objc.sel_registerName(b"runningApplications"))
+        if not apps:
+            return out
+
+        sel_count = objc.sel_registerName(b"count")
+        sel_obj = objc.sel_registerName(b"objectAtIndex:")
+        sel_pid = objc.sel_registerName(b"processIdentifier")
+        sel_policy = objc.sel_registerName(b"activationPolicy")
+        sel_bid = objc.sel_registerName(b"bundleIdentifier")
+        sel_name = objc.sel_registerName(b"localizedName")
+        sel_utf8 = objc.sel_registerName(b"UTF8String")
+
+        count = int(send_ulong(apps, sel_count))
+        for i in range(min(count, 250)):
+            app = send_idx(apps, sel_obj, ctypes.c_ulong(i))
+            if not app:
+                continue
+            if int(send_long(app, sel_policy)) != 0:  # 0 = NSApplicationActivationPolicyRegular
+                continue
+            pid = int(send_int(app, sel_pid))
+            bid_ptr = send_0(app, sel_bid)
+            name_ptr = send_0(app, sel_name)
+            bid = (c_str_func(bid_ptr, sel_utf8) or b"").decode("utf-8", "ignore") if bid_ptr else ""
+            lname = (c_str_func(name_ptr, sel_utf8) or b"").decode("utf-8", "ignore") if name_ptr else ""
+            out.append((pid, bid, lname))
+    except Exception:
+        pass
+    finally:
+        if pool and send_void and sel_drain:
+            try:
+                send_void(pool, sel_drain)
+            except Exception:
+                pass
+    return out
+
+
+def _mac_chrome_window_visible() -> Optional[bool]:
+    """None if Chrome isn't running, False if running yet hidden/minimized, True if on-screen window visible."""
+    if not IS_MAC:
+        return None
+    pool = None
+    send_void = None
+    sel_drain = None
+    cf_ref = None
+    try:
+        objc, msg_addr = _mac_objc_runtime()
+        send_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_cstr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p)(msg_addr)
+        send_ptr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_bool = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+
+        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
+        sel_drain = objc.sel_registerName(b"drain")
+        if cls_pool:
+            pool_raw = send_0(cls_pool, objc.sel_registerName(b"alloc"))
+            if pool_raw:
+                pool = send_0(pool_raw, objc.sel_registerName(b"init"))
+
+        cls_ra = objc.objc_getClass(b"NSRunningApplication")
+        cls_ns = objc.objc_getClass(b"NSString")
+        if not cls_ra or not cls_ns:
+            return None
+        bstr = send_cstr(cls_ns, objc.sel_registerName(b"stringWithUTF8String:"), b"com.google.Chrome")
+        apps = send_ptr(cls_ra, objc.sel_registerName(b"runningApplicationsWithBundleIdentifier:"), bstr)
+        app = send_0(apps, objc.sel_registerName(b"firstObject")) if apps else None
+        if not app:
+            return None
+        if bool(send_bool(app, objc.sel_registerName(b"isHidden"))):
+            return False
+
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+        cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+        cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFNumberGetValue.restype = ctypes.c_bool
+        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+
+        class _CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+        class _CGSize(ctypes.Structure):
+            _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+        class _CGRect(ctypes.Structure):
+            _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
+
+        cg.CGRectMakeWithDictionaryRepresentation.restype = ctypes.c_bool
+        cg.CGRectMakeWithDictionaryRepresentation.argtypes = [ctypes.c_void_p, ctypes.POINTER(_CGRect)]
+
+        k_owner = ctypes.c_void_p.in_dll(cg, "kCGWindowOwnerName")
+        k_layer = ctypes.c_void_p.in_dll(cg, "kCGWindowLayer")
+        k_bounds = ctypes.c_void_p.in_dll(cg, "kCGWindowBounds")
+        cf_ref = cg.CGWindowListCopyWindowInfo(17, 0)
+        if not cf_ref:
+            return None
+        buf = ctypes.create_string_buffer(256)
+        count = cf.CFArrayGetCount(cf_ref)
+        for i in range(min(count, 200)):
+            d = cf.CFArrayGetValueAtIndex(cf_ref, i)
+            if not d:
+                continue
+            optr = cf.CFDictionaryGetValue(d, k_owner)
+            if not optr or not cf.CFStringGetCString(optr, buf, 256, 0x08000100):
+                continue
+            if buf.value.decode("utf-8", "ignore") != "Google Chrome":
+                continue
+            lptr = cf.CFDictionaryGetValue(d, k_layer)
+            layer_val = ctypes.c_int(0)
+            if lptr and cf.CFNumberGetValue(lptr, 3, ctypes.byref(layer_val)) and layer_val.value != 0:
+                continue
+            bptr = cf.CFDictionaryGetValue(d, k_bounds)
+            if bptr:
+                rect = _CGRect()
+                if cg.CGRectMakeWithDictionaryRepresentation(bptr, ctypes.byref(rect)):
+                    if rect.size.width > 200 and rect.size.height > 200:
+                        return True
+        return False
+    except Exception:
+        return None
+    finally:
+        if cf_ref:
+            try:
+                cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+                cf.CFRelease.argtypes = [ctypes.c_void_p]
+                cf.CFRelease(cf_ref)
+            except Exception:
+                pass
+        if pool and send_void and sel_drain:
+            try:
+                send_void(pool, sel_drain)
+            except Exception:
+                pass
+
+
+def _mac_unminimize_chrome() -> None:
+    """Restore a minimized/hidden Google Chrome window on macOS."""
+    if not IS_MAC:
+        return
+    _mac_instant_activate()
+    threading.Thread(
+        target=_run,
+        args=(["osascript", "-e", 'tell application "Google Chrome" to set miniaturized of every window to false'],),
+        kwargs={"timeout": 2.0, "as_user": True},
+        daemon=True,
+    ).start()
+
+
+def _mac_bluetooth_power_get() -> Optional[int]:
+    """Return macOS Bluetooth radio power state (1=on, 0=off, None=unknown) via IOBluetooth."""
+    if not IS_MAC:
+        return None
+    try:
+        iob = ctypes.CDLL("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth")
+        fn = getattr(iob, "IOBluetoothPreferenceGetControllerPowerState", None)
+        if fn is None:
+            return None
+        fn.restype = ctypes.c_int
+        return int(fn())
+    except Exception:
+        return None
+
+
+def _mac_bluetooth_power_set(power: int) -> bool:
+    """Set macOS Bluetooth radio power state (1=on, 0=off) via IOBluetooth."""
+    if not IS_MAC:
+        return False
+    val = 1 if power else 0
+    try:
+        iob = ctypes.CDLL("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth")
+        fn = getattr(iob, "IOBluetoothPreferenceSetControllerPowerState", None)
+        if fn is not None:
+            fn.argtypes = [ctypes.c_int]
+            fn.restype = ctypes.c_void_p
+            fn(ctypes.c_int(val))
+            return True
+    except Exception:
+        pass
+    if _euid() == 0:
+        rc, _ = _run(["defaults", "write", "/Library/Preferences/com.apple.Bluetooth", "ControllerPowerState", "-int", str(val)])
+        return rc == 0
+    return False
+
+
+_BT_AUDIO_TOKENS = ("headphone", "headset", "earphone", "airpods", "buds", "beats", "bose", "jbl", "sony", "wireless", "bluetooth", "loudspeaker", "audio")
+_BT_HID_TOKENS = ("keyboard", "mouse", "trackpad", "pointing")
+
+
+def _mac_audit_bluetooth_and_audio() -> Dict[str, Any]:
+    """Inspect connected macOS Bluetooth & CoreAudio devices via system_profiler."""
+    res: Dict[str, Any] = {
+        "bt_power": _mac_bluetooth_power_get(),
+        "has_bt_hid": False,
+        "bt_audio_devices": [],
+        "external_audio_devices": [],
+    }
+    if not IS_MAC:
+        return res
+    rc, raw = _run(["system_profiler", "SPBluetoothDataType", "SPAudioDataType", "-json"], timeout=7.0)
+    if rc != 0 or not raw:
+        return res
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return res
+
+    for bt_entry in data.get("SPBluetoothDataType") or []:
+        if not isinstance(bt_entry, dict):
+            continue
+        props = bt_entry.get("controller_properties") or {}
+        if res["bt_power"] is None and isinstance(props, dict):
+            st = str(props.get("controller_state") or "").lower()
+            if st == "attrib_on":
+                res["bt_power"] = 1
+            elif st == "attrib_off":
+                res["bt_power"] = 0
+        for dev_map in bt_entry.get("device_connected") or []:
+            if not isinstance(dev_map, dict):
+                continue
+            for dev_name, dev_info in dev_map.items():
+                info = dev_info if isinstance(dev_info, dict) else {}
+                minor = str(info.get("device_minorType") or "").lower()
+                low_name = str(dev_name or "").lower()
+                if any(t in minor or t in low_name for t in _BT_HID_TOKENS):
+                    res["has_bt_hid"] = True
+                elif any(t in minor or t in low_name for t in _BT_AUDIO_TOKENS):
+                    res["bt_audio_devices"].append(str(dev_name))
+
+    for aud_entry in data.get("SPAudioDataType") or []:
+        if not isinstance(aud_entry, dict):
+            continue
+        for item in aud_entry.get("_items") or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("_name") or "")
+            transport = str(item.get("coreaudio_device_transport") or "").lower()
+            low_name = name.lower()
+            if not transport:
+                continue
+            is_builtin = "builtin" in transport
+            if (not is_builtin) or any(k in low_name for k in ("bluetooth", "airpods", "headphone", "headset", "earphone")):
+                if "microphone" not in low_name and "speaker" not in low_name:
+                    res["external_audio_devices"].append(name)
+    return res
+
+
 # =============================================================================
 # macOS keyboard tap (ctypes, no pyobjc)
 # =============================================================================
@@ -2132,7 +2466,10 @@ def _make_watchdog_class():
             self._mac_switch_last_ts: float = 0.0
             self._mac_switch_locked: bool = False
             self._last_clip_async_ts: float = 0.0
-            vol_file = os.path.join(self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam"), "volume_state.json")
+            self._mac_bt_orig: Optional[int] = None
+            self._mac_bt_had_hid: bool = False
+            sdir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
+            vol_file = os.path.join(sdir, "volume_state.json")
             try:
                 if os.path.isfile(vol_file):
                     with open(vol_file, encoding="utf-8") as vfh:
@@ -2143,6 +2480,21 @@ def _make_watchdog_class():
                     self._pos_vol = self._pos_audio.get()
             except Exception:
                 self._pos_vol = None
+            if IS_MAC and not os.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    bt_file = os.path.join(sdir, "bt_state.json")
+                    if os.path.isfile(bt_file):
+                        with open(bt_file, encoding="utf-8") as bfh:
+                            bd = json.load(bfh)
+                        if "controller_power" in bd:
+                            self._mac_bt_orig = bd["controller_power"]
+                        self._mac_bt_had_hid = bool(bd.get("had_bt_hid", False))
+                    else:
+                        bt_info = _mac_audit_bluetooth_and_audio()
+                        self._mac_bt_orig = bt_info.get("bt_power")
+                        self._mac_bt_had_hid = bool(bt_info.get("has_bt_hid", False))
+                except Exception:
+                    pass
 
         # ---- plumbing ------------------------------------------------------------------
         def is_browser_foreground(self) -> bool:
@@ -2592,6 +2944,15 @@ def _make_watchdog_class():
                                         process="Dock",
                                         event_type="TAB_SWITCH_ATTEMPT",
                                     )
+                                elif _mac_chrome_window_visible() is False:
+                                    _mac_unminimize_chrome()
+                                    self.clear_clipboard_async()
+                                    self._record_mac_switch_strike(
+                                        "minimized",
+                                        "Exam window was minimized or hidden on macOS; restored automatically",
+                                        process="com.google.Chrome",
+                                        event_type="WINDOW_MINIMIZED",
+                                    )
                         time.sleep(0.002)
                         continue
                     elif self._fg_supported:
@@ -2668,6 +3029,23 @@ def _make_watchdog_class():
                         prohibited_running.append(label)
                         self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{label}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=label)
                         self._speak(f"Please close {label} to continue.")
+            if IS_MAC:
+                proc_pids = {pid for pid, _ppid, _n, _p in procs}
+                for pid, bid, lname in _mac_running_regular_apps():
+                    if pid in keep or pid not in proc_pids:
+                        continue
+                    low_bid = (bid or "").lower()
+                    if low_bid in _MAC_ALLOWED_REGULAR_BUNDLES:
+                        continue
+                    label = (lname or bid or f"pid-{pid}").strip()
+                    if label.lower() in ("terminal", "iterm2", "iterm") and pid in keep:
+                        continue
+                    success = kill_tree(pid, procs)
+                    if label in killed_labels:
+                        continue
+                    killed_labels.add(label)
+                    if success:
+                        self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated unauthorized GUI application '{label}' (PID {pid})", throttle_s=15, process=label)
             if killed_labels:
                 self._stop_remote_services_posix(killed_labels)
             self._is_sanitized = (len(prohibited_running) == 0)
@@ -2744,15 +3122,49 @@ def _make_watchdog_class():
                 self.clear_clipboard()
                 time.sleep(0.3)
 
-        def volume_loop(self) -> None:
-            if not self._pos_audio.available():
+        def _audit_mac_bluetooth_and_audio(self) -> None:
+            """Disable macOS Bluetooth (when no BT HID input relies on it) and flag Bluetooth/wireless audio."""
+            if not IS_MAC or os.environ.get("PYTEST_CURRENT_TEST"):
                 return
+            try:
+                if not getattr(self, "_mac_bt_had_hid", False):
+                    pwr = _mac_bluetooth_power_get()
+                    if pwr == 1:
+                        _mac_bluetooth_power_set(0)
+                        self.report(
+                            "BLUETOOTH_AUDIO_BLOCKED",
+                            "macOS Bluetooth connectivity was enabled during the exam and has been disabled",
+                            throttle_s=10,
+                        )
+                now = time.monotonic()
+                if now - getattr(self, "_last_mac_audio_audit_ts", 0.0) >= 6.0:
+                    self._last_mac_audio_audit_ts = now
+                    info = _mac_audit_bluetooth_and_audio()
+                    bad_devs = list(dict.fromkeys((info.get("bt_audio_devices") or []) + (info.get("external_audio_devices") or [])))
+                    if bad_devs:
+                        if not getattr(self, "_mac_bt_had_hid", False) and not info.get("has_bt_hid"):
+                            _mac_bluetooth_power_set(0)
+                        self.report(
+                            "BLUETOOTH_AUDIO_BLOCKED",
+                            f"Unauthorized Bluetooth/wireless audio device detected: {', '.join(bad_devs[:3])}",
+                            throttle_s=10,
+                        )
+            except Exception:
+                pass
+
+        def volume_loop(self) -> None:
+            last_bt_check = 0.0
             while self.running:
                 try:
-                    level, muted = self._pos_audio.get()
-                    if muted or level < 0.99:
-                        self._pos_audio.set(1.0, False)
-                        self.report("VOLUME_RESTORED", f"Volume was {'muted' if muted else str(round(level * 100)) + '%'}; set back to 100%", throttle_s=10)
+                    if self._pos_audio.available():
+                        level, muted = self._pos_audio.get()
+                        if muted or level < 0.99:
+                            self._pos_audio.set(1.0, False)
+                            self.report("VOLUME_RESTORED", f"Volume was {'muted' if muted else str(round(level * 100)) + '%'}; set back to 100%", throttle_s=10)
+                    now = time.monotonic()
+                    if IS_MAC and now - last_bt_check >= 2.5:
+                        last_bt_check = now
+                        self._audit_mac_bluetooth_and_audio()
                 except Exception:
                     pass
                 time.sleep(1.0)
@@ -2944,6 +3356,13 @@ def _make_watchdog_class():
                 if self._pos_vol is not None and not os.path.exists(vol_file):
                     with open(vol_file, "w", encoding="utf-8") as vfh:
                         json.dump({"level": float(self._pos_vol[0]), "muted": bool(self._pos_vol[1])}, vfh)
+                if IS_MAC and not os.environ.get("PYTEST_CURRENT_TEST"):
+                    bt_file = os.path.join(state_dir, "bt_state.json")
+                    if not os.path.exists(bt_file) and self._mac_bt_orig is not None:
+                        with open(bt_file, "w", encoding="utf-8") as bfh:
+                            json.dump({"controller_power": int(self._mac_bt_orig), "had_bt_hid": bool(self._mac_bt_had_hid)}, bfh)
+                    if not self._mac_bt_had_hid and _mac_bluetooth_power_get() == 1:
+                        _mac_bluetooth_power_set(0)
             except OSError:
                 pass
 
@@ -2996,6 +3415,19 @@ def _make_watchdog_class():
                         if os.path.isfile(vol_file):
                             os.unlink(vol_file)
                     except OSError:
+                        pass
+                if IS_MAC and not os.environ.get("PYTEST_CURRENT_TEST"):
+                    try:
+                        sdir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
+                        bt_file = os.path.join(sdir, "bt_state.json")
+                        orig_bt = self._mac_bt_orig
+                        if os.path.isfile(bt_file):
+                            with open(bt_file, encoding="utf-8") as bfh:
+                                orig_bt = json.load(bfh).get("controller_power", orig_bt)
+                            os.unlink(bt_file)
+                        if orig_bt == 1 and not self._mac_bt_had_hid:
+                            _mac_bluetooth_power_set(1)
+                    except Exception:
                         pass
                 if IS_LINUX and _have("amixer"):
                     _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
@@ -3104,7 +3536,7 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
 
 
 def restore_posix_dock_state(state_dir: str) -> bool:
-    """Restore Dock, Trackpad, GNOME gsettings, xinput, unmapped panels, and saved volume. Returns True cleanly."""
+    """Restore Dock, Trackpad, GNOME gsettings, xinput, unmapped panels, Bluetooth, and saved volume."""
     ok = True
     vol_file = os.path.join(state_dir, "volume_state.json")
     if os.path.isfile(vol_file):
@@ -3115,6 +3547,17 @@ def restore_posix_dock_state(state_dir: str) -> bool:
             if audio.available() and "level" in vdata:
                 audio.set(float(vdata["level"]), bool(vdata.get("muted", False)))
             os.unlink(vol_file)
+        except Exception:
+            pass
+
+    bt_file = os.path.join(state_dir, "bt_state.json")
+    if os.path.isfile(bt_file):
+        try:
+            with open(bt_file, encoding="utf-8") as bfh:
+                bdata = json.load(bfh)
+            if IS_MAC and bdata.get("controller_power") == 1:
+                _mac_bluetooth_power_set(1)
+            os.unlink(bt_file)
         except Exception:
             pass
 

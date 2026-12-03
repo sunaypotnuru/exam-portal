@@ -211,6 +211,7 @@ _NOTIFY_BLOCKED_EVENTS = frozenset(
         "KEYBOARD_TRAP",
         "TAB_SWITCH_ATTEMPT",
         "FOREGROUND_APP_CHANGED",
+        "WINDOW_MINIMIZED",
         "MAC_SWITCH_LIMIT_LOCK",
         "WINDOWS_KEY_ATTEMPT",
         "BROWSER_SHORTCUT_BLOCKED",
@@ -288,6 +289,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "CAMERA_BLOCKED": ("HIGH", 2, "Camera feed blocked or blacked out"),
     "VIRTUAL_CAMERA_DETECTED": ("CRITICAL", 5, "Virtual camera software detected"),
     "VIRTUAL_AUDIO_DETECTED": ("HIGH", 3, "Virtual audio cable / routing detected"),
+    "BLUETOOTH_AUDIO_BLOCKED": ("HIGH", 2, "Unauthorized Bluetooth / wireless audio blocked"),
     "HOSTS_FILE_TAMPERED": (
         "CRITICAL",
         5,

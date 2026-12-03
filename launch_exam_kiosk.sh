@@ -387,16 +387,18 @@ fi
 
 # ---- 7. locate Google Chrome (strictly Chrome only) & close pre-existing unauthorized apps ----
 if [ "$PLATFORM" = "macos" ]; then
-    MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "ChatGPT" "Claude" "Cursor" "Windsurf" "Code" "Visual Studio Code" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "zoom.us" "OBS")
+    MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "Antigravity" "ChatGPT" "Claude" "Gemini" "Cursor" "Windsurf" "Code" "Visual Studio Code" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "Messages" "Mail" "FaceTime" "Notes" "TextEdit" "Preview" "Calculator" "System Settings" "Music" "Photos" "zoom.us" "OBS")
     for app_proc in "${MAC_TERM_FIRST[@]}"; do
         pkill -TERM -ix "$app_proc" >/dev/null 2>&1 || true
     done
     pkill -TERM -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    pkill -TERM -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
     sleep 1
     for app_proc in "${MAC_TERM_FIRST[@]}"; do
         pkill -KILL -ix "$app_proc" >/dev/null 2>&1 || true
     done
     pkill -KILL -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    pkill -KILL -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
 else
     LINUX_PREKILL=(google-chrome chrome chromium chromium-browser microsoft-edge msedge brave firefox opera vivaldi discord slack telegram whatsapp chatgpt claude cursor windsurf anydesk teamviewer rustdesk obs code)
     for app_proc in "${LINUX_PREKILL[@]}"; do

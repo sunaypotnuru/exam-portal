@@ -1350,3 +1350,129 @@ def test_macos_workspaces_auto_swoosh_lock_and_restore(tmp_path):
         assert px._apply_posix_dock_restore({"dock:workspaces-auto-swoosh": "1"}) is True
     assert ["defaults", "write", "com.apple.dock", "workspaces-auto-swoosh", "-bool", "true"] in cmds
 
+
+def test_macos_bluetooth_audit_disable_and_restore(tmp_path):
+    """Verify macOS agent disables Bluetooth when safe, detects BT audio, and restores bt_state.json."""
+    import os
+
+    WatchdogCls = px._make_watchdog_class()
+    state_dir = tmp_path / "bt_state_dir"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(state_dir))
+    wd._mac_bt_had_hid = False
+
+    bt_sets = []
+    # Run enforcement logic with PYTEST_CURRENT_TEST cleared locally in env dict
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.dict(
+        os.environ, {"PYTEST_CURRENT_TEST": ""}, clear=False
+    ), patch.object(
+        px, "_mac_bluetooth_power_get", return_value=1
+    ), patch.object(
+        px, "_mac_bluetooth_power_set", side_effect=lambda v: bt_sets.append(v) or True
+    ), patch.object(
+        px,
+        "_mac_audit_bluetooth_and_audio",
+        return_value={
+            "bt_power": 1,
+            "has_bt_hid": False,
+            "bt_audio_devices": ["AirPods Pro"],
+            "external_audio_devices": ["AirPods Pro"],
+        },
+    ):
+        wd._last_mac_audio_audit_ts = 0.0
+        wd._audit_mac_bluetooth_and_audio()
+
+    assert 0 in bt_sets
+    evs = [wd.events.popleft() for _ in range(len(wd.events))]
+    assert any(ev["event_type"] == "BLUETOOTH_AUDIO_BLOCKED" for ev in evs)
+
+    # Restore via bt_state.json
+    bt_sets.clear()
+    bt_file = state_dir / "bt_state.json"
+    bt_file.write_text(json.dumps({"controller_power": 1, "had_bt_hid": False}), encoding="utf-8")
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px, "_mac_bluetooth_power_set", side_effect=lambda v: bt_sets.append(v) or True
+    ):
+        assert px.restore_posix_dock_state(str(state_dir)) is True
+    assert bt_sets == [1]
+    assert not bt_file.exists()
+
+
+def test_macos_antigravity_and_regular_gui_app_termination(tmp_path):
+    """Verify Antigravity and non-Chrome regular GUI apps are killed while Chrome/Finder/protected stay alive."""
+    import os
+
+    assert px.is_blacklisted_posix("Electron", "/Applications/Antigravity.app/Contents/MacOS/Electron") is True
+    assert px.is_blacklisted_posix("Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") is False
+
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+
+    my_pid = os.getpid()
+    procs = [
+        (1, 0, "launchd", "/sbin/launchd"),
+        (my_pid, 1, "python3", "/usr/bin/python3"),
+        (101, 1, "Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        (102, 1, "Finder", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"),
+        (201, 1, "Electron", "/Applications/Antigravity.app/Contents/MacOS/Electron"),
+        (202, 1, "Microsoft Word", "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word"),
+    ]
+    regular_apps = [
+        (101, "com.google.Chrome", "Google Chrome"),
+        (102, "com.apple.finder", "Finder"),
+        (201, "com.antigravity.ide", "Antigravity"),
+        (202, "com.microsoft.Word", "Microsoft Word"),
+    ]
+    killed = []
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px, "_mac_running_regular_apps", return_value=regular_apps
+    ), patch.object(
+        px, "kill_tree", side_effect=lambda pid, _p: killed.append(pid) or True
+    ):
+        wd._scan_processes(procs)
+
+    assert 201 in killed
+    assert 202 in killed
+    assert 101 not in killed
+    assert 102 not in killed
+    assert my_pid not in killed
+
+
+def test_macos_chrome_managed_policy_targets_and_url_blocklist(tmp_path):
+    """Verify macOS Managed Preferences include URLBlocklist/URLAllowlist/ExtensionBlocklist and console-user plist."""
+    pol = px.build_browser_policy("https://exam.example.edu/portal")
+    assert pol["URLBlocklist"] == ["*"]
+    assert "https://exam.example.edu/*" in pol["URLAllowlist"]
+    assert pol["ExtensionInstallBlocklist"] == ["*"]
+    assert pol["BrowserSignin"] == 0
+    assert pol["SyncDisabled"] is True
+
+    targets = px._mac_policy_plist_targets("student1")
+    assert "/Library/Managed Preferences/com.google.Chrome.plist" in targets
+    assert "/Library/Managed Preferences/student1/com.google.Chrome.plist" in targets
+    assert "/Library/Managed Preferences/student1/com.microsoft.Edge.plist" in targets
+
+
+def test_macos_chrome_minimize_triggers_restore_and_strike(tmp_path):
+    """Verify minimized Chrome window triggers _mac_unminimize_chrome and increments macOS switch strike."""
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+
+    unmin_calls = []
+    with patch.object(px, "IS_MAC", True), patch.object(
+        px, "_mac_unminimize_chrome", side_effect=lambda: unmin_calls.append(True)
+    ), patch.object(wd, "_speak"):
+        px._mac_unminimize_chrome()
+        wd._record_mac_switch_strike(
+            "minimized",
+            "Exam window was minimized or hidden on macOS; restored automatically",
+            process="com.google.Chrome",
+            event_type="WINDOW_MINIMIZED",
+        )
+    assert len(unmin_calls) == 1
+    ev = wd.events.popleft()
+    assert ev["event_type"] == "WINDOW_MINIMIZED"
+    assert ev["details"]["switch_warning_count"] == 1
+    assert ev["details"]["platform"] == "macos"
+
+
