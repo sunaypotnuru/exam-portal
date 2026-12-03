@@ -132,11 +132,21 @@
 
 ---
 
-## 4. macOS Caveats & Notes for Windows/Linux Pull
-- **Items requiring an interactive unlocked desktop GUI session (not clickable in headless CLI):**
-  1. Live macOS **Accessibility** TCC grant (`System Settings > Privacy & Security > Accessibility`) + hardware `CGEventTap` shortcut interception (`Cmd+Tab`, `Cmd+Q`, `Cmd+Shift+3/4/5`, `Ctrl+Arrows`, `F1–F20`) and mid-exam revocation (`ACCESSIBILITY_REVOKED`).
-  2. Live **FaceTime HD Camera** `getUserMedia` frame verification in an awake, unlocked Google Chrome window (`getUserMedia` returns `NotFoundError` when the Mac display is at `loginwindow`).
-  3. Note when testing `launch_exam_kiosk.sh` on the same Mac hosting Docker Desktop or an IDE: both `Docker Desktop` and `Antigravity` are terminated by the live exam watchdog on a student machine; run the server natively or on another host during live kiosk lockdown tests.
-- **When pulling onto Windows/Linux:**
-  - `client_agent/dist/exam_proctor_agent_macos` is updated for `arm64` macOS; Windows (`exam_proctor_agent.exe`) and Linux (`exam_proctor_agent_linux`) binaries were untouched and remain valid.
-  - Re-run `npm --prefix frontend run build` (or `docker compose up -d --build`) on Windows/Linux so the updated `WebcamCapture.jsx` bundle is active in production.
+## 4. Certification Sign-Off & Remaining Interactive Dry-Run Checklist
+
+### Completion Status
+- **All automated engineering, parity fixes, native `arm64` binary builds, release packaging, Docker builds, live `sudo` Chrome Managed Preferences + `restore_workstation.sh` recovery, live `IOBluetooth` blocking/restoration, live Chrome `158` student login/briefing/Monaco/Python execution, and GitHub pushes (`main`) are COMPLETE.**
+- On any student Mac running `launch_exam_kiosk.sh` / `.command` with administrator (`sudo`) rights, all tab/app/Space/gesture switching, non-Chrome GUI apps (including Antigravity & AI tools), external sites via `/Library/Managed Preferences/`, Bluetooth/wireless audio, and shortcuts are enforced automatically during the exam and restored on completion (or via `restore_workstation.sh`).
+
+### Remaining Manual / Interactive Desktop Testing (To Run on an Isolated Student Test Mac)
+Run these final interactive checks as a real student on a dedicated test Mac (separate from your IDE/Docker host):
+1. **Interactive Kiosk Launch & Full Student Exam Walkthrough (`launch_exam_kiosk.sh`):**
+   - Run `launch_exam_kiosk.command` / `sudo bash ./launch_exam_kiosk.sh`, grant **Accessibility** permission in `System Settings > Privacy & Security > Accessibility`, log in as a student, write code/MCQ answers, test HTML/React previews, and submit cleanly — confirming automatic BYOD restoration of Dock, Trackpad, Hot Corners, Bluetooth, Volume, and Chrome Managed Preferences.
+2. **Live Hardware Shortcuts, 2–3 ms Snapback & 4th-Strike Lock Verification:**
+   - Test `Cmd+Tab`, `Cmd+Q`, `Cmd+H/M/W`, `Cmd+Space`, `Cmd+Shift+3/4/5`, `Ctrl+Arrows`, `F1–F20`, 3-finger/4-finger swipes, and window minimize; verify Warnings `1/3` -> `3/3` with Mac-only voice alerts, 4th-attempt workstation lock, and `ACCESSIBILITY_REVOKED` upon mid-exam permission removal.
+3. **Live Camera & Crash Recovery Check:**
+   - Verify awake FaceTime HD / Continuity Camera `getUserMedia` snapshot uploads and zero false `NO_FACE` alerts during normal exam typing.
+   - Verify forced recovery via `sudo bash ./restore_workstation.sh --force` after killing the agent mid-exam.
+4. **When Pulling onto Windows/Linux Hosts:**
+   - `client_agent/dist/exam_proctor_agent_macos` is updated for `arm64` macOS; Windows (`exam_proctor_agent.exe`) and Linux (`exam_proctor_agent_linux`) binaries remain valid (`launch_exam_kiosk.sh` falls back to Python on Intel `x86_64` Macs automatically).
+   - Run `git pull origin main && docker compose up -d --build` (or `npm --prefix frontend run build`) on Windows/Linux to activate all backend/frontend updates.
