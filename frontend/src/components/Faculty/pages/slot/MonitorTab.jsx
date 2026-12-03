@@ -118,7 +118,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       const pts = Number(t.points || 0);
       const isCrit = t.severity === 'CRITICAL';
       const isLockEvt = t.event_type === 'AUTO_LOCKED' || t.event_type === 'FACULTY_LOCK';
-      const isUnlockEvt = t.event_type === 'FACULTY_UNLOCK';
+      const isUnlockEvt = t.event_type === 'FACULTY_UNLOCK' || t.event_type === 'IN_PERSON_WORKSTATION_UNLOCKED';
       setDeltas((prev) => {
         const cur = prev[r] || {};
         const base = serverMapRef.current[r] || {};

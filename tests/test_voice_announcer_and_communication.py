@@ -531,26 +531,28 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
     assert r_after.json()["is_locked"] is False
 
 
-def test_browser_voice_warnings_active_across_all_platforms():
-    """Browser voice warnings (anomaly escalation, restricted keys, fullscreen exit, tab switch) must fire across Windows, Linux, and macOS."""
+def test_voice_warning_policy_and_anomaly_sync_across_platforms():
+    """Voice warnings are Mac-only; lock/exam-start/faculty announcements and live anomaly scoring stay active on all OSes."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     student_app = (root / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
     proctor_hook = (root / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
+    student_view = (root / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
 
-    # StudentApp must not gate blocked_action / anomaly voice warnings on isMac()/clientIsMac
-    assert "if (isMac()) {\n        voiceAnnouncer.announceAnomalyEscalation" not in student_app
-    assert "if (isMac()) { voiceAnnouncer.announceAnomalyEscalation" not in student_app
-    assert "if (!msg.agent_spoken) {" in student_app
-    assert "voiceAnnouncer.announceAnomalyEscalation(vp, vmax);" in student_app
-
-    # useProctoring must not gate restricted key / fullscreen / tab-switch voice warnings strictly to MAC
-    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning" not in proctor_hook
-    assert "if (MAC) voiceAnnouncer.speak(" not in proctor_hook
-    assert "voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
-    assert "voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
-    assert "Warning: Please stay in fullscreen and do not switch windows." in proctor_hook
+    # Warning speech is Mac-only while lock / faculty warnings / exam start remain universal
+    assert "if (isMac()) {\n        voiceAnnouncer.announceAnomalyEscalation(vp, vmax);" in student_app
+    assert "if (clientIsMac && !msg.agent_spoken) {" in student_app
+    assert "voiceAnnouncer.announceQuarantineLock()" in student_app
+    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
+    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
+    assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);" in proctor_hook
     assert "handleMacSwitchEscalation" in proctor_hook
+
+    # Anomaly scoring & quarantine lock sync across Coding (StudentView) and MCQ views
+    assert "r.violation_points !== undefined ? r.violation_points : s.violation_points" in student_view
+    assert "state.max_violations ?? state.slot?.max_violations ?? 10" in student_view
+    assert "voiceAnnouncer.announceQuarantineLock()" in student_view
+
 
 

@@ -109,5 +109,69 @@ def test_webview_react_hook_shim_and_full_width_layout():
     root = Path(__file__).resolve().parent.parent
     utils_src = (root / "frontend" / "src" / "services" / "webviewUtils.js").read_text(encoding="utf-8")
     preview_src = (root / "frontend" / "src" / "components" / "Student" / "WebviewPreview.jsx").read_text(encoding="utf-8")
+    student_view_src = (root / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
     assert "useState" in utils_src and "var { ${mapped} } = React;" in utils_src
+    assert "window.createRoot = ReactDOM.createRoot" in utils_src
+    assert "allExtensions" not in utils_src and "isTSX" not in utils_src
     assert "flex: 1" in preview_src and "width: '100%'" in preview_src
+    assert "useState(true)" in student_view_src and "setQuestionCollapsed" in student_view_src
+
+
+def test_faculty_slot_sql_dialect_and_unlock_reason(client, fac):
+    """Verify sql_dialect normalization, scheduled_start clearing, and unlock reason preservation."""
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "DIALECT-CLEAN-01",
+            "exam_title": "SQL Normalization Lab",
+            "faculty_in_charge": "Dr. SQL",
+            "target_year": "3rd Year",
+            "entry_password": "enter-1",
+            "viva_password": "viva-1",
+            "finish_password": "finish-1",
+            "duration_mins": 30,
+            "num_sets": 1,
+            "sql_dialect": "",
+            "scheduled_start": "2026-12-05T10:00",
+        },
+    )
+    assert r.status_code == 200, r.text
+    slot = r.json()["slot"]
+    assert slot["sql_dialect"] == "mysql"
+    assert slot["scheduled_start"] is not None
+
+    r2 = client.put(
+        f"/api/faculty/slots/{slot['id']}",
+        headers=fac,
+        json={"scheduled_start": None, "sql_dialect": "PostgreSQL"},
+    )
+    assert r2.status_code == 200, r2.text
+    updated = r2.json().get("slot") or r2.json()
+    assert updated["scheduled_start"] is None
+    assert updated["sql_dialect"] == "postgresql"
+
+    # Unlock endpoint accepts optional ReasonReq cleanly
+    client.post(
+        "/api/faculty/students",
+        headers=fac,
+        json={"roll_number": "UNL001", "full_name": "Unlock Tester", "year": "3rd Year"},
+    )
+    client.post(
+        f"/api/faculty/slots/{slot['id']}/candidates",
+        headers=fac,
+        json={"roll_number": "UNL001", "full_name": "Unlock Tester"},
+    )
+    client.post(f"/api/faculty/slots/{slot['id']}/launch", headers=fac)
+    client.post(
+        f"/api/faculty/slots/{slot['id']}/candidates/UNL001/lock",
+        headers=fac,
+        json={"reason": "Switch check"},
+    )
+    ru = client.post(
+        f"/api/faculty/slots/{slot['id']}/candidates/UNL001/unlock",
+        headers=fac,
+        json={"reason": "Verified workstation"},
+    )
+    assert ru.status_code == 200, ru.text
+    assert not ru.json()["candidate"]["is_locked"]

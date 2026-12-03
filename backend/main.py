@@ -4457,7 +4457,8 @@ def update_slot(slot_id: str, req: SlotIn, user=Depends(faculty_editor)):
     data = {
         k: v
         for k, v in req.model_dump(exclude_unset=True).items()
-        if v is not None and k not in ("exam_lab_id", "auto_enroll")
+        if (v is not None or k == "scheduled_start")
+        and k not in ("exam_lab_id", "auto_enroll")
     }
     service.update_slot(slot_id, data, user)
     return _slot_detail(slot_id)
@@ -4635,16 +4636,22 @@ def cand_lock(slot_id: str, roll: str, req: ReasonReq, user=Depends(faculty_auth
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/unlock")
-def cand_unlock(slot_id: str, roll: str, user=Depends(faculty_auth)):
+def cand_unlock(
+    slot_id: str,
+    roll: str,
+    req: Optional[ReasonReq] = None,
+    user=Depends(faculty_auth),
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
     _assert_live_proctoring_allowed(slot, cand)
+    reason = (req.reason if req else "") or ""
     return {
         "candidate": _public_candidate(
-            service.set_lock(slot_id, roll, False, user),
+            service.set_lock(slot_id, roll, False, user, reason),
             role=user.get("role", ""),
         )
     }
@@ -5885,6 +5892,11 @@ def _build_export_zip_file(slot_id: str) -> str:
                 zf.writestr(
                     f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n"
                 )
+                if q.get("questions"):
+                    zf.writestr(
+                        f"{base}/mcq_questions.json",
+                        json.dumps(q["questions"], indent=2),
+                    )
                 tcs = q.get("test_cases") or []
                 public_tcs = [tc for tc in tcs if not tc.get("hidden")]
                 zf.writestr(
@@ -5923,30 +5935,43 @@ def _build_export_zip_file(slot_id: str) -> str:
                     ]
                 )
                 folder = f"ANSWER_SCRIPTS_BY_SET/{s['assigned_set']}/{s['roll_number']}"
-                zf.writestr(
-                    f"{folder}/final_exam_submission_{s['roll_number']}.py",
-                    s["raw_container"],
+                is_mcq_sub = (
+                    str(slot.get("exam_type") or "LAB").upper() == "MCQ"
+                    or (s.get("metadata_json") or {}).get("exam_type") == "MCQ"
                 )
-                try:
-                    with zipfile.ZipFile(
-                        io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))
-                    ) as inner:
-                        for item in inner.infolist():
-                            try:
-                                clean_item_path = sandbox.safe_rel_path(item.filename)
-                            except ValueError:
-                                continue
-                            if (
-                                not item.is_dir()
-                                and ".." not in item.filename
-                                and not item.filename.startswith("/")
-                            ):
-                                zf.writestr(
-                                    f"{folder}/workspace/{clean_item_path}",
-                                    inner.read(item.filename),
-                                )
-                except Exception as exc:
-                    zf.writestr(f"{folder}/UNPACK_ERROR.txt", str(exc))
+                if is_mcq_sub and not s.get("layer2_zip_b64") and not s.get("raw_container"):
+                    mcq_payload = s.get("layer1_preview") or ""
+                    if not isinstance(mcq_payload, str):
+                        mcq_payload = json.dumps(mcq_payload, indent=2)
+                    zf.writestr(
+                        f"{folder}/mcq_responses.json",
+                        mcq_payload or json.dumps({"evaluation": s.get("evaluation") or {}}, indent=2),
+                    )
+                else:
+                    zf.writestr(
+                        f"{folder}/final_exam_submission_{s['roll_number']}.py",
+                        s["raw_container"],
+                    )
+                    try:
+                        with zipfile.ZipFile(
+                            io.BytesIO(base64.b64decode(s["layer2_zip_b64"]))
+                        ) as inner:
+                            for item in inner.infolist():
+                                try:
+                                    clean_item_path = sandbox.safe_rel_path(item.filename)
+                                except ValueError:
+                                    continue
+                                if (
+                                    not item.is_dir()
+                                    and ".." not in item.filename
+                                    and not item.filename.startswith("/")
+                                ):
+                                    zf.writestr(
+                                        f"{folder}/workspace/{clean_item_path}",
+                                        inner.read(item.filename),
+                                    )
+                    except Exception as exc:
+                        zf.writestr(f"{folder}/UNPACK_ERROR.txt", str(exc))
                 if s.get("evaluation"):
                     zf.writestr(
                         f"{folder}/evaluation.json",

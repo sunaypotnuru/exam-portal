@@ -677,7 +677,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                     )}
                   </button>
                 )}
-                {isEditor && (
+                {isOwner && (
                   <button
                     type="button"
                     className="f-btn sm f-btn-primary"
@@ -716,7 +716,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                   onChange={(e) => setCustomStdin(e.target.value)}
                 />
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                  {isEditor && (
+                  {isOwner && (
                     <button
                       type="button"
                       className="f-btn sm f-btn-primary"

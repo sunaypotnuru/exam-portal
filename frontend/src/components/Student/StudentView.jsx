@@ -20,6 +20,7 @@ import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
 import useProctoring from '../../hooks/useProctoring';
 import { studentApi, draftStore, isMac } from '../../services/api';
+import { voiceAnnouncer } from '../../services/voice';
 import { isPreviewable } from '../../services/webviewUtils';
 
 const PREVIEW_TAB = '__preview__';
@@ -128,7 +129,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const [terminalHeight, setTerminalHeight] = useState(200);
   const [isDraggingH, setIsDraggingH] = useState(false);
   const [questionHeight, setQuestionHeight] = useState(150);
-  const [questionCollapsed, setQuestionCollapsed] = useState(false);
+  const [questionCollapsed, setQuestionCollapsed] = useState(true);
   const [showQuestion, setShowQuestion] = useState(true);
   const [questionZoom, setQuestionZoom] = useState(100);
   const [isDraggingQ, setIsDraggingQ] = useState(false);
@@ -518,9 +519,21 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onThresholdExceeded: (reason) => {
+      voiceAnnouncer.announceQuarantineLock();
       setState((s) => ({ ...s, is_locked: true, lock_reason: reason }));
     },
-    onServerResult: (r) => { if (r && !r.throttled) setState((s) => ({ ...s, violation_points: r.violation_points, is_locked: r.is_locked !== undefined ? r.is_locked : s.is_locked })); },
+    onServerResult: (r) => {
+      if (!r || r.throttled) return;
+      if (r.is_locked) voiceAnnouncer.announceQuarantineLock();
+      setState((s) => ({
+        ...s,
+        violation_points: r.violation_points !== undefined ? r.violation_points : s.violation_points,
+        total_violations: r.total_violations !== undefined ? r.total_violations : s.total_violations,
+        max_violations: r.max_violations !== undefined ? r.max_violations : s.max_violations,
+        is_locked: r.is_locked !== undefined ? r.is_locked : s.is_locked,
+        ...(r.is_locked ? { lock_reason: r.lock_reason || s.lock_reason || '' } : {}),
+      }));
+    },
   });
 
   // ---- editor wiring ----------------------------------------------------------------
@@ -1196,7 +1209,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
   const hasSql = (allowed.length === 0 || allowed.includes('sql'));
   const dirtyCount = Object.values(dirty).filter(Boolean).length;
   const vp = state.violation_points || 0;
-  const vmax = state.max_violations || 10;
+  const vmax = state.max_violations ?? state.slot?.max_violations ?? 10;
 
   const activities = useMemo(() => [
     ['files', Files, 'Explorer'],

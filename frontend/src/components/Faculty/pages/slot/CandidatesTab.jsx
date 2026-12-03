@@ -370,12 +370,16 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
               </button>
             </>
           )}
-          <button className="f-btn sm" onClick={() => exportPasswords('csv')} title="Download candidate login passwords as CSV">
-            <Key size={14} /> Passwords CSV
-          </button>
-          <button className="f-btn sm" onClick={() => exportPasswords('print')} title="Open printable password slips in new window">
-            <Printer size={14} /> Print Slips
-          </button>
+          {user?.role !== 'INVIGILATOR' && (
+            <>
+              <button className="f-btn sm" onClick={() => exportPasswords('csv')} title="Download candidate login passwords as CSV">
+                <Key size={14} /> Passwords CSV
+              </button>
+              <button className="f-btn sm" onClick={() => exportPasswords('print')} title="Open printable password slips in new window">
+                <Printer size={14} /> Print Slips
+              </button>
+            </>
+          )}
           <button className="f-btn sm" onClick={exportAttendanceCsv} title="Download Attendance CSV sheet">
             <FileSpreadsheet size={14} /> Attendance CSV
           </button>

@@ -98,7 +98,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
     (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
   );
 
-  const accessibleTabs = isInvigilator
+  const accessibleTabs = (isInvigilator || !isOwner)
     ? [
         ['monitor', Activity, 'Live Monitor'],
         ['candidates', Users, 'Candidates'],

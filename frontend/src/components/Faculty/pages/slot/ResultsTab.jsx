@@ -230,7 +230,7 @@ export default function ResultsTab({ slot, editor, user }) {
                         </button>
                       )}
                       {c.status !== 'REGISTERED' && <button className="f-icon-btn" title="Open" onClick={() => { setOpenTab(defaultTab); setOpen(c.roll_number); }}><Eye size={15} /></button>}
-                      {s && <button className="f-icon-btn" title="Download sealed evidence" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/candidates/${c.roll_number}/evidence`, `${c.roll_number}_evidence.py`).catch((e) => toast(e.message, 'error'))}><Download size={15} /></button>}
+                      {s && slot.exam_type !== 'MCQ' && <button className="f-icon-btn" title="Download sealed evidence" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/candidates/${c.roll_number}/evidence`, `${c.roll_number}_evidence.py`).catch((e) => toast(e.message, 'error'))}><Download size={15} /></button>}
                     </td>
                   </tr>
                 );

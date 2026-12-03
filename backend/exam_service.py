@@ -874,12 +874,14 @@ class ExamService:
                 else None
             )
             out["scheduled_start"] = ts.isoformat() if ts else None
-        if out.get("sql_dialect") and out["sql_dialect"] not in (
-            "mysql",
-            "postgresql",
-            "sqlite",
-        ):
-            raise ServiceError(400, "sql_dialect must be mysql, postgresql or sqlite")
+        if "sql_dialect" in out:
+            dialect_val = str(out.get("sql_dialect") or "").strip().lower()
+            if not dialect_val:
+                del out["sql_dialect"]
+            elif dialect_val not in ("mysql", "postgresql", "sqlite"):
+                raise ServiceError(400, "sql_dialect must be mysql, postgresql or sqlite")
+            else:
+                out["sql_dialect"] = dialect_val
         return out
 
     def _assert_actor_slot_access(

@@ -141,11 +141,10 @@ export default function StudentsPage({ user }) {
     const students = dataLines.map((l) => {
       const [roll_number, full_name, password, section, dept, yr] = l.split(/[,\t]/).map((x) => (x || '').trim());
       const cleanRoll = (roll_number || '').toUpperCase();
-      const autoPw = cleanRoll.length >= 5 ? `exam${cleanRoll.slice(-5)}` : 'exam2026';
       return {
         roll_number: cleanRoll,
         full_name: full_name || cleanRoll,
-        password: password || autoPw,
+        password: password || '',
         section,
         department: dept || targetDept,
         year: yr || targetCohort,
@@ -344,7 +343,9 @@ export default function StudentsPage({ user }) {
                       <>
                         <button className="f-icon-btn" title="Edit student" onClick={() => { setEditingStudent({ ...s }); setDialog('edit'); }}><Edit2 size={14} /></button>
                         <button className="f-icon-btn" title="Reset password" onClick={() => resetPw(s)}><KeyRound size={14} /></button>
-                        <button className="f-icon-btn danger" title="Remove" onClick={() => del(s)}><Trash2 size={14} /></button>
+                        {user?.role === 'SUPER_ADMIN' && (
+                          <button className="f-icon-btn danger" title="Remove" onClick={() => del(s)}><Trash2 size={14} /></button>
+                        )}
                       </>
                     )}</td>
                   </tr>

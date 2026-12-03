@@ -7,7 +7,7 @@ import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
-import { studentApi, tokens, detectPlatform, detectBrowser } from '../../services/api';
+import { studentApi, tokens, detectPlatform, detectBrowser, isMac } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -129,7 +129,9 @@ export default function StudentApp() {
         `Warning: Your anomaly score reached ${vp}/${vmax}. Stop clicking restricted keys or switching windows.`,
         'error',
       );
-      voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
+      if (isMac()) {
+        voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
+      }
     } else if (vp < 5) {
       lastAnomalyTierRef.current = 0;
     }
@@ -385,7 +387,8 @@ export default function StudentApp() {
         const bucket = msg.is_function_key ? agentKeyTimesRef.current.fn : agentKeyTimesRef.current.restricted;
         bucket.push(now);
         while (bucket.length && now - bucket[0] > 12000) bucket.shift();
-        if (!msg.agent_spoken) {
+        const clientIsMac = msg.platform === 'macos' || (msg.platform !== 'windows' && msg.platform !== 'linux' && isMac());
+        if (clientIsMac && !msg.agent_spoken) {
           if (isSwitchEvent) {
             voiceAnnouncer.speak(noticeText, true, 780);
           } else if (msg.continuous || bucket.length >= 3) {

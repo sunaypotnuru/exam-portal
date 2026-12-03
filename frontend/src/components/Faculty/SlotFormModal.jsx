@@ -218,7 +218,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           }
         }
         const payload = live
-          ? Object.fromEntries(['faculty_in_charge', 'faculty_email', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'block_vm', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
+          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'block_vm', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');
@@ -326,7 +326,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Field label="Exam title *" span={2}><input required value={f.exam_title} onChange={set('exam_title')} disabled={live} /></Field>
           <Field label="Room / Lab"><input value={f.room} onChange={set('room')} placeholder="e.g. Lab 3, Block B" /></Field>
           <Field label="Faculty in charge *" hint="Shown on the slot list and student screens."><input required value={f.faculty_in_charge} onChange={set('faculty_in_charge')} /></Field>
-          <Field label="Faculty email"><input type="email" value={f.faculty_email} onChange={set('faculty_email')} /></Field>
+          <Field label="Faculty email"><input type="email" value={f.faculty_email} onChange={set('faculty_email')} disabled={live} /></Field>
           <Field label="School / Department *" hint="Academic school or department">
             <select
               value={f.department}

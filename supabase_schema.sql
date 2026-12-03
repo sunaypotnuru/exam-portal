@@ -317,6 +317,7 @@ ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT 
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS created_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE public.faculty_users DROP CONSTRAINT IF EXISTS faculty_users_role_check;
 ALTER TABLE public.faculty_users ADD CONSTRAINT faculty_users_role_check CHECK (role IN ('SUPER_ADMIN', 'FACULTY', 'INVIGILATOR'));
@@ -335,6 +336,10 @@ ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS password_plain TEXT NOT NULL DEFAULT '';
 
 -- 3. Exam Slots
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS created_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS faculty_email TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS sql_dialect TEXT NOT NULL DEFAULT 'mysql';
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS scheduled_start TIMESTAMPTZ;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS require_agent BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS block_vm BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';
@@ -374,6 +379,9 @@ ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS agent_info JSONB NOT NULL
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS keystrokes INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS strike_reset_at TIMESTAMPTZ;
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+-- 5b. Code Drafts
+ALTER TABLE public.code_drafts ADD COLUMN IF NOT EXISTS is_directory BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 6. Final Submissions
 ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_marks NUMERIC;

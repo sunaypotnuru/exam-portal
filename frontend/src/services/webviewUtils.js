@@ -7,11 +7,13 @@ import reactBundleText from '../../public/vendor/react-bundle.min.js?raw';
 export function transpileJsx(code, filename = '') {
   if (!code) return '';
   const presets = [['react', { runtime: 'classic' }]];
-  if (/\.tsx?$/i.test(filename || '')) {
-    presets.push(['typescript', { isTSX: /\.tsx$/i.test(filename), allExtensions: true }]);
+  const isTs = /\.tsx?$/i.test(filename || '');
+  if (isTs) {
+    presets.push('typescript');
   }
   try {
     const res = Babel.transform(code, {
+      filename: filename || (isTs ? 'App.tsx' : 'App.jsx'),
       presets,
     });
     return res.code || '';
@@ -125,6 +127,9 @@ if (typeof React !== 'undefined') {
   ['useState','useEffect','useRef','useMemo','useCallback','useContext','useReducer','useLayoutEffect','useId','Fragment','createContext','forwardRef','memo','createElement'].forEach(function(k) {
     if (typeof window[k] === 'undefined' && React[k]) window[k] = React[k];
   });
+}
+if (typeof ReactDOM !== 'undefined' && typeof window.createRoot === 'undefined' && ReactDOM.createRoot) {
+  window.createRoot = ReactDOM.createRoot;
 }
 </script>`;
 
@@ -244,7 +249,7 @@ if (typeof React !== 'undefined') {
   // 3. Transpile inline <script type="text/babel"> or <script type="text/jsx">
   out = out.replace(/<script([^>]*)type=["']text\/(?:babel|jsx)["']([^>]*)>([\s\S]*?)<\/script>/gi, (m, a, b, code) => {
     try {
-      const transpiled = transpileJsx(code);
+      const transpiled = transpileJsx(cleanReactSource(code), 'inline.jsx');
       return `<script${a}type="text/javascript"${b}>\n${transpiled.replace(/<\/script/gi, '<\\/script')}\n</script>`;
     } catch (err) {
       return `<script${a}type="text/javascript"${b}>\nconsole.error("Babel transpile error:", ${JSON.stringify(err.message)});\n</script>`;
