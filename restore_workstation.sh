@@ -149,6 +149,9 @@ fi
 # Fallback defaults/gsettings/xinput reset runs ONLY if a dock_state.json snapshot still exists and agent restore failed or was unavailable
 if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
+        run_as_user defaults write com.apple.dock mcx-expose-disabled -bool false >/dev/null 2>&1 || true
+        run_as_user defaults write com.apple.dock showMissionControlGestureEnabled -bool true >/dev/null 2>&1 || true
+        run_as_user defaults write com.apple.dock workspaces-auto-swoosh -bool true >/dev/null 2>&1 || true
         for key in autohide autohide-delay mcx-expose-disabled showMissionControlGestureEnabled workspaces-auto-swoosh wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
             run_as_user defaults delete com.apple.dock "$key" >/dev/null 2>&1 || true
         done
@@ -161,9 +164,13 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
                 run_as_user defaults delete "$dom" "$key" >/dev/null 2>&1 || true
             done
         done
+        run_as_user defaults write -g AppleEnableSwipeNavigateWithScrolls -bool true >/dev/null 2>&1 || true
         run_as_user defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1 || true
+        sleep 0.2
         killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
+        sleep 0.35
         killall -u "$REAL_USER" Dock >/dev/null 2>&1 || true
+        sleep 0.35
         if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
             run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
         fi
@@ -193,6 +200,49 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
 fi
 
 if [ "$OS_NAME" = "Darwin" ]; then
+    # Even if dock_state.json was removed prematurely, clear any lingering lockdown overrides
+    _NEED_MAC_RELOAD=0
+    if [ "$(run_as_user defaults read com.apple.dock mcx-expose-disabled 2>/dev/null || echo 0)" = "1" ]; then
+        run_as_user defaults write com.apple.dock mcx-expose-disabled -bool false >/dev/null 2>&1 || true
+        run_as_user defaults delete com.apple.dock mcx-expose-disabled >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
+    if [ "$(run_as_user defaults read com.apple.dock showMissionControlGestureEnabled 2>/dev/null || echo 1)" = "0" ]; then
+        run_as_user defaults write com.apple.dock showMissionControlGestureEnabled -bool true >/dev/null 2>&1 || true
+        run_as_user defaults delete com.apple.dock showMissionControlGestureEnabled >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
+    if [ "$(run_as_user defaults read com.apple.dock workspaces-auto-swoosh 2>/dev/null || echo 1)" = "0" ]; then
+        run_as_user defaults write com.apple.dock workspaces-auto-swoosh -bool true >/dev/null 2>&1 || true
+        run_as_user defaults delete com.apple.dock workspaces-auto-swoosh >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
+    for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
+        for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
+                   TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
+                   TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
+                   TrackpadTwoFingerFromRightEdgeSwipeGesture; do
+            if [ "$(run_as_user defaults read "$dom" "$key" 2>/dev/null || echo "")" = "0" ]; then
+                run_as_user defaults delete "$dom" "$key" >/dev/null 2>&1 || true
+                _NEED_MAC_RELOAD=1
+            fi
+        done
+    done
+    if [ "$(run_as_user defaults read -g AppleEnableSwipeNavigateWithScrolls 2>/dev/null || echo 1)" = "0" ]; then
+        run_as_user defaults write -g AppleEnableSwipeNavigateWithScrolls -bool true >/dev/null 2>&1 || true
+        run_as_user defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
+    if [ "$_NEED_MAC_RELOAD" -eq 1 ]; then
+        sleep 0.2
+        killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
+        sleep 0.35
+        killall -u "$REAL_USER" Dock >/dev/null 2>&1 || true
+        sleep 0.35
+        if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
+            run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
+        fi
+    fi
     [ "$POLICY_RESTORE_RC" -eq 0 ] || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
     sudo security remove-trusted-cert -d "$REAL_HOME/.uai_exam/server_ca.crt" >/dev/null 2>&1 || true
 else

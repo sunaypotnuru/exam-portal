@@ -1578,16 +1578,24 @@ def _mac_objc_runtime():
     return _MAC_OBJC_CACHE
 
 
-def _mac_instant_activate() -> bool:
-    """Activates Google Chrome in-memory via AppKit NSRunningApplication in < 1ms without spawning subprocesses."""
+_MAC_SL_CACHE: Optional[Tuple[Any, Any, Any]] = None
+
+
+def _mac_instant_activate(target_pid: Optional[int] = None) -> bool:
+    """Activate Google Chrome in-memory via AppKit NSRunningApplication + SkyLight in < 1ms without spawning subprocesses."""
     if not IS_MAC:
         return False
+    global _MAC_SL_CACHE
     pool = None
     send_void = None
     sel_drain = None
+    activated = False
     try:
         objc, msg_addr = _mac_objc_runtime()
         send_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_i = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int)(msg_addr)
+        send_idx = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(msg_addr)
+        send_ul = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
         send_cstr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p)(msg_addr)
         send_ptr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
         send_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
@@ -1607,27 +1615,56 @@ def _mac_instant_activate() -> bool:
         if not cls_nsrunningapp or not cls_nsstring:
             return False
 
+        sel_activate = objc.sel_registerName(b"activateWithOptions:")
+        if target_pid:
+            sel_by_pid = objc.sel_registerName(b"runningApplicationWithProcessIdentifier:")
+            pid_app = send_i(cls_nsrunningapp, sel_by_pid, int(target_pid))
+            if pid_app and activate_func(pid_app, sel_activate, ctypes.c_ulong(3)):
+                activated = True
+
         sel_str_utf8 = objc.sel_registerName(b"stringWithUTF8String:")
         sel_running_apps = objc.sel_registerName(b"runningApplicationsWithBundleIdentifier:")
-        sel_first_object = objc.sel_registerName(b"firstObject")
-        sel_activate = objc.sel_registerName(b"activateWithOptions:")
+        sel_count = objc.sel_registerName(b"count")
+        sel_obj_at = objc.sel_registerName(b"objectAtIndex:")
+        sel_pid = objc.sel_registerName(b"processIdentifier")
+        send_pid = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
 
+        pids_to_slps: List[int] = [int(target_pid)] if target_pid else []
         bundle_id_str = send_cstr(cls_nsstring, sel_str_utf8, b"com.google.Chrome")
-        if not bundle_id_str:
-            return False
-
-        apps = send_ptr(cls_nsrunningapp, sel_running_apps, bundle_id_str)
-        if not apps:
-            return False
-
-        app = send_0(apps, sel_first_object)
-        if not app:
-            return False
-
-        # NSApplicationActivateAllWindows (1) | NSApplicationActivateIgnoringOtherApps (2) = 3
-        return bool(activate_func(app, sel_activate, ctypes.c_ulong(3)))
+        if bundle_id_str:
+            apps = send_ptr(cls_nsrunningapp, sel_running_apps, bundle_id_str)
+            cnt = int(send_ul(apps, sel_count)) if apps else 0
+            for idx in range(min(cnt, 8)):
+                app = send_idx(apps, sel_obj_at, ctypes.c_ulong(idx))
+                if app:
+                    p = int(send_pid(app, sel_pid))
+                    if p > 0 and p not in pids_to_slps:
+                        pids_to_slps.append(p)
+                    if activate_func(app, sel_activate, ctypes.c_ulong(3)):
+                        activated = True
+        # SkyLight _SLPSSetFrontProcessWithOptions bypasses macOS 14+ cooperative focus blocks in-memory (< 1ms)
+        try:
+            if _MAC_SL_CACHE is None:
+                hi = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+                sl = ctypes.CDLL("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight")
+                class _PSN(ctypes.Structure):
+                    _fields_ = [("highLongOfPSN", ctypes.c_uint32), ("lowLongOfPSN", ctypes.c_uint32)]
+                hi.GetProcessForPID.argtypes = [ctypes.c_int, ctypes.POINTER(_PSN)]
+                hi.GetProcessForPID.restype = ctypes.c_int32
+                sl._SLPSSetFrontProcessWithOptions.argtypes = [ctypes.POINTER(_PSN), ctypes.c_uint32, ctypes.c_uint32]
+                sl._SLPSSetFrontProcessWithOptions.restype = ctypes.c_int32
+                _MAC_SL_CACHE = (hi, sl, _PSN)
+            hi, sl, _PSN = _MAC_SL_CACHE
+            for p in pids_to_slps:
+                psn = _PSN(0, 0)
+                if hi.GetProcessForPID(int(p), ctypes.byref(psn)) == 0:
+                    if sl._SLPSSetFrontProcessWithOptions(ctypes.byref(psn), 0, 0x200) == 0:
+                        activated = True
+        except Exception:
+            pass
+        return activated
     except Exception:
-        return False
+        return activated
     finally:
         if pool and send_void and sel_drain:
             try:
@@ -1636,10 +1673,84 @@ def _mac_instant_activate() -> bool:
                 pass
 
 
+def _call_mac_instant_activate(target_pid: Optional[int] = None) -> bool:
+    """Invoke _mac_instant_activate tolerating zero-arg monkeypatches in tests."""
+    try:
+        return bool(_mac_instant_activate(target_pid))
+    except TypeError:
+        return bool(_mac_instant_activate())
+
+
+def _mac_force_activate(target_pid: Optional[int] = None) -> None:
+    """Bypass macOS 14+ Cooperative Activation limits via SkyLight, LaunchServices (`open -b`), unminimize, and System Events."""
+    if not IS_MAC:
+        return
+    _call_mac_instant_activate(target_pid)
+    # LaunchServices (`open -b`) forces Space switching & focus back to Chrome even when AppKit ignores activateWithOptions(3)
+    rc, _ = _run(["open", "-b", "com.google.Chrome"], timeout=1.5, as_user=True)
+    if _mac_chrome_window_visible() is False:
+        _run(["osascript", "-e", 'tell application "Google Chrome" to set miniaturized of every window to false'], timeout=1.5, as_user=True)
+        _run(["open", "-b", "com.google.Chrome"], timeout=1.5, as_user=True)
+    if _mac_frontmost_bundle_id() != "com.google.Chrome" or rc != 0:
+        if target_pid:
+            _run(
+                ["osascript", "-e", f'tell application "System Events" to set frontmost of first process whose unix id is {int(target_pid)} to true'],
+                timeout=1.5,
+                as_user=True,
+            )
+        else:
+            _run(
+                ["osascript", "-e", 'tell application "System Events" to set frontmost of first process whose bundle identifier is "com.google.Chrome" to true'],
+                timeout=1.5,
+                as_user=True,
+            )
+
+
+_MAC_FRONT_CACHE: Optional[Tuple[Any, Any, Any, Any]] = None
+
+
 def _mac_frontmost_bundle_id() -> str:
-    """Returns the bundle identifier of the frontmost application via AppKit in microseconds."""
+    """Return live frontmost macOS bundle identifier via HIServices GetFrontProcess (~0.1ms, safe in background threads)."""
     if not IS_MAC:
         return ""
+    global _MAC_FRONT_CACHE
+    try:
+        if _MAC_FRONT_CACHE is None:
+            hi = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+            cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+            class _PSN(ctypes.Structure):
+                _fields_ = [("highLongOfPSN", ctypes.c_uint32), ("lowLongOfPSN", ctypes.c_uint32)]
+            hi.GetFrontProcess.argtypes = [ctypes.POINTER(_PSN)]
+            hi.GetFrontProcess.restype = ctypes.c_int32
+            hi.ProcessInformationCopyDictionary.argtypes = [ctypes.POINTER(_PSN), ctypes.c_uint32]
+            hi.ProcessInformationCopyDictionary.restype = ctypes.c_void_p
+            cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+            cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            cf.CFStringGetCString.restype = ctypes.c_bool
+            cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+            cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+            cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+            cf.CFRelease.argtypes = [ctypes.c_void_p]
+            k_bid = cf.CFStringCreateWithCString(None, b"CFBundleIdentifier", 0x08000100)
+            _MAC_FRONT_CACHE = (hi, cf, _PSN, k_bid)
+        hi, cf, _PSN, k_bid = _MAC_FRONT_CACHE
+        psn = _PSN(0, 0)
+        if hi.GetFrontProcess(ctypes.byref(psn)) == 0:
+            d = hi.ProcessInformationCopyDictionary(ctypes.byref(psn), 0xFFFFFFFF)
+            if d:
+                try:
+                    v = cf.CFDictionaryGetValue(d, k_bid)
+                    if v:
+                        buf = ctypes.create_string_buffer(256)
+                        if cf.CFStringGetCString(v, buf, 256, 0x08000100):
+                            bid_str = buf.value.decode("utf-8", "ignore")
+                            if bid_str:
+                                return bid_str
+                finally:
+                    cf.CFRelease(d)
+    except Exception:
+        pass
+    # Fallback to AppKit only if HIServices is unavailable
     pool = None
     send_void = None
     sel_drain = None
@@ -2116,9 +2227,38 @@ def _mac_audit_bluetooth_and_audio() -> Dict[str, Any]:
 
 
 # =============================================================================
-# macOS keyboard tap (ctypes, no pyobjc)
+# macOS keyboard & top-edge pointer trap (ctypes, no pyobjc)
 # =============================================================================
+def mac_top_bar_pointer_action(
+    etype: int,
+    x: float,
+    y: float,
+    disp_x: float = 0.0,
+    disp_y: float = 0.0,
+    browser_fg: bool = True,
+) -> Tuple[str, float, float]:
+    """Enforce macOS kiosk top-edge barrier: prevent menu-bar/traffic-light reveal & clicks.
+
+    Returns `(action, new_x, new_y)` where `action` is `'allow'`, `'clamp'`, or `'block_click'`.
+    """
+    if not browser_fg:
+        return ("allow", x, y)
+    dx = x - disp_x
+    dy = y - disp_y
+    if etype in (1, 3):  # kCGEventLeftMouseDown / kCGEventRightMouseDown
+        # Block clicks on the top 10px menu bar trigger strip and top-left Close/Min/Zoom traffic-light zone
+        if dy < 10.0 or (dy < 44.0 and 0.0 <= dx < 110.0):
+            return ("block_click", x, disp_y + 52.0)
+    elif etype in (5, 6, 7):  # kCGEventMouseMoved / LeftMouseDragged / RightMouseDragged
+        # Keep pointer below the 0..7px screen-top hover zone that slides down macOS fullscreen titlebar & traffic lights
+        if dy < 8.0:
+            return ("clamp", x, disp_y + 12.0)
+    return ("allow", x, y)
+
+
 class MacEventTap:
+    EVENT_LEFT_MOUSE_DOWN, EVENT_RIGHT_MOUSE_DOWN = 1, 3
+    EVENT_MOUSE_MOVED, EVENT_LEFT_MOUSE_DRAGGED, EVENT_RIGHT_MOUSE_DRAGGED = 5, 6, 7
     EVENT_KEY_DOWN, EVENT_KEY_UP, EVENT_SYSTEM_DEFINED = 10, 11, 14
     EVENT_MAGNIFY, EVENT_SWIPE = 30, 31
     TAP_DISABLED_TIMEOUT, TAP_DISABLED_USER = 0xFFFFFFFE, 0xFFFFFFFF
@@ -2147,11 +2287,19 @@ class MacEventTap:
         """Blocks in the CFRunLoop until stop(). Returns '' on a clean stop or an error string."""
         try:
             cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+            cg_gfx = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
             cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
         except OSError as exc:
             return f"frameworks unavailable: {exc}"
         self._cf = cf
         callback_t = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p)
+        class _CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+        class _CGSize(ctypes.Structure):
+            _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+        class _CGRect(ctypes.Structure):
+            _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
+
         cg.CGEventTapCreate.restype = ctypes.c_void_p
         cg.CGEventTapCreate.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64, callback_t, ctypes.c_void_p]
         cg.CGEventGetIntegerValueField.restype = ctypes.c_int64
@@ -2159,6 +2307,23 @@ class MacEventTap:
         cg.CGEventGetFlags.restype = ctypes.c_uint64
         cg.CGEventGetFlags.argtypes = [ctypes.c_void_p]
         cg.CGEventTapEnable.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+        cg_gfx.CGMainDisplayID.restype = ctypes.c_uint32
+        cg_gfx.CGDisplayBounds.restype = _CGRect
+        cg_gfx.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+        cg_gfx.CGEventGetLocation.restype = _CGPoint
+        cg_gfx.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+        cg_gfx.CGEventSetLocation.restype = None
+        cg_gfx.CGEventSetLocation.argtypes = [ctypes.c_void_p, _CGPoint]
+        cg_gfx.CGWarpMouseCursorPosition.restype = ctypes.c_int32
+        cg_gfx.CGWarpMouseCursorPosition.argtypes = [_CGPoint]
+
+        try:
+            disp_bounds = cg_gfx.CGDisplayBounds(cg_gfx.CGMainDisplayID())
+            disp_x = float(disp_bounds.origin.x)
+            disp_y = float(disp_bounds.origin.y)
+        except Exception:
+            disp_x, disp_y = 0.0, 0.0
+
         cf.CFMachPortCreateRunLoopSource.restype = ctypes.c_void_p
         cf.CFMachPortCreateRunLoopSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
         cf.CFRunLoopGetCurrent.restype = ctypes.c_void_p
@@ -2184,6 +2349,32 @@ class MacEventTap:
             try:
                 if etype in (self.TAP_DISABLED_TIMEOUT, self.TAP_DISABLED_USER):
                     cg.CGEventTapEnable(self._tap, True)
+                    return event
+                if etype in (
+                    self.EVENT_MOUSE_MOVED,
+                    self.EVENT_LEFT_MOUSE_DRAGGED,
+                    self.EVENT_RIGHT_MOUSE_DRAGGED,
+                    self.EVENT_LEFT_MOUSE_DOWN,
+                    self.EVENT_RIGHT_MOUSE_DOWN,
+                ):
+                    loc = cg_gfx.CGEventGetLocation(event)
+                    act, nx, ny = mac_top_bar_pointer_action(
+                        etype, float(loc.x), float(loc.y), disp_x, disp_y, self.is_browser_fg()
+                    )
+                    if act == "clamp":
+                        pt = _CGPoint(nx, ny)
+                        cg_gfx.CGEventSetLocation(event, pt)
+                        cg_gfx.CGWarpMouseCursorPosition(pt)
+                        return event
+                    if act == "block_click":
+                        pt = _CGPoint(nx, ny)
+                        cg_gfx.CGWarpMouseCursorPosition(pt)
+                        self._block_q.put((
+                            "KEYBOARD_TRAP_BLOCKED",
+                            "Window close/minimize/fullscreen controls blocked",
+                            "Window controls are prohibited during the exam.",
+                        ))
+                        return None
                     return event
                 if etype == self.EVENT_SYSTEM_DEFINED:
                     try:
@@ -2217,7 +2408,15 @@ class MacEventTap:
         self._worker = threading.Thread(target=_drain_blocks, daemon=True, name="mac-tap-reporter")
         self._worker.start()
         self._cb = callback_t(tap_cb)
-        base_mask = (1 << self.EVENT_KEY_DOWN) | (1 << self.EVENT_SYSTEM_DEFINED)
+        base_mask = (
+            (1 << self.EVENT_KEY_DOWN)
+            | (1 << self.EVENT_SYSTEM_DEFINED)
+            | (1 << self.EVENT_LEFT_MOUSE_DOWN)
+            | (1 << self.EVENT_RIGHT_MOUSE_DOWN)
+            | (1 << self.EVENT_MOUSE_MOVED)
+            | (1 << self.EVENT_LEFT_MOUSE_DRAGGED)
+            | (1 << self.EVENT_RIGHT_MOUSE_DRAGGED)
+        )
         gesture_mask = base_mask | (1 << self.EVENT_SWIPE) | (1 << self.EVENT_MAGNIFY)
         # kCGSessionEventTap=1, kCGHeadInsertEventTap=0, kCGEventTapOptionDefault=0 (active: may swallow events)
         self._tap = cg.CGEventTapCreate(1, 0, 0, gesture_mask, self._cb, None)
@@ -2494,6 +2693,9 @@ def _make_watchdog_class():
             self._mac_grace_deadline: float = time.monotonic() + 12.0
             self._last_chrome_win_check_ts: float = 0.0
             self._last_clip_async_ts: float = 0.0
+            self._kiosk_chrome_pid: Optional[int] = None
+            self._last_force_act_ts: float = 0.0
+            self._force_act_inflight: bool = False
             self._mac_bt_orig: Optional[int] = None
             self._mac_bt_had_hid: bool = False
             sdir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
@@ -2778,21 +2980,13 @@ def _make_watchdog_class():
 
         def _focus_exam_window(self) -> None:
             if IS_MAC:
-                # 1. Instantaneous in-memory AppKit activation (< 1ms)
-                if _mac_instant_activate():
+                if _call_mac_instant_activate(self._kiosk_chrome_pid):
                     return
-                # 2. Fallback to CLI open and osascript
                 _run(["open", "-a", "Google Chrome"], timeout=3)
-                mac_focus_script = (
-                    'tell application "Google Chrome"\n'
-                    '    activate\n'
-                    '    reopen\n'
-                    'end tell\n'
-                    'tell application "System Events"\n'
-                    '    set frontmost of process "Google Chrome" to true\n'
-                    'end tell'
+                _run(
+                    ["osascript", "-e", 'tell application "Google Chrome"\n    activate\n    reopen\nend tell\ntell application "System Events"\n    set frontmost of process "Google Chrome" to true\nend tell'],
+                    timeout=3,
                 )
-                _run(["osascript", "-e", mac_focus_script], timeout=3)
                 return
             if self._fg_supported:
                 target = getattr(self, "_cached_kiosk_wid", "")
@@ -2906,6 +3100,7 @@ def _make_watchdog_class():
                         continue  # Chrome renderer/gpu/utility/zygote helper child
                     if is_kiosk_chrome_process(pid, self._server_host):
                         kiosk_roots.add(pid)
+                        self._kiosk_chrome_pid = pid
                     else:
                         candidates.append((pid, ppid, name))
             for pid, ppid, name in candidates:
@@ -2956,7 +3151,8 @@ def _make_watchdog_class():
             if IS_MAC:
                 if not self._mac_fg_armed():
                     return
-                _mac_instant_activate()
+                _call_mac_instant_activate(self._kiosk_chrome_pid)
+                self._mac_force_activate_async()
                 self.clear_clipboard_async()
                 self._record_mac_switch_strike("foreground_poll", f"'{name}' came to foreground ({title[:80]})", process=name)
                 return
@@ -2964,6 +3160,22 @@ def _make_watchdog_class():
             self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=8, process=name)
             self._speak("Return to the examination window.")
             self._focus_exam_window()
+
+        def _mac_force_activate_async(self) -> None:
+            now = time.monotonic()
+            if self._force_act_inflight or (now - self._last_force_act_ts < 0.15):
+                return
+            self._last_force_act_ts = now
+            self._force_act_inflight = True
+            kpid = self._kiosk_chrome_pid
+
+            def _do_act() -> None:
+                try:
+                    _mac_force_activate(kpid)
+                finally:
+                    self._force_act_inflight = False
+
+            threading.Thread(target=_do_act, daemon=True, name="mac-force-activate").start()
 
         def _fast_foreground_loop(self) -> None:
             """High-frequency thread (2ms on macOS) for immediate snapback and 3-warning switch escalation."""
@@ -2988,7 +3200,8 @@ def _make_watchdog_class():
                                 if not self._mac_fg_armed():
                                     pass
                                 elif _mac_mission_control_active():
-                                    _mac_instant_activate()
+                                    _call_mac_instant_activate(self._kiosk_chrome_pid)
+                                    self._mac_force_activate_async()
                                     self.clear_clipboard_async()
                                     self._record_mac_switch_strike(
                                         "mission_control",
@@ -2998,6 +3211,7 @@ def _make_watchdog_class():
                                     )
                                 elif _mac_chrome_window_visible() is False:
                                     _mac_unminimize_chrome()
+                                    self._mac_force_activate_async()
                                     self.clear_clipboard_async()
                                     self._record_mac_switch_strike(
                                         "minimized",
@@ -3009,7 +3223,8 @@ def _make_watchdog_class():
                             if self._mac_browser_seen:
                                 self._fg_name = bid.lower()
                             if bid not in _MAC_SAFE_OVERLAY_BUNDLES and self._mac_fg_armed():
-                                _mac_instant_activate()
+                                _call_mac_instant_activate(self._kiosk_chrome_pid)
+                                self._mac_force_activate_async()
                                 self.clear_clipboard_async()
                                 self._record_mac_switch_strike(
                                     "app_switch",
@@ -3286,11 +3501,7 @@ def _make_watchdog_class():
                 self._dock_saved["wm:GloballyEnabled"] = val_sm if rc_sm == 0 else None
                 _run(["defaults", "write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "false"], as_user=True)
 
-                _run(["killall", "cfprefsd"], as_user=True)
-                _run(["killall", "Dock"], as_user=True)
-                act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
-                if os.path.exists(act_settings):
-                    _run([act_settings, "-u"], timeout=10.0, as_user=True)
+                _mac_reload_trackpad_and_dock()
             elif IS_LINUX:
                 # Linux panel / dock / gesture suppression:
                 # 1. GNOME / Ubuntu Dash-to-Dock
@@ -3502,6 +3713,56 @@ def _make_watchdog_class():
 _TRACKPAD_DOMAINS_ALL = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
 
 
+def _mac_post_distributed_prefs_notifications() -> None:
+    """Broadcast macOS CoreFoundation distributed notifications so Multitouch/WindowServer reload Trackpad prefs immediately."""
+    if not IS_MAC:
+        return
+    try:
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cf.CFNotificationCenterGetDistributedCenter.restype = ctypes.c_void_p
+        cf.CFNotificationCenterPostNotification.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_bool,
+        ]
+        cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+        cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        center = cf.CFNotificationCenterGetDistributedCenter()
+        if not center:
+            return
+        for name in (
+            b"AppleMultitouchTrackpadPrefsChanged",
+            b"com.apple.MultitouchSupport.prefsChanged",
+            b"com.apple.trackpad.prefsChanged",
+            b"AppleEnableSwipeNavigateWithScrollsChanged",
+        ):
+            s = cf.CFStringCreateWithCString(None, name, 0x08000100)
+            if s:
+                cf.CFNotificationCenterPostNotification(center, s, None, None, True)
+    except Exception:
+        pass
+
+
+def _mac_reload_trackpad_and_dock() -> None:
+    """Flush cfprefsd -> Dock -> activateSettings -u -> distributed Trackpad notifications cleanly."""
+    if not IS_MAC:
+        return
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        time.sleep(0.2)
+    _run(["killall", "cfprefsd"], as_user=True)
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        time.sleep(0.35)
+    _run(["killall", "Dock"], as_user=True)
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        time.sleep(0.35)
+    act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+    if os.path.exists(act_settings):
+        _run([act_settings, "-u"], timeout=10.0, as_user=True)
+    _mac_post_distributed_prefs_notifications()
+
+
 def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
     """Apply saved Dock/trackpad/GNOME/xinput values. Returns True when all write restores succeeded."""
     if not saved:
@@ -3515,10 +3776,21 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                 return "-float"
             return "-int"
 
+        # Default enabled values to write before deleting absent keys so cfprefsd/Dock clear cached lock booleans
+        _DOCK_DEFAULT_WRITE = {
+            "autohide": ("-bool", "false"),
+            "mcx-expose-disabled": ("-bool", "false"),
+            "showMissionControlGestureEnabled": ("-bool", "true"),
+            "workspaces-auto-swoosh": ("-bool", "true"),
+        }
+
         for entry, v in saved.items():
             if ":" not in entry:
                 k = entry
                 if v is None:
+                    if k in _DOCK_DEFAULT_WRITE:
+                        flag, dval = _DOCK_DEFAULT_WRITE[k]
+                        _run(["defaults", "write", "com.apple.dock", k, flag, dval], as_user=True)
                     _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
                 else:
                     flag = _dock_flag(k)
@@ -3530,6 +3802,9 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
             prefix, k = entry.split(":", 1)
             if prefix == "dock":
                 if v is None:
+                    if k in _DOCK_DEFAULT_WRITE:
+                        flag, dval = _DOCK_DEFAULT_WRITE[k]
+                        _run(["defaults", "write", "com.apple.dock", k, flag, dval], as_user=True)
                     _run(["defaults", "delete", "com.apple.dock", k], as_user=True)
                 else:
                     flag = _dock_flag(k)
@@ -3546,6 +3821,8 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                         ok = False
             elif prefix == "global":
                 if v is None:
+                    if k == "AppleEnableSwipeNavigateWithScrolls":
+                        _run(["defaults", "write", "-g", k, "-bool", "true"], as_user=True)
                     _run(["defaults", "delete", "-g", k], as_user=True)
                 else:
                     rc, _ = _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
@@ -3558,11 +3835,7 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                     rc, _ = _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
                     if rc != 0:
                         ok = False
-        _run(["killall", "cfprefsd"], as_user=True)
-        _run(["killall", "Dock"], as_user=True)
-        act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
-        if os.path.exists(act_settings):
-            _run([act_settings, "-u"], timeout=10.0, as_user=True)
+        _mac_reload_trackpad_and_dock()
     elif IS_LINUX:
         for entry, v in saved.items():
             if entry.startswith("gsettings:"):

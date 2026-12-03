@@ -1514,4 +1514,59 @@ def test_macos_startup_grace_system_exemptions_and_launcher_guards():
     assert app_main._is_raw_agent_source_blocked("UAIExamLauncher/macos") is None
 
 
+def test_macos_top_bar_pointer_blocking_and_launchservices_snapback():
+    """Verify macOS top-edge traffic-light/menu-bar blocking, LaunchServices snapback, and Dock/Trackpad restore."""
+    from unittest import mock
+
+    # Top-edge cursor hover triggers clamp away from 0..7px fullscreen reveal edge
+    act, nx, ny = px.mac_top_bar_pointer_action(5, 500.0, 2.0, 0.0, 0.0, browser_fg=True)
+    assert act == "clamp" and ny == 12.0 and nx == 500.0
+    # Secondary display offset respected
+    act2, nx2, ny2 = px.mac_top_bar_pointer_action(5, 1900.0, 4.0, 1470.0, 0.0, browser_fg=True)
+    assert act2 == "clamp" and ny2 == 12.0
+
+    # Top-left traffic-light Close/Min/Zoom zone & extreme top strip clicks are swallowed
+    assert px.mac_top_bar_pointer_action(1, 30.0, 20.0, 0.0, 0.0, browser_fg=True)[0] == "block_click"
+    assert px.mac_top_bar_pointer_action(1, 700.0, 4.0, 0.0, 0.0, browser_fg=True)[0] == "block_click"
+
+    # Exam IDE Run/Submit buttons in .ide-top (x > 120, y >= 12) remain clickable
+    assert px.mac_top_bar_pointer_action(1, 800.0, 22.0, 0.0, 0.0, browser_fg=True)[0] == "allow"
+    assert px.mac_top_bar_pointer_action(5, 800.0, 22.0, 0.0, 0.0, browser_fg=True)[0] == "allow"
+    assert px.mac_top_bar_pointer_action(1, 30.0, 20.0, 0.0, 0.0, browser_fg=False)[0] == "allow"
+
+    # LaunchServices fallback runs open -b com.google.Chrome and System Events if AppKit alone didn't switch
+    calls = []
+    with (
+        mock.patch.object(px, "IS_MAC", True),
+        mock.patch.object(px, "_mac_instant_activate", return_value=True),
+        mock.patch.object(px, "_mac_chrome_window_visible", return_value=True),
+        mock.patch.object(px, "_mac_frontmost_bundle_id", return_value="com.apple.Terminal"),
+        mock.patch.object(px, "_run", side_effect=lambda cmd, **kw: calls.append(cmd) or (0, "")),
+    ):
+        px._mac_force_activate(target_pid=4242)
+    assert ["open", "-b", "com.google.Chrome"] in calls
+    assert any("System Events" in " ".join(c) and "4242" in " ".join(c) for c in calls)
+
+    # _apply_posix_dock_restore resets disabled Dock/global booleans before deleting absent keys and reloads Trackpad
+    dock_calls = []
+    with (
+        mock.patch.object(px, "IS_MAC", True),
+        mock.patch.object(px, "_run", side_effect=lambda cmd, **kw: dock_calls.append(cmd) or (0, "")),
+        mock.patch.object(px, "_mac_post_distributed_prefs_notifications") as m_notif,
+    ):
+        ok = px._apply_posix_dock_restore({
+            "dock:mcx-expose-disabled": None,
+            "dock:workspaces-auto-swoosh": None,
+            "global:AppleEnableSwipeNavigateWithScrolls": None,
+            "com.apple.AppleMultitouchTrackpad:TrackpadThreeFingerHorizSwipeGesture": "2",
+        })
+    assert ok is True
+    assert ["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "false"] in dock_calls
+    assert ["defaults", "delete", "com.apple.dock", "mcx-expose-disabled"] in dock_calls
+    assert ["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "true"] in dock_calls
+    assert ["defaults", "write", "com.apple.AppleMultitouchTrackpad", "TrackpadThreeFingerHorizSwipeGesture", "-int", "2"] in dock_calls
+    assert m_notif.call_count == 1
+
+
+
 

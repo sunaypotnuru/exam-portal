@@ -346,24 +346,31 @@ if [ -z "$AGENT_KEY" ]; then
         REG_BODY=""
         REG_RESP="$(
             case "$SERVER_URL" in
-                https://*) if [ -n "$CA_FILE" ]; then curl -s -w '\n%{http_code}' --cacert "$CA_FILE" --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null; else curl -s -w '\n%{http_code}' --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null; fi ;;
-                *) curl -s -w '\n%{http_code}' --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null ;;
+                https://*) if [ -n "$CA_FILE" ]; then curl -s -A "UAIExamLauncher/${PLATFORM}" -w '\n%{http_code}' --cacert "$CA_FILE" --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null; else curl -s -A "UAIExamLauncher/${PLATFORM}" -w '\n%{http_code}' --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null; fi ;;
+                *) curl -s -A "UAIExamLauncher/${PLATFORM}" -w '\n%{http_code}' --max-time 15 -H 'Content-Type: application/json' -d "$BODY" "${SERVER_URL}api/agent/register" 2>/dev/null ;;
             esac
         )"
         REG_CODE="$(printf '%s' "$REG_RESP" | tail -n1)"
         REG_BODY="$(printf '%s' "$REG_RESP" | sed '$d')"
+        ERR_DETAIL=""
         if [ "$REG_CODE" = "200" ] && [ -n "$REG_BODY" ]; then
             SLOT_ID="$(_json_get "slot_id" <<<"$REG_BODY" 2>/dev/null)"
             AGENT_KEY="$(_json_get "agent_key" <<<"$REG_BODY" 2>/dev/null)"
             ROLL="$(_json_get "roll_number" <<<"$REG_BODY" 2>/dev/null)"
-        elif [ "$REG_CODE" = "403" ]; then
+        elif [ -n "$REG_BODY" ]; then
             ERR_DETAIL="$(_json_get "detail" <<<"$REG_BODY" 2>/dev/null || true)"
-            if printf '%s' "$ERR_DETAIL" | grep -qi "virtual machine"; then
+            if [ "$REG_CODE" = "403" ] && printf '%s' "$ERR_DETAIL" | grep -qi "virtual machine"; then
                 fail "$ERR_DETAIL"
             fi
         fi
         if [ -z "$AGENT_KEY" ]; then
-            echo "[AGENT] Registration failed - invalid Lab ID, roll number, entry password, or exam inactive."
+            if [ "$REG_CODE" = "000" ] || [ -z "$REG_CODE" ]; then
+                echo "[AGENT] Registration failed - cannot reach exam server at $SERVER_URL (check network/firewall/port)."
+            elif [ -n "$ERR_DETAIL" ]; then
+                echo "[AGENT] Registration failed (HTTP $REG_CODE): $ERR_DETAIL"
+            else
+                echo "[AGENT] Registration failed (HTTP ${REG_CODE:-?}) - invalid Lab ID, roll number, entry password, or exam inactive."
+            fi
             [ "$TRIES" -ge 5 ] && fail "Maximum registration attempts exceeded. Call the invigilator."
         fi
     done
@@ -478,7 +485,12 @@ cleanup() {
     # stop the agent: SIGTERM lets it release the keyboard, volume, and Dock/trackpad settings itself
     if [ -n "${AGENT_PROC_MATCH:-}" ]; then
         if [ "$PLATFORM" = "linux" ]; then sudo pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -TERM -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
-        sleep 4
+        _t_wait=0
+        while [ "$_t_wait" -lt 40 ]; do
+            pgrep -f "$AGENT_PROC_MATCH" >/dev/null 2>&1 || break
+            sleep 0.25
+            _t_wait=$((_t_wait + 1))
+        done
         if [ "$PLATFORM" = "linux" ]; then sudo pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; else pkill -KILL -f "$AGENT_PROC_MATCH" >/dev/null 2>&1; fi
     fi
     if [ "$PLATFORM" = "linux" ]; then

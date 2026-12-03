@@ -2,8 +2,8 @@
 
 ## 1. Environment & Toolchain Baseline
 - **Start Timestamp:** 2026-12-03 12:15 IST (`+05:30`)
-- **Final Verification Timestamp:** 2026-12-03 19:36 IST (`+05:30`)
-- **Latest Verified Upstream Commit:** `1f380da` (`main`; earlier commits `e23551c`..`a01a568`)
+- **Final Verification Timestamp:** 2026-12-03 23:14 IST (`+05:30`)
+- **Latest Verified Upstream Commit:** `78e7907` (`main`; earlier commits `e23551c`..`aeda1c7`)
 - **Mac Hardware / Model:** Apple Silicon (`arm64`), `Mac14,2` (MacBook Air M2, FaceTime HD Camera, MacBook Air Microphone & Speakers)
 - **macOS Version (`sw_vers`):** `26.6.2` (`BuildVersion: 25G83`)
 - **Xcode Command Line Tools (`xcode-select -p`):** `26.6` (`/Library/Developer/CommandLineTools`)
@@ -205,3 +205,32 @@ Run these final interactive checks as a real student on a dedicated test Mac (se
   - `bash -n` (6 scripts): exit `0`; `oxlint`: `0` warnings, `0` errors (`69` files); `vite` build: `2.16s`; `validate_frontend_and_system.py`: `PASSED`.
   - **Host `pytest` (`tests`):** **`701 passed, 26 skipped, 0 failed`** (`168.79s`).
   - **Docker Linux `pytest` (`uai-exam-server` `/app/tests`):** **`708 passed, 19 skipped, 0 failed`** (`213.75s`).
+
+---
+
+## 7. Real-World M2 Student Testing Fixes (Pulled `78e7907`, 2026-12-03 23:14 IST)
+
+- **Root Causes Diagnosed Live on Apple Silicon M2 (`macOS 26.6.2`):**
+  1. **Stale Focus Polling & Cooperative Activation Ignored (`20–30s` Switch Lockout):**
+     - `_mac_frontmost_bundle_id()` relied on `NSWorkspace.sharedWorkspace.frontmostApplication`, which freezes inside background threads (`_fast_foreground_loop`) that do not pump `NSRunLoop`/`CFRunLoop`.
+     - `NSRunningApplication.activateWithOptions(3)` (`firstObject`) was silently ignored by macOS 14+/26 Cooperative Activation when another app (`TextEdit`/`Antigravity`) held focus (`ret=True`, app stayed unswitched).
+  2. **Top-Edge Close / Minimize / Fullscreen Buttons Revealed on Cursor Hover:**
+     - Moving the mouse cursor to `y <= 7px` in Chrome `--kiosk` triggers macOS fullscreen slide-down menu bar & Red/Yellow/Green window buttons.
+  3. **Trackpad / Dock Restoration & Registration Error Surfacing:**
+     - `launch_exam_kiosk.sh` waited `4s` after `SIGTERM` before `pkill -KILL` (killing `stop()` mid-`_dock_restore()`), `_apply_posix_dock_restore()` ran `killall cfprefsd` / `Dock` / `activateSettings -u` back-to-back without respawn settle or distributed Multitouch notifications, `restore_workstation.sh` skipped Dock/Trackpad reset if `dock_state.json` was missing even when gesture keys remained `0`, and `/api/agent/register` lacked `-A "UAIExamLauncher/macos"` + explicit HTTP/network error reporting.
+- **Implemented Fixes:**
+  1. **`client_agent/proctor_agent_posix.py`:**
+     - Rewrote `_mac_frontmost_bundle_id()` to use `HIServices` `GetFrontProcess` + `ProcessInformationCopyDictionary` (`~0.1 ms` live in background threads, zero RunLoop dependency), keeping AppKit only as fallback.
+     - Updated `_mac_instant_activate(target_pid)` + `_call_mac_instant_activate()` to target cached `_kiosk_chrome_pid` + all Chrome instances and invoke SkyLight `_SLPSSetFrontProcessWithOptions(psn, 0, 0x200)` in-memory (`< 1 ms`), plus added `_mac_force_activate()` / `_mac_force_activate_async()` (`open -b com.google.Chrome` + unminimize + `System Events`) inside `_fast_foreground_loop()` & `_check_foreground()`.
+     - Added `mac_top_bar_pointer_action()` and mouse event interception (`EVENT_MOUSE_MOVED`, `LEFT/RIGHT_MOUSE_DRAGGED`, `LEFT/RIGHT_MOUSE_DOWN`) in `MacEventTap`: clamps cursor downward when `dy < 8px` (`y -> disp_y + 12px`) to prevent macOS menu-bar/titlebar reveal, and swallows clicks on `dy < 10px` and top-left `dx < 110px, dy < 44px` traffic-light buttons while preserving `.ide-top` controls.
+     - Added `_mac_post_distributed_prefs_notifications()` and `_mac_reload_trackpad_and_dock()` (`0.35s` settle between `cfprefsd`, `Dock`, `activateSettings -u`, and distributed Multitouch notifications), and explicitly reset Dock/global override booleans before deleting absent keys in `_apply_posix_dock_restore()`.
+  2. **`launch_exam_kiosk.sh` & `restore_workstation.sh`:**
+     - Passed `-A "UAIExamLauncher/${PLATFORM}"` on `/api/agent/register` and printed exact HTTP/network failure details; increased `SIGTERM` grace wait in `cleanup()` to `10s`.
+     - Added `0.35s` respawn settle in `restore_workstation.sh` plus stuck-lock detection (`defaults read ... == 0` / `mcx-expose-disabled == 1` / `workspaces-auto-swoosh == 0`) so lingering Trackpad/Dock locks are cleared via `defaults delete` even if `dock_state.json` was already removed.
+  3. **`tests/test_cross_platform_agent.py`:**
+     - Added `test_macos_top_bar_pointer_blocking_and_launchservices_snapback`.
+- **Rebuilt `universal2` Binary & Live / Suite Verification (Post-Final-Edit):**
+  - `client_agent/dist/exam_proctor_agent_macos`: `Mach-O universal binary` (`lipo -archs`: `x86_64 arm64`), **`14,980,768`** bytes, SHA-256 **`d422c4754d494f55afc4b77d82ebb13dfd914c1cf39a0e8cb980866d843eb33b`**.
+  - `arch -arm64` `--preflight-check` (`0`), Rosetta 2 `arch -x86_64` `--preflight-check` (`0`), background-thread `TextEdit -> Google Chrome` snapback (`BG_THREAD_INSTANT_SNAPBACK` passed), stuck-Trackpad recovery via `restore_workstation.sh` (`tp=1`, `mcx=1` cleared), `release-assets/UAI_Exam_Kiosk_macOS.zip` (`15,016,021` bytes served live via Docker `/api/kiosk/download.zip?os=macos` with exact binary SHA-256 `d422c475...`).
+  - **Host `pytest` (`tests`):** **`703 passed, 26 skipped, 0 failed`** (`153.51s`).
+  - **Docker Linux `pytest` (`uai-exam-server` `/app/tests`):** **`710 passed, 19 skipped, 0 failed`** (`154.76s`).
