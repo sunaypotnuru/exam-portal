@@ -100,7 +100,9 @@ def test_has_main_variants(tmp_path):
     assert ps._has_main(f_helper) is False
 
 
-def test_java_non_public_class_with_main(tmp_path):
+def test_java_non_public_class_with_main(tmp_path, monkeypatch):
+    if not ps.LANGUAGES["java"]["bin"]:
+        monkeypatch.setitem(ps.LANGUAGES["java"], "bin", "/usr/bin/javac")
     wdir = tmp_path / "java_ws"
     wdir.mkdir()
     f = wdir / "Code.java"

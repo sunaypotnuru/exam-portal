@@ -18,7 +18,7 @@ OS_NAME="$(uname -s)"
 echo "UAI Lab Examinations - restoring this workstation ($OS_NAME)..."
 
 if [ "$FORCE_RESTORE" -eq 0 ] && command -v pgrep >/dev/null 2>&1; then
-    if pgrep -f "(exam_proctor_agent|python[0-9.]*[[:space:]]+.*(proctor_agent|cross_platform_agent)\.py)" >/dev/null 2>&1; then
+    if pgrep -f "(exam_proctor_agent|[Pp]ython[0-9.]*[[:space:]]+.*(proctor_agent|cross_platform_agent)\.py)" >/dev/null 2>&1; then
         echo "[ERROR] An exam security agent appears to be actively running."
         echo "        Refusing to tear down a live exam session without --force."
         echo "        Close the exam normally, or re-run:  sudo bash ./restore_workstation.sh --force"
@@ -96,6 +96,7 @@ POLICY_RESTORE_RC=1
 
 if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ -f "$VOL_STATE_FILE" ] || [ -f "$POLICY_STATE_FILE" ]; then
     for bin in "$REAL_HOME/.uai_exam/agent/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent_macos" "$(dirname "$0")/exam_proctor_agent_linux"; do
+        [ "$OS_NAME" = "Darwin" ] && [ -e "$bin" ] && xattr -d com.apple.quarantine "$bin" >/dev/null 2>&1 || true
         if [ -x "$bin" ] && "$bin" --help >/dev/null 2>&1; then
             POLICY_RESTORE_RAN=1
             sudo "$bin" --policy restore --server "http://localhost" --state-dir "$REAL_HOME/.uai_exam" >/dev/null 2>&1

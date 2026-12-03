@@ -210,6 +210,8 @@ _NOTIFY_BLOCKED_EVENTS = frozenset(
         "KEYBOARD_TRAP_BLOCKED",
         "KEYBOARD_TRAP",
         "TAB_SWITCH_ATTEMPT",
+        "FOREGROUND_APP_CHANGED",
+        "MAC_SWITCH_LIMIT_LOCK",
         "WINDOWS_KEY_ATTEMPT",
         "BROWSER_SHORTCUT_BLOCKED",
         "PASTE_BLOCKED",
@@ -320,6 +322,11 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "MULTIPLE_MONITORS_DETECTED": ("CRITICAL", 4, "Multiple displays detected (agent)"),
     "SCREENSHOT_ATTEMPT_BLOCKED": ("HIGH", 2, "Screenshot attempt blocked"),
     "FOREGROUND_APP_CHANGED": ("HIGH", 2, "Another application came to the foreground"),
+    "MAC_SWITCH_LIMIT_LOCK": (
+        "CRITICAL",
+        0,
+        "Workstation auto-locked on macOS after repeated tab/window switches",
+    ),
     "WINDOW_MINIMIZED": (
         "HIGH",
         2,
@@ -881,7 +888,7 @@ class ExamService:
         if not actor:
             return
         role = actor.get("role")
-        if role == "SUPER_ADMIN":
+        if role in ("SUPER_ADMIN", "SERVER"):
             return
 
         actor_email = str(actor.get("email") or "").strip().lower()
@@ -4288,6 +4295,9 @@ class ExamService:
             detail=warn_msg,
             is_function_key=(event_type == "FUNCTION_KEY_ATTEMPT"),
             continuous=is_continuous,
+            platform=str(details.get("platform") or ""),
+            switch_warning_count=details.get("switch_warning_count"),
+            agent_spoken=bool(details.get("agent_spoken")),
         )
 
     def log_event(

@@ -587,13 +587,18 @@ def is_blacklisted_posix(name: str, path: str = "") -> bool:
     is_tmp_rename = low_path.startswith(("/tmp/", "/var/tmp/", "/dev/shm/"))
     if (bundle in EXAM_BROWSERS and not is_tmp_rename) or ({low, base, bundle} & PROTECTED and not is_tmp_rename):
         return False
-    # Never kill Apple system background extension workers (.appex) — they are spawned by macOS,
-    # are harmless from a cheating perspective, and auto-restart anyway. This avoids false-positive
-    # kills of e.g. the Notes Widget extension, SafariWidgetExtension, ScreenshotControls, etc.
-    # The actual user-launchable versions of these apps (e.g. Safari.app, Messages.app) are still
-    # killed because they run from standard .app bundles, not .appex.
-    if path and ".appex" in path and (path.startswith("/System/") or path.startswith("/System/Volumes/")):
-        return False
+    # Never kill Apple system background extension workers (.appex / .xpc), CoreParsec
+    # (Apple's Spotlight/Siri search daemon `parsecd`), or the always-running LaunchAgent
+    # `/System/Library/CoreServices/Siri.app` (which respawns continuously via launchd; any
+    # foreground Siri activation is immediately snapped back to Chrome by the focus guard).
+    # Third-party apps (e.g. Parsec in /Applications/Parsec.app, Cursor AI IDE) are still killed.
+    if path and (path.startswith("/System/") or path.startswith("/System/Volumes/")):
+        if ".appex" in path or ".xpc" in path:
+            return False
+        if path.startswith("/System/Library/PrivateFrameworks/CoreParsec.framework/"):
+            return False
+        if path.startswith("/System/Library/CoreServices/Siri.app/"):
+            return False
     if bundle and (bundle in BLACKLIST_MAC_APPS or bundle in BLACKLIST_POSIX):
         return True
     if bool(({low, base} - {""}) & BLACKLIST_POSIX):
@@ -1352,6 +1357,9 @@ def detect_remote_session() -> str:
                 "remoting_host", "parsec", "parsecd", "splashtop", "splashtop streamer", "nomachine",
                 "nxnode", "todesk", "sunlogin", "deskin", "jumpdesktop",
             }:
+                # macOS ships Apple's Spotlight/Siri search daemon at /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
+                if names <= {"parsecd"} and (path or "").startswith(("/System/", "/System/Volumes/")):
+                    continue
                 matched = sorted(names)[0]
                 return f"macOS Remote Desktop / Screen Sharing ({matched})"
             if IS_LINUX and (
@@ -1472,7 +1480,7 @@ class AudioPosix:
 
     def get(self) -> Tuple[float, bool]:
         if IS_MAC:
-            _rc, out = _run(["osascript", "-e", "set s to get volume settings", "-e", "return (output volume of s as string) & \",\" & (output muted of s as string)"], as_user=True)
+            _rc, out = _run(["osascript", "-e", "set s to get volume settings", "-e", "return (output volume of s as string) & \",\" & (output muted of s as string)"], timeout=8.0, as_user=True)
             vol, _, muted = out.partition(",")
             vol_s = vol.strip().lower()
             lvl = 1.0 if vol_s in ("", "missing value") else max(0.0, min(1.0, float(vol_s) / 100.0))
@@ -1489,7 +1497,7 @@ class AudioPosix:
     def set(self, level: float, muted: bool) -> None:
         pct = max(0, min(150, int(round(level * 100))))
         if IS_MAC:
-            _run(["osascript", "-e", f"set volume output volume {min(pct, 100)}", "-e", f"set volume {'with' if muted else 'without'} output muted"], as_user=True)
+            _run(["osascript", "-e", f"set volume output volume {min(pct, 100)}", "-e", f"set volume {'with' if muted else 'without'} output muted"], timeout=8.0, as_user=True)
         elif _have("wpctl"):
             _run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"], as_user=True)
             _run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0"], as_user=True)
@@ -1501,8 +1509,14 @@ class AudioPosix:
 # =============================================================================
 # Sub-millisecond in-memory AppKit helpers (macOS, arm64-safe)
 # =============================================================================
+_MAC_OBJC_CACHE: Optional[Tuple[Any, int]] = None
+
+
 def _mac_objc_runtime():
-    """Load libobjc + AppKit and return (objc, msg_addr) with typed helper wrappers."""
+    """Load libobjc + AppKit once and return (objc, msg_addr) with typed helper wrappers."""
+    global _MAC_OBJC_CACHE
+    if _MAC_OBJC_CACHE is not None:
+        return _MAC_OBJC_CACHE
     objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
     ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
     objc.objc_getClass.restype = ctypes.c_void_p
@@ -1512,7 +1526,8 @@ def _mac_objc_runtime():
     objc.objc_msgSend.restype = ctypes.c_void_p
     objc.objc_msgSend.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     msg_addr = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
-    return objc, msg_addr
+    _MAC_OBJC_CACHE = (objc, msg_addr)
+    return _MAC_OBJC_CACHE
 
 
 def _mac_instant_activate() -> bool:
@@ -1686,11 +1701,80 @@ def _mac_blacklisted_visible_window() -> Tuple[str, str]:
     return "", ""
 
 
+def _mac_mission_control_active() -> bool:
+    """Returns True when Dock Mission Control / Spaces Overview / Exposé fullscreen overlay is visible."""
+    if not IS_MAC:
+        return False
+    cf_ref = None
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+        cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+        cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        class _CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+        class _CGSize(ctypes.Structure):
+            _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+        class _CGRect(ctypes.Structure):
+            _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
+
+        cg.CGRectMakeWithDictionaryRepresentation.restype = ctypes.c_bool
+        cg.CGRectMakeWithDictionaryRepresentation.argtypes = [ctypes.c_void_p, ctypes.POINTER(_CGRect)]
+
+        k_owner = ctypes.c_void_p.in_dll(cg, "kCGWindowOwnerName")
+        k_bounds = ctypes.c_void_p.in_dll(cg, "kCGWindowBounds")
+        cf_ref = cg.CGWindowListCopyWindowInfo(17, 0)
+        if not cf_ref:
+            return False
+
+        buf = ctypes.create_string_buffer(256)
+        count = cf.CFArrayGetCount(cf_ref)
+        for i in range(min(count, 200)):
+            d = cf.CFArrayGetValueAtIndex(cf_ref, i)
+            if not d:
+                continue
+            owner_ptr = cf.CFDictionaryGetValue(d, k_owner)
+            if not owner_ptr or not cf.CFStringGetCString(owner_ptr, buf, 256, 0x08000100):
+                continue
+            if buf.value.decode("utf-8", "ignore") != "Dock":
+                continue
+            b_ptr = cf.CFDictionaryGetValue(d, k_bounds)
+            if b_ptr:
+                rect = _CGRect()
+                if cg.CGRectMakeWithDictionaryRepresentation(b_ptr, ctypes.byref(rect)):
+                    if rect.size.width > 300 and rect.size.height > 250:
+                        return True
+    except Exception:
+        pass
+    finally:
+        if cf_ref:
+            try:
+                cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+                cf.CFRelease.argtypes = [ctypes.c_void_p]
+                cf.CFRelease(cf_ref)
+            except Exception:
+                pass
+    return False
+
+
 # =============================================================================
 # macOS keyboard tap (ctypes, no pyobjc)
 # =============================================================================
 class MacEventTap:
     EVENT_KEY_DOWN, EVENT_KEY_UP, EVENT_SYSTEM_DEFINED = 10, 11, 14
+    EVENT_MAGNIFY, EVENT_SWIPE = 30, 31
     TAP_DISABLED_TIMEOUT, TAP_DISABLED_USER = 0xFFFFFFFE, 0xFFFFFFFF
 
     def __init__(self, on_block, is_browser_fg):
@@ -1758,6 +1842,9 @@ class MacEventTap:
                 if etype == self.EVENT_SYSTEM_DEFINED:
                     self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
                     return None
+                if etype in (self.EVENT_SWIPE, self.EVENT_MAGNIFY):
+                    self._block_q.put(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Warning: Trackpad swipe switching is prohibited during the exam."))
+                    return None
                 if etype == self.EVENT_KEY_DOWN:
                     code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
                     res = mac_key_policy(code, int(cg.CGEventGetFlags(event)), self.is_browser_fg())
@@ -1771,9 +1858,12 @@ class MacEventTap:
         self._worker = threading.Thread(target=_drain_blocks, daemon=True, name="mac-tap-reporter")
         self._worker.start()
         self._cb = callback_t(tap_cb)
-        mask = (1 << self.EVENT_KEY_DOWN) | (1 << self.EVENT_SYSTEM_DEFINED)
+        base_mask = (1 << self.EVENT_KEY_DOWN) | (1 << self.EVENT_SYSTEM_DEFINED)
+        gesture_mask = base_mask | (1 << self.EVENT_SWIPE) | (1 << self.EVENT_MAGNIFY)
         # kCGSessionEventTap=1, kCGHeadInsertEventTap=0, kCGEventTapOptionDefault=0 (active: may swallow events)
-        self._tap = cg.CGEventTapCreate(1, 0, 0, mask, self._cb, None)
+        self._tap = cg.CGEventTapCreate(1, 0, 0, gesture_mask, self._cb, None)
+        if not self._tap:
+            self._tap = cg.CGEventTapCreate(1, 0, 0, base_mask, self._cb, None)
         if not self._tap:
             return "CGEventTapCreate failed - grant Accessibility (and Input Monitoring) permission to Terminal/Python in System Settings > Privacy & Security"
         source = cf.CFMachPortCreateRunLoopSource(None, self._tap, 0)
@@ -2038,6 +2128,10 @@ def _make_watchdog_class():
             self._dock_saved: Dict[str, Optional[str]] = {}
             self._stop_lock = threading.Lock()
             self._posix_stopped = False
+            self._mac_switch_strikes: int = 0
+            self._mac_switch_last_ts: float = 0.0
+            self._mac_switch_locked: bool = False
+            self._last_clip_async_ts: float = 0.0
             vol_file = os.path.join(self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam"), "volume_state.json")
             try:
                 if os.path.isfile(vol_file):
@@ -2055,25 +2149,125 @@ def _make_watchdog_class():
             # Where the OS cannot tell us (Wayland) the kiosk browser is the only reachable window.
             return (not self._fg_supported) or self._fg_name in EXAM_BROWSERS
 
+        def clear_clipboard_async(self) -> None:
+            """Non-blocking throttled clipboard flush safe to invoke from the 2ms snapback thread."""
+            now = time.monotonic()
+            if now - getattr(self, "_last_clip_async_ts", 0.0) < 1.5:
+                return
+            self._last_clip_async_ts = now
+            threading.Thread(target=self.clear_clipboard, daemon=True, name="clip-clear").start()
+
+        def _record_mac_switch_strike(
+            self,
+            reason_key: str,
+            detail: str,
+            process: str = "",
+            event_type: str = "FOREGROUND_APP_CHANGED",
+        ) -> None:
+            """Mac-only 3-warning tab/window switch escalation -> 4th-attempt system lock + speech."""
+            if not IS_MAC:
+                return
+            with self._lock:
+                if self._mac_switch_locked:
+                    return
+                now = time.monotonic()
+                if now - self._mac_switch_last_ts < 1.2:
+                    return
+                self._mac_switch_last_ts = now
+                self._mac_switch_strikes += 1
+                strikes = self._mac_switch_strikes
+
+            if strikes <= 3:
+                if strikes < 3:
+                    warn_msg = (
+                        f"Warning {strikes} of 3: You are trying to switch tabs or windows. "
+                        "Return to the examination page."
+                    )
+                else:
+                    warn_msg = (
+                        "Final warning 3 of 3: You are trying to switch tabs or windows. "
+                        "Next attempt will lock your system."
+                    )
+                self._speak(warn_msg, force=True)
+                self.report(
+                    event_type,
+                    f"[{strikes}/3] {detail}",
+                    throttle_s=0.4,
+                    process=process,
+                    platform="macos",
+                    switch_warning_count=strikes,
+                    warn_text=warn_msg,
+                    continuous=True,
+                    agent_spoken=True,
+                    force_lock=False,
+                )
+            else:
+                with self._lock:
+                    self._mac_switch_locked = True
+                lock_msg = (
+                    "Student is trying to switch tabs repeatedly after 3 warnings. "
+                    "System is locked. Please contact the invigilator."
+                )
+                self._speak(lock_msg, force=True)
+                self.report(
+                    "MAC_SWITCH_LIMIT_LOCK",
+                    lock_msg,
+                    throttle_s=0.4,
+                    process=process,
+                    platform="macos",
+                    switch_warning_count=strikes,
+                    force_lock=True,
+                    lock_reason="Repeated tab/window switching after 3 warnings on macOS",
+                    warn_text=lock_msg,
+                    continuous=True,
+                    agent_spoken=True,
+                )
+
         def _on_block(self, res) -> None:
             warn_text = res[2] if len(res) > 2 else ""
+            if IS_MAC and (
+                res[0] == "TAB_SWITCH_ATTEMPT"
+                or any(tok in (warn_text or "").lower() for tok in ("switch", "desktop", "hiding or closing", "quitting"))
+            ):
+                self.clear_clipboard_async()
+                self._record_mac_switch_strike("shortcut", res[1], process="keyboard", event_type=res[0])
+                return
             self.record_blocked_key(res[0], res[1], warn_text)
-            if warn_text:
+            if IS_MAC and warn_text:
                 self._speak(warn_text)
 
-        def _speak(self, text: str) -> None:
-            if "locked" not in (text or "").lower():
-                return
-            if getattr(self, "_has_announced_lock", False):
-                return
-            self._has_announced_lock = True
-            now = time.time()
-            if now - self._speech_last < 4.0:
-                return
-            self._speech_last = now
-            tool = ["say"] if IS_MAC else next(([t] for t in ("spd-say", "espeak-ng", "espeak") if _have(t)), None)
-            if not tool:
-                return
+        def _speak(self, text: str, force: bool = False) -> None:
+            low = (text or "").lower()
+            is_lock = "locked" in low
+            if IS_MAC:
+                is_switch_warn = any(
+                    tok in low
+                    for tok in ("switch tabs", "switch windows", "return to the examination", "trackpad swipe switching")
+                )
+                if not (is_lock or is_switch_warn):
+                    return
+                if is_lock and not force and getattr(self, "_has_announced_lock", False):
+                    return
+                if is_lock:
+                    self._has_announced_lock = True
+                now = time.time()
+                if not force and (now - self._speech_last < 2.0):
+                    return
+                self._speech_last = now
+                tool = ["say"]
+            else:
+                if not is_lock:
+                    return
+                if not force and getattr(self, "_has_announced_lock", False):
+                    return
+                self._has_announced_lock = True
+                now = time.time()
+                if not force and (now - self._speech_last < 4.0):
+                    return
+                self._speech_last = now
+                tool = next(([t] for t in ("spd-say", "espeak-ng", "espeak") if _have(t)), None)
+                if not tool:
+                    return
             threading.Thread(target=_run, args=(tool + [text],), kwargs={"timeout": 8, "as_user": True}, daemon=True).start()
 
         def capture_webcam_frame(self) -> Optional[bytes]:
@@ -2359,13 +2553,19 @@ def _make_watchdog_class():
                 return
             if name in FOREGROUND_OK:
                 return
+            if IS_MAC:
+                _mac_instant_activate()
+                self.clear_clipboard_async()
+                self._record_mac_switch_strike("foreground_poll", f"'{name}' came to foreground ({title[:80]})", process=name)
+                return
             self.clear_clipboard()
             self.report("FOREGROUND_APP_CHANGED", f"'{name}' came to the foreground ({title[:80]})", throttle_s=8, process=name)
             self._speak("Return to the examination window.")
             self._focus_exam_window()
 
         def _fast_foreground_loop(self) -> None:
-            """High-frequency thread (polls every 30ms) to ensure sub-millisecond focus snapback."""
+            """High-frequency thread (2ms on macOS) for immediate snapback and 3-warning switch escalation."""
+            mc_tick = 0
             while self.running:
                 try:
                     if IS_MAC:
@@ -2373,12 +2573,27 @@ def _make_watchdog_class():
                         if bid and bid != "com.google.Chrome":
                             if bid not in ("com.apple.loginwindow", "com.apple.SecurityAgent"):
                                 _mac_instant_activate()
-                                now = time.time()
-                                if now - getattr(self, "_last_snapback_warn", 0.0) > 4.0:
-                                    self._last_snapback_warn = now
-                                    self.clear_clipboard()
-                                    self.report("FOREGROUND_APP_CHANGED", f"Window switch blocked; snapped back to Chrome ({bid})", throttle_s=4, process=bid)
-                                    self._speak("Return to the examination window.")
+                                self.clear_clipboard_async()
+                                self._record_mac_switch_strike(
+                                    "app_switch",
+                                    f"Window/tab switch blocked; snapped back to Chrome ({bid})",
+                                    process=bid,
+                                )
+                        else:
+                            mc_tick += 1
+                            if mc_tick >= 10:
+                                mc_tick = 0
+                                if _mac_mission_control_active():
+                                    _mac_instant_activate()
+                                    self.clear_clipboard_async()
+                                    self._record_mac_switch_strike(
+                                        "mission_control",
+                                        "Mission Control / trackpad swipe overlay blocked; snapped back to Chrome",
+                                        process="Dock",
+                                        event_type="TAB_SWITCH_ATTEMPT",
+                                    )
+                        time.sleep(0.002)
+                        continue
                     elif self._fg_supported:
                         cwid = getattr(self, "_cached_kiosk_wid", "")
                         if cwid:
@@ -2543,7 +2758,17 @@ def _make_watchdog_class():
                 time.sleep(1.0)
 
         # ---- macOS Dock & Multitouch Trackpad lockdown, user domain, restored on exit ---
-        _DOCK_KEYS = ("autohide", "autohide-delay", "mcx-expose-disabled", "showMissionControlGestureEnabled", "wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner")
+        _DOCK_KEYS = (
+            "autohide",
+            "autohide-delay",
+            "mcx-expose-disabled",
+            "showMissionControlGestureEnabled",
+            "workspaces-auto-swoosh",
+            "wvous-tl-corner",
+            "wvous-tr-corner",
+            "wvous-bl-corner",
+            "wvous-br-corner",
+        )
         _TRACKPAD_DOMAINS = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
         _TRACKPAD_INT_KEYS = (
             "TrackpadThreeFingerHorizSwipeGesture",      # 0 = disabled (swiping spaces/full screen apps)
@@ -2557,7 +2782,7 @@ def _make_watchdog_class():
 
         def _dock_lock(self) -> None:
             if IS_MAC:
-                # 1. Dock autohide, Mission Control, hot corners
+                # 1. Dock autohide, Mission Control, spaces auto-swoosh, hot corners
                 for k in self._DOCK_KEYS:
                     rc, val = _run(["defaults", "read", "com.apple.dock", k], as_user=True)
                     self._dock_saved[f"dock:{k}"] = val if rc == 0 else None
@@ -2565,7 +2790,8 @@ def _make_watchdog_class():
                 _run(["defaults", "write", "com.apple.dock", "autohide-delay", "-float", "1000"], as_user=True)
                 _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"], as_user=True)
                 _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"], as_user=True)
-                for k in self._DOCK_KEYS[4:]:
+                _run(["defaults", "write", "com.apple.dock", "workspaces-auto-swoosh", "-bool", "false"], as_user=True)
+                for k in self._DOCK_KEYS[5:]:
                     _run(["defaults", "write", "com.apple.dock", k, "-int", "0"], as_user=True)
 
                 # 2. Multitouch trackpad gestures (swiping spaces/windows, Exposé, Launchpad, Notification Center)
@@ -2588,7 +2814,7 @@ def _make_watchdog_class():
                 _run(["killall", "Dock"], as_user=True)
                 act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
                 if os.path.exists(act_settings):
-                    _run([act_settings, "-u"], as_user=True)
+                    _run([act_settings, "-u"], timeout=10.0, as_user=True)
             elif IS_LINUX:
                 # Linux panel / dock / gesture suppression:
                 # 1. GNOME / Ubuntu Dash-to-Dock
@@ -2758,6 +2984,7 @@ def _make_watchdog_class():
                     self._guard.close()
                 if getattr(self, "_tap", None):
                     self._tap.close()
+                self._dock_restore()
                 if self._pos_vol is not None:
                     try:
                         self._pos_audio.set(*self._pos_vol)
@@ -2772,7 +2999,6 @@ def _make_watchdog_class():
                         pass
                 if IS_LINUX and _have("amixer"):
                     _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
-                self._dock_restore()
 
     return PosixWatchdog
 
@@ -2787,7 +3013,7 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
     ok = True
     if IS_MAC:
         def _dock_flag(key: str) -> str:
-            if key in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled"):
+            if key in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled", "workspaces-auto-swoosh"):
                 return "-bool"
             if key == "autohide-delay":
                 return "-float"
@@ -2840,7 +3066,7 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
         _run(["killall", "Dock"], as_user=True)
         act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
         if os.path.exists(act_settings):
-            _run([act_settings, "-u"], as_user=True)
+            _run([act_settings, "-u"], timeout=10.0, as_user=True)
     elif IS_LINUX:
         for entry, v in saved.items():
             if entry.startswith("gsettings:"):

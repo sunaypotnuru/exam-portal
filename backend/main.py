@@ -1467,7 +1467,7 @@ def student_telemetry(
     )
     if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED"):
         raise HTTPException(403, "Examination has already been submitted and sealed.")
-    return service.log_event(
+    res = service.log_event(
         ctx.slot,
         fresh_cand,
         req.event_type,
@@ -1475,6 +1475,25 @@ def student_telemetry(
         source="BROWSER",
         ip=client_ip(request),
     )
+    ev_up = str(req.event_type or "").strip().upper()
+    det = req.details if isinstance(req.details, dict) else {}
+    if (
+        (ev_up == "MAC_SWITCH_LIMIT_LOCK" or det.get("force_lock"))
+        and fresh_cand.get("status") == "ACTIVE"
+        and not fresh_cand.get("is_locked")
+    ):
+        try:
+            locked_cand = service.set_lock(
+                ctx.slot["id"],
+                fresh_cand["roll_number"],
+                True,
+                actor={"role": "SERVER", "full_name": "macOS Switch Guard", "email": "system@guard"},
+                reason=str(det.get("lock_reason") or "Repeated tab/window switching after 3 warnings on macOS")[:240],
+            )
+            res["is_locked"] = bool(locked_cand.get("is_locked"))
+        except Exception:
+            pass
+    return res
 
 
 def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
@@ -3384,12 +3403,21 @@ def agent_heartbeat(req: AgentBeat, request: Request):
             online=True,
             sanitized=now_sanitized,
         )
+    switch_force_lock_reason = ""
     for ev in (req.events or [])[:20]:
+        ev_type = str(ev.get("event_type", ""))
+        ev_det = ev.get("details") or {}
+        if isinstance(ev_det, dict) and (ev_det.get("force_lock") or ev_type.strip().upper() == "MAC_SWITCH_LIMIT_LOCK"):
+            switch_force_lock_reason = str(
+                ev_det.get("lock_reason")
+                or ev_det.get("detail")
+                or "Auto-locked on macOS: student continued trying to switch tabs after 3 warnings"
+            )[:240]
         service.log_event(
             slot,
             cand,
-            str(ev.get("event_type", "")),
-            ev.get("details") or {},
+            ev_type,
+            ev_det,
             source="AGENT",
             ip=client_ip(request),
         )
@@ -3403,6 +3431,17 @@ def agent_heartbeat(req: AgentBeat, request: Request):
                 True,
                 actor={"role": "SERVER", "full_name": "Remote Session Guard", "email": "system@guard"},
                 reason=f"Remote desktop / screen mirroring prohibited ({desc})",
+            )
+        except Exception:
+            pass
+    if switch_force_lock_reason and cand and cand.get("status") == "ACTIVE" and not cand.get("is_locked"):
+        try:
+            cand = service.set_lock(
+                slot["id"],
+                cand["roll_number"],
+                True,
+                actor={"role": "SERVER", "full_name": "macOS Switch Guard", "email": "system@guard"},
+                reason=switch_force_lock_reason,
             )
         except Exception:
             pass
@@ -3427,6 +3466,7 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         "slot_status": slot_stat,
         "exam_finished": False,
         "finished": is_slot_ended or is_cand_ended,
+        "is_locked": bool(cand and cand.get("is_locked")),
         "server_time": utcnow(),
         "evacuated": is_evac,
     }

@@ -248,6 +248,14 @@ def _which(*names: str) -> Optional[str]:
         if p:
             if os.name == "nt" and n == "bash" and "system32" in p.lower():
                 continue
+            if sys.platform == "darwin" and n in ("java", "javac") and p in ("/usr/bin/java", "/usr/bin/javac"):
+                try:
+                    import subprocess
+
+                    if subprocess.run(["/usr/libexec/java_home"], capture_output=True, timeout=3).returncode != 0:
+                        continue
+                except Exception:
+                    continue
             return p
     return None
 

@@ -198,7 +198,9 @@ def test_prepare_workspace_symlink_defense(tmp_path, monkeypatch):
             pytest.skip("symlinks not permitted on this platform")
 
 
-def test_java_public_class_matching(tmp_path):
+def test_java_public_class_matching(tmp_path, monkeypatch):
+    if not ps.LANGUAGES["java"]["bin"]:
+        monkeypatch.setitem(ps.LANGUAGES["java"], "bin", "/usr/bin/javac")
     wdir = tmp_path / "ws"
     wdir.mkdir()
     java_file = wdir / "MyProgram.java"

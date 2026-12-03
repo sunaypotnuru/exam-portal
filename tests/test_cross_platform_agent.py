@@ -325,10 +325,47 @@ def test_blacklisted_processes_are_matched(name, path):
             "Messages Assistant Extension",
             "/System/Applications/Messages.app/Contents/PlugIns/Messages Assistant Extension.appex/Contents/MacOS/Messages Assistant Extension",
         ),
+        (
+            "CursorUIViewService",
+            "/System/Library/PrivateFrameworks/TextInputUIMacHelper.framework/Versions/A/XPCServices/CursorUIViewService.xpc/Contents/MacOS/CursorUIViewService",
+        ),
+        (
+            "parsecd",
+            "/System/Library/PrivateFrameworks/CoreParsec.framework/parsecd",
+        ),
+        (
+            "Siri",
+            "/System/Library/CoreServices/Siri.app/Contents/MacOS/Siri",
+        ),
+        (
+            "SiriNCService",
+            "/System/Library/CoreServices/Siri.app/Contents/XPCServices/SiriNCService.xpc/Contents/MacOS/SiriNCService",
+        ),
     ],
 )
 def test_safe_processes_are_never_matched(name, path):
     assert not px.is_blacklisted_posix(name, path), (name, path)
+
+
+def test_macos_coreparsec_not_flagged_as_remote_desktop(monkeypatch):
+    monkeypatch.setattr(px, "IS_MAC", True)
+    monkeypatch.setattr(px, "IS_LINUX", False)
+    monkeypatch.delenv("SSH_CONNECTION", raising=False)
+    monkeypatch.delenv("SSH_TTY", raising=False)
+    monkeypatch.setattr(
+        px,
+        "process_snapshot",
+        lambda: [(56544, 1, "parsecd", "/System/Library/PrivateFrameworks/CoreParsec.framework/parsecd")],
+    )
+    assert px.detect_remote_session() == ""
+
+    monkeypatch.setattr(
+        px,
+        "process_snapshot",
+        lambda: [(9001, 1, "parsecd", "/Applications/Parsec.app/Contents/MacOS/parsecd")],
+    )
+    assert "parsecd" in px.detect_remote_session()
+    assert px.is_blacklisted_posix("parsecd", "/Applications/Parsec.app/Contents/MacOS/parsecd")
 
 
 def test_mac_only_names_match_bundles_but_not_bare_executables():
@@ -742,10 +779,16 @@ def test_focus_exam_window_strictly_chrome(monkeypatch):
         "http://localhost:8000", "slot-1", "ROLL1", "key", str(wd_tmp := "/tmp")
     )
 
-    # On macOS
+    # On macOS (instant AppKit activation fast path)
     mac_cmds = []
     monkeypatch.setattr(px, "IS_MAC", True)
     monkeypatch.setattr(px, "_run", lambda cmd, **kw: (mac_cmds.append(cmd) or (0, "")))
+    monkeypatch.setattr(px, "_mac_instant_activate", lambda: True)
+    wd._focus_exam_window()
+    assert mac_cmds == []
+
+    # On macOS (CLI open -a + osascript fallback when AppKit activation returns False)
+    monkeypatch.setattr(px, "_mac_instant_activate", lambda: False)
     wd._focus_exam_window()
     assert len(mac_cmds) == 2  # open -a + osascript for reliable focusing
     assert mac_cmds[0] == ["open", "-a", "Google Chrome"]
@@ -1206,3 +1249,104 @@ def test_macos_byod_launcher_and_restore_hardening():
     ax_idx = launch_sh.index("Accessibility permission verified")
     trap_idx = launch_sh.index("trap '' INT TSTP QUIT")
     assert trap_idx > ax_idx
+
+
+def test_macos_switch_3_warnings_then_lock_and_mac_only_speech(tmp_path):
+    """Verify macOS 3-warning tab/window switch escalation -> 4th strike lock + Mac-only speech, while Windows stays silent on warnings."""
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+
+    spoken = []
+
+    def fake_run(cmd, **kwargs):
+        if cmd and cmd[0] == "say":
+            spoken.append(cmd[1])
+        return 0, ""
+
+    # 1. Verify macOS issues Warnings 1..3 and locks + speaks on 4th attempt
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px, "_run", side_effect=fake_run
+    ), patch("threading.Thread") as mock_th:
+        # Execute target synchronously in test so `spoken` populates deterministically
+        mock_th.side_effect = lambda target=None, args=(), kwargs=None, **kw: type(
+            "_SyncT", (), {"start": staticmethod(lambda: target(*args, **(kwargs or {})))}
+        )()
+
+        for expected_strike in (1, 2, 3):
+            wd._mac_switch_last_ts = 0.0
+            wd._record_mac_switch_strike("app_switch", "Switched to Finder", process="com.apple.finder")
+
+        # Drain queued events from strikes 1..3
+        ev_1_to_3 = [wd.events.popleft() for _ in range(len(wd.events))]
+        assert len(ev_1_to_3) == 3
+        for idx, ev in enumerate(ev_1_to_3, start=1):
+            assert ev["event_type"] == "FOREGROUND_APP_CHANGED"
+            assert ev["details"]["switch_warning_count"] == idx
+            assert ev["details"]["platform"] == "macos"
+            assert ev["details"]["force_lock"] is False
+            assert ev["details"]["agent_spoken"] is True
+        assert wd._mac_switch_locked is False
+
+        # 4th attempt must trigger MAC_SWITCH_LIMIT_LOCK with force_lock=True + audible lock message
+        wd._mac_switch_last_ts = 0.0
+        wd._record_mac_switch_strike("app_switch", "Switched to Safari", process="com.apple.Safari")
+        assert wd._mac_switch_locked is True
+        assert len(wd.events) == 1
+        lock_ev = wd.events.popleft()
+        assert lock_ev["event_type"] == "MAC_SWITCH_LIMIT_LOCK"
+        assert lock_ev["details"]["force_lock"] is True
+        assert lock_ev["details"]["switch_warning_count"] == 4
+        assert "locked" in lock_ev["details"]["warn_text"].lower()
+        assert len(spoken) == 4
+        assert "Warning 1 of 3" in spoken[0]
+        assert "Warning 2 of 3" in spoken[1]
+        assert "Final warning 3 of 3" in spoken[2]
+        assert "locked" in spoken[3].lower()
+
+    # 2. Verify Windows agent `speak()` STILL suppresses non-locked warnings
+    import proctor_agent as pa
+
+    with patch("subprocess.run") as mock_win_run:
+        pa.speak("Warning 1 of 3: You are trying to switch tabs")
+        assert mock_win_run.call_count == 0
+        pa.speak("Your exam is locked. Contact the invigilator.")
+        # Thread starts asynchronously; wait briefly or check no error — the critical guarantee is 0 calls for warning above
+
+    # 3. Verify frontend proctoring hooks gate tab/key voice warnings to macOS only
+    use_proc_js = (PROJECT_ROOT / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
+    student_app_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
+    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning" in use_proc_js
+    assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen" in use_proc_js
+    assert "if (clientIsMac && !msg.agent_spoken)" in student_app_jsx
+    assert px.MacEventTap.EVENT_SWIPE == 31
+    assert px.MacEventTap.EVENT_MAGNIFY == 30
+
+
+def test_macos_workspaces_auto_swoosh_lock_and_restore(tmp_path):
+    """Verify workspaces-auto-swoosh is disabled during macOS dock lock and restored cleanly."""
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+
+    cmds = []
+
+    def fake_run(cmd, **kwargs):
+        cmds.append(cmd)
+        if cmd[:3] == ["defaults", "read", "com.apple.dock"] and cmd[3] == "workspaces-auto-swoosh":
+            return 0, "1"
+        return 0, ""
+
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px, "_run", side_effect=fake_run
+    ):
+        wd._dock_lock()
+
+    assert ["defaults", "write", "com.apple.dock", "workspaces-auto-swoosh", "-bool", "false"] in cmds
+    assert wd._dock_saved.get("dock:workspaces-auto-swoosh") == "1"
+
+    cmds.clear()
+    with patch.object(px, "IS_MAC", True), patch.object(px, "IS_LINUX", False), patch.object(
+        px, "_run", side_effect=fake_run
+    ):
+        assert px._apply_posix_dock_restore({"dock:workspaces-auto-swoosh": "1"}) is True
+    assert ["defaults", "write", "com.apple.dock", "workspaces-auto-swoosh", "-bool", "true"] in cmds
+

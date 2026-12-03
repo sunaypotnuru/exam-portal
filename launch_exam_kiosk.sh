@@ -189,15 +189,19 @@ _try_bin() {
     fi
     return 1
 }
-if [ -f "$HERE/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" ]; then
-    _try_bin "$HERE/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" || true
-elif [ -f "$HERE/exam_proctor_agent" ]; then
-    _try_bin "$HERE/exam_proctor_agent" || true
-elif [ -f "$HERE/exam_proctor_agent_${PLATFORM}" ]; then
-    _try_bin "$HERE/exam_proctor_agent_${PLATFORM}" || true
-elif [ -f "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}" ]; then
-    _try_bin "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}" || true
-elif curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
+for cand_bin in \
+    "$HERE/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" \
+    "$HERE/exam_proctor_agent_darwin_${HOST_ARCH}" \
+    "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" \
+    "$HERE/client_agent/dist/exam_proctor_agent_darwin_${HOST_ARCH}" \
+    "$HERE/exam_proctor_agent" \
+    "$HERE/exam_proctor_agent_${PLATFORM}" \
+    "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}"; do
+    if [ -f "$cand_bin" ]; then
+        _try_bin "$cand_bin" && break || true
+    fi
+done
+if [ -z "$AGENT_BIN" ] && curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
     chmod 755 "$BIN_CANDIDATE"
     [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
     if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then

@@ -86,6 +86,7 @@ export default function WebcamCapture() {
     let baselineRetryTimerId = null;
     let pollReadyTimerId = null;
     let readyDelayTimerId = null;
+    let muteTimerId = null;
     let cleanupAudioUnlock = null;
     const captureBaselineSnapshot = () => {
       if (!alive || !videoRef.current || !canvasRef.current) return;
@@ -179,11 +180,11 @@ export default function WebcamCapture() {
           totalLumaSq += luma * luma;
           sampledCount += 1;
 
-          // YCbCr skin chromaticity detection
+          // YCbCr skin chromaticity detection (tolerant of cool LED / FaceTime HD white balance while rejecting neutral gray/blue)
           const cb = -0.168736 * r - 0.331264 * g + 0.5 * b + 128;
           const cr = 0.5 * r - 0.418688 * g - 0.081312 * b + 128;
 
-          if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && r > g && g > b && (r - g) >= 12) {
+          if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && r > g && r > b && (r - g) >= 5 && luma > 25 && luma < 245) {
             skinPixels += 1;
             sumSkinX += x;
             sumSkinY += y;
@@ -270,12 +271,13 @@ export default function WebcamCapture() {
       }
 
       // Fallback: Color & Spatial Skin-Clustering Analysis
+      // Wide-FOV laptop webcams (e.g. MacBook FaceTime HD) frame faces at ~1.6%-4% of the 320x240 image at normal typing posture.
       const skinRatio = skinPixels / sampledCount;
-      if (skinRatio < 0.032) {
+      if (skinRatio < 0.014) {
         absenceTicks += 1;
         multiFaceTicks = 0;
         lookingAwayTicks = 0;
-        if (absenceTicks >= 4) {
+        if (absenceTicks >= 5) {
           reportAnomalyWithSnapshot('NO_FACE', {
             detail: `Face absence detected (skin area ${ (skinRatio * 100).toFixed(1) }% below threshold)`,
             skin_ratio: skinRatio,
@@ -287,7 +289,7 @@ export default function WebcamCapture() {
         // Multiple faces check: significant skin presence on both opposite margins
         const leftRatio = leftThirdSkin / sampledCount;
         const rightRatio = rightThirdSkin / sampledCount;
-        if (leftRatio > 0.07 && rightRatio > 0.07) {
+        if (leftRatio > 0.055 && rightRatio > 0.055) {
           multiFaceTicks += 1;
           if (multiFaceTicks >= 2) {
             reportAnomalyWithSnapshot('MULTIPLE_FACES', {
@@ -304,7 +306,7 @@ export default function WebcamCapture() {
           const avgY = sumSkinY / skinPixels;
           const devX = Math.abs(avgX - width / 2) / (width / 2);
 
-          if (devX > 0.46 || avgY > height * 0.82) {
+          if (devX > 0.52 || avgY > height * 0.85) {
             lookingAwayTicks += 1;
             if (lookingAwayTicks >= 3) {
               reportAnomalyWithSnapshot('LOOKING_AWAY', {
@@ -377,6 +379,10 @@ export default function WebcamCapture() {
         const vTrack = stream.getVideoTracks()[0];
         if (vTrack) {
           vTrack.addEventListener('ended', () => {
+            if (muteTimerId) {
+              clearTimeout(muteTimerId);
+              muteTimerId = null;
+            }
             if (alive) {
               studentApi.sendTelemetry('CAMERA_BLOCKED', {
                 detail: 'Webcam video track ended or camera was disconnected during exam',
@@ -384,10 +390,21 @@ export default function WebcamCapture() {
             }
           });
           vTrack.addEventListener('mute', () => {
-            if (alive) {
-              studentApi.sendTelemetry('CAMERA_BLOCKED', {
-                detail: 'Webcam video feed muted or obscured during exam',
-              }).catch(() => {});
+            // macOS AVFoundation/Continuity Camera can emit a brief mute during exposure/startup; debounce 2.5s.
+            if (muteTimerId) clearTimeout(muteTimerId);
+            muteTimerId = setTimeout(() => {
+              muteTimerId = null;
+              if (alive && vTrack.muted) {
+                studentApi.sendTelemetry('CAMERA_BLOCKED', {
+                  detail: 'Webcam video feed muted or obscured during exam',
+                }).catch(() => {});
+              }
+            }, 2500);
+          });
+          vTrack.addEventListener('unmute', () => {
+            if (muteTimerId) {
+              clearTimeout(muteTimerId);
+              muteTimerId = null;
             }
           });
         }
@@ -531,6 +548,7 @@ export default function WebcamCapture() {
       if (baselineRetryTimerId) clearTimeout(baselineRetryTimerId);
       if (pollReadyTimerId) clearTimeout(pollReadyTimerId);
       if (readyDelayTimerId) clearTimeout(readyDelayTimerId);
+      if (muteTimerId) clearTimeout(muteTimerId);
       if (baselineTimerId) clearInterval(baselineTimerId);
       if (analysisTimerId) clearInterval(analysisTimerId);
       if (audioTimerId) clearInterval(audioTimerId);
@@ -550,7 +568,7 @@ export default function WebcamCapture() {
   }, []);
 
   return (
-    <div style={{ position: 'fixed', top: -9999, left: -9999, width: 320, height: 240, opacity: 0, pointerEvents: 'none', zIndex: -100 }} aria-hidden="true">
+    <div style={{ position: 'fixed', bottom: 0, right: 0, width: 2, height: 2, opacity: 0.01, pointerEvents: 'none', overflow: 'hidden', zIndex: -100 }} aria-hidden="true">
       <video ref={videoRef} playsInline muted autoPlay width="320" height="240" />
       <canvas ref={canvasRef} width="320" height="240" />
     </div>

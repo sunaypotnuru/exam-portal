@@ -1,0 +1,123 @@
+# macOS Verification & Engineering Log (`Online_Exam_Deployment` / `ExamProctor`)
+
+## 1. Environment & Toolchain Baseline
+- **Start Timestamp:** 2026-12-03 12:15 IST (`+05:30`)
+- **Final Verification Timestamp:** 2026-12-03 14:07 IST (`+05:30`)
+- **Base Git Commit:** `e23551c` (`main`)
+- **Mac Hardware / Model:** Apple Silicon (`arm64`), `Mac14,2` (MacBook Air M2, FaceTime HD Camera, MacBook Air Microphone & Speakers)
+- **macOS Version (`sw_vers`):** `26.6.2` (`BuildVersion: 25G83`)
+- **Xcode Command Line Tools (`xcode-select -p`):** `26.6` (`/Library/Developer/CommandLineTools`)
+- **Git:** `2.50.1 (Apple Git-155)`
+- **Homebrew:** `7.0.19` (`/opt/homebrew/bin/brew`)
+- **Python:** `Python 3.13.5` (`/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`, universal2 `x86_64` + `arm64`)
+- **Node.js / npm:** `v26.14.0` / `11.21.3`
+- **Google Chrome:** `Google Chrome 158.0.8127.89` (`/Applications/Google Chrome.app`)
+- **Docker:** `Docker version 29.10.1` / `Docker Compose version v5.8.1`
+
+---
+
+## 2. Final Build & Post-Edit Test Results (All Post-Final-Edit)
+
+### A. Shell & Frontend Checks
+- **Bash syntax (`bash -n launch_exam_kiosk.sh restore_workstation.sh`):** **PASS** (exit code `0`)
+- **React Hook import audit (`python3 tests/validate_frontend_and_system.py`):** **PASS** (`PASSED: All React hooks across all JSX/JS files are properly imported!`)
+- **Frontend lint (`npm --prefix frontend run lint`):** **PASS** (`oxlint`: 0 warnings, 0 errors across 69 files)
+- **Frontend build (`npm --prefix frontend run build`):** **PASS** (`vite v8.3.5`, built 3,264 modules in 2.35s)
+- **Frontend test (`npm --prefix frontend test`):** **PASS** (`Frontend test suite verified`)
+
+### B. Native macOS Binary & Release Packaging
+- **Binary rebuild (`bash ./build_agent_posix.sh`):** Built `client_agent/dist/exam_proctor_agent_macos` (`8,421,936` bytes, `Mach-O 64-bit executable arm64`)
+  - SHA-256: `3beb6a88194c045deeeda497a676dc978279daff92af7ea629d750126eeef2c7`
+- **Release packaging (`python3 scripts/package_kiosk_releases.py`):**
+  - `release-assets/UAI_Exam_Kiosk_macOS.zip` (`8,305,229` bytes, SHA-256: `c3376cb2e52b66af66293956568022522257fa2c253bdb548affad1fe2b09973`)
+  - `release-assets/SHA256SUMS.txt` regenerated with all 15 artifact digests.
+- **Intel (`x86_64`) Mac compatibility:**
+  - Verified `_try_bin` in `launch_exam_kiosk.sh` detects `Bad CPU type in executable` (`OSError: [Errno 86]` / exit code non-zero) on incompatible binaries and automatically falls back to `proctor_agent.py` + `proctor_agent_posix.py` downloaded using `User-Agent: UAIExamLauncher/macos` (permitted by `_is_raw_agent_source_blocked` in `backend/main.py`).
+  - Verified `launch_exam_kiosk.sh` skips Apple's `/usr/bin/python3` CLT stub unless `xcode-select -p` is active, and now also checks `exam_proctor_agent_macos_<arch>` / `exam_proctor_agent_darwin_<arch>` (from optional `build_agent_unix.sh`).
+
+### C. Docker Stack & Automated Test Suites
+1. **Docker Compose (`docker compose up -d --build` + `docker compose ps`):**
+   - `uai-exam-server`: `Up (healthy)` (`http://localhost:8080/api/health` -> `{"status":"ok","version":"1.0.0","database":"supabase","monitor":"healthy"}`)
+   - `uai-exam-mysql` (`mariadb:11.4`): `Up (healthy)`
+   - `uai-exam-postgres` (`postgres:16.14-alpine`): `Up (healthy)`
+2. **Full Host `pytest` Suite (`python3 -m pytest tests -rs -q --tb=short`):**
+   - **691 passed, 30 skipped, 0 failed** (176.47s)
+   - Includes all 15 live Docker integration tests (`tests/test_docker_comprehensive.py` standalone also **15 passed, 0 failed** in 48.67s), macOS 3-warning -> 4th-strike auto-lock & Mac-only voice tests (`tests/test_cross_platform_agent.py`), heartbeat `force_lock` + unlock reset (`tests/test_voice_announcer_and_communication.py`), and live macOS `test_macos_trackpad_lock_and_restore_cycle`.
+   - 30 skips on default zsh PATH: Windows-only tests (17), missing host toolchains (`go`, `java`, `javascript`, `php`, `rust`, `typescript` — 8 + 2 Node/ESM path checks), missing host `mysql`/`psql` clients (2), and host `tensorflow` (1 — verified inside Docker).
+3. **Full In-Container `pytest` Suite (`docker exec -e TMPDIR=/app/data/tmp_test uai-exam-server sh -c 'mkdir -p /app/data/tmp_test && python -m pytest /app/tests --ignore=/app/tests/test_docker_comprehensive.py -rs -q --tb=short'`):**
+   - **687 passed, 19 skipped, 0 failed** (176.01s)
+   - Verified all 12 programming languages (`bash`, `c`, `cpp`, `go`, `java`, `javascript`, `php`, `python`, `r`, `ruby`, `rust`, `typescript`), SQL engines (`sqlite`, `mysql`, `postgresql`), `tensorflow` + plots, privilege dropping (`UID >= 200000`, `0o700` workspace, external `0o600` manifest), and `test_sandbox_isolation`.
+   - 19 skips are strictly: Windows-only tests (17), `test_linux_guard_refuses_politely_without_root` (container runs as root), and `test_macos_trackpad_lock_and_restore_cycle` (macOS-only).
+4. **Live API, WebSocket & Integration Scripts against `http://localhost:8080`:**
+   - `TEST_BASE_URL=http://localhost:8080 python3 backend/run_comprehensive_tests.py`: **23/23 passed (100%), 0 failed** (health, auth, SQLi rejection, rate limiting 429, public languages/branding, faculty dashboard, WebSocket).
+   - `TEST_BASE_URL=http://localhost:8080 python3 tests/integration_test_suite.py`: **10 passed, 1 skipped, 1 expected security rejection** (`Student login` via bare `python-requests` User-Agent cleanly blocked with HTTP `403`: `"Automated CLI Client is strictly prohibited for examinations. Open the exam portal in Google Chrome."`).
+
+### D. Live macOS & Real Google Chrome `158.0.8127.89` Checks
+1. **Quarantine & Preflight:**
+   - Verified `xattr -d com.apple.quarantine` strips Finder/Chrome quarantine on extracted `exam_proctor_agent` and executes `--help` cleanly.
+   - `./client_agent/dist/exam_proctor_agent_macos --preflight-check` exits `0` across all 739 live macOS processes (after fixing `CoreParsec.framework/parsecd`).
+2. **Exact BYOD State Lock & Restore (Live `defaults` + `osascript`):**
+   - Customized Dock `autohide=1`, Top-Left Hot Corner `wvous-tl-corner=5`, Stage Manager `GloballyEnabled=1`, Trackpad gestures, and Audio output volume `35%` (unmuted).
+   - Ran `wd._dock_lock()` + `wd._pos_audio.set(1.0, False)` -> verified `vol=100`, `autohide=1`, `autohide-delay=1000`, `tl-corner=0`, `GloballyEnabled=0`.
+   - Ran `wd.stop()` -> verified exact restoration: `vol=35`, `muted=False`, `autohide=1`, `tl-corner=5`, `GloballyEnabled=1`, and `dock_state.json` / `volume_state.json` unlinked.
+3. **`restore_workstation.sh` Mid-Exam Refusal:**
+   - Verified `bash ./restore_workstation.sh` exits `1` (`Refusing to tear down a live exam session without --force`) when `Python.app/.../Python ... proctor_agent.py` is running.
+4. **Portal Features in Real Google Chrome `158.0.8127.89` (`http://localhost:8080`):**
+   - **Browser Gate:** Non-Chrome Chromium (`browser` subagent) was blocked cleanly with `"Google Chrome Required"`.
+   - **Voice TTS (`window.speechSynthesis`):** Enumerated 199 macOS voices; `voiceAnnouncer` selected `"Samantha"` for `"Exam started..."`, `"Attention: Official warning from invigilator: ..."`, and `"Warning: Your anomaly score has reached ..."`.
+   - **Monaco Polyglot `()` Completions (`frontend/src/services/intellisense/engine.js`):** Verified `plt.scat` -> `scatter($0)`, `useSta` -> `useState($0)`, `SEL` -> `SELECT` (no `()`), `ech` -> `echo` (no `()`).
+   - **Sandboxed Live Preview (`WebviewPreview`):** Verified `index.html` rendered `"HTML Preview OK"` and `App.jsx` transpiled and rendered `"React Hook Value: 42"` inside `<iframe sandbox="allow-scripts allow-modals">` with CSP meta header.
+   - **Webcam & `FaceDetector`:** Confirmed `'FaceDetector' in window` is `false` on macOS Google Chrome `158.0.8127.89` (so YCbCr fallback is always used on macOS).
+
+---
+
+## 3. Code Changes & Root Causes
+
+1. **`client_agent/proctor_agent_posix.py`**
+   - `is_blacklisted_posix()` (~L590): Excluded Apple system `.xpc` helpers under `/System/` and `/System/Volumes/` (e.g., `CursorUIViewService.xpc`), `/System/Library/PrivateFrameworks/CoreParsec.framework/` (`parsecd`), and `/System/Library/CoreServices/Siri.app/` (`com.apple.Siri.agent` KeepAlive LaunchAgent) so stock macOS daemons are never falsely killed or spammed as `BLACKLISTED_PROCESS_KILLED`/`DETECTED`. Third-party `Parsec.app` and `Cursor.app` remain strictly blacklisted.
+   - `detect_remote_session()` (~L1354): Excluded Apple's CoreParsec `parsecd` under `/System/` / `/System/Volumes/` so `--preflight-check` no longer exits `43` on every Mac.
+   - `AudioPosix.get()` / `AudioPosix.set()` (~L1481, ~L1497): Increased `osascript` timeout from `4.0s` to `8.0s` so transient `cfprefsd`/`Dock` restarts do not cause `AudioPosix.get()` to time out and fall back to `1.0` (`100%`).
+   - `_dock_lock()` / `_apply_posix_dock_restore()` (~L2595, ~L2847): Increased `activateSettings -u` timeout from `4.0s` to `10.0s` (observed timing out at 4s right after `killall cfprefsd` + `killall Dock`).
+   - `PosixWatchdog.stop()` (~L2765): Moved `self._dock_restore()` before `self._pos_audio.set(*self._pos_vol)` so `osascript` runs after `cfprefsd`/`Dock` finish restarting.
+   - **macOS 2–3 ms Snapback + 3-Warning Escalation -> 4th-Strike System Lock + Mac-Only Speech:**
+     - `_mac_objc_runtime()` / `_mac_mission_control_active()` (~L1515, ~L1703): Cached `libobjc`/`AppKit` runtime pointers for sub-millisecond polling and added CoreGraphics Mission Control / Spaces overlay detection (`Dock` windows > `300x250`).
+     - `MacEventTap` (`EVENT_MAGNIFY=30`, `EVENT_SWIPE=31` ~L1774, ~L1845): Swallows Quartz-level multi-finger swipe/magnify events when delivered, queueing `TAB_SWITCH_ATTEMPT`, with automatic fallback to `base_mask` if unsupported.
+     - `PosixWatchdog._fast_foreground_loop()` (~L2750): Tightened macOS poll interval from `30 ms` to **`2 ms`** (`0.002s`) invoking `_mac_instant_activate()` in-memory for 2–3 ms redirect back to Google Chrome, plus non-blocking `clear_clipboard_async()` and periodic Mission Control checks.
+     - `PosixWatchdog._record_mac_switch_strike()` & `_speak()` (~L2145–2270): Tracks debounced (1.2s) tab/window/shortcut/swipe switch attempts on macOS — issues **3 warnings** (`Warning 1 of 3` .. `Final warning 3 of 3`) spoken **only on macOS** (`say`) + relayed as `blocked_action` toasts, then on the **4th+ attempt** emits `MAC_SWITCH_LIMIT_LOCK` (`force_lock=True`) + announces lock loudly. Non-macOS POSIX (`IS_LINUX`) and background noise remain lock-only.
+     - `_dock_lock()` / `_apply_posix_dock_restore()`: Also saves, disables (`-bool false`), and restores `com.apple.dock workspaces-auto-swoosh`.
+2. **`client_agent/proctor_agent.py`**
+   - Preserved Windows `speak()` strictly as `"locked"`-only (no speech for warnings on Windows).
+   - `Watchdog.heartbeat_loop()` (~L2176): Resets `_has_announced_lock`, `_mac_switch_locked`, `_mac_switch_strikes`, and `_mac_switch_last_ts` when the server returns `command == "continue"` and `is_locked is False` (e.g., after faculty unlock).
+3. **`client_agent/dist/exam_proctor_agent_macos`**
+   - Rebuilt native `arm64` Mach-O binary (`8,421,936` bytes, SHA-256 `3beb6a88194c045deeeda497a676dc978279daff92af7ea629d750126eeef2c7`) containing all `e23551c` + macOS snapback/escalation fixes.
+4. **`backend/exam_service.py` & `backend/main.py`**
+   - `exam_service._assert_actor_slot_access()` (~L891): Fixed `actor["role"] == "SERVER"` being rejected with `403` inside server guards (`Remote Session Guard` and `macOS Switch Guard`).
+   - `exam_service.py`: Added `"FOREGROUND_APP_CHANGED"` and `"MAC_SWITCH_LIMIT_LOCK"` to `_NOTIFY_BLOCKED_EVENTS` and `EVENT_RULES`; relayed `platform`, `switch_warning_count`, and `agent_spoken` in `_maybe_notify_blocked_action()`.
+   - `backend/main.py`: Updated `/api/agent/heartbeat` and `/api/student/telemetry` to immediately lock `ACTIVE` candidates when `force_lock=True` / `MAC_SWITCH_LIMIT_LOCK` arrives after 3 warnings, and include `is_locked` in `/api/agent/heartbeat` responses.
+5. **`frontend/src/hooks/useProctoring.js` & `frontend/src/components/Student/StudentApp.jsx`**
+   - Gated restricted-key, fullscreen, window-blur, tab-switch, `blocked_action`, and anomaly-escalation voice speech to **macOS only** (`isMac()` / `msg.platform === 'macos'`); **Windows stays silent for tab/key warnings** and keeps visual toasts + lock speech only.
+   - Added 15 ms macOS `onBlur` refocus check (`window.focus(); tryAutoFullscreen()`), `IFRAME` activeElement guard (so sandboxed Preview iframes don't false-blur), macOS browser 3-warning -> 4th-attempt `MAC_SWITCH_LIMIT_LOCK` fallback, and `uai:unlock` counter reset.
+6. **`backend/polyglot_sandbox.py`**
+   - `_which()` (~L247): On `sys.platform == "darwin"`, verified `/usr/libexec/java_home` exits `0` when `java`/`javac` resolves to Apple's `/usr/bin/java` or `/usr/bin/javac` stub, preventing false Java detection on JDK-less Macs.
+7. **`frontend/src/components/Student/WebcamCapture.jsx`**
+   - Relaxed YCbCr skin filter (`r > g && r > b && (r - g) >= 5 && luma > 25 && luma < 245`) and lowered `skinRatio` absence threshold from `0.032` (4 ticks) to `0.014` (5 ticks) so wide-FOV MacBook FaceTime HD cameras under cool LED / display lighting do not trigger false `NO_FACE` alerts while preserving real absence/blackout detection (`avgLuma < 10 || stdDev < 3.5`).
+   - Debounced `vTrack` `mute` events by `2.5s` (cancelled on `unmute` / unmount) for macOS AVFoundation/Continuity Camera startup settling.
+   - Positioned hidden `<video>`/`<canvas>` at `bottom: 0, right: 0, width: 2, height: 2, opacity: 0.01` instead of `top: -9999, opacity: 0` to prevent Chrome compositor offscreen video throttling.
+8. **`launch_exam_kiosk.sh` & `restore_workstation.sh`**
+   - `launch_exam_kiosk.sh` (~L192): Added arch-specific candidate search across `$HERE` and `$HERE/client_agent/dist/` for `exam_proctor_agent_${PLATFORM}_${HOST_ARCH}` and `exam_proctor_agent_darwin_${HOST_ARCH}` before generic fallbacks.
+   - `restore_workstation.sh` (~L21, ~L98): Updated `pgrep -f` pattern from `python` to `[Pp]ython` so macOS Python.org framework processes (`.../Python.app/Contents/MacOS/Python ... proctor_agent.py`) trigger mid-exam refusal; stripped `com.apple.quarantine` on macOS binaries before probing `--help`.
+9. **Tests (`tests/test_cross_platform_agent.py`, `tests/test_voice_announcer_and_communication.py`, `tests/test_audit_comprehensive_pass.py`, `tests/test_audit_fixes.py`, `tests/test_online_system.py`, `tests/validate_frontend_and_system.py`)**
+   - Added `test_macos_switch_3_warnings_then_lock_and_mac_only_speech`, `test_macos_workspaces_auto_swoosh_lock_and_restore`, `test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock`, and `test_macos_coreparsec_not_flagged_as_remote_desktop`.
+   - Fixed `tests/validate_frontend_and_system.py` to skip ambient TypeScript `declare module` declarations inside `main.jsx`, `test_focus_exam_window_strictly_chrome`, JDK-less `build_plan()` tests, and `test_sandbox_isolation` monotonic timing.
+
+---
+
+## 4. macOS Caveats & Notes for Windows/Linux Pull
+- **Items requiring an interactive unlocked desktop + `sudo` session (not run unattended here):**
+  1. `sudo` writes to `/Library/Managed Preferences/com.google.Chrome.plist` & `com.microsoft.Edge.plist` and `sudo bash ./restore_workstation.sh --force` (cannot run non-interactively without a `sudo` password).
+  2. Live macOS **Accessibility** TCC grant (`System Settings > Privacy & Security > Accessibility`) + `CGEventTap` shortcut interception (`Cmd+Tab`, `Cmd+Q`, `Cmd+Shift+3/4/5`, `Ctrl+Arrows`, `F1–F20`) and mid-exam revocation (`ACCESSIBILITY_REVOKED`).
+  3. Live **FaceTime HD Camera** `getUserMedia` frame verification in unlocked Google Chrome (`getUserMedia` returned `NotFoundError` while the Mac screen was locked at `loginwindow`).
+  4. Note when testing `launch_exam_kiosk.sh` on the same Mac hosting Docker Desktop: `Docker Desktop` is on the student `BLACKLIST_POSIX`, so running the live watchdog on the same Mac will terminate Docker Desktop. Run the server natively or on another host when testing live kiosk lockdown.
+- **When pulling onto Windows/Linux:**
+  - `client_agent/dist/exam_proctor_agent_macos` is updated for `arm64` macOS; Windows (`exam_proctor_agent.exe`) and Linux (`exam_proctor_agent_linux`) binaries were untouched and remain valid.
+  - Re-run `npm --prefix frontend run build` (or `docker compose up -d --build`) on Windows/Linux so the updated `WebcamCapture.jsx` bundle is active in production.

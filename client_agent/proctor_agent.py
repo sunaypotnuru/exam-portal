@@ -2177,6 +2177,12 @@ class Watchdog:
                     if not self._has_announced_lock:
                         speak("Your exam is locked. Contact the invigilator.")
                         self._has_announced_lock = True
+                elif resp.get("is_locked") is False and cmd == "continue":
+                    if getattr(self, "_has_announced_lock", False) or getattr(self, "_mac_switch_locked", False):
+                        self._has_announced_lock = False
+                        self._mac_switch_locked = False
+                        self._mac_switch_strikes = 0
+                        self._mac_switch_last_ts = 0.0
             except urllib.error.HTTPError as exc:
                 with self._lock:
                     for ev in reversed(batch):

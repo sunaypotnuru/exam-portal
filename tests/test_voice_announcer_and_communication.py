@@ -410,3 +410,123 @@ def test_watchdog_record_blocked_key_continuous_detection():
     assert ev_list[0]["details"]["continuous"] is False
     assert ev_list[2]["details"]["continuous"] is True
     assert ev_list[2]["details"]["warn_text"] == "F3 disabled"
+
+
+def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
+    """Verify MAC_SWITCH_LIMIT_LOCK / force_lock=True locks candidate on heartbeat and unlock resets command."""
+    from exam_service import service
+
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "MAC-SW-LOCK-01",
+            "exam_title": "macOS Switch Guard Exam",
+            "faculty_in_charge": "Prof. Test",
+            "faculty_email": "admin@example.test",
+            "target_year": "3rd Year",
+            "subject_id": "sub-mac-01",
+            "duration_mins": 60,
+            "entry_password": "mac-entry-123",
+            "viva_password": "mac-viva-123",
+            "finish_password": "mac-finish-123",
+        },
+    )
+    assert r.status_code == 200, r.text
+    slot_id = r.json()["slot"]["id"]
+    cand_roll = "2026CS-MAC-01"
+    r_cand = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates",
+        headers=fac,
+        json={
+            "roll_number": cand_roll,
+            "full_name": "Mac Test Student",
+            "password": "exam2026Password#",
+            "assigned_set": "SET_A",
+        },
+    )
+    assert r_cand.status_code == 200, r_cand.text
+    client.post(f"/api/faculty/slots/{slot_id}/launch", headers=fac)
+    service._update_candidate(slot_id, cand_roll, {"status": "ACTIVE"})
+    r_reg = client.post(
+        "/api/agent/register",
+        json={
+            "exam_lab_id": "MAC-SW-LOCK-01",
+            "entry_password": "mac-entry-123",
+            "roll_number": cand_roll,
+        },
+    )
+    assert r_reg.status_code == 200, r_reg.text
+    agent_key = r_reg.json()["agent_key"]
+
+    # Warnings 1..3 should NOT lock
+    r_warn = client.post(
+        "/api/agent/heartbeat",
+        json={
+            "slot_id": slot_id,
+            "roll_number": cand_roll,
+            "agent_key": agent_key,
+            "info": {"platform": "macos", "vm": ""},
+            "events": [
+                {
+                    "event_type": "FOREGROUND_APP_CHANGED",
+                    "details": {
+                        "detail": "[3/3] Window/tab switch blocked",
+                        "platform": "macos",
+                        "switch_warning_count": 3,
+                        "force_lock": False,
+                    },
+                }
+            ],
+        },
+    )
+    assert r_warn.status_code == 200, r_warn.text
+    assert r_warn.json()["command"] == "continue"
+    assert r_warn.json()["is_locked"] is False
+
+    # 4th attempt (MAC_SWITCH_LIMIT_LOCK / force_lock=True) must lock immediately
+    r_lock = client.post(
+        "/api/agent/heartbeat",
+        json={
+            "slot_id": slot_id,
+            "roll_number": cand_roll,
+            "agent_key": agent_key,
+            "info": {"platform": "macos", "vm": ""},
+            "events": [
+                {
+                    "event_type": "MAC_SWITCH_LIMIT_LOCK",
+                    "details": {
+                        "detail": "Student is trying to switch tabs repeatedly after 3 warnings.",
+                        "platform": "macos",
+                        "switch_warning_count": 4,
+                        "force_lock": True,
+                        "lock_reason": "Repeated tab/window switching after 3 warnings on macOS",
+                    },
+                }
+            ],
+        },
+    )
+    assert r_lock.status_code == 200, r_lock.text
+    assert r_lock.json()["command"] == "locked"
+    assert r_lock.json()["is_locked"] is True
+
+    # Faculty unlock restores command == "continue" and is_locked == False
+    r_unlock = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/{cand_roll}/unlock",
+        headers=fac,
+    )
+    assert r_unlock.status_code == 200, r_unlock.text
+    r_after = client.post(
+        "/api/agent/heartbeat",
+        json={
+            "slot_id": slot_id,
+            "roll_number": cand_roll,
+            "agent_key": agent_key,
+            "info": {"platform": "macos", "vm": ""},
+            "events": [],
+        },
+    )
+    assert r_after.status_code == 200, r_after.text
+    assert r_after.json()["command"] == "continue"
+    assert r_after.json()["is_locked"] is False
+

@@ -52,11 +52,15 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
   useEffect(() => {
     if (!enabled) return undefined;
+    const MAC = isMac();
     const last = {};
     let strikes = 0;
     let thresholdReported = false;
     let tabHiddenAt = 0;
     let blurStartedAt = 0;
+    let macSwitchStrikes = 0;
+    let macLastSwitchAt = 0;
+    let macSwitchLocked = false;
 
     const report = (type, detail, extra = {}) => {
       const now = Date.now();
@@ -98,7 +102,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           fnKeyHits.shift();
         }
         if (fnKeyHits.length >= 3) {
-          voiceAnnouncer.announceRestrictedKeyWarning('function');
+          if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function');
           blocked(
             'Warning: Repeated functional key presses detected. Functional keys are restricted during the exam.',
             'fn_continuous',
@@ -114,7 +118,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         restrictedKeyHits.shift();
       }
       if (restrictedKeyHits.length >= 3) {
-        voiceAnnouncer.announceRestrictedKeyWarning('restricted');
+        if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('restricted');
         blocked(
           'Warning: Repeated restricted key attempts detected during the exam.',
           'restricted_continuous',
@@ -168,16 +172,46 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         const stillNotFs = !(document.fullscreenElement || document.webkitFullscreenElement);
         if (stillNotFs) {
           if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(false);
-          voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);
+          if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);
           report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
         }
       }, 1200);
     };
 
+    const handleMacSwitchEscalation = (reasonLabel) => {
+      if (!MAC || macSwitchLocked) return;
+      const now = Date.now();
+      if (now - macLastSwitchAt < 1200) return;
+      macLastSwitchAt = now;
+      macSwitchStrikes += 1;
+      try { window.focus(); } catch {}
+      tryAutoFullscreen();
+      if (macSwitchStrikes <= 3) {
+        const msg = macSwitchStrikes < 3
+          ? `Warning ${macSwitchStrikes} of 3: You are trying to switch tabs. Return to the examination page.`
+          : 'Final warning 3 of 3: You are trying to switch tabs. Next attempt will lock your system.';
+        voiceAnnouncer.speak(msg, true, 780);
+        blocked(msg, `mac_sw_${macSwitchStrikes}`, 400);
+      } else {
+        macSwitchLocked = true;
+        const lockMsg = 'Student is trying to switch tabs repeatedly after 3 warnings. System is locked. Contact the invigilator.';
+        voiceAnnouncer.speak(lockMsg, true, 440);
+        blocked(lockMsg, 'mac_sw_lock', 400);
+        report('MAC_SWITCH_LIMIT_LOCK', `${lockMsg} (${reasonLabel})`, {
+          force_lock: true,
+          platform: 'macos',
+          switch_warning_count: macSwitchStrikes,
+          lock_reason: 'Repeated tab/window switching after 3 warnings on macOS',
+        });
+      }
+    };
+
     const onVis = () => {
       if (document.hidden) {
         tabHiddenAt = Date.now();
-        voiceAnnouncer.speak("Warning: Please don't try to switch any tab.", true);
+        if (MAC) {
+          handleMacSwitchEscalation('Exam tab hidden on macOS');
+        }
         if (report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)')) {
           checkStrikes('Tab switched away');
         }
@@ -192,13 +226,19 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onBlur = () => {
       clearTimeout(blurTimer);
       blurStartedAt = Date.now();
+      if (MAC) {
+        try { window.focus(); } catch {}
+        tryAutoFullscreen();
+      }
       blurTimer = setTimeout(() => {
-        if (document.hasFocus() || document.hidden) return;
-        voiceAnnouncer.speak("Warning: Please don't try to switch tabs or leave the exam window.", true);
+        if (document.hasFocus() || document.hidden || document.activeElement?.tagName === 'IFRAME') return;
+        if (MAC) {
+          handleMacSwitchEscalation('Exam window blurred on macOS');
+        }
         if (report('WINDOW_BLUR', 'Exam window lost focus to another application')) {
           checkStrikes('Window lost focus');
         }
-      }, 500);
+      }, MAC ? 15 : 500);
     };
 
     const onFocus = () => {
@@ -213,7 +253,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       }
     };
 
-    const MAC = isMac();
     const mod = (e) => e.ctrlKey || (MAC && e.metaKey);
     const keyStr = (e) => (typeof e?.key === 'string' ? e.key : '');
     const keyOf = (e) => {
@@ -528,9 +567,16 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       multiMon = extended;
     }, 2800);
 
+    const onUnlocked = () => {
+      macSwitchStrikes = 0;
+      macLastSwitchAt = 0;
+      macSwitchLocked = false;
+    };
+
     document.addEventListener('fullscreenchange', onFs);
     document.addEventListener('webkitfullscreenchange', onFs);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('uai:unlock', onUnlocked);
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
     window.addEventListener('pointerdown', tryAutoFullscreen, { passive: true });
@@ -552,6 +598,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       clearInterval(poll);
       clearTimeout(blurTimer);
       clearTimeout(fsDebounce);
+      window.removeEventListener('uai:unlock', onUnlocked);
       window.removeEventListener('pointerdown', tryAutoFullscreen);
       document.removeEventListener('fullscreenchange', onFs);
       document.removeEventListener('webkitfullscreenchange', onFs);

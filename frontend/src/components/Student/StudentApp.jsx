@@ -7,7 +7,7 @@ import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
-import { studentApi, tokens, detectPlatform, detectBrowser } from '../../services/api';
+import { studentApi, tokens, detectPlatform, detectBrowser, isMac } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -129,7 +129,9 @@ export default function StudentApp() {
         `Warning: Your anomaly score reached ${vp}/${vmax}. Stop clicking restricted keys or switching windows.`,
         'error',
       );
-      voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
+      if (isMac()) {
+        voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
+      }
     } else if (vp < 5) {
       lastAnomalyTierRef.current = 0;
     }
@@ -303,7 +305,10 @@ export default function StudentApp() {
       case 'lock':
       case 'locked': applyPatch({ is_locked: true, lock_reason: msg.reason || '' }); voiceAnnouncer.announceQuarantineLock(); break;
       case 'unlock':
-      case 'unlocked': applyPatch({ is_locked: false, lock_reason: '' }); break;
+      case 'unlocked':
+        applyPatch({ is_locked: false, lock_reason: '' });
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('uai:unlock'));
+        break;
       case 'viva_pause':
       case 'pause':
       case 'paused': {
@@ -375,13 +380,20 @@ export default function StudentApp() {
         break;
       case 'blocked_action': {
         const noticeText = msg.detail || 'Restricted shortcut or action is disabled during the exam.';
-        pushProctorToast(noticeText, msg.continuous ? 'error' : 'warn');
+        const warningCount = Number(msg.switch_warning_count || 0);
+        const isSwitchEvent = warningCount > 0 || ['FOREGROUND_APP_CHANGED', 'TAB_SWITCH_ATTEMPT', 'MAC_SWITCH_LIMIT_LOCK'].includes(msg.blocked_event);
+        pushProctorToast(noticeText, (msg.continuous || isSwitchEvent) ? 'error' : 'warn');
         const now = Date.now();
         const bucket = msg.is_function_key ? agentKeyTimesRef.current.fn : agentKeyTimesRef.current.restricted;
         bucket.push(now);
         while (bucket.length && now - bucket[0] > 12000) bucket.shift();
-        if (msg.continuous || bucket.length >= 3) {
-          voiceAnnouncer.announceRestrictedKeyWarning(msg.is_function_key ? 'function' : 'restricted');
+        const clientIsMac = msg.platform === 'macos' || (msg.platform !== 'windows' && msg.platform !== 'linux' && isMac());
+        if (clientIsMac && !msg.agent_spoken) {
+          if (isSwitchEvent) {
+            voiceAnnouncer.speak(noticeText, true, 780);
+          } else if (msg.continuous || bucket.length >= 3) {
+            voiceAnnouncer.announceRestrictedKeyWarning(msg.is_function_key ? 'function' : 'restricted');
+          }
         }
         break;
       }

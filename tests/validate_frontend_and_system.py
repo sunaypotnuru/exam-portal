@@ -13,11 +13,14 @@ def check_react_hooks():
                 filepath = os.path.join(dirpath, f)
                 with open(filepath, 'r', encoding='utf-8') as fh:
                     content = fh.read()
+                # Strip ambient TypeScript `.d.ts` template literals (e.g. reactAmbientDts in main.jsx)
+                scan_content = re.sub(r"declare\s+module\s+['\"][^'\"]+['\"][\s\S]*?\n\}", "", content)
+                scan_content = re.sub(r"(?:export\s+)?declare\s+function\s+[^\n]+", "", scan_content)
                 
                 # Check each hook
                 for hook in HOOKS:
                     # check if hook is called directly e.g. hook(...)
-                    usages = re.findall(r'(?<!React\.)\b' + hook + r'\s*\(', content)
+                    usages = re.findall(r'(?<!React\.)\b' + hook + r'\s*\(', scan_content)
                     if usages:
                         # must be imported or declared
                         import_pattern = r'import\s+[^;]*?\b' + hook + r'\b[^;]*?from\s+[\'\"]react[\'\"]'

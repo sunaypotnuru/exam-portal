@@ -282,11 +282,11 @@ def test_sandbox_isolation(client, stu):
             "files": [{"file_path": "loop.py", "file_content": "while True: pass\n"}]
         },
     )
-    t0 = time.time()
+    t0 = time.monotonic()
     r = client.post(
         "/api/student/run", headers=stu, json={"entry_file": "loop.py"}
     ).json()
-    assert r["exit_code"] != 0 and time.time() - t0 < 45
+    assert r["exit_code"] != 0 and time.monotonic() - t0 < 45
     client.put(
         "/api/student/files",
         headers=stu,
