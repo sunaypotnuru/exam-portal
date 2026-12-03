@@ -2140,38 +2140,37 @@ class Watchdog:
                     status in ("SUBMITTED", "COMPLETED", "FINISHED", "REMOVED")
                 )
                 if is_finished:
+                    self._clean_exit = True
                     if is_evac:
                         print("[AGENT] Workstation evacuation ordered by invigilator — releasing all locks and restrictions.")
                         self.report("AGENT_EVACUATED_CLEANLY", "Emergency evacuation ordered by invigilator; workstation released.")
-                        self._flush_final()
-                        self._write_flag()
-                        self._terminate_kiosk_browser()
                     else:
                         print("[AGENT] Exam submitted / concluded — releasing workstation.")
                         self.report("AGENT_STOPPED_CLEANLY", "Exam finished; agent exiting.")
-                        self._flush_final()
-                        self._write_flag()
-                        time.sleep(2.5)
-                        self._terminate_kiosk_browser()
+                    self._flush_final()
                     self.stop()
+                    self._write_flag()
+                    self._terminate_kiosk_browser()
                     return
                 elif cmd == "vm_blocked" or resp.get("vm_blocked") is True:
+                    self._clean_exit = True
                     print("[AGENT] Virtual machine blocked by examination security policy — releasing workstation.")
                     speak("Virtual machines are not permitted for this examination.")
                     self.report("AGENT_STOPPED_CLEANLY", "Blocked due to virtual machine policy.")
                     self._flush_final()
+                    self.stop()
                     self._write_flag()
                     self._terminate_kiosk_browser()
-                    self.stop()
                     return
                 elif cmd == "remote_blocked" or resp.get("remote_blocked") is True:
+                    self._clean_exit = True
                     print("[AGENT] Remote desktop / screen mirroring blocked by security policy — releasing workstation.")
                     speak("Remote desktop and screen mirroring are prohibited.")
                     self.report("AGENT_STOPPED_CLEANLY", "Blocked due to remote desktop policy.")
                     self._flush_final()
+                    self.stop()
                     self._write_flag()
                     self._terminate_kiosk_browser()
-                    self.stop()
                     return
                 if cmd == "locked" or resp.get("is_locked") is True:
                     if not self._has_announced_lock:
@@ -2210,6 +2209,9 @@ class Watchdog:
                     self._terminate_kiosk_browser()
                     self.stop()
                     return
+                if exc.code == 429:
+                    time.sleep(min(12.0, 2.5 + failures))
+                    continue
                 if exc.code == 401:
                     print("[AGENT] Server rejected agent key. Verify credentials.")
                     time.sleep(10)
@@ -2391,14 +2393,35 @@ class Watchdog:
         now_str = time.strftime("%Y-%m-%d %H:%M:%S")
         fin_token = os.environ.get("UAI_FINISH_TOKEN", "").strip()
         payload = f"{fin_token}|{now_str}" if fin_token else now_str
+        sudo_uid = None
+        sudo_gid = None
+        if os.name != "nt" and getattr(os, "geteuid", lambda: 1)() == 0:
+            su = os.environ.get("SUDO_USER", "").strip()
+            if su and su != "root":
+                try:
+                    import pwd
+                    pw = pwd.getpwnam(su)
+                    sudo_uid, sudo_gid = pw.pw_uid, pw.pw_gid
+                except Exception:
+                    pass
         for d in target_dirs:
             try:
                 os.makedirs(d, mode=0o700, exist_ok=True)
+                if sudo_uid is not None:
+                    try:
+                        os.chown(d, sudo_uid, sudo_gid)
+                    except OSError:
+                        pass
                 for fn in ("finished.flag", f"finished_{self.roll}.flag"):
                     fpath = os.path.join(d, fn)
                     fd_flag = os.open(fpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                     with os.fdopen(fd_flag, "w") as fh:
                         fh.write(payload)
+                    if sudo_uid is not None:
+                        try:
+                            os.chown(fpath, sudo_uid, sudo_gid)
+                        except OSError:
+                            pass
             except OSError:
                 pass
 
@@ -3943,6 +3966,7 @@ class Watchdog:
             pass
 
         _delete_vals(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\RunOnce", ["UAIExamAutoRestore", "UAIExamCrashRecovery"])
+        _delete_vals(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\RunOnce", ["UAIExamAutoRestore", "UAIExamCrashRecovery"])
 
         # Re-enable Windows Shell auto-restart & verify Shell across HKCU and HKLM Winlogon
         for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
@@ -4277,7 +4301,7 @@ class Watchdog:
                 self.stop()
             except Exception:
                 pass
-            if self._sig_exit is not None:
+            if self._sig_exit is not None and not getattr(self, "_clean_exit", False):
                 try:
                     sig_name = signal.Signals(self._sig_exit).name
                 except Exception:
@@ -4492,6 +4516,14 @@ def main() -> None:
                     pname = (p.info.get("name") or "").lower()
                     if pname in _win_rem_procs:
                         return f"{_win_rem_procs[pname]} ({pname})"
+            except Exception:
+                pass
+        else:
+            try:
+                for _pid, _ppid, pname in Watchdog._process_snapshot():
+                    low_p = (pname or "").lower()
+                    if low_p in _win_rem_procs:
+                        return f"{_win_rem_procs[low_p]} ({low_p})"
             except Exception:
                 pass
         return ""

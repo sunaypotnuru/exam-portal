@@ -7,7 +7,7 @@ import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
-import { studentApi, tokens, detectPlatform, detectBrowser, isMac } from '../../services/api';
+import { studentApi, tokens, detectPlatform, detectBrowser } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -129,9 +129,7 @@ export default function StudentApp() {
         `Warning: Your anomaly score reached ${vp}/${vmax}. Stop clicking restricted keys or switching windows.`,
         'error',
       );
-      if (isMac()) {
-        voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
-      }
+      voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
     } else if (vp < 5) {
       lastAnomalyTierRef.current = 0;
     }
@@ -387,8 +385,7 @@ export default function StudentApp() {
         const bucket = msg.is_function_key ? agentKeyTimesRef.current.fn : agentKeyTimesRef.current.restricted;
         bucket.push(now);
         while (bucket.length && now - bucket[0] > 12000) bucket.shift();
-        const clientIsMac = msg.platform === 'macos' || (msg.platform !== 'windows' && msg.platform !== 'linux' && isMac());
-        if (clientIsMac && !msg.agent_spoken) {
+        if (!msg.agent_spoken) {
           if (isSwitchEvent) {
             voiceAnnouncer.speak(noticeText, true, 780);
           } else if (msg.continuous || bucket.length >= 3) {
@@ -480,6 +477,12 @@ export default function StudentApp() {
     return () => { alive = false; };
   }, [state?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.__uaiAgentOnline = !!agentOnline;
+    }
+  }, [agentOnline]);
+
   // Resilient lock reconciliation: if locked, poll state every 5s so dropped WS events never leave student trapped
   useEffect(() => {
     if (!state?.is_locked || !state?.roll_number) return undefined;
@@ -490,6 +493,9 @@ export default function StudentApp() {
           setState(withAnchor(fresh));
           setAgentOnline(!!fresh.agent_online);
           if (fresh.agent_sanitized !== undefined) setAgentSanitized(fresh.agent_sanitized !== false);
+          if (!fresh.is_locked && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('uai:unlock'));
+          }
         }
       }).catch(() => {});
     }, 5000);

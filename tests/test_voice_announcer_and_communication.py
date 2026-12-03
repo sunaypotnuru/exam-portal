@@ -530,3 +530,27 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
     assert r_after.json()["command"] == "continue"
     assert r_after.json()["is_locked"] is False
 
+
+def test_browser_voice_warnings_active_across_all_platforms():
+    """Browser voice warnings (anomaly escalation, restricted keys, fullscreen exit, tab switch) must fire across Windows, Linux, and macOS."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    student_app = (root / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
+    proctor_hook = (root / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
+
+    # StudentApp must not gate blocked_action / anomaly voice warnings on isMac()/clientIsMac
+    assert "if (isMac()) {\n        voiceAnnouncer.announceAnomalyEscalation" not in student_app
+    assert "if (isMac()) { voiceAnnouncer.announceAnomalyEscalation" not in student_app
+    assert "if (!msg.agent_spoken) {" in student_app
+    assert "voiceAnnouncer.announceAnomalyEscalation(vp, vmax);" in student_app
+
+    # useProctoring must not gate restricted key / fullscreen / tab-switch voice warnings strictly to MAC
+    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning" not in proctor_hook
+    assert "if (MAC) voiceAnnouncer.speak(" not in proctor_hook
+    assert "voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
+    assert "voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
+    assert "Warning: Please stay in fullscreen and do not switch windows." in proctor_hook
+    assert "handleMacSwitchEscalation" in proctor_hook
+
+

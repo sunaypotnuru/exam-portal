@@ -480,9 +480,9 @@ BLACKLIST_NAME_PATTERNS = [
     r"teamviewer",
     r"anydesk",
     r"discord",
-    r"obs(?:-studio|\d*)",
+    r"\bobs(?:-studio|\d+)?\b",
     r"vncviewer",
-    r"cursor(?:\s*ai|\s*ide)?",
+    r"\bcursor(?:\s*ai|\s*ide)?\b",
     r"chatgpt",
     r"ollama",
     r"spacedesk",
@@ -601,6 +601,13 @@ def is_blacklisted_posix(name: str, path: str = "") -> bool:
             return False
         if path.startswith("/System/Library/CoreServices/Siri.app/"):
             return False
+        if path.startswith((
+            "/System/Library/Input Methods/CursorUIViewService.app/",
+            "/System/Library/CoreServices/CursorUIViewService.app/",
+            "/System/Library/CoreServices/UserNotificationCenter.app/",
+            "/System/Library/CoreServices/CoreServicesUIAgent.app/",
+        )):
+            return False
     if bundle and (bundle in BLACKLIST_MAC_APPS or bundle in BLACKLIST_POSIX):
         return True
     if bool(({low, base} - {""}) & BLACKLIST_POSIX):
@@ -624,7 +631,7 @@ BlockResult = Optional[Tuple[str, str, str]]  # (event_type, detail, spoken warn
 MAC = {
     "A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "B": 11, "Q": 12, "W": 13,
     "E": 14, "R": 15, "Y": 16, "T": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,
-    "8": 28, "0": 29, "O": 31, "U": 32, "I": 34, "P": 35, "RETURN": 36, "L": 37, "J": 38, "K": 40, "COMMA": 43,
+    "8": 28, "0": 29, "RBRACKET": 30, "O": 31, "U": 32, "LBRACKET": 33, "I": 34, "P": 35, "RETURN": 36, "L": 37, "J": 38, "K": 40, "COMMA": 43,
     "N": 45, "M": 46, "TAB": 48, "SPACE": 49, "GRAVE": 50, "DELETE": 51, "ESC": 53,
     "F17": 64, "F18": 79, "F19": 80, "F20": 90,
     "F5": 96, "F6": 97, "F7": 98, "F3": 99, "F8": 100, "F9": 101, "F11": 103, "F13": 105, "F16": 106, "F14": 107,
@@ -662,7 +669,7 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     if cmd and shift and code in (K["3"], K["4"], K["5"], K["6"]):
         return ("SCREENSHOT_ATTEMPT_BLOCKED", "Cmd+Shift+3/4/5/6 screenshot shortcut blocked", "Screenshots are prohibited.")
     # developer tools
-    if code == K["F12"] or (cmd and opt and code in (K["I"], K["J"], K["C"], K["U"], K["K"])) or (cmd and shift and code in (K["C"], K["J"], K["I"])):
+    if code == K["F12"] or (cmd and opt and code in (K["I"], K["J"], K["C"], K["U"], K["K"], K["M"], K["E"])) or (cmd and shift and code in (K["C"], K["J"], K["I"], K["M"], K["E"], K["P"])):
         return ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
     # Spaces / Mission Control / Launchpad / function keys
     if ctrl and not cmd and code in (K["UP"], K["DOWN"], K["LEFT"], K["RIGHT"]):
@@ -672,13 +679,15 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     # browser navigation / dialogs
     if ctrl and code in (K["TAB"], K["PAGEUP"], K["PAGEDOWN"]):
         return (_BLK, "Ctrl+Tab/PageUp/Down (tab switch) blocked", "Switching tabs is not allowed.")
-    if cmd and code in (K["T"], K["N"], K["Y"]):
-        return (_BLK, "Cmd+T/N/Y blocked", "That shortcut is disabled.")
+    if (cmd and opt and code in (K["LEFT"], K["RIGHT"])) or (cmd and shift and code in (K["LBRACKET"], K["RBRACKET"])):
+        return ("TAB_SWITCH_ATTEMPT", "Cmd+Opt+Arrow / Cmd+Shift+[/] (tab switch) blocked", "Switching tabs is not allowed.")
+    if cmd and code in (K["T"], K["N"], K["Y"], K["D"], K["E"], K["K"]):
+        return (_BLK, "Cmd+T/N/Y/D/E/K blocked", "That shortcut is disabled.")
     if cmd and shift and code in (K["T"], K["N"], K["W"], K["B"], K["M"], K["DELETE"], K["FWD_DEL"]):
         return (_BLK, "Cmd+Shift+browser shortcut blocked", "That shortcut is disabled.")
     if cmd and code in _MAC_DIGITS:
         return (_BLK, "Cmd+number tab switch blocked", "Switching tabs is not allowed.")
-    if cmd and code in (K["L"], K["R"], K["O"], K["P"], K["J"], K["COMMA"]) and not opt:
+    if cmd and code in (K["L"], K["R"], K["O"], K["P"], K["J"], K["COMMA"]):
         return (_BLK, "Cmd+browser dialog blocked", "Dialog shortcut is disabled.")
     if cmd and code == K["S"] and not opt:
         if browser_fg:
@@ -745,9 +754,9 @@ def linux_key_policy(code: int, ctrl: bool, shift: bool, alt: bool, meta: bool, 
         return (_BLK, "Ctrl+PageUp/Down blocked", "Switching tabs is not allowed.")
     if ctrl and code in LX_DIGITS:
         return (_BLK, "Ctrl+number tab switch blocked", "Switching tabs is not allowed.")
-    if ctrl and shift and code in (K["DELETE"], K["B"], K["O"], K["Y"], K["T"], K["N"], K["W"], K["M"]):
+    if ctrl and shift and code in (K["DELETE"], K["B"], K["O"], K["Y"], K["T"], K["N"], K["W"], K["M"], K["E"]):
         return (_BLK, "Ctrl+Shift browser shortcut blocked", "That shortcut is disabled.")
-    if ctrl and code in (K["T"], K["N"], K["W"], K["Q"], K["L"]):
+    if ctrl and code in (K["T"], K["N"], K["W"], K["Q"], K["L"], K["K"], K["E"], K["D"], K["F4"]):
         return (_BLK, "Ctrl browser shortcut blocked", "That shortcut is disabled.")
     if ctrl and code == K["S"]:
         if browser_fg:
@@ -974,23 +983,26 @@ def _euid() -> int:
 
 def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool = True, input_data: Any = None) -> Tuple[int, str]:
     """Run a helper command; never raises. When root, desktop tools run as the logged-in user."""
-    if as_user and _euid() == 0 and os.environ.get("SUDO_USER") and os.environ["SUDO_USER"] != "root":
-        sudo_user = os.environ["SUDO_USER"]
-        user_home = os.path.expanduser(f"~{sudo_user}")
-        env_pairs = [f"HOME={user_home}"] + [
-            f"{k}={os.environ[k]}"
-            for k in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
-            if os.environ.get(k)
-        ]
-        if IS_MAC:
-            try:
-                import pwd
-                uid = str(pwd.getpwnam(sudo_user).pw_uid)
-                cmd = ["launchctl", "asuser", uid, "sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
-            except Exception:
+    if as_user and _euid() == 0:
+        sudo_user = (os.environ.get("SUDO_USER") or "").strip()
+        if (not sudo_user or sudo_user == "root") and IS_MAC:
+            sudo_user = _mac_console_user() or ""
+        if sudo_user and sudo_user != "root":
+            user_home = os.path.expanduser(f"~{sudo_user}")
+            env_pairs = [f"HOME={user_home}"] + [
+                f"{k}={os.environ[k]}"
+                for k in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+                if os.environ.get(k)
+            ]
+            if IS_MAC:
+                try:
+                    import pwd
+                    uid = str(pwd.getpwnam(sudo_user).pw_uid)
+                    cmd = ["launchctl", "asuser", uid, "sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+                except Exception:
+                    cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+            else:
                 cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
-        else:
-            cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
     try:
         kwargs: Dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "timeout": timeout}
         if input_data is not None:
@@ -2174,8 +2186,21 @@ class MacEventTap:
                     cg.CGEventTapEnable(self._tap, True)
                     return event
                 if etype == self.EVENT_SYSTEM_DEFINED:
-                    self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
-                    return None
+                    try:
+                        objc, msg_addr = _mac_objc_runtime()
+                        cls_nsevent = objc.objc_getClass(b"NSEvent")
+                        sel_with_cg = objc.sel_registerName(b"eventWithCGEvent:")
+                        sel_subtype = objc.sel_registerName(b"subtype")
+                        fn_ev = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+                        fn_sub = ctypes.CFUNCTYPE(ctypes.c_short, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+                        ns_ev = fn_ev(cls_nsevent, sel_with_cg, event) if cls_nsevent else None
+                        subtype = int(fn_sub(ns_ev, sel_subtype)) if ns_ev else 8
+                    except Exception:
+                        subtype = 8
+                    if subtype == 8:
+                        self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
+                        return None
+                    return event
                 if etype in (self.EVENT_SWIPE, self.EVENT_MAGNIFY):
                     self._block_q.put(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Warning: Trackpad swipe switching is prohibited during the exam."))
                     return None
@@ -2465,6 +2490,9 @@ def _make_watchdog_class():
             self._mac_switch_strikes: int = 0
             self._mac_switch_last_ts: float = 0.0
             self._mac_switch_locked: bool = False
+            self._mac_browser_seen: bool = False
+            self._mac_grace_deadline: float = time.monotonic() + 12.0
+            self._last_chrome_win_check_ts: float = 0.0
             self._last_clip_async_ts: float = 0.0
             self._mac_bt_orig: Optional[int] = None
             self._mac_bt_had_hid: bool = False
@@ -2579,7 +2607,7 @@ def _make_watchdog_class():
             warn_text = res[2] if len(res) > 2 else ""
             if IS_MAC and (
                 res[0] == "TAB_SWITCH_ATTEMPT"
-                or any(tok in (warn_text or "").lower() for tok in ("switch", "desktop", "hiding or closing", "quitting"))
+                or any(tok in (warn_text or "").lower() for tok in ("switch", "desktop", "hiding or closing", "quitting", "full screen"))
             ):
                 self.clear_clipboard_async()
                 self._record_mac_switch_strike("shortcut", res[1], process="keyboard", event_type=res[0])
@@ -2791,11 +2819,26 @@ def _make_watchdog_class():
                         _run(["wmctrl", "-i", "-a", target], as_user=True)
                         _run(["wmctrl", "-i", "-r", target, "-b", "add,fullscreen,maximized_vert,maximized_horz"], as_user=True)
 
+        def _mac_fg_armed(self) -> bool:
+            if self._mac_browser_seen:
+                return True
+            if time.monotonic() >= getattr(self, "_mac_grace_deadline", 0.0):
+                self._mac_browser_seen = True
+                return True
+            return False
+
         def _close_blacklisted_browser_windows(self) -> None:
             """Close extra Chrome windows outside the designated exam kiosk window."""
             if IS_MAC:
+                if not self._mac_fg_armed():
+                    return
+                now = time.monotonic()
+                if now - getattr(self, "_last_chrome_win_check_ts", 0.0) < 2.5:
+                    return
+                self._last_chrome_win_check_ts = now
                 srv_host = (self._server_host or "").split(":")[0].replace('"', "")
                 script = f'''
+                set closedTitle to ""
                 tell application "System Events"
                     if exists (processes where name is "Google Chrome") then
                         tell application "Google Chrome"
@@ -2820,14 +2863,19 @@ def _make_watchdog_class():
                                     set isExam to true
                                 end if
                                 if not isExam then
+                                    set closedTitle to wt
                                     close w
                                 end if
                             end repeat
                         end tell
                     end if
                 end tell
+                return closedTitle
                 '''
-                _run(["osascript", "-e", script], timeout=3)
+                rc, out = _run(["osascript", "-e", script], timeout=3)
+                if rc == 0 and out.strip():
+                    self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {out.strip()[:60]}", throttle_s=5, process="google chrome")
+                    self._speak("Secondary browser window closed.")
             elif self._fg_supported:
                 _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chrome"], as_user=True)
                 if _rc == 0 and ids.strip():
@@ -2906,6 +2954,8 @@ def _make_watchdog_class():
             if name in FOREGROUND_OK:
                 return
             if IS_MAC:
+                if not self._mac_fg_armed():
+                    return
                 _mac_instant_activate()
                 self.clear_clipboard_async()
                 self._record_mac_switch_strike("foreground_poll", f"'{name}' came to foreground ({title[:80]})", process=name)
@@ -2918,24 +2968,26 @@ def _make_watchdog_class():
         def _fast_foreground_loop(self) -> None:
             """High-frequency thread (2ms on macOS) for immediate snapback and 3-warning switch escalation."""
             mc_tick = 0
+            _MAC_SAFE_OVERLAY_BUNDLES = (
+                "com.apple.loginwindow",
+                "com.apple.SecurityAgent",
+                "com.apple.UserNotificationCenter",
+                "com.apple.CoreServicesUIAgent",
+            )
             while self.running:
                 try:
                     if IS_MAC:
                         bid = _mac_frontmost_bundle_id()
-                        if bid and bid != "com.google.Chrome":
-                            if bid not in ("com.apple.loginwindow", "com.apple.SecurityAgent"):
-                                _mac_instant_activate()
-                                self.clear_clipboard_async()
-                                self._record_mac_switch_strike(
-                                    "app_switch",
-                                    f"Window/tab switch blocked; snapped back to Chrome ({bid})",
-                                    process=bid,
-                                )
-                        else:
+                        if bid == "com.google.Chrome":
+                            self._fg_name = "google chrome"
+                            if not self._mac_browser_seen and _mac_chrome_window_visible() is not False:
+                                self._mac_browser_seen = True
                             mc_tick += 1
                             if mc_tick >= 10:
                                 mc_tick = 0
-                                if _mac_mission_control_active():
+                                if not self._mac_fg_armed():
+                                    pass
+                                elif _mac_mission_control_active():
                                     _mac_instant_activate()
                                     self.clear_clipboard_async()
                                     self._record_mac_switch_strike(
@@ -2953,6 +3005,17 @@ def _make_watchdog_class():
                                         process="com.google.Chrome",
                                         event_type="WINDOW_MINIMIZED",
                                     )
+                        elif bid:
+                            if self._mac_browser_seen:
+                                self._fg_name = bid.lower()
+                            if bid not in _MAC_SAFE_OVERLAY_BUNDLES and self._mac_fg_armed():
+                                _mac_instant_activate()
+                                self.clear_clipboard_async()
+                                self._record_mac_switch_strike(
+                                    "app_switch",
+                                    f"Window/tab switch blocked; snapped back to Chrome ({bid})",
+                                    process=bid,
+                                )
                         time.sleep(0.002)
                         continue
                     elif self._fg_supported:
@@ -3070,13 +3133,14 @@ def _make_watchdog_class():
                             self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device detected: {vcam}", throttle_s=120)
                         hosts_tamper = detect_hosts_tampering(self._server_host)
                         if hosts_tamper:
-                            self.report("HOSTS_TAMPERING_DETECTED", hosts_tamper, throttle_s=120)
+                            self.report("HOSTS_FILE_TAMPERED", hosts_tamper, throttle_s=120)
                         if IS_MAC:
                             try:
                                 as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
                                 as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
                                 if not as_lib.AXIsProcessTrusted():
                                     self.report("ACCESSIBILITY_REVOKED", "macOS Accessibility permission was revoked during the exam; closing kiosk.", throttle_s=30)
+                                    self._flush_final()
                                     self.running = False
                                     break
                             except Exception:
@@ -3556,6 +3620,10 @@ def restore_posix_dock_state(state_dir: str) -> bool:
             with open(bt_file, encoding="utf-8") as bfh:
                 bdata = json.load(bfh)
             if IS_MAC and bdata.get("controller_power") == 1:
+                if _euid() == 0:
+                    _run(["defaults", "write", "/Library/Preferences/com.apple.Bluetooth", "ControllerPowerState", "-int", "1"])
+                    if _have("blueutil"):
+                        _run(["blueutil", "-p", "1"], as_user=True)
                 _mac_bluetooth_power_set(1)
             os.unlink(bt_file)
         except Exception:

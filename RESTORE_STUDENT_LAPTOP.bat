@@ -20,13 +20,16 @@ color 0a
 :: =============================================================================
 
 set "SILENT=0"
+set "NO_PAUSE=0"
 set "RESTART_EXP=1"
 set "KILL_AGENT=1"
 set "IS_ELEV=0"
 for %%A in (%*) do (
-    if /i "%%~A"=="--silent" set "SILENT=1"
-    if /i "%%~A"=="/silent" set "SILENT=1"
-    if /i "%%~A"=="-s" set "SILENT=1"
+    if /i "%%~A"=="--silent" (set "SILENT=1" & set "NO_PAUSE=1")
+    if /i "%%~A"=="/silent" (set "SILENT=1" & set "NO_PAUSE=1")
+    if /i "%%~A"=="-s" (set "SILENT=1" & set "NO_PAUSE=1")
+    if /i "%%~A"=="--crash-recovery" (set "NO_PAUSE=1" & set "RESTART_EXP=1")
+    if /i "%%~A"=="--no-pause" set "NO_PAUSE=1"
     if /i "%%~A"=="--restart-explorer" set "RESTART_EXP=1"
     if /i "%%~A"=="/restart-explorer" set "RESTART_EXP=1"
     if /i "%%~A"=="--no-restart-explorer" set "RESTART_EXP=0"
@@ -410,7 +413,7 @@ set "DEFER_PURGE_STATEDIR=0"
 set "DEFER_PURGE_UAIEXAM=0"
 if "%KILL_AGENT%"=="1" (
     powershell -NoProfile -Command "Remove-Item -Path (Join-Path $env:USERPROFILE '.uai_exam\finished*.flag') -Force -ErrorAction SilentlyContinue" >nul 2>&1
-    if exist "%ProgramData%\UAIExam" (
+    if "%IS_ADMIN%"=="1" if exist "%ProgramData%\UAIExam" (
         echo "%~dp0" | findstr /i "UAIExam" >nul
         if errorlevel 1 (
             rmdir /s /q "%ProgramData%\UAIExam" >nul 2>&1
@@ -419,7 +422,7 @@ if "%KILL_AGENT%"=="1" (
         )
     )
 )
-if "%KILL_AGENT%"=="1" if exist "%ProgramData%\ExamProctor" (
+if "%KILL_AGENT%"=="1" if "%IS_ADMIN%"=="1" if exist "%ProgramData%\ExamProctor" (
     echo "%~dp0" | findstr /i "ExamProctor" >nul
     if errorlevel 1 (
         rmdir /s /q "%ProgramData%\ExamProctor" >nul 2>&1
@@ -451,7 +454,7 @@ if "!RESTART_EXP!"=="1" powershell -NoProfile -Command "Start-Sleep -Millisecond
 if "!DEFER_PURGE_STATEDIR!"=="1" start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'ExamProctor') -Recurse -Force -ErrorAction SilentlyContinue"
 if "!DEFER_PURGE_UAIEXAM!"=="1" start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath (Join-Path $env:ProgramData 'UAIExam') -Recurse -Force -ErrorAction SilentlyContinue"
 
-if "%SILENT%"=="1" exit /b 0
+if "%NO_PAUSE%"=="1" exit /b 0
 
 echo.
 echo ===============================================================================

@@ -74,6 +74,7 @@ from config import (
     MAX_FILES_PER_WORKSPACE,
     PROJECT_ROOT,
     REACT_DIST_DIR,
+    REQUIRE_AGENT_DEFAULT,
     SERVER_HOST,
     SERVER_PORT,
     STUDENT_TOKEN_HOURS,
@@ -3031,6 +3032,8 @@ def public_platforms():
 def _is_raw_agent_source_blocked(ua: str, target_override: str = "") -> Optional[str]:
     low = (ua or "").strip().lower()
     if low == "testclient" and os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    if low in ("uaiexamlauncher/macos", "uaiexamlauncher/linux") and not target_override:
         return None
     if not low or any(
         tok in low

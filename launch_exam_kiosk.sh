@@ -116,7 +116,10 @@ if [ -z "$PY" ]; then
         if _try_python "$cand_path"; then PY="$cand_path"; break; fi
     done
 fi
-if [ -z "$PY" ]; then
+command -v curl >/dev/null 2>&1 || fail "curl is required but was not found."
+
+_require_python() {
+    if [ -n "$PY" ]; then return 0; fi
     if [ "$PLATFORM" = "macos" ]; then
         if ! xcode-select -p >/dev/null 2>&1; then
             fail "Python 3.8+ is required (stock /usr/bin/python3 triggers an Xcode Command Line Tools installer). Run:  xcode-select --install   (or install from https://www.python.org/downloads/macos/) and run this launcher again."
@@ -124,8 +127,27 @@ if [ -z "$PY" ]; then
         fail "Python 3.8+ is required. Install it with:  xcode-select --install   (or from python.org), then run this launcher again."
     fi
     fail "Python 3.8+ is required. Install it (e.g. 'sudo apt install python3') and run this launcher again."
-fi
-command -v curl >/dev/null 2>&1 || fail "curl is required but was not found."
+}
+
+_json_get() {
+    local field="$1"
+    if [ -n "$PY" ]; then
+        "$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); v=d.get(sys.argv[1],""); print("0" if v is False else ("1" if v is True else ("" if v is None else v)))' "$field" 2>/dev/null
+    elif [ "$PLATFORM" = "macos" ] && command -v osascript >/dev/null 2>&1; then
+        local payload; payload="$(cat)"
+        UAI_JSON="$payload" UAI_KEY="$field" osascript -l JavaScript -e 'ObjC.import("stdlib"); var s = ObjC.unwrap($.getenv("UAI_JSON")); var k = ObjC.unwrap($.getenv("UAI_KEY")); var d = JSON.parse(s); var v = d[k]; if (v === false) "0"; else if (v === true) "1"; else if (v == null) ""; else String(v);' 2>/dev/null
+    fi
+}
+
+_json_reg_body() {
+    if [ -n "$PY" ]; then
+        "$PY" -c 'import json,os; print(json.dumps({"exam_lab_id": os.environ["LAB_ID"], "entry_password": os.environ["ENTRY_PW"], "roll_number": os.environ["ROLL"], "vm_hint": os.environ.get("VM_HINT", "")}))'
+    elif [ "$PLATFORM" = "macos" ] && command -v osascript >/dev/null 2>&1; then
+        osascript -l JavaScript -e 'ObjC.import("stdlib"); var g=function(k){return ObjC.unwrap($.getenv(k)||$(""));}; JSON.stringify({exam_lab_id:g("LAB_ID"),entry_password:g("ENTRY_PW"),roll_number:g("ROLL"),vm_hint:g("VM_HINT")});' 2>/dev/null
+    else
+        _require_python
+    fi
+}
 
 STATE_DIR="$REAL_HOME/.uai_exam"
 PROFILE_DIR="$STATE_DIR/kiosk_profile"
@@ -189,6 +211,7 @@ _try_bin() {
     fi
     return 1
 }
+LOCAL_BIN_SEEN=0
 for cand_bin in \
     "$HERE/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" \
     "$HERE/exam_proctor_agent_darwin_${HOST_ARCH}" \
@@ -198,19 +221,27 @@ for cand_bin in \
     "$HERE/exam_proctor_agent_${PLATFORM}" \
     "$HERE/client_agent/dist/exam_proctor_agent_${PLATFORM}"; do
     if [ -f "$cand_bin" ]; then
+        LOCAL_BIN_SEEN=1
         _try_bin "$cand_bin" && break || true
     fi
 done
-if [ -z "$AGENT_BIN" ] && curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
-    chmod 755 "$BIN_CANDIDATE"
-    [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
-    if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then
-        AGENT_BIN="$BIN_CANDIDATE"
-    else
-        rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+if [ -z "$AGENT_BIN" ]; then
+    if curlx "${SERVER_URL}api/kiosk/agent/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
+        chmod 755 "$BIN_CANDIDATE"
+        [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+        if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then AGENT_BIN="$BIN_CANDIDATE"; else rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true; fi
+    elif [ "$LOCAL_BIN_SEEN" -eq 0 ] && curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
+        chmod 755 "$BIN_CANDIDATE"
+        [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+        if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then
+            AGENT_BIN="$BIN_CANDIDATE"
+        else
+            rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true
+        fi
     fi
 fi
 if [ -z "$AGENT_BIN" ]; then
+    _require_python
     rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true
     for f in proctor_agent.py proctor_agent_posix.py; do
         if [ -f "$HERE/$f" ]; then
@@ -309,7 +340,7 @@ if [ -z "$AGENT_KEY" ]; then
         TRIES=$((TRIES + 1))
         ENTRY_PW=""
         printf 'Exam entry password (announced by invigilator): '; read -r -s ENTRY_PW || true; echo
-        BODY="$(LAB_ID="$LAB_ID" ENTRY_PW="$ENTRY_PW" ROLL="$ROLL" VM_HINT="$VM_HINT" "$PY" -c 'import json,os; print(json.dumps({"exam_lab_id": os.environ["LAB_ID"], "entry_password": os.environ["ENTRY_PW"], "roll_number": os.environ["ROLL"], "vm_hint": os.environ.get("VM_HINT", "")}))')"
+        BODY="$(LAB_ID="$LAB_ID" ENTRY_PW="$ENTRY_PW" ROLL="$ROLL" VM_HINT="$VM_HINT" _json_reg_body)"
         ENTRY_PW=""
         REG_CODE="000"
         REG_BODY=""
@@ -322,11 +353,11 @@ if [ -z "$AGENT_KEY" ]; then
         REG_CODE="$(printf '%s' "$REG_RESP" | tail -n1)"
         REG_BODY="$(printf '%s' "$REG_RESP" | sed '$d')"
         if [ "$REG_CODE" = "200" ] && [ -n "$REG_BODY" ]; then
-            SLOT_ID="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["slot_id"])' <<<"$REG_BODY" 2>/dev/null)"
-            AGENT_KEY="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["agent_key"])' <<<"$REG_BODY" 2>/dev/null)"
-            ROLL="$("$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["roll_number"])' <<<"$REG_BODY" 2>/dev/null)"
+            SLOT_ID="$(_json_get "slot_id" <<<"$REG_BODY" 2>/dev/null)"
+            AGENT_KEY="$(_json_get "agent_key" <<<"$REG_BODY" 2>/dev/null)"
+            ROLL="$(_json_get "roll_number" <<<"$REG_BODY" 2>/dev/null)"
         elif [ "$REG_CODE" = "403" ]; then
-            ERR_DETAIL="$("$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("detail",""))' <<<"$REG_BODY" 2>/dev/null || true)"
+            ERR_DETAIL="$(_json_get "detail" <<<"$REG_BODY" 2>/dev/null || true)"
             if printf '%s' "$ERR_DETAIL" | grep -qi "virtual machine"; then
                 fail "$ERR_DETAIL"
             fi
@@ -344,7 +375,8 @@ if [ -n "$VM_HINT" ]; then
     if [ -n "$SLOT_ID" ]; then
         VM_POL="$(curlx --max-time 5 "${SERVER_URL}api/public/vm-policy?slot_id=${SLOT_ID}" 2>/dev/null || true)"
         if [ -n "$VM_POL" ]; then
-            BLOCK_VM="$("$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); print("0" if d.get("block_vm") is False else "1")' <<<"$VM_POL" 2>/dev/null || echo "1")"
+            BLOCK_VM="$(_json_get "block_vm" <<<"$VM_POL" 2>/dev/null || echo "1")"
+            [ "$BLOCK_VM" = "0" ] || BLOCK_VM="1"
         fi
     fi
     if [ "$BLOCK_VM" = "1" ]; then
@@ -352,7 +384,12 @@ if [ -n "$VM_HINT" ]; then
     fi
 fi
 
-UAI_FINISH_TOKEN="$("$PY" -c 'import secrets; print(secrets.token_hex(16))' 2>/dev/null || echo "FIN_$(date +%s)_$$")"
+if [ -n "$PY" ]; then
+    UAI_FINISH_TOKEN="$("$PY" -c 'import secrets; print(secrets.token_hex(16))' 2>/dev/null || true)"
+else
+    UAI_FINISH_TOKEN=""
+fi
+[ -n "$UAI_FINISH_TOKEN" ] || UAI_FINISH_TOKEN="$(openssl rand -hex 16 2>/dev/null || od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n' || echo "FIN_$(date +%s)_$$")"
 export UAI_FINISH_TOKEN
 FLAG="$STATE_DIR/finished_${ROLL}.flag"
 rm -f "$FLAG" "$STATE_DIR"/finished*.flag /tmp/uai_exam/finished*.flag "$HOME/.uai_exam"/finished*.flag >/dev/null 2>&1 || true
@@ -542,6 +579,37 @@ if [ "$PLATFORM" = "macos" ]; then
     echo "[SECURITY] Accessibility permission verified."
 fi
 
+# ---- 10. kiosk browser prep (on macOS, raise Chrome first so agent 2ms guard never penalises launch) ----
+trap '' INT TSTP QUIT   # prevent background Ctrl+C / Ctrl+Z aborts once the kiosk exam starts
+KIOSK_URL="${SERVER_URL}?kiosk=1&lab=${LAB_ID}&roll=${ROLL}"
+rm -rf "$PROFILE_DIR" >/dev/null 2>&1
+run_as_user mkdir -p "$PROFILE_DIR" 2>/dev/null || mkdir -p "$PROFILE_DIR"
+EXTRA_FLAGS=""
+[ "$PLATFORM" = "macos" ] && EXTRA_FLAGS="--use-mock-keychain --password-store=basic"
+[ "$PLATFORM" = "linux" ] && EXTRA_FLAGS="--password-store=basic ${DISPLAY:+--ozone-platform=x11}"
+[ "$PLATFORM" = "linux" ] && [ -z "${DISPLAY:-}" ] && EXTRA_FLAGS="--password-store=basic --ozone-platform-hint=auto"
+
+_launch_chrome() {
+    # shellcheck disable=SC2086
+    run_as_user "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --disable-extensions \
+        --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
+        --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
+        --autoplay-policy=no-user-gesture-required \
+        --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
+        --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
+        --disable-component-update $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
+    BROWSER_PID=$!
+}
+
+PRELAUNCHED_BROWSER=0
+if [ "$PLATFORM" = "macos" ]; then
+    echo "[KIOSK] Launching locked examination display..."
+    STARTED="$(date +%s)"
+    _launch_chrome
+    PRELAUNCHED_BROWSER=1
+    sleep 2
+fi
+
 echo "[AGENT] Initializing proctoring agent and keyboard lock..."
 CA_ARGS=()
 case "$SERVER_URL" in
@@ -583,30 +651,16 @@ if ! kill -0 "$AGENT_PID" 2>/dev/null; then
     fail "The security agent could not start. Call the invigilator."
 fi
 
-# ---- 10. kiosk browser loop ----------------------------------------------------------------------------------------
-trap '' INT TSTP QUIT   # prevent background Ctrl+C / Ctrl+Z aborts once the kiosk exam loop starts
 EXAM_LAUNCHED=1
-KIOSK_URL="${SERVER_URL}?kiosk=1&lab=${LAB_ID}&roll=${ROLL}"
-rm -rf "$PROFILE_DIR" >/dev/null 2>&1
-run_as_user mkdir -p "$PROFILE_DIR" 2>/dev/null || mkdir -p "$PROFILE_DIR"
-EXTRA_FLAGS=""
-[ "$PLATFORM" = "macos" ] && EXTRA_FLAGS="--use-mock-keychain --password-store=basic"
-[ "$PLATFORM" = "linux" ] && EXTRA_FLAGS="--password-store=basic ${DISPLAY:+--ozone-platform=x11}"
-[ "$PLATFORM" = "linux" ] && [ -z "${DISPLAY:-}" ] && EXTRA_FLAGS="--password-store=basic --ozone-platform-hint=auto"
-
 FAST_FAILS=0
 while :; do
-    echo "[KIOSK] Launching locked examination display..."
-    STARTED="$(date +%s)"
-    # shellcheck disable=SC2086
-    run_as_user "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --disable-extensions \
-        --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
-        --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
-        --autoplay-policy=no-user-gesture-required \
-        --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
-        --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
-        --disable-component-update $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
-    BROWSER_PID=$!
+    if [ "$PRELAUNCHED_BROWSER" -eq 1 ]; then
+        PRELAUNCHED_BROWSER=0
+    else
+        echo "[KIOSK] Launching locked examination display..."
+        STARTED="$(date +%s)"
+        _launch_chrome
+    fi
     while kill -0 "$BROWSER_PID" 2>/dev/null; do
         if has_valid_finish_flag || ! kill -0 "$AGENT_PID" 2>/dev/null; then
             kill "$BROWSER_PID" >/dev/null 2>&1

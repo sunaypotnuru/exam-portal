@@ -29,6 +29,7 @@ export default function LockdownOverlay({ state, isFullscreen, connected, discon
       const res = await studentApi.unlock(unlockPw.trim());
       setShowUnlockModal(false);
       setUnlockPw('');
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('uai:unlock'));
       if (onUnlocked) {
         onUnlocked(res.candidate);
       }

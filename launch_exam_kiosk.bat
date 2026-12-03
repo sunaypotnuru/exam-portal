@@ -20,7 +20,7 @@ if "%LAB_ID:~0,2%"=="__" set "LAB_ID="
 if "%ROLL:~0,2%"=="__" set "ROLL="
 if "%SLOT_ID:~0,2%"=="__" set "SLOT_ID="
 if "%AGENT_KEY:~0,2%"=="__" set "AGENT_KEY="
-if not "%~1"=="" set "SERVER_URL=%~1"
+if not "%~1"=="" if /i not "%~1"=="--elevated" set "SERVER_URL=%~1"
 if /i not "%SERVER_URL:~0,7%"=="http://" if /i not "%SERVER_URL:~0,8%"=="https://" set "SERVER_URL=http://%SERVER_URL%"
 if not "%SERVER_URL:~-1%"=="/" set "SERVER_URL=%SERVER_URL%/"
 
@@ -155,10 +155,10 @@ if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
 set "AGENT_EXE_PATH=%STATE_DIR%\exam_proctor_agent.exe"
 if exist "%AGENT_EXE_PATH%" for %%F in ("%AGENT_EXE_PATH%") do if %%~zF gtr 1000000 set "AGENT_CMD="%AGENT_EXE_PATH%""
 if not defined AGENT_CMD if exist "%~dp0proctor_agent.py" (
-    where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0proctor_agent.py""
+    python -c "import sys" >nul 2>&1 && set "AGENT_CMD=python "%~dp0proctor_agent.py""
 )
 if not defined AGENT_CMD if exist "%~dp0client_agent\proctor_agent.py" (
-    where python >nul 2>&1 && set "AGENT_CMD=python "%~dp0client_agent\proctor_agent.py""
+    python -c "import sys" >nul 2>&1 && set "AGENT_CMD=python "%~dp0client_agent\proctor_agent.py""
 )
 if not defined AGENT_CMD (
     echo [ERROR] The Exam Proctor Agent binary could not be verified.
@@ -420,14 +420,13 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
 :: System Lockdown: Task Manager, Lock Workstation, Change Password, Regedit, Switch User, Logoff (HKLM, HKCU, HKU)
 :: Set a fail-safe RunOnce key: if laptop crashes or powers off, Windows automatically restores upon next login
 if exist "%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat" (
-    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat\" --silent\""
+    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%ProgramData%\UAIExam\RESTORE_STUDENT_LAPTOP.bat\" --crash-recovery\""
 ) else if exist "%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat" (
-    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat\" --silent\""
+    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%STATE_DIR%\RESTORE_STUDENT_LAPTOP.bat\" --crash-recovery\""
 ) else (
-    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --silent\""
+    set "CRASH_RESTORE_CMD=cmd.exe /c \"\"%~dp0RESTORE_STUDENT_LAPTOP.bat\" --crash-recovery\""
 )
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "!CRASH_RESTORE_CMD!" /f >nul 2>&1
-reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v UAIExamCrashRecovery /t REG_SZ /d "!CRASH_RESTORE_CMD!" /f >nul 2>&1
 
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskMgr /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f >nul 2>&1
@@ -982,8 +981,7 @@ if exist "%USERPROFILE%\.uai_exam\finished*.flag" del /f /q "%USERPROFILE%\.uai_
 :: Clean up extracted files, downloaded ZIPs, and extracted folder (safe guard: never touch development repository or error preserve mode)
 if "%PRESERVE_INSTALLER%"=="1" goto :preserve_end
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
-    set "SELF_BAT=%~f0"
-    set "FOLDER=%~dp0"
+    set "FOLDER=!SELF_DIR!"
     if "!FOLDER:~-1!"=="\" set "FOLDER=!FOLDER:~0,-1!"
     set "SELF_FOLDER=!FOLDER!"
     set "PARENT_FOLDER="

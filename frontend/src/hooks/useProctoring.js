@@ -102,7 +102,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           fnKeyHits.shift();
         }
         if (fnKeyHits.length >= 3) {
-          if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function');
+          voiceAnnouncer.announceRestrictedKeyWarning('function');
           blocked(
             'Warning: Repeated functional key presses detected. Functional keys are restricted during the exam.',
             'fn_continuous',
@@ -118,7 +118,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         restrictedKeyHits.shift();
       }
       if (restrictedKeyHits.length >= 3) {
-        if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('restricted');
+        voiceAnnouncer.announceRestrictedKeyWarning('restricted');
         blocked(
           'Warning: Repeated restricted key attempts detected during the exam.',
           'restricted_continuous',
@@ -172,7 +172,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         const stillNotFs = !(document.fullscreenElement || document.webkitFullscreenElement);
         if (stillNotFs) {
           if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(false);
-          if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);
+          voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);
           report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
         }
       }, 1200);
@@ -210,7 +210,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       if (document.hidden) {
         tabHiddenAt = Date.now();
         if (MAC) {
-          handleMacSwitchEscalation('Exam tab hidden on macOS');
+          if (typeof window === 'undefined' || !window.__uaiAgentOnline) {
+            handleMacSwitchEscalation('Exam tab hidden on macOS');
+          }
+        } else {
+          voiceAnnouncer.speak("Warning: Please don't try to switch any tab.", true);
         }
         if (report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)')) {
           checkStrikes('Tab switched away');
@@ -233,7 +237,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       blurTimer = setTimeout(() => {
         if (document.hasFocus() || document.hidden || document.activeElement?.tagName === 'IFRAME') return;
         if (MAC) {
-          handleMacSwitchEscalation('Exam window blurred on macOS');
+          if (typeof window === 'undefined' || !window.__uaiAgentOnline) {
+            handleMacSwitchEscalation('Exam window blurred on macOS');
+          }
+        } else {
+          voiceAnnouncer.speak("Warning: Please don't try to switch tabs or leave the exam window.", true);
         }
         if (report('WINDOW_BLUR', 'Exam window lost focus to another application')) {
           checkStrikes('Window lost focus');

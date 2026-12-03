@@ -20,6 +20,10 @@ os.environ["DB_BACKEND"] = "sqlite"
 os.environ["SQLITE_PATH"] = os.path.join(_TMP, "test.sqlite3")
 os.environ["EXAM_DATA_DIR"] = os.path.join(_TMP, "data")
 os.environ["SEED_DEMO_DATA"] = "true"
+if os.environ.get("SUPER_ADMIN_EMAIL"):
+    os.environ.setdefault("TEST_ADMIN_EMAIL", os.environ["SUPER_ADMIN_EMAIL"])
+if os.environ.get("SUPER_ADMIN_PASSWORD"):
+    os.environ.setdefault("TEST_ADMIN_PASSWORD", os.environ["SUPER_ADMIN_PASSWORD"])
 os.environ["SUPER_ADMIN_PASSWORD"] = "TestAdmin#2026"  # isolated test DB only
 os.environ["SUPER_ADMIN_EMAIL"] = "admin@example.test"
 os.environ["REQUIRE_AGENT_DEFAULT"] = (

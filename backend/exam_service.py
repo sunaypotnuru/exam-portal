@@ -223,6 +223,7 @@ _NOTIFY_BLOCKED_EVENTS = frozenset(
         "CONTEXT_MENU",
         "DEVTOOLS_ATTEMPT",
         "SCREENSHOT_ATTEMPT",
+        "SCREENSHOT_ATTEMPT_BLOCKED",
         "TASK_MANAGER_ATTEMPT",
         "PRINT_ATTEMPT",
     }
@@ -352,6 +353,16 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
         0,
         "Keyboard lock is not active on this workstation",
     ),
+    "KEYBOARD_HOOK_FAILED": ("HIGH", 0, "Keyboard hook failed to install on workstation"),
+    "SCREENSHOT_ATTEMPT": ("MEDIUM", 1, "Screenshot shortcut attempted in browser"),
+    "BLACKLISTED_WINDOW_DETECTED": ("HIGH", 2, "Prohibited application window title detected"),
+    "VIRTUAL_DESKTOP_SWITCH_DETECTED": ("HIGH", 2, "Virtual desktop switch detected"),
+    "TOUCHPAD_GESTURES_DISABLED": ("INFO", 0, "Multi-finger trackpad gestures disabled"),
+    "ACCESSIBILITY_REVOKED": ("CRITICAL", 5, "Workstation Accessibility permission revoked during exam"),
+    "WINDOW_BLUR_RETURN": ("INFO", 0, "Returned focus to exam window"),
+    "EXTENSION_DETECTED": ("HIGH", 2, "Unauthorized browser extension or injected DOM detected"),
+    "AGENT_EVACUATED_CLEANLY": ("INFO", 0, "Security agent evacuated cleanly"),
+    "HOSTS_TAMPERING_DETECTED": ("CRITICAL", 5, "Hosts file tampering detected"),
     # --- server-side detections ---
     "AGENT_OFFLINE": ("CRITICAL", 4, "Security agent heartbeat lost"),
     "AGENT_ONLINE": ("INFO", 0, "Security agent connected"),
@@ -4276,8 +4287,9 @@ class ExamService:
         if source != "AGENT" or not is_active or is_locked or event_type not in _NOTIFY_BLOCKED_EVENTS:
             return
         is_continuous = bool(details.get("continuous"))
+        has_switch_count = details.get("switch_warning_count") is not None
         key = (slot_id, roll, is_continuous)
-        cooldown = 2.5 if is_continuous else 0.9
+        cooldown = 0.8 if has_switch_count else (2.5 if is_continuous else 0.9)
         with self._throttle_lock:
             if len(self._blocked_notify_throttle) >= 8192:
                 self._blocked_notify_throttle.clear()
@@ -4389,6 +4401,7 @@ class ExamService:
                 "WINDOW_BLUR_RETURN",
                 "FOREGROUND_APP_CHANGED",
                 "WINDOW_MINIMIZED",
+                "VIRTUAL_DESKTOP_SWITCH_DETECTED",
                 "LOCKDOWN_THRESHOLD_EXCEEDED",
                 "TAB_SWITCH",
                 "TAB_SWITCH_RETURN",
@@ -4473,14 +4486,17 @@ class ExamService:
                 "DEVTOOLS_OPENED",
                 "REMOTE_SESSION_DETECTED",
                 "BLACKLISTED_PROCESS_DETECTED",
+                "BLACKLISTED_WINDOW_DETECTED",
                 "VIRTUAL_MACHINE_DETECTED",
                 "VIRTUAL_MACHINE_BLOCKED",
                 "USB_STORAGE_CONNECTED",
                 "MULTIPLE_FACES",
                 "AGENT_TERMINATED",
+                "ACCESSIBILITY_REVOKED",
                 "VIRTUAL_CAMERA_DETECTED",
                 "VIRTUAL_DISPLAY_DETECTED",
                 "HOSTS_FILE_TAMPERED",
+                "HOSTS_TAMPERING_DETECTED",
                 "IP_MISMATCH_BLOCKED",
                 "AGENT_IP_MISMATCH",
             )

@@ -1312,12 +1312,13 @@ def test_macos_switch_3_warnings_then_lock_and_mac_only_speech(tmp_path):
         pa.speak("Your exam is locked. Contact the invigilator.")
         # Thread starts asynchronously; wait briefly or check no error — the critical guarantee is 0 calls for warning above
 
-    # 3. Verify frontend proctoring hooks gate tab/key voice warnings to macOS only
+    # 3. Verify frontend proctoring hooks keep macOS switch escalation and all-OS browser voice warnings
     use_proc_js = (PROJECT_ROOT / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
     student_app_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
-    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning" in use_proc_js
-    assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen" in use_proc_js
-    assert "if (clientIsMac && !msg.agent_spoken)" in student_app_jsx
+    assert "voiceAnnouncer.announceRestrictedKeyWarning('function')" in use_proc_js
+    assert "voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.'" in use_proc_js
+    assert "handleMacSwitchEscalation(" in use_proc_js
+    assert "if (!msg.agent_spoken) {" in student_app_jsx
     assert px.MacEventTap.EVENT_SWIPE == 31
     assert px.MacEventTap.EVENT_MAGNIFY == 30
 
@@ -1474,5 +1475,43 @@ def test_macos_chrome_minimize_triggers_restore_and_strike(tmp_path):
     assert ev["event_type"] == "WINDOW_MINIMIZED"
     assert ev["details"]["switch_warning_count"] == 1
     assert ev["details"]["platform"] == "macos"
+
+
+def test_macos_startup_grace_system_exemptions_and_launcher_guards():
+    """Verify CursorUIViewService exemption, strict regexes, startup grace, Chrome shortcuts, and launcher guards."""
+    M, CMD, OPT, SHIFT = px.MAC, px.MAC_CMD, px.MAC_OPT, px.MAC_SHIFT
+
+    assert px.is_blacklisted_posix(
+        "CursorUIViewService",
+        "/System/Library/Input Methods/CursorUIViewService.app/Contents/MacOS/CursorUIViewService",
+    ) is False
+    assert px.is_blacklisted_posix("Cursor", "/Applications/Cursor.app/Contents/MacOS/Cursor") is True
+    assert px.is_blacklisted_posix("OBS", "/Applications/OBS.app/Contents/MacOS/OBS") is True
+    assert px.is_blacklisted_posix("obsolete-daemon", "/usr/bin/obsolete-daemon") is False
+
+    # Chrome macOS tab switch, DevTools Command Menu, and browser shortcuts
+    assert px.mac_key_policy(M["LEFT"], CMD | OPT, browser_fg=True)[0] == "TAB_SWITCH_ATTEMPT"
+    assert px.mac_key_policy(M["LBRACKET"], CMD | SHIFT, browser_fg=True)[0] == "TAB_SWITCH_ATTEMPT"
+    assert px.mac_key_policy(M["P"], CMD | SHIFT, browser_fg=True)[0] == "DEVTOOLS_ATTEMPT"
+    assert px.mac_key_policy(M["D"], CMD, browser_fg=True)[0] == "KEYBOARD_TRAP_BLOCKED"
+    assert px.mac_key_policy(M["K"], CMD, browser_fg=True)[0] == "KEYBOARD_TRAP_BLOCKED"
+
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", None)
+    assert wd._mac_fg_armed() is False
+    wd._mac_browser_seen = True
+    assert wd._mac_fg_armed() is True
+
+    bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    assert 'if /i not "%~1"=="--elevated" set "SERVER_URL=%~1"' in bat
+    assert "_require_python()" in sh
+    assert sh.index("for cand_bin in") < sh.index('if [ -z "$AGENT_BIN" ]; then\n    _require_python')
+
+    import main as app_main
+
+    assert app_main._is_raw_agent_source_blocked("UAIExamLauncher/linux") is None
+    assert app_main._is_raw_agent_source_blocked("UAIExamLauncher/macos") is None
+
 
 
