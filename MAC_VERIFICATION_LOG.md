@@ -68,6 +68,8 @@
    - **Monaco Polyglot `()` Completions (`frontend/src/services/intellisense/engine.js`):** Verified `plt.scat` -> `scatter($0)`, `useSta` -> `useState($0)`, `SEL` -> `SELECT` (no `()`), `ech` -> `echo` (no `()`).
    - **Sandboxed Live Preview (`WebviewPreview`):** Verified `index.html` rendered `"HTML Preview OK"` and `App.jsx` transpiled and rendered `"React Hook Value: 42"` inside `<iframe sandbox="allow-scripts allow-modals">` with CSP meta header.
    - **Webcam & `FaceDetector`:** Confirmed `'FaceDetector' in window` is `false` on macOS Google Chrome `158.0.8127.89` (so YCbCr fallback is always used on macOS).
+   - **Live Student Login -> Briefing -> Monaco IDE -> Code Execution Walkthrough:** Logged in as test candidate `MACSTUF40560` in GUI Google Chrome `158` (`Enter Secure Exam Kiosk` -> `ENTER LOCKDOWN & BEGIN EXAMINATION`), verified Monaco loaded (`hasMonaco: true`), clicked `Run` on `print(6 * 7)`, observed `42` output on page, and deleted temporary slot/candidate cleanly.
+   - **All Repository `.sh` Scripts Checked (`bash -n`):** `stop_server.sh`, `launch_exam_kiosk.sh`, `restore_workstation.sh`, `build_agent_posix.sh`, `build_agent_unix.sh`, and `docker-entrypoint.sh` all passed `bash -n` (exit code `0`).
 5. **Live macOS Bluetooth & Safe Process Kill Checks (`IOBluetooth` + `SIGKILL`):**
    - Verified `IOBluetoothPreferenceGetControllerPowerState()` / `IOBluetoothPreferenceSetControllerPowerState()` live on macOS `26.6.2`: toggled radio `1 -> 0` and restored cleanly to `1`.
    - Verified `_mac_running_regular_apps()` AppKit `arm64` ABI enumeration live across 19 active macOS regular GUI apps (`activationPolicy == 0`) with zero crashes.
