@@ -24,7 +24,7 @@ const stepsFor = (os, roll, isDark) => ({
   ],
   macos: [
     <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it. Includes the compiled macOS binary and requires <b>Google Chrome only</b> (Safari, Edge, Opera, Brave, Firefox, and Chromium are blocked).</>,
-    <><b>Run the Launcher (no <code>sudo</code> needed upfront):</b> Open Terminal in the extracted folder and run <code>bash ./launch_exam_kiosk.sh</code> (or right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b>). Enter your Mac password only when prompted inside the script — only Chrome policies elevate, never the browser. If a launch fails, run <code>Restore_Student_Mac.command</code> or <code>bash ./restore_workstation.sh --force</code>.</>,
+    <><b>Run in Terminal (Downloads folder, no <code>sudo</code> needed upfront):</b> After extracting the zip in Downloads, run <code>cd ~/Downloads/UAI_Exam_Kiosk*/ &amp;&amp; bash ./launch_exam_kiosk.sh</code> (or right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b>). Enter your Mac password only when prompted inside the script. To restore manually anytime, run <code>cd ~/Downloads/UAI_Exam_Kiosk*/ &amp;&amp; bash ./restore_workstation.sh --force</code>.</>,
     <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> and <b>exam_proctor_agent</b> under <b>Accessibility</b> and <b>Input Monitoring</b>. The launcher opens this page for you.</>,
     <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
   ],

@@ -21,7 +21,7 @@ if [ "$FORCE_RESTORE" -eq 0 ] && command -v pgrep >/dev/null 2>&1; then
     if pgrep -f "(exam_proctor_agent|[Pp]ython[0-9.]*[[:space:]]+.*(proctor_agent|cross_platform_agent)\.py)" >/dev/null 2>&1; then
         echo "[ERROR] An exam security agent appears to be actively running."
         echo "        Refusing to tear down a live exam session without --force."
-        echo "        Close the exam normally, or re-run:  sudo bash ./restore_workstation.sh --force"
+        echo "        Close the exam normally, or re-run:  bash ./restore_workstation.sh --force"
         exit 1
     fi
 fi

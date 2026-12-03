@@ -2291,18 +2291,19 @@ def _windows_kiosk_instructions(script_name: str) -> str:
 def _posix_instructions(script_name: str, target: str) -> str:
     if target == "macos":
         steps = (
-            "1. Extract this zip into a folder (e.g. Downloads or Desktop).\n"
-            f"2. Run the launcher in your normal user Terminal (do NOT type 'sudo' upfront; Chrome stays in your user profile):\n"
-            f"   - Option A (Terminal): Open Terminal in the extracted folder and run:\n"
-            f"     bash ./launch_exam_kiosk.sh   (or: bash ./{script_name})\n"
-            f"   - Option B (Finder): Right-click '{script_name}' > Open (first time: confirm Gatekeeper).\n"
-            "3. Enter your Mac administrator password only when prompted inside the script for Chrome system policies.\n"
-            "4. System Settings > Privacy & Security > Accessibility AND Input Monitoring: enable 'Terminal'.\n"
-            "   (The launcher opens this page for you.) The exam cannot start until the agent reports in.\n"
-            "5. After the exam, the kiosk unlocks automatically. If a launch fails or gets stuck, recover anytime by running:\n"
-            "   bash ./restore_workstation.sh --force   (or double-click 'Restore_Student_Mac.command')\n\n"
+            "1. Extract the downloaded zip in your Downloads folder (double-click it).\n"
+            "2. Open Terminal and run these two commands WITHOUT typing 'sudo' upfront\n"
+            "   (each command prompts for your Mac password automatically when needed):\n\n"
+            "   [Launch Exam Kiosk & Agent]\n"
+            "   cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./launch_exam_kiosk.sh\n"
+            f"   (Or inside the extracted folder: bash ./launch_exam_kiosk.sh  or double-click '{script_name}')\n\n"
+            "   [Restore / Unlock Workstation Anytime]\n"
+            "   cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./restore_workstation.sh --force\n"
+            "   (Or inside the extracted folder: bash ./restore_workstation.sh --force)\n\n"
+            "3. System Settings > Privacy & Security > Accessibility AND Input Monitoring: enable 'Terminal'.\n"
+            "   (The launcher opens this page for you.) The exam starts once the agent connects.\n\n"
             "Requires: Official Google Chrome (Edge, Opera, Brave, Firefox, and Safari are blocked).\n"
-            "The package uses the standalone native agent binary when bundled (falls back to Python 3.8+ if omitted).\n"
+            "The package uses the standalone native universal2 binary when bundled (falls back to Python 3.8+ if omitted).\n"
         )
     else:
         steps = (
@@ -2444,13 +2445,12 @@ def _kiosk_zip(
         if target == "windows":
             zf.writestr(script_name, script)
 
-            # Include RESTORE_STUDENT_LAPTOP.bat and unlock.ps1 in student zip so the workstation
+            # Include RESTORE_STUDENT_LAPTOP.bat in student zip so the workstation
             # is guaranteed to be cleanly unlocked automatically when the exam concludes.
-            for r_name in ("RESTORE_STUDENT_LAPTOP.bat", "unlock.ps1"):
-                r_src = _resolve_root_asset(r_name)
-                if r_src and r_src.exists():
-                    r_txt = r_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
-                    zf.writestr(r_name, r_txt.encode("utf-8"))
+            r_src = _resolve_root_asset("RESTORE_STUDENT_LAPTOP.bat")
+            if r_src and r_src.exists():
+                r_txt = r_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+                zf.writestr("RESTORE_STUDENT_LAPTOP.bat", r_txt.encode("utf-8"))
 
             exe_bytes = _get_agent_exe_bytes()
             if exe_bytes:
@@ -2474,27 +2474,13 @@ def _kiosk_zip(
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, script)
 
-            # Also provide explicit .sh launchers so students/admins can execute directly with bash/sudo
-            if target == "macos":
-                sh_name = script_name.replace(".command", ".sh")
-                if sh_name != script_name:
-                    info_sh = zipfile.ZipInfo(sh_name, date_time=time.localtime()[:6])
-                    info_sh.create_system = 3
-                    info_sh.external_attr = 0o755 << 16
-                    info_sh.compress_type = zipfile.ZIP_DEFLATED
-                    zf.writestr(info_sh, script)
+            # Keep launch_exam_kiosk.sh alongside the .command launcher so README Terminal commands always work cleanly
+            if script_name != "launch_exam_kiosk.sh":
                 info_generic = zipfile.ZipInfo("launch_exam_kiosk.sh", date_time=time.localtime()[:6])
                 info_generic.create_system = 3
                 info_generic.external_attr = 0o755 << 16
                 info_generic.compress_type = zipfile.ZIP_DEFLATED
                 zf.writestr(info_generic, script)
-            elif target == "linux":
-                if script_name != "launch_exam_kiosk.sh":
-                    info_generic = zipfile.ZipInfo("launch_exam_kiosk.sh", date_time=time.localtime()[:6])
-                    info_generic.create_system = 3
-                    info_generic.external_attr = 0o755 << 16
-                    info_generic.compress_type = zipfile.ZIP_DEFLATED
-                    zf.writestr(info_generic, script)
 
             # Include restore_workstation.sh in student zip with LF endings so the workstation can always be restored cleanly
             restore_src = PROJECT_ROOT / "restore_workstation.sh"
@@ -2507,15 +2493,6 @@ def _kiosk_zip(
                 r_info.compress_type = zipfile.ZIP_DEFLATED
                 r_bytes = restore_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").encode("utf-8")
                 zf.writestr(r_info, r_bytes)
-                if target == "macos":
-                    cmd_info = zipfile.ZipInfo("Restore_Student_Mac.command", date_time=time.localtime()[:6])
-                    cmd_info.create_system = 3
-                    cmd_info.external_attr = 0o755 << 16
-                    cmd_info.compress_type = zipfile.ZIP_DEFLATED
-                    zf.writestr(
-                        cmd_info,
-                        b'#!/usr/bin/env bash\ncd "$(dirname "$0")" || exit 1\nbash ./restore_workstation.sh --force\nprintf \'\\nPress Enter to close...\'\nread -r _\n',
-                    )
 
             if posix_bytes:
                 bin_info = zipfile.ZipInfo("exam_proctor_agent", date_time=time.localtime()[:6])
@@ -2577,7 +2554,7 @@ def _resolve_root_asset(name: str) -> Optional[Path]:
 def _kiosk_bundle_digest(target: str) -> str:
     h = hashlib.sha256()
     names = (
-        ["launch_exam_kiosk.bat", "RESTORE_STUDENT_LAPTOP.bat", "unlock.ps1"]
+        ["launch_exam_kiosk.bat", "RESTORE_STUDENT_LAPTOP.bat"]
         if target == "windows"
         else ["launch_exam_kiosk.sh", "restore_workstation.sh"]
     )
@@ -2640,11 +2617,10 @@ def _get_base_zip_on_disk(target: str) -> Optional[Path]:
                 with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zf:
                     if target == "windows":
                         zf.write(str(bin_path), bin_arcname, compress_type=zipfile.ZIP_STORED)
-                        for r_name in ("RESTORE_STUDENT_LAPTOP.bat", "unlock.ps1"):
-                            r_src = _resolve_root_asset(r_name)
-                            if r_src and r_src.exists():
-                                r_txt = r_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
-                                zf.writestr(r_name, r_txt.encode("utf-8"))
+                        r_src = _resolve_root_asset("RESTORE_STUDENT_LAPTOP.bat")
+                        if r_src and r_src.exists():
+                            r_txt = r_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+                            zf.writestr("RESTORE_STUDENT_LAPTOP.bat", r_txt.encode("utf-8"))
                     else:
                         bin_info = zipfile.ZipInfo(bin_arcname, date_time=time.localtime()[:6])
                         bin_info.create_system = 3
@@ -2738,12 +2714,7 @@ def _stream_kiosk_zip(
                     zinfo.compress_type = zipfile.ZIP_DEFLATED
                     zf.writestr(zinfo, data)
                 _write_exec(script_name, script)
-                if target == "macos":
-                    sh_name = script_name.replace(".command", ".sh")
-                    if sh_name != script_name:
-                        _write_exec(sh_name, script)
-                    _write_exec("launch_exam_kiosk.sh", script)
-                elif target == "linux" and script_name != "launch_exam_kiosk.sh":
+                if target == "macos" or script_name != "launch_exam_kiosk.sh":
                     _write_exec("launch_exam_kiosk.sh", script)
                 restore_sh = PROJECT_ROOT / "restore_workstation.sh"
                 if not restore_sh.is_file():

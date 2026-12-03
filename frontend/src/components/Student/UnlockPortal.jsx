@@ -12,7 +12,6 @@ import {
   ArrowRight,
   ShieldCheck,
   Terminal,
-  FileCode,
   HardDrive,
   Copy,
   Check,
@@ -706,62 +705,7 @@ export default function UnlockPortal() {
                   </div>
                 </div>
 
-                {/* 2. Windows PowerShell */}
-                <div className="rec-os-card">
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-                    <div style={{ display: 'flex', gap: 12 }}>
-                      <div
-                        style={{
-                          width: 38,
-                          height: 38,
-                          borderRadius: 10,
-                          background: '#f0f9ff',
-                          color: '#0284c7',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                        }}
-                      >
-                        <FileCode size={20} />
-                      </div>
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontWeight: 700, fontSize: '.9rem', color: '#0f172a' }}>
-                            PowerShell Recovery Script
-                          </span>
-                          <span className="rec-badge-pill" style={{ background: '#e0f2fe', color: '#0369a1' }}>
-                            POWERSHELL
-                          </span>
-                        </div>
-                        <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.4 }}>
-                          Command-line policy reset script for advanced or managed Windows environments.
-                        </p>
-                      </div>
-                    </div>
-                    <a
-                      href={verifiedData.download_urls?.windows_ps1 || '/api/kiosk/unlock.ps1'}
-                      download="unlock.ps1"
-                      style={{
-                        padding: '8px 14px',
-                        background: '#0284c7',
-                        color: '#ffffff',
-                        borderRadius: 8,
-                        fontSize: '.8rem',
-                        fontWeight: 700,
-                        textDecoration: 'none',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Download size={15} /> .ps1
-                    </a>
-                  </div>
-                </div>
-
-                {/* 3. Linux & macOS */}
+                {/* 2. Linux & macOS */}
                 <div className="rec-os-card">
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
                     <div style={{ display: 'flex', gap: 12 }}>

@@ -1622,13 +1622,19 @@ def test_macos_sequential_speech_queue_notch_topbar_and_restore_bundle(tmp_path)
     with mock.patch.object(px, "get_process_cmdline", return_value="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --app=http://localhost:8080/?kiosk=1 --start-fullscreen --user-data-dir=/Users/u/.uai_exam/kiosk_profile"):
         assert px.is_kiosk_chrome_process(1234, "localhost:8080") is True
 
-    # 3. Launcher + packaging include --app=... --start-fullscreen on macOS and Restore_Student_Mac.command
+    # 3. Launcher + packaging include --app=... --start-fullscreen on macOS, two clean no-sudo commands, and omit unlock.ps1 / Restore_Student_Mac.command from student ZIPs
     launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
     packager = (PROJECT_ROOT / "scripts" / "package_kiosk_releases.py").read_text(encoding="utf-8")
     main_py = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
+    briefing_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "PreExamBriefing.jsx").read_text(encoding="utf-8")
     assert '--app="$KIOSK_URL" --start-fullscreen' in launch_sh
-    assert "Restore_Student_Mac.command" in packager
-    assert "Restore_Student_Mac.command" in main_py
+    assert "bash ./launch_exam_kiosk.sh" in packager
+    assert "bash ./restore_workstation.sh --force" in packager
+    assert "bash ./launch_exam_kiosk.sh" in main_py
+    assert "bash ./restore_workstation.sh --force" in main_py
+    assert "Restore_Student_Mac.command" not in packager
+    assert "unlock.ps1" not in packager
+    assert "Restore_Student_Mac.command" not in briefing_jsx
 
     # 4. Pre-exam login phase (_exam_started = False): zero voice warnings, zero strikes, zero locks
     wd_pre = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))

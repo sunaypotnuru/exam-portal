@@ -187,15 +187,27 @@ def test_posix_zip_contents_and_permissions(target, ext):
             mode & 0o111 == 0o111
         ), "launcher must keep its executable bit inside the zip"
         assert b"ROLL='UAI001'" in zf.read(script)
-        assert b"Python 3.8" in zf.read("README_INSTRUCTIONS.txt")
+        readme = zf.read("README_INSTRUCTIONS.txt")
+        assert b"Python 3.8" in readme
+        if target == "macos":
+            assert "Restore_Student_Mac.command" not in names
+            assert f"UAI_Exam_Kiosk_UAI001.sh" not in names
+            assert "launch_exam_kiosk.sh" in names
+            assert "restore_workstation.sh" in names
+            assert b"bash ./launch_exam_kiosk.sh" in readme
+            assert b"bash ./restore_workstation.sh --force" in readme
+            assert b"sudo bash ./launch_exam_kiosk.sh" not in readme
 
 
 def test_windows_zip_unchanged(monkeypatch):
     data = _kiosk_zip(_req(), lab_id="L1", roll="UAI001", slot_id="s1", key="k")
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        assert "UAI_Exam_Kiosk_UAI001.bat" in zf.namelist()
+        names = set(zf.namelist())
+        assert "UAI_Exam_Kiosk_UAI001.bat" in names
+        assert "RESTORE_STUDENT_LAPTOP.bat" in names
+        assert "unlock.ps1" not in names
         assert not any(
-            n.endswith(".command") or n.endswith(".sh") for n in zf.namelist()
+            n.endswith(".command") or n.endswith(".sh") for n in names
         )
 
 

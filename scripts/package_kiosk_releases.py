@@ -4,7 +4,7 @@
 ExamProctor v1 - Multi-Platform Release Asset Packager
 ===============================================================================
 Packages standalone student kiosk launchers and security watchdog agents for:
-  - Windows 10/11: .bat launcher, .exe binary / python agent, RESTORE_STUDENT_LAPTOP.bat, unlock.ps1
+  - Windows 10/11: .bat launcher, .exe binary / python agent, RESTORE_STUDENT_LAPTOP.bat
   - Linux (Ubuntu/Debian/Fedora, X11/Wayland): .sh launcher, native/posix agent, restore_workstation.sh
   - macOS 12+ (Monterey, Ventura, Sonoma, Sequoia): .command/.sh launcher, native/posix agent, restore_workstation.sh
 
@@ -96,34 +96,31 @@ MACOS_README = """==========================================================
    PLATFORM: macOS 12+ (INTEL & APPLE SILICON)
 ==========================================================
 
-QUICK START INSTRUCTIONS:
-1. Extract this entire zip archive in Downloads or Desktop.
-2. Run the launcher (requires Official Google Chrome; Safari/Edge/Brave/Opera/Firefox are blocked):
-   Option A (Terminal): Open Terminal in the extracted folder and run:
-     bash ./launch_exam_kiosk.sh
-   Option B (Finder): Right-click 'launch_exam_kiosk.command' -> Open (confirm Gatekeeper if prompted).
-3. Enter your Mac administrator (sudo) password when prompted inside Terminal.
+QUICK START (IN YOUR DOWNLOADS FOLDER — TWO COMMANDS):
+1. Double-click the downloaded .zip in Downloads to extract its folder.
+2. Open Terminal and run WITHOUT typing 'sudo' upfront
+   (the script will prompt for your Mac password internally):
+
+   - Launch Exam Agent & Kiosk:
+     cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./launch_exam_kiosk.sh
+
+   - Restore Mac / Emergency Unlock (if needed):
+     cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./restore_workstation.sh --force
+
+   (Or in Finder: right-click 'launch_exam_kiosk.command' -> Open.)
 
 FIRST-TIME ACCESSIBILITY & INPUT MONITORING PERMISSIONS:
-- macOS requires Accessibility AND Input Monitoring permissions for keyboard enforcement.
-  When prompted, open:
+- Requires Official Google Chrome (Safari, Edge, Brave, Opera, Firefox are blocked).
+- Bundled with standalone compiled macOS binary (or Python 3.8+ fallback if omitted).
+- When prompted, open:
   System Settings -> Privacy & Security -> Accessibility (and Input Monitoring)
-  and enable Terminal (or iTerm2). The exam cannot start until permission is granted.
+  and enable your Terminal app (or iTerm2). Exam starts once permission is active.
 
-AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
-- The kiosk window will close and Dock/trackpad/audio settings restore automatically.
-- Note: you do NOT need to type 'sudo' before running the launcher — just run:
-  bash ./launch_exam_kiosk.sh   (it prompts for your Mac password only for Chrome policies).
-- In case of unexpected termination, failed launch, or power loss, run:
-  bash ./restore_workstation.sh --force   (or double-click Restore_Student_Mac.command, or visit '/unlock').
+AFTER EXAM SUBMISSION:
+- The kiosk closes and Dock/trackpad/audio settings restore automatically.
+- Temporary downloaded ZIP and extracted folder files are cleaned up on exit.
+- If interrupted by power loss or crash, run the Restore command above (or visit '/unlock').
 ==========================================================
-"""
-
-MACOS_RESTORE_COMMAND = """#!/usr/bin/env bash
-cd "$(dirname "$0")" || exit 1
-bash ./restore_workstation.sh --force
-printf '\\nPress Enter to close...'
-read -r _
 """
 
 
@@ -157,24 +154,17 @@ def package_windows(dist_dir: Path):
 
     bat_launcher = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_bytes()
     restore_laptop_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_bytes()
-    pre_exam_bat = (PROJECT_ROOT / "pre_exam_check.bat").read_bytes()
-    unlock_ps1 = (PROJECT_ROOT / "unlock.ps1").read_bytes()
 
     bat_launcher_crlf = _normalize_line_endings(bat_launcher, crlf=True)
     restore_laptop_bat_crlf = _normalize_line_endings(restore_laptop_bat, crlf=True)
-    pre_exam_bat_crlf = _normalize_line_endings(pre_exam_bat, crlf=True)
-    unlock_ps1_crlf = _normalize_line_endings(unlock_ps1, crlf=True)
 
     # Standalone files
     (dist_dir / "launch_exam_kiosk.bat").write_bytes(bat_launcher_crlf)
     (dist_dir / "RESTORE_STUDENT_LAPTOP.bat").write_bytes(restore_laptop_bat_crlf)
-    (dist_dir / "pre_exam_check.bat").write_bytes(pre_exam_bat_crlf)
-    (dist_dir / "unlock.ps1").write_bytes(unlock_ps1_crlf)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         _add_file_to_zip(zf, "launch_exam_kiosk.bat", bat_launcher_crlf, is_win=True)
         _add_file_to_zip(zf, "RESTORE_STUDENT_LAPTOP.bat", restore_laptop_bat_crlf, is_win=True)
-        _add_file_to_zip(zf, "unlock.ps1", unlock_ps1_crlf, is_win=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(WINDOWS_README.encode("utf-8"), crlf=True), is_win=True)
 
         # Include client_agent executable if available (omit readable .py source)
@@ -257,7 +247,6 @@ def package_macos(dist_dir: Path):
         _add_file_to_zip(zf, "launch_exam_kiosk.command", command_launcher_lf, is_exec=True)
         _add_file_to_zip(zf, "launch_exam_kiosk.sh", command_launcher_lf, is_exec=True)
         _add_file_to_zip(zf, "restore_workstation.sh", restore_sh_lf, is_exec=True)
-        _add_file_to_zip(zf, "Restore_Student_Mac.command", _normalize_line_endings(MACOS_RESTORE_COMMAND.encode("utf-8"), crlf=False), is_exec=True)
         _add_file_to_zip(zf, "README_INSTRUCTIONS.txt", _normalize_line_endings(MACOS_README.encode("utf-8"), crlf=False))
 
         mac_bin = CLIENT_AGENT_DIR / "dist" / "exam_proctor_agent_macos"
