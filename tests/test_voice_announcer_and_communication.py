@@ -471,6 +471,33 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
     assert r_reg.status_code == 200, r_reg.text
     agent_key = r_reg.json()["agent_key"]
 
+    # Warnings 1..3 (including shortcut TAB_SWITCH_ATTEMPT on macOS) MUST record real HIGH/2pt anomalies, NOT 0pt INFO
+    r_tab_warn = client.post(
+        "/api/agent/heartbeat",
+        json={
+            "slot_id": slot_id,
+            "roll_number": cand_roll,
+            "agent_key": agent_key,
+            "info": {"platform": "macos", "vm": ""},
+            "events": [
+                {
+                    "event_type": "TAB_SWITCH_ATTEMPT",
+                    "details": {
+                        "detail": "[1/3] Cmd+Tab blocked",
+                        "platform": "macos",
+                        "switch_warning_count": 1,
+                        "force_lock": False,
+                    },
+                }
+            ],
+        },
+    )
+    assert r_tab_warn.status_code == 200, r_tab_warn.text
+    assert r_tab_warn.json()["is_locked"] is False
+    from exam_service import service as _svc_chk
+    _c_chk = _svc_chk.get_candidate(slot_id, cand_roll, fresh=True)
+    assert int(_c_chk.get("violation_points") or 0) >= 2
+
     # Warnings 1..3 should NOT lock
     r_warn = client.post(
         "/api/agent/heartbeat",

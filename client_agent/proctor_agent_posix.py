@@ -2392,8 +2392,22 @@ class MacEventTap:
         cg_gfx.CGEventSetLocation.argtypes = [ctypes.c_void_p, _CGPoint]
         cg_gfx.CGWarpMouseCursorPosition.restype = ctypes.c_int32
         cg_gfx.CGWarpMouseCursorPosition.argtypes = [_CGPoint]
+        try:
+            cg_gfx.CGSetLocalEventsSuppressionInterval.restype = ctypes.c_int32
+            cg_gfx.CGSetLocalEventsSuppressionInterval.argtypes = [ctypes.c_double]
+            cg_gfx.CGSetLocalEventsSuppressionInterval(0.0)
+        except Exception:
+            pass
 
         disp_cache: Dict[str, Any] = {"ts": 0.0, "rects": []}
+        fg_cache: Dict[str, Any] = {"ts": 0.0, "val": False}
+        warp_cache: Dict[str, float] = {"ts": 0.0}
+
+        def _cached_browser_fg(now: float) -> bool:
+            if (now - fg_cache["ts"]) >= 0.05:
+                fg_cache["val"] = bool(self.is_browser_fg())
+                fg_cache["ts"] = now
+            return fg_cache["val"]
 
         def _refresh_displays(now: float) -> List[Tuple[float, float, float, float, float, float]]:
             if disp_cache["rects"] and (now - disp_cache["ts"]) < 1.5:
@@ -2482,18 +2496,23 @@ class MacEventTap:
                     self.EVENT_RIGHT_MOUSE_DOWN,
                 ):
                     loc = cg_gfx.CGEventGetLocation(event)
+                    now_m = time.monotonic()
                     dx0, dy0, trig_h, clamp_off = _display_params_for(float(loc.x), float(loc.y))
                     act, nx, ny = mac_top_bar_pointer_action(
-                        etype, float(loc.x), float(loc.y), dx0, dy0, self.is_browser_fg(), trig_h, clamp_off
+                        etype, float(loc.x), float(loc.y), dx0, dy0, _cached_browser_fg(now_m), trig_h, clamp_off
                     )
                     if act == "clamp":
                         pt = _CGPoint(nx, ny)
                         cg_gfx.CGEventSetLocation(event, pt)
-                        cg_gfx.CGWarpMouseCursorPosition(pt)
+                        # Sync visual cursor gently at <= ~7Hz (suppression interval=0.0 eliminates 250ms HID freeze)
+                        if (now_m - warp_cache["ts"]) >= 0.15:
+                            warp_cache["ts"] = now_m
+                            cg_gfx.CGWarpMouseCursorPosition(pt)
                         return event
                     if act == "block_click":
                         swallow_next_mouse_up[etype] = True
                         pt = _CGPoint(nx, ny)
+                        warp_cache["ts"] = now_m
                         cg_gfx.CGWarpMouseCursorPosition(pt)
                         self._block_q.put((
                             "KEYBOARD_TRAP_BLOCKED",
@@ -2927,7 +2946,7 @@ def _make_watchdog_class():
             event_type: str = "FOREGROUND_APP_CHANGED",
         ) -> None:
             """Mac-only 3-warning tab/window switch escalation -> 4th-attempt system lock + speech."""
-            if not IS_MAC:
+            if not IS_MAC or not self._is_exam_active():
                 return
             with self._lock:
                 if self._mac_switch_locked:
@@ -2986,6 +3005,8 @@ def _make_watchdog_class():
                 )
 
         def _on_block(self, res) -> None:
+            if not self._is_exam_active():
+                return
             warn_text = res[2] if len(res) > 2 else ""
             if IS_MAC and (
                 res[0] == "TAB_SWITCH_ATTEMPT"
@@ -3015,6 +3036,8 @@ def _make_watchdog_class():
                     pass
 
         def _speak(self, text: str, force: bool = False) -> None:
+            if not self._is_exam_active():
+                return
             low = (text or "").lower()
             is_lock = "locked" in low
             if IS_MAC:
@@ -3222,6 +3245,8 @@ def _make_watchdog_class():
                         _run(["wmctrl", "-i", "-r", target, "-b", "add,fullscreen,maximized_vert,maximized_horz"], as_user=True)
 
         def _mac_fg_armed(self) -> bool:
+            if not self._is_exam_active():
+                return False
             if self._mac_browser_seen:
                 return True
             if time.monotonic() >= getattr(self, "_mac_grace_deadline", 0.0):

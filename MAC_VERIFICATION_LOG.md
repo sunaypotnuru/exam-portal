@@ -265,3 +265,28 @@ Run these final interactive checks as a real student on a dedicated test Mac (se
   - **Host `pytest` (`tests`):** **`704 passed, 26 skipped, 0 failed`** (`160.31s`).
   - **Docker Linux `pytest` (`TMPDIR=/app/.test_tmp` on executable `/app`):** **`696 passed, 34 skipped, 0 failed`** (`119.17s`).
   - *(Local work ready; NOT pushed to `origin/main` yet per user request.)*
+
+---
+
+## 9. Round-2 M2 Live Feedback Fixes: Zero-Lag Top-Edge Pointer, Pre-Exam Gating & Anomaly Sync (2026-12-04 01:00 IST)
+
+- **Root Causes Diagnosed in Round 2 Live Testing:**
+  1. **Top-Edge Cursor Lag (`250 ms` HID Suppression + `120 Hz` IPC in `tap_cb`):**
+     - `MacEventTap.run()` called `CGWarpMouseCursorPosition(pt)` on every `MouseMoved` event near the top strip (`dy < trigger_h`), triggering CoreGraphics' default `0.25s` local HID suppression freeze (`CGSetLocalEventsSuppressionInterval`), while calling `self.is_browser_fg()` (`GetFrontProcess`) at `120 Hz`.
+  2. **Pre-Exam Voice Warnings & Zero Backend Anomalies While Entering Credentials:**
+     - `Watchdog` did not gate native strike/voice tracking on server heartbeat `status == "ACTIVE"`, so typing credentials (`status == "REGISTERED"`) could speak warnings 1..3 and exhaust `_mac_switch_strikes` before the exam started while `exam_service.py` downgraded pre-exam telemetry to `INFO` (`0` points).
+     - Furthermore, macOS blocked-shortcut switch strikes emitted `TAB_SWITCH_ATTEMPT`, whose default `EVENT_CATALOG` entry was `("INFO", 0)`, causing active-exam `Cmd+Tab`/`Cmd+T` attempts to log `0` anomalies even while counting toward lock.
+- **Implemented Fixes:**
+  1. **`client_agent/proctor_agent_posix.py`:**
+     - Called `CGSetLocalEventsSuppressionInterval(0.0)` at `MacEventTap.run()` startup, cached `is_browser_fg()` for `50 ms`, updated pointer location smoothly via `CGEventSetLocation`, and throttled `CGWarpMouseCursorPosition` to `<= ~7 Hz` (`0.15s`).
+     - Gated `_record_mac_switch_strike()`, `_on_block()`, `_speak()`, and `_mac_fg_armed()` behind `_is_exam_active()`.
+  2. **`client_agent/proctor_agent.py` & `backend/main.py`:**
+     - Added `_exam_started` state on `Watchdog` (`None` in standalone unit tests, initialized `False` inside `Watchdog.start()`), flipping `True` only when `/api/agent/heartbeat` reports `status == "ACTIVE"` and `not is_paused` (resetting `_mac_switch_strikes`, `_mac_switch_locked`, and `_has_announced_lock` cleanly upon entering `ACTIVE`, and polling at `1.0s` pre-exam).
+  3. **`backend/exam_service.py`:**
+     - Promoted active-exam macOS agent switch strikes (`platform == "macos"` and `switch_warning_count > 0` for `TAB_SWITCH_ATTEMPT` / `KEYBOARD_TRAP_BLOCKED` / `FOREGROUND_APP_CHANGED` / `WINDOW_MINIMIZED`) to `HIGH` (`2` violation points), while keeping Warnings 1..3 -> 4th-strike `MAC_SWITCH_LIMIT_LOCK` (`force_lock=True`).
+- **Post-Final-Edit Build & Verification:**
+  - `client_agent/dist/exam_proctor_agent_macos`: `Mach-O universal binary` (`x86_64 arm64`), **`14,988,496`** bytes, SHA-256 **`99225fcd2809e743d5722b0f69c807cc4eb61f1bde5ff1d93b5cb81333f8d42d`**.
+  - Native `arm64 --preflight-check` (`0`), Rosetta 2 `arch -x86_64 --preflight-check` (`0`), `release-assets/UAI_Exam_Kiosk_macOS.zip` (`14,756,775` bytes).
+  - Live `MacEventTap` + Chrome `--app=data:... --start-fullscreen --noerrdialogs`: **120** top-edge `MouseMoved` events completed in **`1.53 ms` (`0.013 ms/event`)** with top bars hidden (`[]`).
+  - Targeted suites (`test_cross_platform_agent.py` + `test_voice_announcer_and_communication.py` + `test_pre_exam_sanitation_and_anomaly_suppression.py`): **`182 passed, 0 failed`** (`19.59s`); broadened kiosk/script/download batch: **`268 passed, 4 skipped`** (`21.94s`).
+  - **Full Host `pytest` (`python3 -m pytest -q`, with Docker stopped):** **`689 passed, 41 skipped, 0 failed`** (`112.99s`; skips = 17 Windows-only tests + host-absent Docker DB/sandbox toolchains).

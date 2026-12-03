@@ -2032,6 +2032,8 @@ class Watchdog:
         self._last_fg = ""
         self._exam_hwnd: Optional[int] = None
         self._exam_pid: int = 0
+        self._exam_started: Optional[bool] = None
+        self._exam_status: str = ""
         self._is_sanitized: bool = True
         self._drives = self._removable_drives()
         self.vm_hint = self._detect_vm()
@@ -2060,6 +2062,10 @@ class Watchdog:
     def is_browser_foreground(self) -> bool:
         """O(1) in-memory check for WH_KEYBOARD_LL to verify if browser has focus."""
         return self._last_fg in self.BROWSER_NAMES
+
+    def _is_exam_active(self) -> bool:
+        """True in standalone unit tests (before start()), or once heartbeat confirms ACTIVE status."""
+        return getattr(self, "_exam_started", None) is not False
 
     # ---- reporting ---------------------------------------------------------
     def record_blocked_key(self, event_type: str, detail: str, warn_text: str = "") -> None:
@@ -2130,6 +2136,19 @@ class Watchdog:
                 cmd = resp.get("command")
                 status = str(resp.get("status", "")).upper()
                 slot_status = str(resp.get("slot_status", "")).upper()
+                is_paused = bool(resp.get("is_paused", False))
+                was_exam_active = bool(getattr(self, "_exam_started", False))
+                now_exam_active = (status == "ACTIVE") and not is_paused
+                self._exam_status = status
+                self._exam_started = now_exam_active
+                if not was_exam_active and now_exam_active:
+                    with self._lock:
+                        self._has_announced_lock = False
+                        self._mac_switch_strikes = 0
+                        self._mac_switch_locked = False
+                        self._mac_switch_last_ts = 0.0
+                        if hasattr(self, "_mac_grace_deadline"):
+                            self._mac_grace_deadline = time.monotonic() + 2.0
                 is_evac = cmd == "evacuate" or resp.get("evacuated") is True or status == "EVACUATED"
                 is_finished = (
                     is_evac or
@@ -2233,10 +2252,11 @@ class Watchdog:
             # otherwise wait up to 5s (woken immediately when report() queues an event).
             with self._lock:
                 has_pending = bool(self.events)
+            idle_wait = 1.0 if getattr(self, "_exam_started", None) is False else 2.5
             wait_s = (
                 0.25
                 if (failures == 0 and has_pending)
-                else (2.5 if failures == 0 else min(10.0, 2.0 + failures))
+                else (idle_wait if failures == 0 else min(10.0, 2.0 + failures))
             )
             if wake is not None:
                 wake.wait(timeout=wait_s)
@@ -4235,6 +4255,8 @@ class Watchdog:
     def start(self) -> None:
         global _agent
         _agent = self
+        if getattr(self, "_exam_started", None) is None:
+            self._exam_started = False
         _attach_interactive_desktop()
         self._disable_quick_edit()
         print("=" * 78)

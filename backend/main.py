@@ -3481,6 +3481,7 @@ def agent_heartbeat(req: AgentBeat, request: Request):
         "exam_finished": False,
         "finished": is_slot_ended or is_cand_ended,
         "is_locked": bool(cand and cand.get("is_locked")),
+        "is_paused": bool(cand and cand.get("is_paused")),
         "server_time": utcnow(),
         "evacuated": is_evac,
     }

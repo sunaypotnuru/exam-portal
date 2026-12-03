@@ -1630,6 +1630,26 @@ def test_macos_sequential_speech_queue_notch_topbar_and_restore_bundle(tmp_path)
     assert "Restore_Student_Mac.command" in packager
     assert "Restore_Student_Mac.command" in main_py
 
+    # 4. Pre-exam login phase (_exam_started = False): zero voice warnings, zero strikes, zero locks
+    wd_pre = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+    wd_pre._exam_started = False
+    pre_spoken = []
+    with mock.patch.object(px, "IS_MAC", True), mock.patch.object(px, "_run", side_effect=lambda cmd, **kw: pre_spoken.append(cmd) or (0, "")):
+        wd_pre._record_mac_switch_strike("app_switch", "Pre-exam Finder focus", process="com.apple.finder")
+        wd_pre._on_block(("TAB_SWITCH_ATTEMPT", "Cmd+T blocked", "Switching tabs is not allowed."))
+        wd_pre._speak("Warning 1 of 3: You are trying to switch tabs or windows.", force=True)
+    assert wd_pre._mac_switch_strikes == 0
+    assert wd_pre._mac_switch_locked is False
+    assert wd_pre._mac_fg_armed() is False
+    assert len(wd_pre.events) == 0
+    assert len(pre_spoken) == 0
+    # Once ACTIVE, exam enforcement arms immediately
+    wd_pre._exam_started = True
+    wd_pre._mac_browser_seen = True
+    assert wd_pre._is_exam_active() is True
+    assert wd_pre._mac_fg_armed() is True
+
+
 
 
 
