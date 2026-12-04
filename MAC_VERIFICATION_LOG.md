@@ -290,3 +290,44 @@ Run these final interactive checks as a real student on a dedicated test Mac (se
   - Live `MacEventTap` + Chrome `--app=data:... --start-fullscreen --noerrdialogs`: **120** top-edge `MouseMoved` events completed in **`1.53 ms` (`0.013 ms/event`)** with top bars hidden (`[]`).
   - Targeted suites (`test_cross_platform_agent.py` + `test_voice_announcer_and_communication.py` + `test_pre_exam_sanitation_and_anomaly_suppression.py`): **`182 passed, 0 failed`** (`19.59s`); broadened kiosk/script/download batch: **`268 passed, 4 skipped`** (`21.94s`).
   - **Full Host `pytest` (`python3 -m pytest -q`, with Docker stopped):** **`689 passed, 41 skipped, 0 failed`** (`112.99s`; skips = 17 Windows-only tests + host-absent Docker DB/sandbox toolchains).
+
+---
+
+## 10. Post-75-Student Live Audit: Cross-Platform Fixes & Pending Physical macOS Verification (Commits `076faf6` & `c38cddd`)
+
+Following live classroom testing (~75 students) and anomaly/screenshot telemetry inspection, two commits (`076faf6`, `c38cddd`) were implemented, verified on Windows/Docker Linux, and pushed to `origin/main`. **Physical macOS re-verification and rebuilding the Mach-O binary remain pending on a real Mac.**
+
+- **Fixes Implemented in `076faf6` & `c38cddd`:**
+  1. **Trackpad Gestures, Spaces & Tab-Switch Prevention (`client_agent/proctor_agent_posix.py`, `launch_exam_kiosk.sh`, `restore_workstation.sh`):**
+     - Expanded `MacEventTap` interception to cover gesture/swipe/magnify/rotate event types (`19`, `20`, `29`, `30`, `31`, `33`).
+     - Hardened `_dock_lock()` / `_apply_posix_dock_restore()` to apply and cleanly revert `-currentHost` Apple trackpad gesture preferences, Dock expose/Mission Control settings, Chrome trackpad swipe navigation preferences, and lossless `com.apple.symbolichotkeys` backup/restore.
+     - Enforced extra Chrome tab closure (`count of tabs of w > 1`) in addition to foreground Chrome reactivation.
+  2. **Expanded macOS Shortcut Blocking & Unconditional Paste Lock (`client_agent/proctor_agent_posix.py`, `frontend/src/hooks/useProctoring.js`):**
+     - `mac_key_policy` expanded to cover `Ctrl+1..9` / `Ctrl+0` / `Ctrl+Arrows`, `Opt+Tab`, `Cmd+Ctrl+Q`, `Ctrl+Space`, `Opt+Space`, `Cmd+Shift+F`, `Ctrl+F2..F8`, `F1..F20`, `Cmd+Shift+3/4/5/6`, plus unconditional `Cmd+V` / `Ctrl+V` / `Shift+Insert` blocking (keeping `Ctrl+C` functional for terminal `SIGINT` infinite-loop interruption).
+     - `useProctoring.js` blocks `Cmd+V` / `Ctrl+V` / `Shift+Insert` unconditionally while keeping `Ctrl+C` active.
+  3. **MacBook Detection & HTTP LAN Camera/Entry (`frontend/src/services/api.js`, `client_agent/proctor_agent_posix.py`, `launch_exam_kiosk.sh`, `WebcamCapture.jsx`, `PreExamBriefing.jsx`, `StudentApp.jsx`):**
+     - Updated `detectPlatform()` so MacBooks (including Touch Bar models) are detected cleanly on macOS rather than misclassified.
+     - Added Chrome/Chromium policy keys (`VideoCaptureAllowed`, URL allowlists) via `build_browser_policy`, `--unsafely-treat-insecure-origin-as-secure` + `--use-fake-ui-for-media-stream` + stale `Singleton*` lock cleanup in `launch_exam_kiosk.sh`, and frontend `CAMERA_BLOCKED` reporting.
+  4. **Idle Virtual Camera Noise vs. Active Virtual Camera (`backend/exam_service.py`, `client_agent/proctor_agent_posix.py`):**
+     - `detect_virtual_camera_status()` distinguishes installed/idle DAL plugins (`VIRTUAL_CAMERA_DRIVER_REGISTERED`, `INFO`, `0`) from active virtual camera usage (`VIRTUAL_CAMERA_DETECTED`, `+5`, gated by a 300s backend cooldown), while `backend/exam_service.py` preserves `"AUTO_LOCKED"` on inactive state without `pre_exam: true`.
+  5. **Sequential Cancellable TTS Queue (`client_agent/proctor_agent_posix.py`, `frontend/src/services/voice.js`):**
+     - Enforced strict single-utterance-at-a-time speech playback with issue-scoped cancellation (`_cancel_speech` / `killall say` and `VoiceAnnouncer.cancelByIssue()`) so resolved anomalies immediately abort pending/queued warnings.
+  6. **Pre-Exam App Cleanup & Daemon Filtering (`client_agent/proctor_agent_posix.py`, `launch_exam_kiosk.sh`):**
+     - Added `--preclean` pre-launch mode (`preclean_posix()`) invoked before browser launch in `launch_exam_kiosk.sh`, and excluded non-GUI macOS background daemons (not in `_mac_running_regular_apps`) from false foreground/process anomaly noise.
+  7. **Concluded Exam Timer Freeze (`backend/exam_service.py`, `CandidateDrawer.jsx`, `MonitorTab.jsx`):**
+     - `ExamService.timing()` freezes timing at `submitted_at`/`completed_at` with `"stopped": True` once a candidate or slot finishes.
+
+- **Pre-Doc-Edit Automated Verification on `c38cddd` (Windows Host & Docker Linux):**
+  - Frontend: `npx oxlint src` (`0` warnings, `0` errors), `npm run build` (`vite build` in `4.14s`).
+  - Windows `pytest tests -q`: **`732 passed, 10 skipped, 0 failed`** (`257.62s`).
+  - Docker Linux `pytest /app/tests -q`: **`721 passed, 21 skipped, 0 failed`** (`240.84s`).
+  - Targeted agent/cross-platform/voice/download tests: **`250 passed, 4 skipped`**.
+
+- **Pending Actions for the Mac Team (Requires Physical macOS Hardware):**
+  1. **Mach-O Binary Rebuild & Package Refresh:** Run `bash build_agent_posix.sh` on macOS (to rebuild `client_agent/dist/exam_proctor_agent_macos` from `c38cddd+`) and run `python3 scripts/package_kiosk_releases.py` to refresh `release-assets/UAI_Exam_Kiosk_macOS.zip` + `.sha256`.
+  2. **Multi-Version macOS Live Audit (Ventura / Sonoma / Sequoia; Apple Silicon `arm64` & Intel `x86_64`):**
+     - Verify sub-100ms automatic window refocus back to Chrome after any Space/Dock/notification/app focus steal.
+     - Verify zero trackpad escape across 3/4-finger swipes, pinch/spread Mission Control/Show Desktop gestures, Dock hot-corners, Stage Manager, and multi-display Spaces.
+     - Verify all macOS shortcuts + paste lock (`Cmd+V`/`Ctrl+V`/`Shift+Insert` blocked; `Ctrl+C` SIGINT preserved) with real `CGEventTap` (`Accessibility` + `Input Monitoring` TCC prompts/permissions).
+     - Verify HTTP LAN access, macOS Sequoia **Local Network** permission UX (`Privacy & Security -> Local Network -> Google Chrome`), and webcam capture streaming to Faculty/Admin monitor portals.
+     - Verify `--preclean` terminates prohibited user apps cleanly before Chrome kiosk starts, sequential `say` + browser `VoiceAnnouncer` never overlap and cancel cleanly when fixed, and `bash ./restore_workstation.sh --force` / `Restore_Student_Mac.command` restores all user preferences losslessly.

@@ -108,7 +108,9 @@ Personalized or generic kiosk ZIP packages are downloaded from the Student Porta
 | :--- | :--- | :--- | :--- |
 | **Windows 10/11** | `launch_exam_kiosk.bat` (or `UAI_Exam_Kiosk_<roll>.bat`), `exam_proctor_agent.exe`, `RESTORE_STUDENT_LAPTOP.bat`, `unlock.ps1`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | Right-click `launch_exam_kiosk.bat` -> **Run as administrator** | Run `RESTORE_STUDENT_LAPTOP.bat` as Administrator (or use `/unlock`) |
 | **Linux (X11/Wayland)** | `launch_exam_kiosk.sh` (or `UAI_Exam_Kiosk_<roll>.sh`), `exam_proctor_agent` (or `.py` fallback), `restore_workstation.sh`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `bash ./launch_exam_kiosk.sh` | `sudo bash ./restore_workstation.sh` |
-| **macOS 12+** | `UAI_Exam_Kiosk_<roll>.command` / `.sh`, `launch_exam_kiosk.sh`, `exam_proctor_agent` (or `.py` fallback), `restore_workstation.sh`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `bash ./launch_exam_kiosk.sh` or right-click `.command` -> Open | `bash ./restore_workstation.sh` |
+| **macOS 12+** | `UAI_Exam_Kiosk_<roll>.command` / `.sh`, `launch_exam_kiosk.sh`, `exam_proctor_agent` (or `.py` fallback), `restore_workstation.sh`, `Restore_Student_Mac.command`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `bash ./launch_exam_kiosk.sh` or right-click `.command` -> Open | `Restore_Student_Mac.command` or `bash ./restore_workstation.sh --force` |
+
+> **macOS 15+ (Sequoia) Local Network Note**: If Chrome fails to reach a LAN exam server IP (`ERR_CONNECTION_REFUSED` / `ERR_NETWORK_ACCESS_DENIED` or stuck preflight fetch), enable **System Settings -> Privacy & Security -> Local Network -> Google Chrome** before launching the kiosk.
 
 ### Building Standalone Agent Binaries
 
