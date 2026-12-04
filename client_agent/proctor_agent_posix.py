@@ -4790,6 +4790,16 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
             "workspaces-auto-swoosh": ("-bool", "true"),
         }
 
+        _TRACKPAD_GLOBAL_MAP = {
+            "TrackpadThreeFingerHorizSwipeGesture": ("com.apple.trackpad.threeFingerHorizSwipeGesture", "2"),
+            "TrackpadFourFingerHorizSwipeGesture": ("com.apple.trackpad.fourFingerHorizSwipeGesture", "2"),
+            "TrackpadThreeFingerVertSwipeGesture": ("com.apple.trackpad.threeFingerVertSwipeGesture", "2"),
+            "TrackpadFourFingerVertSwipeGesture": ("com.apple.trackpad.fourFingerVertSwipeGesture", "2"),
+            "TrackpadFourFingerPinchGesture": ("com.apple.trackpad.fourFingerPinchSwipeGesture", "2"),
+            "TrackpadFiveFingerPinchGesture": ("com.apple.trackpad.fiveFingerPinchSwipeGesture", "2"),
+            "TrackpadTwoFingerFromRightEdgeSwipeGesture": ("com.apple.trackpad.twoFingerFromRightEdgeSwipeGesture", "3"),
+        }
+
         for entry, v in saved.items():
             if ":" not in entry:
                 k = entry
@@ -4820,7 +4830,19 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                         ok = False
             elif prefix in _TRACKPAD_DOMAINS_ALL:
                 if v is None:
-                    _run(["defaults", "delete", prefix, k], as_user=True)
+                    tp_meta = _TRACKPAD_GLOBAL_MAP.get(k)
+                    g_val = ""
+                    if tp_meta:
+                        rc_g, raw_g = _run(["defaults", "-currentHost", "read", "-g", tp_meta[0]], as_user=True)
+                        if rc_g == 0 and (raw_g or "").strip() not in ("", "0"):
+                            g_val = raw_g.strip()
+                    if g_val:
+                        # Mirror active -currentHost -g preference so AppleMultitouchTrackpad never loses 3/4-finger swipe
+                        _run(["defaults", "write", prefix, k, "-int", g_val], as_user=True)
+                    else:
+                        if tp_meta:
+                            _run(["defaults", "write", prefix, k, "-int", tp_meta[1]], as_user=True)
+                        _run(["defaults", "delete", prefix, k], as_user=True)
                 else:
                     rc, _ = _run(["defaults", "write", prefix, k, "-int", str(v)], as_user=True)
                     if rc != 0:
@@ -4900,6 +4922,16 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                     _run(["defaults", "write", "com.apple.HIToolbox", k, "-int", str(v)], as_user=True)
         _mac_reload_trackpad_and_dock()
     elif IS_LINUX:
+        _TRACKPAD_GLOBAL_MAP = {
+            "TrackpadThreeFingerHorizSwipeGesture": ("com.apple.trackpad.threeFingerHorizSwipeGesture", "2"),
+            "TrackpadFourFingerHorizSwipeGesture": ("com.apple.trackpad.fourFingerHorizSwipeGesture", "2"),
+            "TrackpadThreeFingerVertSwipeGesture": ("com.apple.trackpad.threeFingerVertSwipeGesture", "2"),
+            "TrackpadFourFingerVertSwipeGesture": ("com.apple.trackpad.fourFingerVertSwipeGesture", "2"),
+            "TrackpadFourFingerPinchGesture": ("com.apple.trackpad.fourFingerPinchSwipeGesture", "2"),
+            "TrackpadFiveFingerPinchGesture": ("com.apple.trackpad.fiveFingerPinchSwipeGesture", "2"),
+            "TrackpadTwoFingerFromRightEdgeSwipeGesture": ("com.apple.trackpad.twoFingerFromRightEdgeSwipeGesture", "3"),
+        }
+
         for entry, v in saved.items():
             if entry.startswith("gsettings:"):
                 _, schema, k = entry.split(":", 2)

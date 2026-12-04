@@ -450,6 +450,29 @@ Following final M1–M4 / Intel release readiness inspection and trackpad restor
   - Frontend: `npm run lint` (`0 warnings, 0 errors`), `npm run build` (`2.19 s`).
   - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`703 passed, 42 skipped, 0 failed`** (`118.70 s`).
 
+---
+
+## 15. Line-by-Line Launch vs Restore Parity Audit, Sleep Prevention & Final Sign-Off (2026-12-04 18:52 IST)
+
+Performed a complete line-by-line comparison between [launch_exam_kiosk.sh](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/launch_exam_kiosk.sh) + [proctor_agent_posix.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/client_agent/proctor_agent_posix.py) (`policy_apply`, `_dock_lock`, `preclean_posix`) and [restore_workstation.sh](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/restore_workstation.sh) + `_apply_posix_dock_restore()` / `restore_posix_dock_state()`:
+
+- **Additional Parity Gaps Closed:**
+  1. **Display/Idle Sleep Prevention During Exam (`launch_exam_kiosk.sh`, `restore_workstation.sh`):**
+     - Added `run_as_user caffeinate -dims -w "$$"` on macOS during the kiosk exam so laptops on battery (`displaysleep` / `sleep`) do not sleep mid-exam or trigger Lock Screen focus loss, with cleanup in both `cleanup()` and `restore_workstation.sh` (without permanently modifying `pmset`).
+  2. **Desktop 2–10 Shortcuts (`AppleSymbolicHotKeys` `119–127`, `restore_workstation.sh`):**
+     - Extended the standalone JXA hotkey repair list in `restore_workstation.sh` from `"118"` only to include `"119"`–`"127"` matching `_MAC_SPACES_SYMBOLIC_HOTKEY_IDS` in `proctor_agent_posix.py`.
+  3. **In-Process Trackpad Mirroring (`_TRACKPAD_GLOBAL_MAP`, `proctor_agent_posix.py`):**
+     - Updated `_apply_posix_dock_restore()` (`L4793–4850`) so when a trackpad key was originally absent (`None`) from `com.apple.AppleMultitouchTrackpad`, it mirrors any active `-currentHost -g com.apple.trackpad.*` preference (`1`/`2`/`3`) or pre-writes Apple's default before deleting, eliminating stale `cfprefsd` zero caches on clean exit too.
+  4. **`--force` Volume Unmute & Bluetooth Guard (`restore_workstation.sh`):**
+     - Ensured `--force` also checks `if output muted of (get volume settings)` and `IOBluetoothPreferenceGetControllerPowerState() === 0` (unless `bt_state.json` recorded Bluetooth was originally `0`) even when snapshot files had already been cleaned up (`POLICY_RESTORE_RC=0`), and pre-wrote `AppleDictationAutoEnable -bool true` before deleting `com.apple.HIToolbox`.
+
+- **Post-Final-Edit Verification:**
+  - Rebuilt universal2 Mach-O binary (`bash ./build_agent_posix.sh`): [client_agent/dist/exam_proctor_agent_macos](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/client_agent/dist/exam_proctor_agent_macos) (**`15,148,080`** bytes, `x86_64 arm64`, SHA-256 **`f529f01a0cbf3900644226f14230b272fa9ad3304cb1836a5841824dd82c70d1`**).
+  - Read-only binary checks: `./client_agent/dist/exam_proctor_agent_macos --preflight-check` (`rc=0`), `arch -x86_64 ./client_agent/dist/exam_proctor_agent_macos --preflight-check` (`rc=0`), `--check-ax` (`rc=0`).
+  - Repackaged `release-assets/` (`python3 scripts/package_kiosk_releases.py`) and verified `(cd release-assets && shasum -a 256 -c SHA256SUMS.txt)` (**`15/15` `OK`**): `UAI_Exam_Kiosk_macOS.zip` (**`14,920,655`** bytes, SHA-256 `5bc257c74c23b1aa...`), `restore_workstation.sh` (**`31,342`** bytes, SHA-256 `8011489807cb80de...`).
+  - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`703 passed, 42 skipped, 0 failed`** (`111.44 s`).
+
+
 
 
 

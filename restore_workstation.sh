@@ -91,6 +91,7 @@ for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_
     sudo pkill -KILL -f "$agent_script" >/dev/null 2>&1
 done
 sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1
+[ "$OS_NAME" = "Darwin" ] && pkill -TERM -f "caffeinate -dims -w" >/dev/null 2>&1 || true
 
 # 2. browser lock-down policies & saved dock/trackpad/volume state
 DOCK_STATE_FILE="$REAL_HOME/.uai_exam/dock_state.json"
@@ -381,6 +382,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
         _NEED_MAC_RELOAD=1
     fi
     if [ "$(run_as_user defaults read com.apple.HIToolbox AppleDictationAutoEnable 2>/dev/null || echo "")" = "0" ]; then
+        run_as_user defaults write com.apple.HIToolbox AppleDictationAutoEnable -bool true >/dev/null 2>&1 || true
         run_as_user defaults delete com.apple.HIToolbox AppleDictationAutoEnable >/dev/null 2>&1 || true
         _NEED_MAC_RELOAD=1
     fi
@@ -409,7 +411,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
             var res = \"\";
             if (p && p.objectForKey(\"AppleSymbolicHotKeys\")) {
                 var hk = $.NSMutableDictionary.dictionaryWithDictionary(p.objectForKey(\"AppleSymbolicHotKeys\"));
-                var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"118\",\"160\",\"184\",\"190\"];
+                var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"118\",\"119\",\"120\",\"121\",\"122\",\"123\",\"124\",\"125\",\"126\",\"127\",\"160\",\"184\",\"190\"];
                 var ch = false;
                 ids.forEach(function(id){
                     var e = hk.objectForKey(id);
@@ -440,25 +442,25 @@ if [ "$OS_NAME" = "Darwin" ]; then
         _mac_reload_prefs
     fi
     # Restore audio volume level if saved & Python/agent restore didn't run; otherwise ensure unmuted
-    if [ "$POLICY_RESTORE_RC" -eq 0 ]; then
+    if [ "$POLICY_RESTORE_RC" -eq 0 ] && [ "$FORCE_RESTORE" -eq 0 ]; then
         :
+    elif [ -f "$VOL_STATE_FILE" ]; then
+        run_as_user env UAI_VOL_FILE="$VOL_STATE_FILE" osascript -l JavaScript -e '
+            ObjC.import("Foundation");
+            var vf = $.NSProcessInfo.processInfo.environment.objectForKey("UAI_VOL_FILE");
+            var raw = $.NSString.stringWithContentsOfFileEncodingError(vf, $.NSUTF8StringEncoding, null);
+            if (raw) {
+                var v = JSON.parse(ObjC.unwrap(raw));
+                var lvl = (v.level !== undefined && v.level !== null) ? v.level : 0.5;
+                var pct = Math.max(0, Math.min(100, Math.round(Number(lvl) * 100)));
+                var app = Application.currentApplication(); app.includeStandardAdditions = true;
+                app.setVolume(null, { outputVolume: pct, outputMuted: Boolean(v.muted) });
+            }
+        ' >/dev/null 2>&1 || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+    elif [ "$POLICY_RESTORE_RC" -eq 0 ]; then
+        run_as_user osascript -e 'if output muted of (get volume settings) then set volume without output muted' >/dev/null 2>&1 || true
     else
-        if [ -f "$VOL_STATE_FILE" ]; then
-            run_as_user env UAI_VOL_FILE="$VOL_STATE_FILE" osascript -l JavaScript -e '
-                ObjC.import("Foundation");
-                var vf = $.NSProcessInfo.processInfo.environment.objectForKey("UAI_VOL_FILE");
-                var raw = $.NSString.stringWithContentsOfFileEncodingError(vf, $.NSUTF8StringEncoding, null);
-                if (raw) {
-                    var v = JSON.parse(ObjC.unwrap(raw));
-                    var lvl = (v.level !== undefined && v.level !== null) ? v.level : 0.5;
-                    var pct = Math.max(0, Math.min(100, Math.round(Number(lvl) * 100)));
-                    var app = Application.currentApplication(); app.includeStandardAdditions = true;
-                    app.setVolume(null, { outputVolume: pct, outputMuted: Boolean(v.muted) });
-                }
-            ' >/dev/null 2>&1 || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
-        else
-            run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
-        fi
+        run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
     fi
     # Restore Bluetooth power in desktop user session (when bt_state.json indicates it was on, or under --force if off)
     _want_bt=0
@@ -469,7 +471,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
     elif [ "$FORCE_RESTORE" -eq 1 ]; then
         _want_bt=1
     fi
-    if [ "$POLICY_RESTORE_RC" -ne 0 ] && [ "$_want_bt" -eq 1 ]; then
+    if { [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$FORCE_RESTORE" -eq 1 ]; } && [ "$_want_bt" -eq 1 ]; then
         sudo defaults write /Library/Preferences/com.apple.Bluetooth ControllerPowerState -int 1 >/dev/null 2>&1 || true
         run_as_user osascript -l JavaScript -e '
             ObjC.import("IOBluetooth");

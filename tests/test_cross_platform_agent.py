@@ -1930,6 +1930,11 @@ def test_macos_deep_tab_switch_layout_ax_and_restore_hardening():
     assert "with self._close_lock:\n                    tap_cur = self._tap" in posix_src
     launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
     assert '"iPhone Mirroring"' in launch_sh
+    assert "caffeinate -dims -w" in launch_sh
+    assert "_TRACKPAD_GLOBAL_MAP" in posix_src
+    for hk_id in ("119", "120", "121", "122", "123", "124", "125", "126", "127"):
+        assert f'\\"{hk_id}\\"' in restore_sh
+    assert "caffeinate -dims -w" in restore_sh
     backend_main = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
     assert 'dir=str(_kiosk_cache_dir())' in backend_main
     assert 'not res.get("is_locked")' in backend_main

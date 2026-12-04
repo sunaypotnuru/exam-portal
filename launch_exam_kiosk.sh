@@ -485,6 +485,7 @@ fi
 # ---- 8. cleanup (always runs: normal end, Ctrl+C, closed terminal) -----------------------------------
 BROWSER_PID=""
 AGENT_PID=""
+CAFFEINATE_PID=""
 CLEANED=""
 EXAM_LAUNCHED=0
 cleanup() {
@@ -536,6 +537,8 @@ cleanup() {
     fi
     untrust_ca
     [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" >/dev/null 2>&1
+    [ -n "${CAFFEINATE_PID:-}" ] && kill "$CAFFEINATE_PID" >/dev/null 2>&1
+    [ "$PLATFORM" = "macos" ] && pkill -f "caffeinate -dims -w $$" >/dev/null 2>&1 || true
     rm -f /tmp/uai_exam/finished*.flag >/dev/null 2>&1 || true
     rmdir /tmp/uai_exam >/dev/null 2>&1 || true
     if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
@@ -698,6 +701,10 @@ fi
 PRELAUNCHED_BROWSER=0
 if [ "$PLATFORM" = "macos" ]; then
     pkill -9 -ix "Google Chrome" >/dev/null 2>&1 || true
+    if command -v caffeinate >/dev/null 2>&1; then
+        run_as_user caffeinate -dims -w "$$" >/dev/null 2>&1 &
+        CAFFEINATE_PID=$!
+    fi
     echo "[KIOSK] Launching locked examination display..."
     STARTED="$(date +%s)"
     _launch_chrome
