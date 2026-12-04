@@ -135,12 +135,14 @@ def test_live_gpu_pytorch_and_tensorflow_when_hardware_present():
     assert torch.cuda.is_available(), "HAS_GPU=True but torch.cuda.is_available() returned False"
     assert torch.cuda.device_count() >= 1
 
-    try:
-        import tensorflow as tf
-        gpus = tf.config.list_physical_devices("GPU")
-        assert len(gpus) >= 1, "HAS_GPU=True but TensorFlow sees zero GPU devices"
-    except ImportError:
-        pass
+    if sys.platform != "win32":
+        # Official TensorFlow >= 2.11 dropped native Windows GPU support (runs in Linux/WSL2/Docker).
+        try:
+            import tensorflow as tf
+            gpus = tf.config.list_physical_devices("GPU")
+            assert len(gpus) >= 1, "HAS_GPU=True but TensorFlow sees zero GPU devices"
+        except ImportError:
+            pass
 
 
 def test_sitecustomize_lazy_torch_and_tf_vram_hooks(tmp_path):

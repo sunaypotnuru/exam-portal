@@ -4457,11 +4457,14 @@ class ExamService:
                 effective_points = max(int(effective_points or 0), 2)
 
             try:
+                import sys as _sys
                 try:
-                    from backend.main_state import presence
-                except ImportError:
                     from main_state import presence
+                except ImportError:
+                    from backend.main_state import presence
                 is_evac = presence.is_evacuated(slot["id"], roll)
+                if not is_evac and "backend.main_state" in _sys.modules:
+                    is_evac = _sys.modules["backend.main_state"].presence.is_evacuated(slot["id"], roll)
             except Exception:
                 is_evac = False
             if not is_evac and isinstance(fresh.get("agent_info"), dict):
@@ -5673,54 +5676,54 @@ class ExamService:
         else:
             # Compile/warm workspace cleanly on the first test case so remaining non-SQL test
             # cases reuse the compiled binary cache and execute concurrently (bounded to 4).
-            first_tc = selected_cases[0]
-            first_marks = float(first_tc.get("marks", 1.0) or 0.0)
-            first_res = await sandbox.execute(
-                slot["id"],
-                cand["roll_number"],
-                files,
-                _entry_for(first_tc),
-                first_tc.get("stdin", ""),
-                factory,
-                extra_env=prog_env,
-                cleanup_uid=False,
-                include_banner=False,
-            )
-            results.append(_format_tc_result(first_tc, first_marks, first_res))
+            try:
+                first_tc = selected_cases[0]
+                first_marks = float(first_tc.get("marks", 1.0) or 0.0)
+                first_res = await sandbox.execute(
+                    slot["id"],
+                    cand["roll_number"],
+                    files,
+                    _entry_for(first_tc),
+                    first_tc.get("stdin", ""),
+                    factory,
+                    extra_env=prog_env,
+                    cleanup_uid=False,
+                    include_banner=False,
+                )
+                results.append(_format_tc_result(first_tc, first_marks, first_res))
 
-            # If compilation failed, short-circuit remaining test cases using the first entry instead of recompiling N-1 times
-            if (
-                first_res.get("compiled") is False
-                or first_res.get("phase") == "compile"
-                or bool(first_res.get("is_compile_error"))
-            ) and all(_entry_for(tc) == _entry_for(first_tc) for tc in selected_cases[1:]):
-                for tc_item in selected_cases[1:]:
-                    tc_m = float(tc_item.get("marks", 1.0) or 0.0)
-                    results.append(_format_tc_result(tc_item, tc_m, first_res))
-            else:
-                tc_sem = _aio.Semaphore(4)
+                # If compilation failed, short-circuit remaining test cases using the first entry instead of recompiling N-1 times
+                if (
+                    first_res.get("compiled") is False
+                    or first_res.get("phase") == "compile"
+                    or bool(first_res.get("is_compile_error"))
+                ) and all(_entry_for(tc) == _entry_for(first_tc) for tc in selected_cases[1:]):
+                    for tc_item in selected_cases[1:]:
+                        tc_m = float(tc_item.get("marks", 1.0) or 0.0)
+                        results.append(_format_tc_result(tc_item, tc_m, first_res))
+                else:
+                    tc_sem = _aio.Semaphore(4)
 
-                async def _eval_one(tc_item: Dict[str, Any]) -> Dict[str, Any]:
-                    tc_m = float(tc_item.get("marks", 1.0) or 0.0)
-                    async with tc_sem:
-                        r = await sandbox.execute(
-                            slot["id"],
-                            cand["roll_number"],
-                            files,
-                            _entry_for(tc_item),
-                            tc_item.get("stdin", ""),
-                            factory,
-                            extra_env=prog_env,
-                            cleanup_uid=False,
-                            include_banner=False,
-                        )
-                    return _format_tc_result(tc_item, tc_m, r)
+                    async def _eval_one(tc_item: Dict[str, Any]) -> Dict[str, Any]:
+                        tc_m = float(tc_item.get("marks", 1.0) or 0.0)
+                        async with tc_sem:
+                            r = await sandbox.execute(
+                                slot["id"],
+                                cand["roll_number"],
+                                files,
+                                _entry_for(tc_item),
+                                tc_item.get("stdin", ""),
+                                factory,
+                                extra_env=prog_env,
+                                cleanup_uid=False,
+                                include_banner=False,
+                            )
+                        return _format_tc_result(tc_item, tc_m, r)
 
-                try:
                     rest_items = await _aio.gather(*(_eval_one(tc) for tc in selected_cases[1:]))
                     results.extend(rest_items)
-                finally:
-                    await _aio.to_thread(sandbox.cleanup_candidate_uid, slot["id"], cand["roll_number"])
+            finally:
+                await _aio.to_thread(sandbox.cleanup_candidate_uid, slot["id"], cand["roll_number"])
             for item in results:
                 max_score += float(item.get("marks", 0.0) or 0.0)
                 if item.get("passed"):

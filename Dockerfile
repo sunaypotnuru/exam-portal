@@ -54,6 +54,21 @@ RUN ln -sf /app/backend/requirements.txt /app/requirements.txt && pip install -r
     && mkdir -p /opt/uai_mpl_cache \
     && (MPLBACKEND=Agg MPLCONFIGDIR=/opt/uai_mpl_cache python3 -c "import matplotlib.font_manager" 2>/dev/null || true) \
     && chmod -R a+rX /opt/uai_mpl_cache
+# PyTorch (+cu132) installs CUDA 13 pip libraries while TensorFlow 2.22 requires CUDA 12
+# runtime libraries; install the cu12 runtime libs alongside cu13 and refresh ldconfig.
+RUN pip install --no-cache-dir \
+        "nvidia-cublas-cu12<13.0,>=12.5.3.2" \
+        "nvidia-cuda-cupti-cu12<13.0,>=12.5.82" \
+        "nvidia-cuda-nvcc-cu12<13.0,>=12.5.82" \
+        "nvidia-cuda-nvrtc-cu12<13.0,>=12.5.82" \
+        "nvidia-cuda-runtime-cu12<13.0,>=12.5.82" \
+        "nvidia-cufft-cu12<12.0,>=11.2.3.61" \
+        "nvidia-curand-cu12<11.0,>=10.3.6.82" \
+        "nvidia-cusolver-cu12<12.0,>=11.6.3.83" \
+        "nvidia-cusparse-cu12<13.0,>=12.5.1.3" \
+        "nvidia-nvjitlink-cu12<13.0,>=12.5.82" \
+    && find /usr/local/lib/python*/site-packages/nvidia/*/lib -maxdepth 0 -type d 2>/dev/null > /etc/ld.so.conf.d/00-nvidia-pip.conf || true \
+    && ldconfig
 
 COPY backend/ /app/backend/
 COPY agent/ /app/agent/

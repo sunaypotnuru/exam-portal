@@ -1035,7 +1035,7 @@ def _prepare_workspace_locked(
 
 def cleanup_candidate_uid(slot_id: str, roll: str) -> None:
     """Terminate all sandbox processes owned by a candidate's allocated UID (POSIX)."""
-    if CAN_DROP_PRIVS:
+    if CAN_DROP_PRIVS and not has_active_processes(slot_id, roll):
         kill_uid(_uids.uid_for(f"{slot_id}|{roll.upper()}"))
 
 

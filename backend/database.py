@@ -631,6 +631,8 @@ class SupabaseBackend:
                             self._fallback_dirty = True
                             self._save_fallback(force=True)
                         if col_list is not None:
+                            if missing_col not in col_list:
+                                break
                             col_list = [c for c in col_list if c != missing_col]
                             continue
                         if allowed:
@@ -699,6 +701,10 @@ class SupabaseBackend:
                 return len(
                     [v for v in tbl_records.values() if self._matches_where(v, where)]
                 )
+        if resp.status_code >= 400:
+            raise DatabaseError(
+                f"Supabase COUNT {clean_table} failed [{resp.status_code}]: {resp.text[:300]}"
+            )
         rng = resp.headers.get("content-range", "*/0")
         try:
             return int(rng.split("/")[-1])

@@ -1960,12 +1960,15 @@ def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     )
     service.assert_can_work(fresh_slot, fresh_cand, "reset database")
     dialect = fresh_slot.get("sql_dialect", "mysql")
-    sql_engines.reset(
-        dialect,
-        fresh_slot["id"],
-        fresh_cand["roll_number"],
-        sandbox.workspace_dir(fresh_slot["id"], fresh_cand["roll_number"]),
-    )
+    try:
+        sql_engines.reset(
+            dialect,
+            fresh_slot["id"],
+            fresh_cand["roll_number"],
+            sandbox.workspace_dir(fresh_slot["id"], fresh_cand["roll_number"]),
+        )
+    except Exception as exc:
+        raise HTTPException(503, f"SQL lab engine unavailable: {exc}")
     service.log_event(
         fresh_slot,
         fresh_cand,
@@ -4247,6 +4250,7 @@ def _detect_gpu() -> Dict[str, Any]:
                     "memory_used_mb": 0,
                     "utilization_percent": 0,
                     "driver_version": "DirectX / WMI",
+                    "gpu_config": summary,
                 }
         except Exception:
             pass
