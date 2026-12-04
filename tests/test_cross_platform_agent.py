@@ -2029,6 +2029,14 @@ def test_macos_shortcut_toast_no_false_anomalies_and_no_multiface(tmp_path):
     assert "if (MAC && isTabMove) handleMacSwitchEscalation" not in hook_src
     assert "if (isMacTabCombo) handleMacSwitchEscalation" not in hook_src
 
+    # 4. Chrome insecure-origin infobar suppression & thorough Chrome policy cleanup for Gmail sign-in
+    pol = px.build_browser_policy("http://10.0.15.91:8080")
+    assert pol["OverrideSecurityRestrictionsOnInsecureOrigin"] == ["http://10.0.15.91:8080"]
+    launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    assert "--test-type" in launch_sh
+    restore_sh = (PROJECT_ROOT / "restore_workstation.sh").read_text(encoding="utf-8")
+    assert "BrowserSignin" in restore_sh and "cfprefsd" in restore_sh
+
 
 
 

@@ -911,6 +911,7 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "AudioCaptureAllowed": True,
         "VideoCaptureAllowedUrls": [origin, f"{origin}/*"] if origin else [],
         "AudioCaptureAllowedUrls": [origin, f"{origin}/*"] if origin else [],
+        **({"OverrideSecurityRestrictionsOnInsecureOrigin": [origin]} if origin else {}),
         "ScreenCaptureAllowed": False,
         "TaskManagerEndProcessEnabled": False,
         "ExtensionInstallBlocklist": ["*"],
@@ -979,6 +980,14 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
 def policy_restore(state_dir: str = "") -> List[str]:
     """Removes every policy file this agent wrote, or restores any pre-existing MDM policy backup."""
     targets: Set[str] = set(_mac_policy_plist_targets() if IS_MAC else ())
+    if IS_MAC:
+        import glob as _glob
+        for pat in (
+            "/Library/Managed Preferences/*/com.google.Chrome.plist",
+            "/Library/Managed Preferences/*/com.microsoft.Edge.plist",
+        ):
+            for hit in _glob.glob(pat):
+                targets.add(hit)
     targets.update(os.path.join(d, POLICY_FILE) for d in LINUX_POLICY_DIRS)
     backups: Dict[str, str] = {}
     state_file = os.path.join(state_dir, "policy_state.json") if state_dir else ""
@@ -1019,8 +1028,9 @@ def policy_restore(state_dir: str = "") -> List[str]:
                 os.rmdir(backup_dir)
         except OSError:
             pass
-    if IS_MAC and removed:
+    if IS_MAC:
         _run(["killall", "cfprefsd"])
+        _run(["killall", "cfprefsd"], as_user=True)
     return removed
 
 

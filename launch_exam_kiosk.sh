@@ -632,7 +632,7 @@ _launch_chrome() {
     if [ "$PLATFORM" = "macos" ]; then
         # macOS Chrome 158 ignores true fullscreen under --kiosk; --app=... --start-fullscreen hides tabs, URL bar, Dock, and enters native Space fullscreen.
         # shellcheck disable=SC2086
-        run_as_user "$BROWSER" --app="$KIOSK_URL" --start-fullscreen --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --noerrdialogs --disable-extensions \
+        run_as_user "$BROWSER" --app="$KIOSK_URL" --start-fullscreen --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --noerrdialogs --test-type --disable-extensions \
             --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
             --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
             --autoplay-policy=no-user-gesture-required $MEDIA_ORIGIN_FLAG --use-fake-ui-for-media-stream \

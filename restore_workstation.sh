@@ -151,15 +151,29 @@ fi
 
 if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
-        sudo rm -f "/Library/Managed Preferences/com.google.Chrome.plist" "/Library/Managed Preferences/com.microsoft.Edge.plist"
-        [ -n "${REAL_USER:-}" ] && sudo rm -f "/Library/Managed Preferences/$REAL_USER/com.google.Chrome.plist" "/Library/Managed Preferences/$REAL_USER/com.microsoft.Edge.plist"
-        sudo killall cfprefsd >/dev/null 2>&1 || true
+        for mp in \
+            "/Library/Managed Preferences/com.google.Chrome.plist" \
+            "/Library/Managed Preferences/com.microsoft.Edge.plist" \
+            "/Library/Managed Preferences/$REAL_USER/com.google.Chrome.plist" \
+            "/Library/Managed Preferences/$REAL_USER/com.microsoft.Edge.plist" \
+            "/Library/Managed Preferences"/*/com.google.Chrome.plist \
+            "/Library/Managed Preferences"/*/com.microsoft.Edge.plist; do
+            [ -e "$mp" ] && sudo rm -f "$mp" >/dev/null 2>&1 || true
+        done
     else
         for d in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed \
                  /etc/opt/edge/policies/managed /var/snap/chromium/current/policies/managed; do
             sudo rm -f "$d/uai_exam_lockdown.json"
         done
     fi
+fi
+if [ "$OS_NAME" = "Darwin" ]; then
+    for pkey in URLBlocklist URLAllowlist BrowserSignin BrowserAddPersonEnabled BrowserGuestModeEnabled SyncDisabled IncognitoModeAvailability SavingBrowserHistoryDisabled ExtensionInstallBlocklist OverrideSecurityRestrictionsOnInsecureOrigin; do
+        run_as_user defaults delete com.google.Chrome "$pkey" >/dev/null 2>&1 || true
+        run_as_user defaults delete com.microsoft.Edge "$pkey" >/dev/null 2>&1 || true
+    done
+    sudo killall cfprefsd >/dev/null 2>&1 || true
+    killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
 fi
 
 _mac_reload_prefs() {

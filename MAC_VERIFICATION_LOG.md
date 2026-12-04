@@ -489,6 +489,10 @@ Following live testing in slot `UAI-TEST` (`UAI05BT12538` on `Abduls-MacBook-Air
      - Kept `switch_warning_count` (`HIGH +2` -> 4th-strike `MAC_SWITCH_LIMIT_LOCK`) **strictly** for actual foreground escapes outside the exam window (`FOREGROUND_APP_CHANGED` / `WINDOW_MINIMIZED` / hidden `TAB_SWITCH`).
      - Removed `handleMacSwitchEscalation()` from `useProctoring.js` blocked shortcut/click-trap handlers and removed `TAB_SWITCH_ATTEMPT`/`KEYBOARD_TRAP_BLOCKED` from the `HIGH +2` promotion override in `backend/exam_service.py` and from the red-error `isSwitchEvent` list in `StudentApp.jsx`.
 
+  3. **macOS Chrome Insecure-Origin Warning Bar & Post-Exam Chrome Sign-In Cleanup (`proctor_agent_posix.py`, `launch_exam_kiosk.sh`, `restore_workstation.sh`):**
+     - Added `"OverrideSecurityRestrictionsOnInsecureOrigin": [origin]` to `build_browser_policy()` and `--test-type` to macOS Chrome kiosk launch flags in `launch_exam_kiosk.sh` to suppress the `"You are using an unsupported command-line flag: --unsafely-treat-insecure-origin-as-secure=..."` top banner.
+     - Updated `policy_restore()` to scan all `/Library/Managed Preferences/*/com.google.Chrome.plist` and `com.microsoft.Edge.plist` targets and flush both root and user `cfprefsd` unconditionally, and updated `restore_workstation.sh` to purge residual Chrome/Edge policy keys (`BrowserSignin`, `URLBlocklist`, `SyncDisabled`, etc.) and flush both root and user `cfprefsd` so adding/signing into Gmail accounts in regular Chrome works cleanly after exam exit.
+
 - **Pre-Binary-Rebuild Verification (Windows & Docker Linux):**
   - `npx oxlint src` (`0` warnings/errors), `npm run build` (`3.52 s`).
   - Windows targeted suites (`271 passed, 4 skipped, 0 failed` in `12.27 s`).
