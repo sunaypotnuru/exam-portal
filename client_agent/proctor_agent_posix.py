@@ -862,6 +862,10 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "PromptForDownloadLocation": False,
         "DefaultWebBluetoothGuardSetting": 2,
         "DefaultWebUsbGuardSetting": 2,
+        "VideoCaptureAllowed": True,
+        "AudioCaptureAllowed": True,
+        "VideoCaptureAllowedUrls": [origin, f"{origin}/*"] if origin else [],
+        "AudioCaptureAllowedUrls": [origin, f"{origin}/*"] if origin else [],
         "ScreenCaptureAllowed": False,
         "TaskManagerEndProcessEnabled": False,
         "ExtensionInstallBlocklist": ["*"],
@@ -1429,6 +1433,29 @@ def detect_remote_session() -> str:
     except Exception:
         pass
     return ""
+
+
+_POSIX_VCAM_PROCESS_TOKENS = (
+    "obs", "obs-ffmpeg-mux", "manycam", "snap camera", "camtwist",
+    "mmhmm", "iriun", "droidcam", "virtualcam", "vcam",
+)
+
+
+def detect_virtual_camera_status(procs: Optional[list] = None) -> Tuple[str, bool]:
+    """Return (driver_or_proc_label, is_actively_running) so idle plugins don't +5 lock candidates."""
+    driver_label = detect_virtual_camera_posix()
+    proc_list = procs if procs is not None else process_snapshot()
+    active_proc = ""
+    for _p, _pp, name, exe in proc_list:
+        low_n = (name or "").lower()
+        low_x = os.path.basename(exe or "").lower()
+        if any(tok in low_n or tok in low_x for tok in _POSIX_VCAM_PROCESS_TOKENS):
+            active_proc = name or low_x
+            break
+    if active_proc:
+        label = f"{active_proc} ({driver_label})" if driver_label else active_proc
+        return label, True
+    return driver_label, False
 
 
 def detect_virtual_camera_posix() -> str:
@@ -2333,7 +2360,8 @@ class MacEventTap:
     EVENT_RIGHT_MOUSE_DOWN, EVENT_RIGHT_MOUSE_UP = 3, 4
     EVENT_MOUSE_MOVED, EVENT_LEFT_MOUSE_DRAGGED, EVENT_RIGHT_MOUSE_DRAGGED = 5, 6, 7
     EVENT_KEY_DOWN, EVENT_KEY_UP, EVENT_SYSTEM_DEFINED = 10, 11, 14
-    EVENT_MAGNIFY, EVENT_SWIPE = 30, 31
+    EVENT_BEGIN_GESTURE, EVENT_END_GESTURE = 19, 20
+    EVENT_GESTURE, EVENT_MAGNIFY, EVENT_SWIPE, EVENT_QUICK_LOOK = 29, 30, 31, 33
     TAP_DISABLED_TIMEOUT, TAP_DISABLED_USER = 0xFFFFFFFE, 0xFFFFFFFF
 
     def __init__(self, on_block, is_browser_fg):
@@ -2476,6 +2504,8 @@ class MacEventTap:
                 except Exception:
                     pass
 
+        gesture_warn_ts = {"ts": 0.0}
+
         def tap_cb(_proxy, etype, event, _refcon):
             try:
                 if etype in (self.TAP_DISABLED_TIMEOUT, self.TAP_DISABLED_USER):
@@ -2550,8 +2580,13 @@ class MacEventTap:
                         self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
                         return None
                     return event
-                if etype in (self.EVENT_SWIPE, self.EVENT_MAGNIFY):
-                    self._block_q.put(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Warning: Trackpad swipe switching is prohibited during the exam."))
+                if etype in (self.EVENT_BEGIN_GESTURE, self.EVENT_END_GESTURE, self.EVENT_QUICK_LOOK):
+                    return None
+                if etype in (self.EVENT_SWIPE, self.EVENT_MAGNIFY, self.EVENT_GESTURE):
+                    now_g = time.monotonic()
+                    if now_g - gesture_warn_ts["ts"] >= 1.0:
+                        gesture_warn_ts["ts"] = now_g
+                        self._block_q.put(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Warning: Trackpad swipe switching is prohibited during the exam."))
                     return None
                 if etype == self.EVENT_KEY_DOWN:
                     code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
@@ -2578,10 +2613,17 @@ class MacEventTap:
             | (1 << self.EVENT_RIGHT_MOUSE_DRAGGED)
         )
         gesture_mask = base_mask | (1 << self.EVENT_SWIPE) | (1 << self.EVENT_MAGNIFY)
-        # Prefer kCGHIDEventTap=0 (intercepts top-edge pointer before WindowServer hover reveals),
+        extended_gesture_mask = (
+            gesture_mask
+            | (1 << self.EVENT_BEGIN_GESTURE)
+            | (1 << self.EVENT_END_GESTURE)
+            | (1 << self.EVENT_GESTURE)
+            | (1 << self.EVENT_QUICK_LOOK)
+        )
+        # Prefer kCGHIDEventTap=0 (intercepts top-edge pointer & trackpad gestures before WindowServer),
         # falling back to kCGSessionEventTap=1 if HID tap is unavailable.
         for tap_loc in (0, 1):
-            for mask in (gesture_mask, base_mask):
+            for mask in (extended_gesture_mask, gesture_mask, base_mask):
                 self._tap = cg.CGEventTapCreate(tap_loc, 0, 0, mask, self._cb, None)
                 if self._tap:
                     break
@@ -2852,7 +2894,6 @@ def _make_watchdog_class():
 
         def __init__(self, server, slot_id, roll, key, state_dir, ca_cert=None):
             super().__init__(server, slot_id, roll, key, state_dir, ca_cert=ca_cert)
-            core.speak = self._speak  # route the shared "speak(...)" calls to the native TTS
             self.info.update({
                 "agent_version": f"{POSIX_AGENT_VERSION}-{'macos' if IS_MAC else 'linux'}",
                 "platform": "macos" if IS_MAC else "linux",
@@ -2875,8 +2916,10 @@ def _make_watchdog_class():
             self._kbd_ok = False
             self._kbd_error = ""
             self._speech_last = 0.0
-            self._speech_queue: "queue.Queue[List[str]]" = queue.Queue()
+            self._speech_queue: "queue.Queue[Tuple[List[str], str, int]]" = queue.Queue()
             self._speech_queued_texts: Set[str] = set()
+            self._speech_cancel_generation: Dict[str, int] = {}
+            self._speech_active_issue: str = ""
             self._speech_lock = threading.RLock()
             self._speech_thread: Optional[threading.Thread] = None
             self._clip_tool = self._pick_clip_tool()
@@ -3019,23 +3062,83 @@ def _make_watchdog_class():
             if IS_MAC and warn_text:
                 self._speak(warn_text)
 
+        def _speak_text(self, text: str, issue_key: str = "") -> None:
+            self._speak(text, issue_key=issue_key)
+
+        def _cancel_speech_issue(self, issue_key: str = "") -> None:
+            self._cancel_speech(issue_key)
+
+        @staticmethod
+        def _infer_speech_issue_key(text: str) -> str:
+            low = (text or "").lower()
+            if "locked" in low:
+                return "lock"
+            if any(t in low for t in ("switch", "return to the examination", "trackpad", "mission control")):
+                return "focus"
+            if "display" in low or "screen" in low:
+                return "display"
+            if "usb" in low:
+                return "usb"
+            if any(t in low for t in ("prohibited", "browser", "window")):
+                return "app"
+            return "general"
+
+        def _cancel_speech(self, issue_key: str) -> None:
+            """Cancel queued or currently active TTS prompts once their underlying issue is resolved."""
+            key = (issue_key or "").strip()
+            if not key:
+                return
+            should_stop_active = False
+            with self._speech_lock:
+                self._speech_cancel_generation[key] = self._speech_cancel_generation.get(key, 0) + 1
+                kept = []
+                while True:
+                    try:
+                        item = self._speech_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    cmd, item_key, gen = item
+                    if item_key == key:
+                        if cmd:
+                            self._speech_queued_texts.discard(cmd[-1])
+                    else:
+                        kept.append((cmd, item_key, gen))
+                for entry in kept:
+                    self._speech_queue.put(entry)
+                if self._speech_active_issue == key:
+                    should_stop_active = True
+            if should_stop_active and not os.environ.get("PYTEST_CURRENT_TEST"):
+                if IS_MAC:
+                    _run(["killall", "say"], timeout=1.5, as_user=True)
+                elif IS_LINUX:
+                    for _t in ("spd-say", "espeak-ng", "espeak"):
+                        if _have(_t):
+                            _run(["pkill", "-x", _t], timeout=1.5, as_user=True)
+
         def _drain_speech_queue(self) -> None:
             """Speak queued native TTS alerts strictly sequentially (one finishes before next begins)."""
             while True:
                 with self._speech_lock:
                     try:
-                        cmd = self._speech_queue.get_nowait()
+                        cmd, issue_key, enq_gen = self._speech_queue.get_nowait()
                     except queue.Empty:
+                        self._speech_active_issue = ""
                         self._speech_thread = None
                         return
                     if cmd:
                         self._speech_queued_texts.discard(cmd[-1])
+                    if issue_key and self._speech_cancel_generation.get(issue_key, 0) > enq_gen:
+                        continue
+                    self._speech_active_issue = issue_key or ""
                 try:
                     _run(cmd, timeout=12, as_user=True)
                 except Exception:
                     pass
+                finally:
+                    with self._speech_lock:
+                        self._speech_active_issue = ""
 
-        def _speak(self, text: str, force: bool = False) -> None:
+        def _speak(self, text: str, force: bool = False, issue_key: str = "") -> None:
             if not self._is_exam_active():
                 return
             low = (text or "").lower()
@@ -3057,6 +3160,7 @@ def _make_watchdog_class():
                     return
                 throttle_s = 4.0
 
+            resolved_issue = (issue_key or "").strip() or self._infer_speech_issue_key(text)
             start_thread: Optional[threading.Thread] = None
             with self._speech_lock:
                 if is_lock and not force and getattr(self, "_has_announced_lock", False):
@@ -3073,7 +3177,8 @@ def _make_watchdog_class():
                     return
                 self._speech_last = now
                 self._speech_queued_texts.add(text)
-                self._speech_queue.put(tool + [text])
+                gen = self._speech_cancel_generation.get(resolved_issue, 0)
+                self._speech_queue.put((tool + [text], resolved_issue, gen))
                 alive = self._speech_thread is not None and bool(
                     getattr(self._speech_thread, "is_alive", lambda: False)()
                 )
@@ -3292,6 +3397,25 @@ def _make_watchdog_class():
                                 if not isExam then
                                     set closedTitle to wt
                                     close w
+                                else
+                                    try
+                                        set tc to count of tabs of w
+                                        if tc > 1 then
+                                            set keptOne to false
+                                            repeat with i from tc to 1 by -1
+                                                set tu to ""
+                                                try
+                                                    set tu to (URL of tab i of w) as text
+                                                end try
+                                                if (not keptOne) and ("{srv_host}" is not "" and tu contains "{srv_host}") then
+                                                    set keptOne to true
+                                                else
+                                                    set closedTitle to "extra-tab"
+                                                    close tab i of w
+                                                end if
+                                            end repeat
+                                        end if
+                                    end try
                                 end if
                             end repeat
                         end tell
@@ -3378,8 +3502,11 @@ def _make_watchdog_class():
                     self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile: {title[:60]}", throttle_s=5, process=name)
                     self._speak("Secondary browser window closed.")
                     self._focus_exam_window()
+                else:
+                    self._cancel_speech("focus")
                 return
             if name in FOREGROUND_OK:
+                self._cancel_speech("focus")
                 return
             if IS_MAC:
                 if not self._mac_fg_armed():
@@ -3452,6 +3579,8 @@ def _make_watchdog_class():
                                         process="com.google.Chrome",
                                         event_type="WINDOW_MINIMIZED",
                                     )
+                                else:
+                                    self._cancel_speech("focus")
                         elif bid:
                             if self._mac_browser_seen:
                                 self._fg_name = bid.lower()
@@ -3559,6 +3688,8 @@ def _make_watchdog_class():
                         self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated unauthorized GUI application '{label}' (PID {pid})", throttle_s=15, process=label)
             if killed_labels:
                 self._stop_remote_services_posix(killed_labels)
+            if not prohibited_running:
+                self._cancel_speech("app")
             self._is_sanitized = (len(prohibited_running) == 0)
 
         def watchdog_loop(self) -> None:
@@ -3572,13 +3703,19 @@ def _make_watchdog_class():
                     if monitors > 1:
                         self.report("MULTIPLE_MONITORS_DETECTED", f"{monitors} displays connected", throttle_s=20)
                         self._speak("Multiple displays detected. Disconnect the second screen.")
+                    else:
+                        self._cancel_speech("display")
                     remote = detect_remote_session()
                     if remote:
                         self.report("REMOTE_SESSION_DETECTED", f"Running inside a remote session: {remote}", throttle_s=60)
                     if tick == 1 or tick % 20 == 0:
-                        vcam = detect_virtual_camera_posix()
-                        if vcam:
-                            self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device detected: {vcam}", throttle_s=120)
+                        vcam_label, vcam_active = detect_virtual_camera_status()
+                        if vcam_label:
+                            if vcam_active:
+                                self.report("VIRTUAL_CAMERA_DETECTED", f"Active virtual camera running: {vcam_label}", throttle_s=300)
+                            elif not getattr(self, "_reported_idle_vcam", False):
+                                self._reported_idle_vcam = True
+                                self.report("VIRTUAL_CAMERA_DRIVER_REGISTERED", f"Idle virtual camera driver registered: {vcam_label}", throttle_s=3600)
                         hosts_tamper = detect_hosts_tampering(self._server_host)
                         if hosts_tamper:
                             self.report("HOSTS_FILE_TAMPERED", hosts_tamper, throttle_s=120)
@@ -3615,6 +3752,8 @@ def _make_watchdog_class():
                     for d in sorted(drives - self._pos_drives):
                         self.report("USB_STORAGE_CONNECTED", f"Removable volume {d} connected", throttle_s=30)
                         self._speak("USB storage devices are not allowed.")
+                    if not drives:
+                        self._cancel_speech("usb")
                     self._pos_drives = drives
                 except Exception as exc:  # never let the loop die
                     print(f"[WATCHDOG] {exc}")
@@ -3687,6 +3826,9 @@ def _make_watchdog_class():
             "autohide-delay",
             "mcx-expose-disabled",
             "showMissionControlGestureEnabled",
+            "showAppExposeGestureEnabled",
+            "showLaunchpadGestureEnabled",
+            "showDesktopGestureEnabled",
             "workspaces-auto-swoosh",
             "wvous-tl-corner",
             "wvous-tr-corner",
@@ -3703,6 +3845,11 @@ def _make_watchdog_class():
             "TrackpadFiveFingerPinchGesture",             # 0 = disabled (Launchpad)
             "TrackpadTwoFingerFromRightEdgeSwipeGesture", # 0 = disabled (Notification Center)
         )
+        _MAC_SPACES_SYMBOLIC_HOTKEY_IDS = (
+            "32", "33", "34", "35", "36", "37",          # Mission Control / App Expose / Show Desktop
+            "79", "80", "81", "82",                      # Switch Left/Right Space
+            "118", "160",                                # Switch to Desktop / Launchpad
+        )
 
         def _dock_lock(self) -> None:
             if IS_MAC:
@@ -3714,25 +3861,68 @@ def _make_watchdog_class():
                 _run(["defaults", "write", "com.apple.dock", "autohide-delay", "-float", "1000"], as_user=True)
                 _run(["defaults", "write", "com.apple.dock", "mcx-expose-disabled", "-bool", "true"], as_user=True)
                 _run(["defaults", "write", "com.apple.dock", "showMissionControlGestureEnabled", "-bool", "false"], as_user=True)
+                _run(["defaults", "write", "com.apple.dock", "showAppExposeGestureEnabled", "-bool", "false"], as_user=True)
+                _run(["defaults", "write", "com.apple.dock", "showLaunchpadGestureEnabled", "-bool", "false"], as_user=True)
+                _run(["defaults", "write", "com.apple.dock", "showDesktopGestureEnabled", "-bool", "false"], as_user=True)
                 _run(["defaults", "write", "com.apple.dock", "workspaces-auto-swoosh", "-bool", "false"], as_user=True)
-                for k in self._DOCK_KEYS[5:]:
+                for k in self._DOCK_KEYS[8:]:
                     _run(["defaults", "write", "com.apple.dock", k, "-int", "0"], as_user=True)
 
-                # 2. Multitouch trackpad gestures (swiping spaces/windows, Exposé, Launchpad, Notification Center)
+                # 2. Multitouch trackpad gestures in both default AND -currentHost domains (needed on Ventura/Sonoma/Sequoia)
                 for dom in self._TRACKPAD_DOMAINS:
                     for k in self._TRACKPAD_INT_KEYS:
                         rc, val = _run(["defaults", "read", dom, k], as_user=True)
                         self._dock_saved[f"{dom}:{k}"] = val if rc == 0 else None
                         _run(["defaults", "write", dom, k, "-int", "0"], as_user=True)
+                        rc_h, val_h = _run(["defaults", "-currentHost", "read", dom, k], as_user=True)
+                        self._dock_saved[f"currenthost:{dom}:{k}"] = val_h if rc_h == 0 else None
+                        _run(["defaults", "-currentHost", "write", dom, k, "-int", "0"], as_user=True)
 
-                # 3. Global swipe history navigation & Stage Manager
-                rc, val = _run(["defaults", "read", "-g", "AppleEnableSwipeNavigateWithScrolls"], as_user=True)
-                self._dock_saved["global:AppleEnableSwipeNavigateWithScrolls"] = val if rc == 0 else None
-                _run(["defaults", "write", "-g", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"], as_user=True)
+                # 3. Global & Chrome-specific swipe history navigation + Stage Manager
+                for gkey in ("AppleEnableSwipeNavigateWithScrolls", "AppleEnableMouseSwipeNavigateWithScrolls"):
+                    rc, val = _run(["defaults", "read", "-g", gkey], as_user=True)
+                    self._dock_saved[f"global:{gkey}"] = val if rc == 0 else None
+                    _run(["defaults", "write", "-g", gkey, "-bool", "false"], as_user=True)
+                    rc_gh, val_gh = _run(["defaults", "-currentHost", "read", "-g", gkey], as_user=True)
+                    self._dock_saved[f"currenthost_global:{gkey}"] = val_gh if rc_gh == 0 else None
+                    _run(["defaults", "-currentHost", "write", "-g", gkey, "-bool", "false"], as_user=True)
+                for ckey in ("AppleEnableSwipeNavigateWithScrolls", "AppleEnableMouseSwipeNavigateWithScrolls"):
+                    rc_c, val_c = _run(["defaults", "read", "com.google.Chrome", ckey], as_user=True)
+                    self._dock_saved[f"chrome:{ckey}"] = val_c if rc_c == 0 else None
+                    _run(["defaults", "write", "com.google.Chrome", ckey, "-bool", "false"], as_user=True)
 
                 rc_sm, val_sm = _run(["defaults", "read", "com.apple.WindowManager", "GloballyEnabled"], as_user=True)
                 self._dock_saved["wm:GloballyEnabled"] = val_sm if rc_sm == 0 else None
                 _run(["defaults", "write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "false"], as_user=True)
+
+                # 4. Losslessly backup and disable Spaces/Mission Control keyboard/gesture symbolic hotkeys
+                try:
+                    import plistlib, tempfile
+                    rc_exp, xml_out = _run(["defaults", "export", "com.apple.symbolichotkeys", "-"], as_user=True)
+                    if rc_exp == 0 and xml_out and "<plist" in xml_out:
+                        self._dock_saved["symhotkeys:xml"] = xml_out
+                        plist_obj = plistlib.loads(xml_out.encode("utf-8"))
+                        hotkeys = plist_obj.get("AppleSymbolicHotKeys")
+                        if isinstance(hotkeys, dict):
+                            changed = False
+                            for kid in self._MAC_SPACES_SYMBOLIC_HOTKEY_IDS:
+                                entry = hotkeys.get(kid)
+                                if isinstance(entry, dict) and entry.get("enabled", True):
+                                    entry["enabled"] = False
+                                    changed = True
+                            if changed:
+                                with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
+                                    tf.write(plistlib.dumps(plist_obj))
+                                    tmp_plist = tf.name
+                                try:
+                                    _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
+                                finally:
+                                    try:
+                                        os.unlink(tmp_plist)
+                                    except OSError:
+                                        pass
+                except Exception:
+                    pass
 
                 _mac_reload_trackpad_and_dock()
             elif IS_LINUX:
@@ -4003,7 +4193,15 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
     ok = True
     if IS_MAC:
         def _dock_flag(key: str) -> str:
-            if key in ("autohide", "mcx-expose-disabled", "showMissionControlGestureEnabled", "workspaces-auto-swoosh"):
+            if key in (
+                "autohide",
+                "mcx-expose-disabled",
+                "showMissionControlGestureEnabled",
+                "showAppExposeGestureEnabled",
+                "showLaunchpadGestureEnabled",
+                "showDesktopGestureEnabled",
+                "workspaces-auto-swoosh",
+            ):
                 return "-bool"
             if key == "autohide-delay":
                 return "-float"
@@ -4014,6 +4212,9 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
             "autohide": ("-bool", "false"),
             "mcx-expose-disabled": ("-bool", "false"),
             "showMissionControlGestureEnabled": ("-bool", "true"),
+            "showAppExposeGestureEnabled": ("-bool", "true"),
+            "showLaunchpadGestureEnabled": ("-bool", "true"),
+            "showDesktopGestureEnabled": ("-bool", "true"),
             "workspaces-auto-swoosh": ("-bool", "true"),
         }
 
@@ -4054,13 +4255,55 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                         ok = False
             elif prefix == "global":
                 if v is None:
-                    if k == "AppleEnableSwipeNavigateWithScrolls":
+                    if k in ("AppleEnableSwipeNavigateWithScrolls", "AppleEnableMouseSwipeNavigateWithScrolls"):
                         _run(["defaults", "write", "-g", k, "-bool", "true"], as_user=True)
                     _run(["defaults", "delete", "-g", k], as_user=True)
                 else:
                     rc, _ = _run(["defaults", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
                     if rc != 0:
                         ok = False
+            elif prefix == "currenthost_global":
+                if v is None:
+                    if k in ("AppleEnableSwipeNavigateWithScrolls", "AppleEnableMouseSwipeNavigateWithScrolls"):
+                        _run(["defaults", "-currentHost", "write", "-g", k, "-bool", "true"], as_user=True)
+                    _run(["defaults", "-currentHost", "delete", "-g", k], as_user=True)
+                else:
+                    rc, _ = _run(["defaults", "-currentHost", "write", "-g", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+                    if rc != 0:
+                        ok = False
+            elif prefix == "currenthost" and ":" in k:
+                dom_h, key_h = k.split(":", 1)
+                if v is None:
+                    _run(["defaults", "-currentHost", "delete", dom_h, key_h], as_user=True)
+                else:
+                    rc, _ = _run(["defaults", "-currentHost", "write", dom_h, key_h, "-int", str(v)], as_user=True)
+                    if rc != 0:
+                        ok = False
+            elif prefix == "chrome":
+                if v is None:
+                    _run(["defaults", "write", "com.google.Chrome", k, "-bool", "true"], as_user=True)
+                    _run(["defaults", "delete", "com.google.Chrome", k], as_user=True)
+                else:
+                    rc, _ = _run(["defaults", "write", "com.google.Chrome", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+                    if rc != 0:
+                        ok = False
+            elif prefix == "symhotkeys" and k == "xml" and v:
+                try:
+                    import tempfile
+                    with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
+                        tf.write(str(v).encode("utf-8"))
+                        tmp_plist = tf.name
+                    try:
+                        rc, _ = _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
+                        if rc != 0:
+                            ok = False
+                    finally:
+                        try:
+                            os.unlink(tmp_plist)
+                        except OSError:
+                            pass
+                except Exception:
+                    ok = False
             elif prefix == "wm":
                 if v is None:
                     _run(["defaults", "delete", "com.apple.WindowManager", k], as_user=True)

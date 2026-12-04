@@ -316,6 +316,7 @@ export default function StudentApp() {
       case 'unlock':
       case 'unlocked':
         applyPatch({ is_locked: false, lock_reason: '' });
+        voiceAnnouncer.resetLockAnnouncement();
         if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('uai:unlock'));
         break;
       case 'viva_pause':
@@ -403,7 +404,7 @@ export default function StudentApp() {
         const clientIsMac = msg.platform === 'macos' || (msg.platform !== 'windows' && msg.platform !== 'linux' && isMac());
         if (clientIsMac && !msg.agent_spoken) {
           if (isSwitchEvent) {
-            voiceAnnouncer.speak(noticeText, true, 780);
+            voiceAnnouncer.speak(noticeText, true, 780, 'focus');
           } else if (msg.continuous || bucket.length >= 3) {
             voiceAnnouncer.announceRestrictedKeyWarning(msg.is_function_key ? 'function' : 'restricted');
           }

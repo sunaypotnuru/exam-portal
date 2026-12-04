@@ -289,6 +289,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "VOICE_DETECTED": ("MEDIUM", 1, "Human speech detected"),
     "CAMERA_BLOCKED": ("HIGH", 2, "Camera feed blocked or blacked out"),
     "VIRTUAL_CAMERA_DETECTED": ("CRITICAL", 5, "Virtual camera software detected"),
+    "VIRTUAL_CAMERA_DRIVER_REGISTERED": ("INFO", 0, "Idle virtual camera driver registered"),
     "VIRTUAL_AUDIO_DETECTED": ("HIGH", 3, "Virtual audio cable / routing detected"),
     "BLUETOOTH_AUDIO_BLOCKED": ("HIGH", 2, "Unauthorized Bluetooth / wireless audio blocked"),
     "HOSTS_FILE_TAMPERED": (
@@ -4369,6 +4370,20 @@ class ExamService:
                     "is_locked": cand.get("is_locked", False),
                     "violation_points": cand.get("violation_points", 0),
                 }
+            if event_type == "VIRTUAL_CAMERA_DETECTED":
+                vcam_tkey = (
+                    slot["id"],
+                    roll,
+                    "VIRTUAL_CAMERA_DETECTED",
+                    str((details or {}).get("detail", "")).strip().lower()[:80],
+                )
+                if now - self._event_throttle.get(vcam_tkey, 0) < 300.0:
+                    return {
+                        "throttled": True,
+                        "is_locked": cand.get("is_locked", False),
+                        "violation_points": cand.get("violation_points", 0),
+                    }
+                self._event_throttle[vcam_tkey] = now
             if (
                 source != "SERVER"
                 and severity not in ("CRITICAL", "HIGH")
@@ -4495,6 +4510,7 @@ class ExamService:
                 "CONCURRENT_LOGIN",
                 "INVALID_ASSISTANT_PASSWORD",
                 "FORCE_SUBMITTED",
+                "AUTO_LOCKED",
             )
             _preserve_when_locked_or_paused = (
                 "DEVTOOLS_OPEN",
@@ -4528,7 +4544,9 @@ class ExamService:
                 )
             ):
                 effective_severity = "INFO"
-                details["pre_exam"] = True
+                effective_points = 0
+                if _is_pre_exam:
+                    details["pre_exam"] = True
                 if (
                     "TERMINATED" in label.upper()
                     or "KILLED" in event_type

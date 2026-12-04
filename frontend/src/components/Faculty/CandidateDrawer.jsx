@@ -260,7 +260,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       } else if (m.event === 'telemetry') {
         loadTelemetry();
       }
-      if (m.event === 'candidate_snapshot_updated') setSnapTime(Date.now());
+      if (m.event === 'candidate_snapshot_updated') {
+        setSnapErrors({});
+        setSnapTime(Date.now());
+      }
     }
   }, [slot.id, roll]);
 

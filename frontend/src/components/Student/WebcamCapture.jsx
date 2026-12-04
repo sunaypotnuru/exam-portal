@@ -329,7 +329,12 @@ export default function WebcamCapture() {
      */
     const initProctorMedia = async () => {
       try {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          studentApi.sendTelemetry('CAMERA_BLOCKED', {
+            detail: 'Webcam capture API unavailable in browser (enable secure origin / camera policy)',
+          }).catch(() => {});
+          return;
+        }
 
         let stream = null;
         let audioAllowed = true;

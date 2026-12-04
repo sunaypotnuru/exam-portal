@@ -151,8 +151,11 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
         run_as_user defaults write com.apple.dock mcx-expose-disabled -bool false >/dev/null 2>&1 || true
         run_as_user defaults write com.apple.dock showMissionControlGestureEnabled -bool true >/dev/null 2>&1 || true
+        run_as_user defaults write com.apple.dock showAppExposeGestureEnabled -bool true >/dev/null 2>&1 || true
+        run_as_user defaults write com.apple.dock showLaunchpadGestureEnabled -bool true >/dev/null 2>&1 || true
+        run_as_user defaults write com.apple.dock showDesktopGestureEnabled -bool true >/dev/null 2>&1 || true
         run_as_user defaults write com.apple.dock workspaces-auto-swoosh -bool true >/dev/null 2>&1 || true
-        for key in autohide autohide-delay mcx-expose-disabled showMissionControlGestureEnabled workspaces-auto-swoosh wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
+        for key in autohide autohide-delay mcx-expose-disabled showMissionControlGestureEnabled showAppExposeGestureEnabled showLaunchpadGestureEnabled showDesktopGestureEnabled workspaces-auto-swoosh wvous-tl-corner wvous-tr-corner wvous-bl-corner wvous-br-corner; do
             run_as_user defaults delete com.apple.dock "$key" >/dev/null 2>&1 || true
         done
         run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
@@ -162,10 +165,17 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
                        TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
                        TrackpadTwoFingerFromRightEdgeSwipeGesture; do
                 run_as_user defaults delete "$dom" "$key" >/dev/null 2>&1 || true
+                run_as_user defaults -currentHost delete "$dom" "$key" >/dev/null 2>&1 || true
             done
         done
-        run_as_user defaults write -g AppleEnableSwipeNavigateWithScrolls -bool true >/dev/null 2>&1 || true
-        run_as_user defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1 || true
+        for gkey in AppleEnableSwipeNavigateWithScrolls AppleEnableMouseSwipeNavigateWithScrolls; do
+            run_as_user defaults write -g "$gkey" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults delete -g "$gkey" >/dev/null 2>&1 || true
+            run_as_user defaults -currentHost write -g "$gkey" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults -currentHost delete -g "$gkey" >/dev/null 2>&1 || true
+            run_as_user defaults write com.google.Chrome "$gkey" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults delete com.google.Chrome "$gkey" >/dev/null 2>&1 || true
+        done
         sleep 0.2
         killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
         sleep 0.35

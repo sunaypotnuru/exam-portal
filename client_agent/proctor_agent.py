@@ -552,23 +552,100 @@ def _hidden_spawn_kwargs() -> Dict[str, Any]:
     return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0), "startupinfo": si}
 
 
-def speak(text: str) -> None:
-    """Audible speech is restricted strictly to lock events to prevent disturbing exam halls."""
-    if "locked" not in (text or "").lower():
-        return
-    try:
-        clean = re.sub(r'[^A-Za-z0-9 .,!?]', '', text)
-        ps_cmd = f"Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{clean}')"
-        threading.Thread(
-            target=lambda: subprocess.run(
+_speech_lock = threading.Lock()
+_speech_queue: deque = deque(maxlen=16)
+_speech_cond = threading.Condition(_speech_lock)
+_speech_worker_started = False
+_current_speech_issue = ""
+_current_speech_proc: Optional[subprocess.Popen] = None
+_speech_cancel_generation: Dict[str, int] = {}
+
+
+def _speech_worker_loop() -> None:
+    global _current_speech_issue, _current_speech_proc
+    while True:
+        with _speech_cond:
+            while not _speech_queue:
+                _speech_cond.wait()
+            clean_text, issue_key, enq_gen = _speech_queue.popleft()
+            if issue_key and _speech_cancel_generation.get(issue_key, 0) > enq_gen:
+                continue
+            _current_speech_issue = issue_key or ""
+        try:
+            ps_cmd = (
+                "Add-Type -AssemblyName System.Speech; "
+                f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{clean_text}')"
+            )
+            proc = subprocess.Popen(
                 ["powershell", "-NoProfile", "-Command", ps_cmd],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=8,
                 **_hidden_spawn_kwargs(),
-            ),
-            daemon=True,
-        ).start()
+            )
+            with _speech_lock:
+                _current_speech_proc = proc
+            deadline = time.monotonic() + 8.0
+            while proc.poll() is None:
+                with _speech_lock:
+                    cancelled = bool(issue_key and _speech_cancel_generation.get(issue_key, 0) > enq_gen)
+                if cancelled or time.monotonic() > deadline:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+                    break
+                time.sleep(0.05)
+        except Exception:
+            pass
+        finally:
+            with _speech_lock:
+                _current_speech_proc = None
+                _current_speech_issue = ""
+
+
+def cancel_speech(issue_key: str) -> None:
+    """Cancel any queued or active speech prompts associated with a resolved issue."""
+    key = (issue_key or "").strip()
+    if not key:
+        return
+    with _speech_cond:
+        _speech_cancel_generation[key] = _speech_cancel_generation.get(key, 0) + 1
+        if _speech_queue:
+            kept = deque(
+                (t, k, g) for (t, k, g) in _speech_queue if k != key
+            )
+            _speech_queue.clear()
+            _speech_queue.extend(kept)
+        proc = _current_speech_proc if _current_speech_issue == key else None
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+
+def speak(text: str, issue_key: str = "") -> None:
+    """Queue audible security/lock speech strictly one-by-one (wait for current utterance to finish)."""
+    global _speech_worker_started
+    low = (text or "").lower()
+    if not any(k in low for k in ("locked", "not permitted", "prohibited", "warning", "switch", "fullscreen")):
+        return
+    clean = re.sub(r'[^A-Za-z0-9 .,!?:-]', '', text or "").strip()
+    if not clean:
+        return
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV"):
+        return
+    try:
+        key = (issue_key or "").strip()
+        with _speech_cond:
+            if not _speech_worker_started:
+                _speech_worker_started = True
+                threading.Thread(target=_speech_worker_loop, daemon=True, name="uai-tts").start()
+            if any(t == clean for t, _, _ in _speech_queue):
+                return
+            gen = _speech_cancel_generation.get(key, 0)
+            _speech_queue.append((clean, key, gen))
+            _speech_cond.notify()
     except Exception:
         pass
 
@@ -2035,6 +2112,7 @@ class Watchdog:
         self._exam_started: Optional[bool] = None
         self._exam_status: str = ""
         self._is_sanitized: bool = True
+        self._reported_idle_vcam: bool = False
         self._drives = self._removable_drives()
         self.vm_hint = self._detect_vm()
         self._audio = _AudioVolume() if IS_WINDOWS else None
@@ -2058,6 +2136,12 @@ class Watchdog:
                 self.report("TOUCHPAD_GESTURES_DISABLED", 
                            "Three- and four-finger trackpad gestures have been disabled for exam security",
                            throttle_s=0)
+
+    def _speak_text(self, text: str, issue_key: str = "") -> None:
+        speak(text, issue_key=issue_key)
+
+    def _cancel_speech_issue(self, issue_key: str = "") -> None:
+        cancel_speech(issue_key)
 
     def is_browser_foreground(self) -> bool:
         """O(1) in-memory check for WH_KEYBOARD_LL to verify if browser has focus."""
@@ -2175,7 +2259,7 @@ class Watchdog:
                 elif cmd == "vm_blocked" or resp.get("vm_blocked") is True:
                     self._clean_exit = True
                     print("[AGENT] Virtual machine blocked by examination security policy — releasing workstation.")
-                    speak("Virtual machines are not permitted for this examination.")
+                    self._speak_text("Virtual machines are not permitted for this examination.", issue_key="vm")
                     self.report("AGENT_STOPPED_CLEANLY", "Blocked due to virtual machine policy.")
                     self._flush_final()
                     self.stop()
@@ -2185,7 +2269,7 @@ class Watchdog:
                 elif cmd == "remote_blocked" or resp.get("remote_blocked") is True:
                     self._clean_exit = True
                     print("[AGENT] Remote desktop / screen mirroring blocked by security policy — releasing workstation.")
-                    speak("Remote desktop and screen mirroring are prohibited.")
+                    self._speak_text("Remote desktop and screen mirroring are prohibited.", issue_key="remote")
                     self.report("AGENT_STOPPED_CLEANLY", "Blocked due to remote desktop policy.")
                     self._flush_final()
                     self.stop()
@@ -2194,10 +2278,11 @@ class Watchdog:
                     return
                 if cmd == "locked" or resp.get("is_locked") is True:
                     if not self._has_announced_lock:
-                        speak("Your exam is locked. Contact the invigilator.")
+                        self._speak_text("Your exam is locked. Contact the invigilator.", issue_key="lock")
                         self._has_announced_lock = True
                 elif resp.get("is_locked") is False and cmd == "continue":
                     if getattr(self, "_has_announced_lock", False) or getattr(self, "_mac_switch_locked", False):
+                        self._cancel_speech_issue("lock")
                         self._has_announced_lock = False
                         self._mac_switch_locked = False
                         self._mac_switch_strikes = 0
@@ -2214,7 +2299,7 @@ class Watchdog:
                         err_body = ""
                     if "virtual machine" in err_body.lower():
                         print("[AGENT] Virtual machine blocked by examination policy — releasing workstation.")
-                        speak("Virtual machines are not permitted for this examination.")
+                        self._speak_text("Virtual machines are not permitted for this examination.", issue_key="vm")
                         self.report("AGENT_STOPPED_CLEANLY", "Blocked due to virtual machine policy.")
                         self._flush_final()
                         self._write_flag()
@@ -3016,6 +3101,7 @@ class Watchdog:
             "lockapp.exe", "logonui.exe", "consent.exe",
             "lenovosmartkey.exe", "lenovohotkeys.exe", "lenovovantage.exe",
             "asusosd.exe", "armourycrate.exe", "hphotkey.exe", "hphotkeyservice.exe",
+            "omapsvcbroker.exe", "omencommandcenterbackground.exe",
             "dellservice.exe", "dellsupportassist.exe", "itcsservice.exe",
             "shellexperiencehost.exe", "systemsettings.exe", "applicationframehost.exe"
         }
@@ -3052,6 +3138,9 @@ class Watchdog:
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return
+        exam_hwnd = self._exam_hwnd if (self._exam_hwnd and user32.IsWindow(self._exam_hwnd)) else self._find_exam_window()
+        if exam_hwnd and hwnd == exam_hwnd:
+            cancel_speech("focus")
         self._enforce_foreground_immediate(hwnd)
 
     def on_foreground_event(self, hwnd: int) -> None:
@@ -3497,6 +3586,35 @@ class Watchdog:
 
         threading.Thread(target=_stop_worker, args=(due,), daemon=True).start()
 
+    @staticmethod
+    def _visible_window_pids() -> Optional[set]:
+        """Return PIDs owning at least one visible non-empty top-level window on Windows."""
+        if not IS_WINDOWS or user32 is None:
+            return None
+        pids: set = set()
+        try:
+            def _cb(hwnd, _lp):
+                try:
+                    if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
+                        pid = wintypes.DWORD()
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                        if pid.value:
+                            pids.add(int(pid.value))
+                except Exception:
+                    pass
+                return True
+            user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        except Exception:
+            return None
+        return pids
+
+    _BACKGROUND_HELPER_SKIP_IF_INVISIBLE = frozenset({
+        "msedgewebview2.exe", "msedgeview2.exe",
+        "asusappservice.exe", "armourycrate.service.exe", "armourycrate.usersessionhelper.exe",
+        "awcc.service.exe", "hphotkeyservice.exe", "dellservice.exe",
+        "omencommandcenterbackground.exe", "nvidia overlay.exe",
+    })
+
     def _initial_cleanup(self) -> None:
         """Immediate pre-exam cleanup sweep to terminate all prohibited applications cleanly and suppress taskbar."""
         self._stop_remote_services(None)
@@ -3506,6 +3624,7 @@ class Watchdog:
         me = os.getpid()
         killed = set()
         failed = []
+        vis_pids = self._visible_window_pids()
         for sweep in range(3):
             try:
                 procs = self._process_snapshot()
@@ -3514,6 +3633,8 @@ class Watchdog:
             sweep_prohibited = 0
             for pid, _ppid, name in procs:
                 if is_blacklisted_process(name) and pid != me:
+                    if name in self._BACKGROUND_HELPER_SKIP_IF_INVISIBLE and vis_pids is not None and pid not in vis_pids:
+                        continue
                     sweep_prohibited += 1
                     if name not in killed:
                         killed.add(name)
@@ -3538,22 +3659,28 @@ class Watchdog:
         me = os.getpid()
         killed_names = set()
         prohibited_running = []
+        vis_pids = self._visible_window_pids()
         for pid, _ppid, name in procs:
             if is_blacklisted_process(name) and pid != me:
+                if name in self._BACKGROUND_HELPER_SKIP_IF_INVISIBLE and vis_pids is not None and pid not in vis_pids:
+                    continue
                 if name in killed_names:
                     # Already targeted this executable in this scan cycle
                     self._kill_tree(pid, procs, image_name=name)
                     continue
                 killed_names.add(name)
                 success = self._kill_tree(pid, procs, image_name=name)
-                clean_name = name.replace('.exe', '')
                 if success:
                     self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{name}' (PID {pid})", throttle_s=15, process=name)
                 else:
+                    if name in self._BACKGROUND_HELPER_SKIP_IF_INVISIBLE:
+                        continue
                     prohibited_running.append(name)
                     self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{name}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=name)
         if killed_names:
             self._stop_remote_services(killed_names)
+        if not prohibited_running:
+            cancel_speech("app")
         self._is_sanitized = (len(prohibited_running) == 0)
 
     def watchdog_loop(self) -> None:
@@ -3570,6 +3697,8 @@ class Watchdog:
                         self.report("MULTIPLE_MONITORS_DETECTED", f"{c_monitors} displays connected (secondary screens disabled)", throttle_s=20)
                     if disp["mirroring_drivers"]:
                         self.report("VIRTUAL_DISPLAY_DETECTED", f"Virtual mirroring driver detected: {', '.join(disp['mirroring_drivers'])}", throttle_s=30)
+                    if c_monitors <= 1 and not disp["mirroring_drivers"]:
+                        cancel_speech("display")
                     if user32.GetSystemMetrics(0x1000):
                         self.report("REMOTE_SESSION_DETECTED", "Running inside a Remote Desktop session", throttle_s=60)
 
@@ -3610,7 +3739,7 @@ class Watchdog:
             pass
 
     def _check_virtual_cameras(self) -> None:
-        """Detects virtual camera devices / drivers (OBS, ManyCam, vMix) across KS, DirectShow, and Media Foundation."""
+        """Detects active virtual camera software (CRITICAL +5) vs idle registered drivers (INFO 0)."""
         try:
             if not IS_WINDOWS:
                 return
@@ -3620,6 +3749,20 @@ class Watchdog:
                 "iriun", "nvidia broadcast", "xsplit", "camo", "epoccam",
                 "ndi", "chromacam", "snap camera", "youcam", "virtual camera",
             )
+            _active_vcam_procs = {
+                "obs64.exe", "obs32.exe", "obs.exe", "manycam.exe", "vmix.exe",
+                "vmix64.exe", "splitcam.exe", "droidcam.exe", "droidcamapp.exe",
+                "iriunwebcam.exe", "xsplit.core.exe", "xsplitvc.exe", "camo studio.exe",
+                "epoccam.exe", "epoccamservice.exe", "snap camera.exe", "youcam.exe",
+                "nvidia broadcast.exe", "chromacam.exe", "ndiwebcam.exe",
+            }
+            running_procs = [name for _, _, name in self._process_snapshot()]
+            active_hits = [
+                pname for pname in running_procs
+                if pname in _active_vcam_procs
+                or ("virtualcam" in pname or "vcam" in pname or "droidcam" in pname or "iriun" in pname)
+            ]
+
             _scan_roots = (
                 (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\DeviceClasses\{65e8773d-8f56-11d0-a3b9-00a0c9223196}"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance"),
@@ -3627,6 +3770,7 @@ class Watchdog:
                 (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Classes\MediaFoundation\Transforms\Category\{e5666d6b-3422-4eb6-a421-da7db1f8e207}"),
             )
+            found_labels = []
             for hive, kpath in _scan_roots:
                 try:
                     with winreg.OpenKey(hive, kpath) as key:
@@ -3643,10 +3787,21 @@ class Watchdog:
                                 except OSError:
                                     pass
                             if any(v in label for v in _virt_cam_tokens):
-                                self.report("VIRTUAL_CAMERA_DETECTED", f"Virtual camera device registered: {label[:60]}", throttle_s=60)
-                                return
+                                found_labels.append(label[:60])
+                                break
                 except Exception:
                     continue
+                if found_labels:
+                    break
+
+            if active_hits:
+                desc = f"{active_hits[0]} ({found_labels[0]})" if found_labels else active_hits[0]
+                self.report("VIRTUAL_CAMERA_DETECTED", f"Active virtual camera running: {desc[:60]}", throttle_s=300)
+            elif found_labels and not getattr(self, "_reported_idle_vcam", False):
+                # Installed drivers like OBS Virtual Camera stay in the Windows Registry even when OBS is closed.
+                # Log once as informational (0 points) instead of locking candidates in a +5/+5 loop.
+                self._reported_idle_vcam = True
+                self.report("VIRTUAL_CAMERA_DRIVER_REGISTERED", f"Idle virtual camera driver registered (process not running): {found_labels[0]}", throttle_s=3600)
         except Exception:
             pass
 

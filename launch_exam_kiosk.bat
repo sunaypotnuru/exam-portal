@@ -296,12 +296,15 @@ set "CLEAN_SERVER_URL=%SERVER_URL%"
 if "%CLEAN_SERVER_URL:~-1%"=="/" set "CLEAN_SERVER_URL=%CLEAN_SERVER_URL:~0,-1%"
 set "SERVER_HOST_PORT="
 set "SERVER_HOST_ONLY="
-for /f "usebackq tokens=1,2 delims=|" %%A in (`powershell -NoProfile -Command "try { $u = [uri]$env:CLEAN_SERVER_URL; $h = $u.Host; $hp = if ($u.IsDefaultPort) { $h } else { if ($h -match ':') { '[' + $h + ']:' + $u.Port } else { $h + ':' + $u.Port } }; Write-Output ($hp + '|' + $h) } catch { $s = $env:CLEAN_SERVER_URL -replace '^(?i)https?://',''; $s = ($s -split '/')[0]; $h = ($s -split ':')[0]; Write-Output ($s + '|' + $h) }"`) do (
+set "SERVER_ORIGIN="
+for /f "usebackq tokens=1,2,3 delims=|" %%A in (`powershell -NoProfile -Command "try { $u = [uri]$env:CLEAN_SERVER_URL; $h = $u.Host; $hp = if ($u.IsDefaultPort) { $h } else { if ($h -match ':') { '[' + $h + ']:' + $u.Port } else { $h + ':' + $u.Port } }; $org = $u.Scheme + '://' + $hp; Write-Output ($hp + '|' + $h + '|' + $org) } catch { $s = $env:CLEAN_SERVER_URL -replace '^(?i)https?://',''; $s = ($s -split '/')[0]; $h = ($s -split ':')[0]; Write-Output ($s + '|' + $h + '|http://' + $s) }"`) do (
     set "SERVER_HOST_PORT=%%A"
     set "SERVER_HOST_ONLY=%%B"
+    set "SERVER_ORIGIN=%%C"
 )
 if not defined SERVER_HOST_PORT set "SERVER_HOST_PORT=localhost:8080"
 if not defined SERVER_HOST_ONLY set "SERVER_HOST_ONLY=localhost"
+if not defined SERVER_ORIGIN set "SERVER_ORIGIN=http://!SERVER_HOST_PORT!"
 set "ALLOW_LOCAL_LOOPBACK=0"
 if /i "%SERVER_HOST_ONLY%"=="localhost" set "ALLOW_LOCAL_LOOPBACK=1"
 if /i "%SERVER_HOST_ONLY%"=="127.0.0.1" set "ALLOW_LOCAL_LOOPBACK=1"
@@ -335,6 +338,14 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg add %%R /v PromptForDownloadLocation /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v DefaultWebBluetoothGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
     reg add %%R /v DefaultWebUsbGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v VideoCaptureAllowed /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v AudioCaptureAllowed /t REG_DWORD /d 1 /f >nul 2>&1
+    reg delete %%R\VideoCaptureAllowedUrls /f >nul 2>&1
+    reg add %%R\VideoCaptureAllowedUrls /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
+    reg add %%R\VideoCaptureAllowedUrls /v 2 /t REG_SZ /d "!SERVER_ORIGIN!/*" /f >nul 2>&1
+    reg delete %%R\AudioCaptureAllowedUrls /f >nul 2>&1
+    reg add %%R\AudioCaptureAllowedUrls /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
+    reg add %%R\AudioCaptureAllowedUrls /v 2 /t REG_SZ /d "!SERVER_ORIGIN!/*" /f >nul 2>&1
     reg add %%R /v ScreenCaptureAllowed /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
@@ -389,6 +400,14 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg add %%R /v PromptForDownloadLocation /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v DefaultWebBluetoothGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
     reg add %%R /v DefaultWebUsbGuardSetting /t REG_DWORD /d 2 /f >nul 2>&1
+    reg add %%R /v VideoCaptureAllowed /t REG_DWORD /d 1 /f >nul 2>&1
+    reg add %%R /v AudioCaptureAllowed /t REG_DWORD /d 1 /f >nul 2>&1
+    reg delete %%R\VideoCaptureAllowedUrls /f >nul 2>&1
+    reg add %%R\VideoCaptureAllowedUrls /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
+    reg add %%R\VideoCaptureAllowedUrls /v 2 /t REG_SZ /d "!SERVER_ORIGIN!/*" /f >nul 2>&1
+    reg delete %%R\AudioCaptureAllowedUrls /f >nul 2>&1
+    reg add %%R\AudioCaptureAllowedUrls /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
+    reg add %%R\AudioCaptureAllowedUrls /v 2 /t REG_SZ /d "!SERVER_ORIGIN!/*" /f >nul 2>&1
     reg add %%R /v ScreenCaptureAllowed /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v SmartScreenEnabled /t REG_DWORD /d 0 /f >nul 2>&1
@@ -624,7 +643,7 @@ set /a LAUNCHES=0
 set /a LAUNCHES+=1
 if !LAUNCHES! equ 1 if exist "%PROFILE_DIR%" rmdir /s /q "%PROFILE_DIR%" >nul 2>&1
 echo [KIOSK] Launching locked examination display (attempt !LAUNCHES!)...
-start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost --autoplay-policy=no-user-gesture-required --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update "%KIOSK_URL%"
+start "" "%BROWSER%" --kiosk --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost --autoplay-policy=no-user-gesture-required --unsafely-treat-insecure-origin-as-secure="!SERVER_ORIGIN!" --use-fake-ui-for-media-stream --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-component-update "%KIOSK_URL%"
 
 :: ---- 7. Non-Deadlocking Watchdog Loop ---------------------------------------
 :: Polls browser status AND actively monitors for submission flag (finished*.flag).

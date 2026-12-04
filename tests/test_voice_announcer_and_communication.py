@@ -592,7 +592,7 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     assert "if (clientIsMac && !msg.agent_spoken) {" in student_app
     assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
     assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
-    assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true);" in proctor_hook
+    assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');" in proctor_hook
 
     # Speaker toggle defaults OFF (false) in all warning/message modals, and no duplicate toast in StudentView
     assert "useState(false)" in drawer and "Volume2" in drawer and "VolumeX" in drawer
@@ -608,11 +608,12 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     # Windows launcher confirms finished state with server/flag before ever relaunching browser
     assert "api/agent/heartbeat" in win_bat and "exam_finished" in win_bat
 
-    # VoiceAnnouncer queues announcements sequentially rather than interrupting mid-sentence
+    # VoiceAnnouncer queues announcements sequentially rather than interrupting mid-sentence inside speak()
     voice_js = (root / "frontend" / "src" / "services" / "voice.js").read_text(encoding="utf-8")
     assert "this._queue = [];" in voice_js
     assert "_drainNext()" in voice_js
-    assert "this.synth.cancel()" not in voice_js
+    assert "cancelByIssue(issueKey)" in voice_js
+    assert "this.synth.cancel()" not in voice_js.split("speak(")[1]
     assert "this._hasAnnouncedLock" in voice_js
 
 

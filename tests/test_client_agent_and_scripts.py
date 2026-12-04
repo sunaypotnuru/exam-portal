@@ -1382,3 +1382,77 @@ def test_setup_gpu_docker_bat_structure():
     assert "HOST_PORT" in gpu_setup
     assert "netsh advfirewall firewall add rule" in gpu_setup
     assert "docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build" in gpu_setup
+
+
+def test_windows_vcam_idle_vs_active_background_helpers_speech_cancel_and_camera_bat():
+    """Verify idle virtual camera +0 vs active +5, msedgewebview2/omapsvcbroker noise suppression, sequential speech cancel, and LAN camera flags."""
+    from unittest.mock import patch
+    import proctor_agent
+
+    Watchdog = proctor_agent.Watchdog
+    src = (PROJECT_ROOT / "client_agent" / "proctor_agent.py").read_text(encoding="utf-8")
+    assert "omapsvcbroker.exe" in src
+    assert "VIRTUAL_CAMERA_DRIVER_REGISTERED" in src
+
+    # 1. Windows sequential speech cancellation purges matching issue_key from queue
+    with proctor_agent._speech_cond:
+        proctor_agent._speech_queue.clear()
+        proctor_agent._speech_queue.append(("Warning focus 1", "focus", 0))
+        proctor_agent._speech_queue.append(("Your exam is locked.", "lock", 0))
+    proctor_agent.cancel_speech("focus")
+    with proctor_agent._speech_cond:
+        queued = list(proctor_agent._speech_queue)
+        proctor_agent._speech_queue.clear()
+    assert len(queued) == 1 and queued[0][1] == "lock"
+
+    # 2. Invisible AppContainer/OEM helpers (msedgewebview2.exe / asusappservice.exe) that fail kill do not count +3 strike
+    wd = Watchdog.__new__(Watchdog)
+    wd._is_sanitized = True
+    wd._svc_stop_times = {}
+    reported = []
+    wd.report = lambda et, detail, **kw: reported.append((et, detail, kw))
+
+    with patch.object(
+        wd,
+        "_process_snapshot",
+        return_value=[(501, 4, "msedgewebview2.exe"), (502, 4, "asusappservice.exe")],
+    ), patch.object(
+        wd, "_visible_window_pids", return_value={9999}
+    ), patch.object(
+        wd, "_kill_tree", return_value=False
+    ), patch.object(proctor_agent, "kill_task_manager"):
+        wd._scan_processes()
+    assert reported == []
+    assert wd._is_sanitized is True
+
+    # Visible msedgewebview2.exe is still targeted and reported when kill succeeds or fails
+    with patch.object(
+        wd,
+        "_process_snapshot",
+        return_value=[(501, 4, "msedgewebview2.exe")],
+    ), patch.object(
+        wd, "_visible_window_pids", return_value={501}
+    ), patch.object(
+        wd, "_kill_tree", return_value=True
+    ), patch.object(proctor_agent, "kill_task_manager"):
+        wd._scan_processes()
+    assert any(r[0] == "BLACKLISTED_PROCESS_KILLED" for r in reported)
+
+    # 3. Chrome/Edge camera policies & flags in launch_exam_kiosk.bat
+    bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert "VideoCaptureAllowed" in bat
+    assert "AudioCaptureAllowed" in bat
+    assert '--unsafely-treat-insecure-origin-as-secure="!SERVER_ORIGIN!"' in bat
+    assert "--use-fake-ui-for-media-stream" in bat
+
+    # 4. Backend EVENT_RULES includes VIRTUAL_CAMERA_DRIVER_REGISTERED at 0 pts & AUTO_LOCKED preserved when inactive
+    from backend import exam_service
+
+    assert exam_service.EVENT_RULES["VIRTUAL_CAMERA_DRIVER_REGISTERED"] == (
+        "INFO",
+        0,
+        "Idle virtual camera driver registered",
+    )
+    es_src = (PROJECT_ROOT / "backend" / "exam_service.py").read_text(encoding="utf-8")
+    assert '"AUTO_LOCKED"' in es_src and "_preserve_when_inactive" in es_src
+

@@ -139,7 +139,23 @@ class VoiceAnnouncer {
     }
   }
 
-  speak(text, priority = false, chimeFreq = 580) {
+  cancelByIssue(issueKey) {
+    if (!issueKey) return;
+    this._queue = this._queue.filter((q) => q.issueKey !== issueKey);
+    if (this._pendingSpeech && this._pendingSpeech.issueKey === issueKey) {
+      this._pendingSpeech = null;
+    }
+    if (this.currentUtterance && this.currentUtterance.__issueKey === issueKey && this.synth) {
+      try {
+        this.synth.cancel();
+      } catch { /* ignore */ }
+      this.currentUtterance = null;
+      this._clearTimers();
+      this._drainNext();
+    }
+  }
+
+  speak(text, priority = false, chimeFreq = 580, issueKey = '') {
     if (!text || !String(text).trim()) return;
     const lower = String(text).toLowerCase();
     // Voice announcements are restricted to exam start, window/focus, key/anomaly warnings, lock events, and room broadcasts
@@ -171,13 +187,13 @@ class VoiceAnnouncer {
       }
       // Cap non-critical queue depth so announcements never lag indefinitely
       if (this._queue.length < 5) {
-        this._queue.push({ text: cleanText, chimeFreq });
+        this._queue.push({ text: cleanText, chimeFreq, issueKey });
       }
       return;
     }
 
     this.playChime(chimeFreq, 0.22, 'triangle');
-    this._startUtterance(cleanText, chimeFreq, now);
+    this._startUtterance(cleanText, chimeFreq, now, issueKey);
   }
 
   _clearTimers() {
@@ -198,15 +214,16 @@ class VoiceAnnouncer {
     const nextItem = this._queue.shift();
     if (!nextItem) return;
     this.playChime(nextItem.chimeFreq, 0.22, 'triangle');
-    this._startUtterance(nextItem.text, nextItem.chimeFreq, Date.now());
+    this._startUtterance(nextItem.text, nextItem.chimeFreq, Date.now(), nextItem.issueKey || '');
   }
 
-  _startUtterance(text, chimeFreq, now) {
+  _startUtterance(text, chimeFreq, now, issueKey = '') {
     try {
       if (typeof this.synth.resume === 'function') this.synth.resume();
       this._clearTimers();
 
       const utterance = new SpeechSynthesisUtterance(text);
+      utterance.__issueKey = issueKey;
       utterance.rate = 1.0;
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
@@ -300,9 +317,9 @@ class VoiceAnnouncer {
     if (now - this.lastKeyWarnAt < 8000) return;
     this.lastKeyWarnAt = now;
     if (kind === 'function') {
-      this.speak('Please do not click restricted keys. You are clicking functional keys which are restricted during the exam.', true, 780);
+      this.speak('Please do not click restricted keys. You are clicking functional keys which are restricted during the exam.', true, 780, 'restricted_key');
     } else {
-      this.speak('Please do not click restricted keys. Keyboard shortcuts are restricted during the exam.', true, 780);
+      this.speak('Please do not click restricted keys. Keyboard shortcuts are restricted during the exam.', true, 780, 'restricted_key');
     }
   }
 
@@ -311,7 +328,7 @@ class VoiceAnnouncer {
     if (now - this.lastAnomalyWarnAt < 6000) return;
     this.lastAnomalyWarnAt = now;
     const cap = maxPoints ? ` out of ${maxPoints}` : '';
-    this.speak(`Warning: Your anomaly score has reached ${points}${cap}. Please do not click restricted keys or switch windows.`, true, 720);
+    this.speak(`Warning: Your anomaly score has reached ${points}${cap}. Please do not click restricted keys or switch windows.`, true, 720, 'anomaly');
   }
 
   announceFullscreenExit() {
@@ -333,7 +350,12 @@ class VoiceAnnouncer {
   announceQuarantineLock() {
     if (this._hasAnnouncedLock) return;
     this._hasAnnouncedLock = true;
-    this.speak('Your examination workstation is locked. Please contact the invigilator.', true, 440);
+    this.speak('Your examination workstation is locked. Please contact the invigilator.', true, 440, 'lock');
+  }
+
+  resetLockAnnouncement() {
+    this._hasAnnouncedLock = false;
+    this.cancelByIssue('lock');
   }
 }
 

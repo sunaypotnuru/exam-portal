@@ -1656,7 +1656,92 @@ def test_macos_sequential_speech_queue_notch_topbar_and_restore_bundle(tmp_path)
     assert wd_pre._mac_fg_armed() is True
 
 
+def test_macos_extended_trackpad_blocking_speech_cancellation_and_camera_origin(tmp_path):
+    """Regression suite for 75-student exam audit: Mac gestures 29/19/20/33, speech cancellation on fix, idle vcam, extra Chrome tabs, and HTTP LAN camera flags."""
+    from unittest import mock
 
+    # 1. MacEventTap includes modern macOS gesture event constants & extended masks
+    assert px.MacEventTap.EVENT_BEGIN_GESTURE == 19
+    assert px.MacEventTap.EVENT_END_GESTURE == 20
+    assert px.MacEventTap.EVENT_GESTURE == 29
+    assert px.MacEventTap.EVENT_QUICK_LOOK == 33
+    assert "showAppExposeGestureEnabled" in px._make_watchdog_class()._DOCK_KEYS
+    assert "showLaunchpadGestureEnabled" in px._make_watchdog_class()._DOCK_KEYS
+    assert "showDesktopGestureEnabled" in px._make_watchdog_class()._DOCK_KEYS
 
+    # 2. _cancel_speech purges queued prompts for the fixed issue without cancelling other issues
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+    wd._exam_started = True
+    wd._is_exam_active = lambda: True
 
+    with wd._speech_lock:
+        wd._speech_queue.put((["say", "Warning 1 of 3: You are trying to switch tabs or windows."], "focus", 0))
+        wd._speech_queue.put((["say", "Warning 2 of 3: You are trying to switch tabs or windows."], "focus", 0))
+        wd._speech_queue.put((["say", "System is locked. Contact the invigilator."], "lock", 0))
+        wd._speech_queued_texts.update({
+            "Warning 1 of 3: You are trying to switch tabs or windows.",
+            "Warning 2 of 3: You are trying to switch tabs or windows.",
+            "System is locked. Contact the invigilator.",
+        })
+
+    wd._cancel_speech("focus")
+    remaining = []
+    while not wd._speech_queue.empty():
+        remaining.append(wd._speech_queue.get_nowait())
+    assert len(remaining) == 1
+    assert remaining[0][1] == "lock"
+    assert "Warning 1 of 3: You are trying to switch tabs or windows." not in wd._speech_queued_texts
+
+    # 3. _dock_lock writes -currentHost, Chrome swipe settings, and symbolichotkeys on macOS
+    dock_calls = []
+    fake_plist = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+        '<plist version="1.0"><dict><key>AppleSymbolicHotKeys</key><dict>'
+        '<key>79</key><dict><key>enabled</key><true/></dict>'
+        '</dict></dict></plist>'
+    )
+    def fake_run(cmd, **kw):
+        dock_calls.append(cmd)
+        if cmd[:3] == ["defaults", "export", "com.apple.symbolichotkeys"]:
+            return 0, fake_plist
+        return 0, "1"
+
+    with mock.patch.object(px, "IS_MAC", True), mock.patch.object(px, "_run", side_effect=fake_run), mock.patch.object(px, "_mac_reload_trackpad_and_dock"):
+        wd._dock_lock()
+    assert ["defaults", "-currentHost", "write", "com.apple.AppleMultitouchTrackpad", "TrackpadThreeFingerHorizSwipeGesture", "-int", "0"] in dock_calls
+    assert ["defaults", "write", "com.google.Chrome", "AppleEnableSwipeNavigateWithScrolls", "-bool", "false"] in dock_calls
+    assert ["defaults", "write", "com.apple.dock", "showAppExposeGestureEnabled", "-bool", "false"] in dock_calls
+    assert "symhotkeys:xml" in wd._dock_saved
+
+    # 4. _close_blacklisted_browser_windows closes extra non-exam tabs inside a Chrome window on macOS
+    posix_src = (PROJECT_ROOT / "client_agent" / "proctor_agent_posix.py").read_text(encoding="utf-8")
+    assert "count of tabs of w" in posix_src
+    assert "close tab i of w" in posix_src
+
+    # 5. Idle DAL plugin vs running OBS virtual cam separation
+    with (
+        mock.patch.object(px, "detect_virtual_camera_posix", return_value="obs-mac-virtualcam.plugin"),
+        mock.patch.object(px, "process_snapshot", return_value=[(100, 1, "chrome", "/Applications/Google Chrome.app")]),
+    ):
+        lbl, active = px.detect_virtual_camera_status()
+        assert lbl == "obs-mac-virtualcam.plugin" and active is False
+    with (
+        mock.patch.object(px, "detect_virtual_camera_posix", return_value="obs-mac-virtualcam.plugin"),
+        mock.patch.object(px, "process_snapshot", return_value=[(200, 1, "obs", "/Applications/OBS.app/Contents/MacOS/OBS")]),
+    ):
+        lbl2, active2 = px.detect_virtual_camera_status()
+        assert active2 is True and "obs" in lbl2.lower()
+
+    # 6. HTTP LAN webcam & audio capture allowed in policies & Chrome launch scripts + frontend
+    policy = px.build_browser_policy("http://192.168.1.50:8080")
+    assert policy["VideoCaptureAllowed"] is True
+    assert policy["AudioCaptureAllowed"] is True
+    assert "http://192.168.1.50:8080" in policy["VideoCaptureAllowedUrls"]
+    launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    assert "--unsafely-treat-insecure-origin-as-secure=$SERVER_ORIGIN" in launch_sh
+    assert "--use-fake-ui-for-media-stream" in launch_sh
+    webcam_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "WebcamCapture.jsx").read_text(encoding="utf-8")
+    assert "CAMERA_BLOCKED" in webcam_jsx
 

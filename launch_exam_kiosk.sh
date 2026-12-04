@@ -606,12 +606,18 @@ fi
 # ---- 10. kiosk browser prep (on macOS, raise Chrome first so agent 2ms guard never penalises launch) ----
 trap '' INT TSTP QUIT   # prevent background Ctrl+C / Ctrl+Z aborts once the kiosk exam starts
 KIOSK_URL="${SERVER_URL}?kiosk=1&lab=${LAB_ID}&roll=${ROLL}"
+ORIGIN_SCHEME="${SERVER_URL%%://*}"
+ORIGIN_HOST="${SERVER_URL#*://}"
+ORIGIN_HOST="${ORIGIN_HOST%%/*}"
+SERVER_ORIGIN="${ORIGIN_SCHEME}://${ORIGIN_HOST}"
 rm -rf "$PROFILE_DIR" >/dev/null 2>&1 || sudo rm -rf "$PROFILE_DIR" >/dev/null 2>&1 || true
 run_as_user mkdir -p "$PROFILE_DIR" 2>/dev/null || mkdir -p "$PROFILE_DIR"
 EXTRA_FLAGS=""
 [ "$PLATFORM" = "macos" ] && EXTRA_FLAGS="--use-mock-keychain --password-store=basic"
 [ "$PLATFORM" = "linux" ] && EXTRA_FLAGS="--password-store=basic ${DISPLAY:+--ozone-platform=x11}"
 [ "$PLATFORM" = "linux" ] && [ -z "${DISPLAY:-}" ] && EXTRA_FLAGS="--password-store=basic --ozone-platform-hint=auto"
+MEDIA_ORIGIN_FLAG=""
+[ -n "$SERVER_ORIGIN" ] && MEDIA_ORIGIN_FLAG="--unsafely-treat-insecure-origin-as-secure=$SERVER_ORIGIN"
 
 _launch_chrome() {
     if [ "$PLATFORM" = "macos" ]; then
@@ -620,7 +626,7 @@ _launch_chrome() {
         run_as_user "$BROWSER" --app="$KIOSK_URL" --start-fullscreen --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --noerrdialogs --disable-extensions \
             --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
             --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
-            --autoplay-policy=no-user-gesture-required \
+            --autoplay-policy=no-user-gesture-required $MEDIA_ORIGIN_FLAG --use-fake-ui-for-media-stream \
             --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
             --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
             --disable-component-update $EXTRA_FLAGS >/dev/null 2>&1 &
@@ -629,7 +635,7 @@ _launch_chrome() {
         run_as_user "$BROWSER" --kiosk --user-data-dir="$PROFILE_DIR" --no-first-run --no-default-browser-check --noerrdialogs --disable-extensions \
             --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
             --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
-            --autoplay-policy=no-user-gesture-required \
+            --autoplay-policy=no-user-gesture-required $MEDIA_ORIGIN_FLAG --use-fake-ui-for-media-stream \
             --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
             --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
             --disable-component-update $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
