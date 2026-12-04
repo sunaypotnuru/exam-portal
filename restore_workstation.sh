@@ -438,7 +438,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
         fi
         [ -n "$_tmp_sym_fix" ] && rm -f "$_tmp_sym_fix" >/dev/null 2>&1 || true
     fi
-    if [ "$_NEED_MAC_RELOAD" -eq 1 ]; then
+    if [ "$_NEED_MAC_RELOAD" -eq 1 ] || [ "$FORCE_RESTORE" -eq 1 ]; then
         _mac_reload_prefs
     fi
     # Restore audio volume level if saved & Python/agent restore didn't run; otherwise ensure unmuted
