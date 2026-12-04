@@ -1991,5 +1991,44 @@ def test_create_ssl_context_zero_ca_fallback(monkeypatch):
     assert loaded == ["/etc/ssl/cert.pem"]
 
 
+def test_macos_shortcut_toast_no_false_anomalies_and_no_multiface(tmp_path):
+    """Blocked shortcuts/gestures on macOS log 0-pt toast events without switch strikes/lock, and WebcamCapture only displays face without MULTIPLE_FACES."""
+    from unittest import mock
+
+    # 1. WebcamCapture displays face snapshots & keeps CAMERA_BLOCKED/AUDIO_ANOMALY without MULTIPLE_FACES/NO_FACE/LOOKING_AWAY
+    webcam_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "WebcamCapture.jsx").read_text(encoding="utf-8")
+    assert "uploadSnapshot" in webcam_jsx
+    assert "CAMERA_BLOCKED" in webcam_jsx
+    assert "AUDIO_ANOMALY" in webcam_jsx
+    for removed in ("MULTIPLE_FACES", "NO_FACE", "LOOKING_AWAY", "FaceDetector", "leftThirdSkin"):
+        assert removed not in webcam_jsx
+
+    # 2. PosixWatchdog._on_block on macOS queues blocked_action warn_text with 0 switch strikes
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+    wd._exam_started = True
+    wd._is_exam_active = lambda: True
+
+    with mock.patch.object(px, "IS_MAC", True), mock.patch.object(wd, "clear_clipboard_async") as mock_clip:
+        for _ in range(5):
+            wd._on_block(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Trackpad swipe gestures are disabled during the exam."))
+            wd._on_block(("KEYBOARD_TRAP_BLOCKED", "Cmd+Tab blocked", "Window switching is not allowed."))
+            wd.throttle.clear()
+    assert mock_clip.called
+    assert wd._mac_switch_strikes == 0
+    assert wd._mac_switch_locked is False
+    evs = [wd.events.popleft() for _ in range(len(wd.events))]
+    assert evs
+    assert all(ev["event_type"] != "MAC_SWITCH_LIMIT_LOCK" for ev in evs)
+    assert all("warn_text" in ev["details"] and "switch_warning_count" not in ev["details"] for ev in evs)
+
+    # 3. StudentApp.jsx renders non-escalated TAB_SWITCH_ATTEMPT as a calm warn toast matching Windows
+    app_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
+    assert "['FOREGROUND_APP_CHANGED', 'WINDOW_MINIMIZED', 'MAC_SWITCH_LIMIT_LOCK'].includes(msg.blocked_event)" in app_jsx
+    hook_src = (PROJECT_ROOT / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
+    assert "if (MAC && isTabMove) handleMacSwitchEscalation" not in hook_src
+    assert "if (isMacTabCombo) handleMacSwitchEscalation" not in hook_src
+
+
 
 

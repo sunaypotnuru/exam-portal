@@ -4478,7 +4478,7 @@ class ExamService:
                 and isinstance(details, dict)
                 and details.get("platform") == "macos"
                 and int(details.get("switch_warning_count") or 0) > 0
-                and event_type in ("TAB_SWITCH_ATTEMPT", "KEYBOARD_TRAP_BLOCKED", "FOREGROUND_APP_CHANGED", "WINDOW_MINIMIZED")
+                and event_type in ("FOREGROUND_APP_CHANGED", "WINDOW_MINIMIZED")
             ):
                 effective_severity = "HIGH"
                 effective_points = max(int(effective_points or 0), 2)

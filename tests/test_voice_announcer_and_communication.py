@@ -471,7 +471,7 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
     assert r_reg.status_code == 200, r_reg.text
     agent_key = r_reg.json()["agent_key"]
 
-    # Warnings 1..3 (including shortcut TAB_SWITCH_ATTEMPT on macOS) MUST record real HIGH/2pt anomalies, NOT 0pt INFO
+    # Blocked shortcut/gesture TAB_SWITCH_ATTEMPT on macOS must log 0-pt INFO (no false anomaly points while in exam)
     r_tab_warn = client.post(
         "/api/agent/heartbeat",
         json={
@@ -483,9 +483,9 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
                 {
                     "event_type": "TAB_SWITCH_ATTEMPT",
                     "details": {
-                        "detail": "[1/3] Cmd+Tab blocked",
+                        "detail": "Trackpad swipe gesture blocked",
+                        "warn_text": "Trackpad swipe gestures are disabled during the exam.",
                         "platform": "macos",
-                        "switch_warning_count": 1,
                         "force_lock": False,
                     },
                 }
@@ -496,9 +496,9 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
     assert r_tab_warn.json()["is_locked"] is False
     from exam_service import service as _svc_chk
     _c_chk = _svc_chk.get_candidate(slot_id, cand_roll, fresh=True)
-    assert int(_c_chk.get("violation_points") or 0) >= 2
+    assert int(_c_chk.get("violation_points") or 0) == 0
 
-    # Warnings 1..3 should NOT lock
+    # Real foreground switch away from exam (FOREGROUND_APP_CHANGED) MUST record +2 pts; warnings 1..3 should NOT lock
     r_warn = client.post(
         "/api/agent/heartbeat",
         json={
@@ -522,6 +522,8 @@ def test_macos_switch_limit_lock_via_agent_heartbeat_and_unlock(client, fac):
     assert r_warn.status_code == 200, r_warn.text
     assert r_warn.json()["command"] == "continue"
     assert r_warn.json()["is_locked"] is False
+    _c_after_fg = _svc_chk.get_candidate(slot_id, cand_roll, fresh=True)
+    assert int(_c_after_fg.get("violation_points") or 0) >= 2
 
     # 4th attempt (MAC_SWITCH_LIMIT_LOCK / force_lock=True) must lock immediately
     r_lock = client.post(

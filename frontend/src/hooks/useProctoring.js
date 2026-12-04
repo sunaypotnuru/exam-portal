@@ -430,8 +430,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           const isTabMove = /^[0-9]$/.test(k) || ['[', ']', '{', '}', '`'].includes(k) || e.code === 'BracketLeft' || e.code === 'BracketRight';
           report(isTabMove ? 'TAB_SWITCH_ATTEMPT' : 'BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
           blocked(isTabMove ? 'Tab/window switching shortcuts are disabled during the exam.' : `Shortcut ${combo(e)} is restricted during the exam.`, `mod_${k}`);
-          if (MAC && isTabMove) handleMacSwitchEscalation(`Blocked ${combo(e)}`);
-          else trackRestrictedKey('restricted', e.repeat);
+          trackRestrictedKey('restricted', e.repeat);
           return;
         }
       }
@@ -443,8 +442,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           const isMacTabCombo = MAC && ['t', 'n'].includes(k);
           report(isMacTabCombo ? 'TAB_SWITCH_ATTEMPT' : 'BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
           blocked(`Shortcut ${combo(e)} is restricted during the exam.`, `mod_${k}`);
-          if (isMacTabCombo) handleMacSwitchEscalation(`Blocked ${combo(e)}`);
-          else trackRestrictedKey('restricted', e.repeat);
+          trackRestrictedKey('restricted', e.repeat);
           return;
         }
       }
@@ -632,7 +630,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', 'Blocked opening link in new tab/window');
         blocked('Opening links in external tabs or windows is disabled during the exam.', 'link_trap');
-        if (MAC) handleMacSwitchEscalation('Link new-tab click blocked');
       }
     };
 
@@ -642,7 +639,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', 'Blocked middle-click / auxiliary tab open');
         blocked('Middle-click tab opening is disabled during the exam.', 'aux_click');
-        if (MAC) handleMacSwitchEscalation('Middle-click tab open blocked');
       }
     };
 

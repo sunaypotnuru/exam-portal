@@ -2,20 +2,15 @@ import React, { useEffect, useRef } from 'react';
 import { studentApi } from '../../services/api';
 
 /**
- * Advanced Anti-Malpractice Proctor Webcam & Audio Analysis Engine.
+ * Proctor Webcam Display & Audio Monitoring Engine.
  *
  * Capabilities:
- *  1. Client-side Real-time Face Tracking:
- *     - Absence detection (head under desk, camera covered): NO_FACE
- *     - Multiple faces detection (unauthorized collaborator in room): MULTIPLE_FACES
- *     - Head pose / gaze deviation detection (looking away from screen): LOOKING_AWAY
- *     - Camera blackout / blocked lens detection (tape or cover): CAMERA_BLOCKED
+ *  1. Live Photographic Evidence:
+ *     - Captures baseline snapshot at start and routine 60-second snapshots for Faculty/Admin display
+ *     - Hardware permission/disconnect & covered-lens blackout detection: CAMERA_BLOCKED
+ *     - Virtual camera / virtual audio device checks
  *  2. Real-time Audio Proctoring:
- *     - Web Audio API (AudioContext + AnalyserNode) voice activity monitoring
- *     - Human speech / whispering / background discussion detection: AUDIO_ANOMALY
- *  3. Live Photographic Evidence:
- *     - Captures and uploads snapshot evidence to backend immediately upon anomaly detection
- *     - Routine 60-second baseline audit snapshots
+ *     - Web Audio API (AudioContext + AnalyserNode) voice activity monitoring: AUDIO_ANOMALY
  */
 export default function WebcamCapture() {
   const videoRef = useRef(null);
@@ -30,17 +25,11 @@ export default function WebcamCapture() {
     let audioTimerId = null;
 
     // Tracking state counters for temporal debouncing
-    let absenceTicks = 0;
-    let multiFaceTicks = 0;
-    let lookingAwayTicks = 0;
     let blackoutTicks = 0;
     let voiceActivityTicks = 0;
 
     // Throttle timestamps (minimum 14 seconds between duplicate telemetry events)
     const lastReported = {
-      NO_FACE: 0,
-      MULTIPLE_FACES: 0,
-      LOOKING_AWAY: 0,
       CAMERA_BLOCKED: 0,
       AUDIO_ANOMALY: 0,
     };
@@ -119,18 +108,9 @@ export default function WebcamCapture() {
     };
 
     /**
-     * Performs face and video frame analysis.
-     * Uses native window.FaceDetector if available, with intelligent HTML5 canvas pixel fallback.
+     * Checks for extreme lens blackout / covered camera only.
+     * Live student face snapshots are displayed directly to faculty without automated multi-face or gaze scoring.
      */
-    let nativeFaceDetector = null;
-    if (typeof window !== 'undefined' && 'FaceDetector' in window) {
-      try {
-        nativeFaceDetector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
-      } catch {
-        nativeFaceDetector = null;
-      }
-    }
-
     let frameAnalyzing = false;
     const analyzeVideoFrame = async () => {
       if (!alive || frameAnalyzing || !videoRef.current || !canvasRef.current) return;
@@ -147,7 +127,7 @@ export default function WebcamCapture() {
 
       ctx.drawImage(video, 0, 0, width, height);
 
-      // 1. Blackout / Blocked Camera Detection (Luminance & Variance Analysis)
+      // Blackout / Blocked Camera Detection (Luminance & Variance Analysis)
       let imgData = null;
       try {
         imgData = ctx.getImageData(0, 0, width, height);
@@ -158,11 +138,6 @@ export default function WebcamCapture() {
       const data = imgData.data;
       let totalLuma = 0;
       let totalLumaSq = 0;
-      let skinPixels = 0;
-      let sumSkinX = 0;
-      let sumSkinY = 0;
-      let leftThirdSkin = 0;
-      let rightThirdSkin = 0;
 
       // Sample every 3rd pixel for sub-millisecond execution
       const step = 3;
@@ -179,22 +154,10 @@ export default function WebcamCapture() {
           totalLuma += luma;
           totalLumaSq += luma * luma;
           sampledCount += 1;
-
-          // YCbCr skin chromaticity detection (tolerant of cool LED / FaceTime HD white balance while rejecting neutral gray/blue)
-          const cb = -0.168736 * r - 0.331264 * g + 0.5 * b + 128;
-          const cr = 0.5 * r - 0.418688 * g - 0.081312 * b + 128;
-
-          if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && r > g && r > b && (r - g) >= 5 && luma > 25 && luma < 245) {
-            skinPixels += 1;
-            sumSkinX += x;
-            sumSkinY += y;
-
-            if (x < width * 0.32) leftThirdSkin += 1;
-            else if (x > width * 0.68) rightThirdSkin += 1;
-          }
         }
       }
 
+      if (!sampledCount) return;
       const avgLuma = totalLuma / sampledCount;
       const variance = (totalLumaSq / sampledCount) - (avgLuma * avgLuma);
       const stdDev = Math.sqrt(Math.max(0, variance));
@@ -212,112 +175,6 @@ export default function WebcamCapture() {
         return;
       } else {
         blackoutTicks = Math.max(0, blackoutTicks - 1);
-      }
-
-      // 2. Face Detection (Native API if available, with Canvas Fallback)
-      if (nativeFaceDetector) {
-        try {
-          const faces = await nativeFaceDetector.detect(canvas);
-          if (faces.length === 0) {
-            absenceTicks += 1;
-            multiFaceTicks = 0;
-            lookingAwayTicks = 0;
-            if (absenceTicks >= 4) {
-              reportAnomalyWithSnapshot('NO_FACE', {
-                detail: 'No face detected in camera frame (candidate away or obscured)',
-                consecutive_ticks: absenceTicks,
-              });
-            }
-          } else if (faces.length > 1) {
-            multiFaceTicks += 1;
-            absenceTicks = 0;
-            lookingAwayTicks = 0;
-            if (multiFaceTicks >= 2) {
-              reportAnomalyWithSnapshot('MULTIPLE_FACES', {
-                detail: `Multiple faces detected in camera frame (${faces.length} people visible)`,
-                faces_count: faces.length,
-              });
-            }
-          } else {
-            // Exactly 1 face: check head pose & centroid deviation
-            absenceTicks = Math.max(0, absenceTicks - 1);
-            multiFaceTicks = Math.max(0, multiFaceTicks - 1);
-
-            const box = faces[0].boundingBox;
-            const faceCenterX = box.x + box.width / 2;
-            const faceCenterY = box.y + box.height / 2;
-            const devX = Math.abs(faceCenterX - width / 2) / (width / 2);
-            const devY = Math.abs(faceCenterY - height / 2) / (height / 2);
-
-            // Aspect ratio or severe centroid deviation indicates head turned away
-            const aspectRatio = box.width / (box.height || 1);
-            if (devX > 0.48 || devY > 0.55 || aspectRatio < 0.65) {
-              lookingAwayTicks += 1;
-              if (lookingAwayTicks >= 3) {
-                reportAnomalyWithSnapshot('LOOKING_AWAY', {
-                  detail: `Candidate head pose tilted away from exam screen (devX: ${devX.toFixed(2)}, devY: ${devY.toFixed(2)})`,
-                  devX,
-                  devY,
-                });
-              }
-            } else {
-              lookingAwayTicks = Math.max(0, lookingAwayTicks - 1);
-            }
-          }
-          return;
-        } catch {
-          // Fall back to pixel analysis if native FaceDetector throws
-        }
-      }
-
-      // Fallback: Color & Spatial Skin-Clustering Analysis
-      // Wide-FOV laptop webcams (e.g. MacBook FaceTime HD) frame faces at ~1.6%-4% of the 320x240 image at normal typing posture.
-      const skinRatio = skinPixels / sampledCount;
-      if (skinRatio < 0.014) {
-        absenceTicks += 1;
-        multiFaceTicks = 0;
-        lookingAwayTicks = 0;
-        if (absenceTicks >= 5) {
-          reportAnomalyWithSnapshot('NO_FACE', {
-            detail: `Face absence detected (skin area ${ (skinRatio * 100).toFixed(1) }% below threshold)`,
-            skin_ratio: skinRatio,
-          });
-        }
-      } else {
-        absenceTicks = Math.max(0, absenceTicks - 1);
-
-        // Multiple faces check: significant skin presence on both opposite margins
-        const leftRatio = leftThirdSkin / sampledCount;
-        const rightRatio = rightThirdSkin / sampledCount;
-        if (leftRatio > 0.055 && rightRatio > 0.055) {
-          multiFaceTicks += 1;
-          if (multiFaceTicks >= 2) {
-            reportAnomalyWithSnapshot('MULTIPLE_FACES', {
-              detail: 'Multiple candidate skin clusters detected across camera margins',
-              left_ratio: leftRatio,
-              right_ratio: rightRatio,
-            });
-          }
-        } else {
-          multiFaceTicks = Math.max(0, multiFaceTicks - 1);
-
-          // Centroid deviation check
-          const avgX = sumSkinX / skinPixels;
-          const avgY = sumSkinY / skinPixels;
-          const devX = Math.abs(avgX - width / 2) / (width / 2);
-
-          if (devX > 0.52 || avgY > height * 0.85) {
-            lookingAwayTicks += 1;
-            if (lookingAwayTicks >= 3) {
-              reportAnomalyWithSnapshot('LOOKING_AWAY', {
-                detail: `Head centroid deviated from exam center (deviation: ${devX.toFixed(2)})`,
-                devX,
-              });
-            }
-          } else {
-            lookingAwayTicks = Math.max(0, lookingAwayTicks - 1);
-          }
-        }
       }
       } finally {
         frameAnalyzing = false;

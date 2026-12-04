@@ -414,7 +414,7 @@ export default function StudentApp() {
       case 'blocked_action': {
         const noticeText = msg.detail || 'Restricted shortcut or action is disabled during the exam.';
         const warningCount = Number(msg.switch_warning_count || 0);
-        const isSwitchEvent = warningCount > 0 || ['FOREGROUND_APP_CHANGED', 'TAB_SWITCH_ATTEMPT', 'MAC_SWITCH_LIMIT_LOCK'].includes(msg.blocked_event);
+        const isSwitchEvent = warningCount > 0 || ['FOREGROUND_APP_CHANGED', 'WINDOW_MINIMIZED', 'MAC_SWITCH_LIMIT_LOCK'].includes(msg.blocked_event);
         pushProctorToast(noticeText, (msg.continuous || isSwitchEvent) ? 'error' : 'warn');
         const now = Date.now();
         const bucket = msg.is_function_key ? agentKeyTimesRef.current.fn : agentKeyTimesRef.current.restricted;

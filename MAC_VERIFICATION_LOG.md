@@ -472,6 +472,28 @@ Performed a complete line-by-line comparison between [launch_exam_kiosk.sh](file
   - Repackaged `release-assets/` (`python3 scripts/package_kiosk_releases.py`) and verified `(cd release-assets && shasum -a 256 -c SHA256SUMS.txt)` (**`15/15` `OK`**): `UAI_Exam_Kiosk_macOS.zip` (**`14,920,655`** bytes, SHA-256 `5bc257c74c23b1aa...`), `restore_workstation.sh` (**`31,342`** bytes, SHA-256 `8011489807cb80de...`).
   - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`703 passed, 42 skipped, 0 failed`** (`111.44 s`).
 
+---
+
+## 16. Post-`UAI-TEST` Live Mac (`UAI05BT12538`) Fix: Face-Only Display, Zero False Shortcut/Trackpad Anomalies & Windows-Parity Toast Notifications
+
+Following live testing in slot `UAI-TEST` (`UAI05BT12538` on `Abduls-MacBook-Air.local` vs Windows `UAI05BT22531` on `ASUSROGSTRIX`), telemetry showed two causes of false auto-locking (`12` pts in 41s) without the candidate ever leaving Chrome:
+1. Broken YCbCr skin-cluster left/right margin heuristic (`MULTIPLE_FACES`, `+4` x2 = `+8` pts) in `WebcamCapture.jsx`.
+2. Blocked trackpad swipes & shortcuts routing through `_record_mac_switch_strike()` and `exam_service.py` promotion (`TAB_SWITCH_ATTEMPT`, `[1/3]`/`[3/3]`, `+2` pts each -> `MAC_SWITCH_LIMIT_LOCK`).
+
+- **Implemented Changes:**
+  1. **Live Webcam Display Without Multi-Face / Gaze Scoring (`frontend/src/components/Student/WebcamCapture.jsx`):**
+     - Removed `nativeFaceDetector`, skin-pixel clustering loops, `MULTIPLE_FACES`, `NO_FACE`, and `LOOKING_AWAY` telemetry triggers while keeping baseline & 60s live snapshot uploads (`uploadSnapshot`), `CAMERA_BLOCKED` (hardware denial/disconnect/muted/covered lens blackout `avgLuma < 10 || stdDev < 3.5`), virtual camera/audio detection, and Web Audio `AUDIO_ANOMALY`.
+  2. **Blocked Shortcuts/Gestures Score `INFO (0 pts)` + Windows-Parity Toast Popups (`client_agent/proctor_agent_posix.py`, `frontend/src/hooks/useProctoring.js`, `frontend/src/components/Student/StudentApp.jsx`, `backend/exam_service.py`):**
+     - `PosixWatchdog._on_block()` routes blocked shortcuts/gestures through `record_blocked_key()` (`INFO`, `0` pts -> WS `"blocked_action"` toast notification identical to Windows) instead of `_record_mac_switch_strike()`.
+     - Added Windows-style `warn_text` notifications for OS-blocked right-click (`CONTEXT_MENU`), media/power keys, modified clicks (`Cmd/Ctrl+Click`), and trackpad swipes (`EVENT_SWIPE` / `EVENT_MAGNIFY`), while silently swallowing `EVENT_GESTURE` (`29`) so normal scrolling/palm rests do not spam warnings.
+     - Kept `switch_warning_count` (`HIGH +2` -> 4th-strike `MAC_SWITCH_LIMIT_LOCK`) **strictly** for actual foreground escapes outside the exam window (`FOREGROUND_APP_CHANGED` / `WINDOW_MINIMIZED` / hidden `TAB_SWITCH`).
+     - Removed `handleMacSwitchEscalation()` from `useProctoring.js` blocked shortcut/click-trap handlers and removed `TAB_SWITCH_ATTEMPT`/`KEYBOARD_TRAP_BLOCKED` from the `HIGH +2` promotion override in `backend/exam_service.py` and from the red-error `isSwitchEvent` list in `StudentApp.jsx`.
+
+- **Pre-Binary-Rebuild Verification (Windows & Docker Linux):**
+  - `npx oxlint src` (`0` warnings/errors), `npm run build` (`3.52 s`).
+  - Windows targeted suites (`271 passed, 4 skipped, 0 failed` in `12.27 s`).
+  - **Pending on macOS Hardware:** Pull `origin/main`, run `bash build_agent_posix.sh` to rebuild `client_agent/dist/exam_proctor_agent_macos` (`arm64` + `x86_64`) with these `proctor_agent_posix.py` updates, run `python3 scripts/package_kiosk_releases.py`, and re-verify live on Mac (`Cmd+C`/`Cmd+Tab`/`Opt+Tab`/trackpad toast notifications + `0` anomaly points while inside Chrome, `+2 HIGH` only when switching foreground to another app, and clean webcam display without `MULTIPLE_FACES`).
+
 
 
 

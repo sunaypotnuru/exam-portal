@@ -2920,6 +2920,11 @@ class MacEventTap:
                         return None
                     if fg_now and etype == self.EVENT_RIGHT_MOUSE_DOWN:
                         swallow_next_mouse_up[self.EVENT_RIGHT_MOUSE_DOWN] = True
+                        self._block_q.put((
+                            "CONTEXT_MENU",
+                            "Right-click blocked (OS)",
+                            "Right-click context menu is disabled during the exam.",
+                        ))
                         return None
                     if fg_now and etype == self.EVENT_LEFT_MOUSE_DOWN:
                         click_flags = int(cg.CGEventGetFlags(event))
@@ -2928,7 +2933,7 @@ class MacEventTap:
                             self._block_q.put((
                                 "TAB_SWITCH_ATTEMPT" if (click_flags & MAC_CMD) else "KEYBOARD_TRAP_BLOCKED",
                                 "Modified click (Cmd/Ctrl+Click) blocked during exam",
-                                "Opening links in new tabs or context menus is disabled." if (click_flags & MAC_CMD) else "",
+                                "Opening links in new tabs or context menus is disabled during the exam.",
                             ))
                             return None
                     return event
@@ -2965,12 +2970,17 @@ class MacEventTap:
                     if subtype == 8:
                         key_state = (data1 >> 8) & 0xFF
                         if key_state in (0, 0x0A):
-                            self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
+                            self._block_q.put((
+                                "KEYBOARD_TRAP_BLOCKED",
+                                "Media/power key blocked",
+                                "Media and hardware system keys are disabled during the exam.",
+                            ))
                         return None
                     return event
                 if etype in (
                     self.EVENT_BEGIN_GESTURE,
                     self.EVENT_END_GESTURE,
+                    self.EVENT_GESTURE,
                     self.EVENT_QUICK_LOOK,
                     self.EVENT_ROTATE,
                     self.EVENT_SMART_MAGNIFY,
@@ -2979,11 +2989,11 @@ class MacEventTap:
                     self.EVENT_OTHER_MOUSE_UP,
                 ):
                     return None
-                if etype in (self.EVENT_SWIPE, self.EVENT_MAGNIFY, self.EVENT_GESTURE):
+                if etype in (self.EVENT_SWIPE, self.EVENT_MAGNIFY):
                     now_g = time.monotonic()
-                    if now_g - gesture_warn_ts["ts"] >= 1.0:
+                    if now_g - gesture_warn_ts["ts"] >= 1.2:
                         gesture_warn_ts["ts"] = now_g
-                        self._block_q.put(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Warning: Trackpad swipe switching is prohibited during the exam."))
+                        self._block_q.put(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Trackpad swipe gestures are disabled during the exam."))
                     return None
                 if etype == self.EVENT_FLAGS_CHANGED:
                     code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
@@ -3499,20 +3509,18 @@ def _make_watchdog_class():
         def _on_block(self, res) -> None:
             if not self._is_exam_active():
                 return
-            warn_text = res[2] if len(res) > 2 else ""
+            warn_text = (res[2] if len(res) > 2 else "") or res[1] or "That shortcut is restricted during the exam."
             if IS_MAC and (
                 res[0] == "TAB_SWITCH_ATTEMPT"
                 or any(
-                    tok in (warn_text or "").lower()
+                    tok in warn_text.lower()
                     for tok in ("switch", "desktop", "hiding or closing", "quitting", "full screen", "tiling", "window controls", "force quit", "search/switching")
                 )
             ):
                 self.clear_clipboard_async()
-                self._record_mac_switch_strike("shortcut", res[1], process="keyboard", event_type=res[0])
-                return
+            # Match Windows: blocked shortcuts/gestures show a browser toast and log 0-pt INFO;
+            # only actual foreground changes outside the exam app count as anomalies.
             self.record_blocked_key(res[0], res[1], warn_text)
-            if IS_MAC and warn_text:
-                self._speak(warn_text)
 
         def _speak_text(self, text: str, issue_key: str = "") -> None:
             self._speak(text, issue_key=issue_key)
@@ -4076,7 +4084,7 @@ def _make_watchdog_class():
                                         "mission_control",
                                         "Mission Control / trackpad swipe overlay blocked; snapped back to Chrome",
                                         process="Dock",
-                                        event_type="TAB_SWITCH_ATTEMPT",
+                                        event_type="FOREGROUND_APP_CHANGED",
                                     )
                                 elif _mac_chrome_window_visible() is False:
                                     _mac_unminimize_chrome()
@@ -4092,11 +4100,10 @@ def _make_watchdog_class():
                                     _mac_ax_cleanup_chrome_windows(self._kiosk_chrome_pid, self._server_host)
                                     _call_mac_instant_activate(self._kiosk_chrome_pid)
                                     self.clear_clipboard_async()
-                                    self._record_mac_switch_strike(
-                                        "extra_window",
+                                    self.record_blocked_key(
+                                        "TAB_SWITCH_ATTEMPT",
                                         "Secondary Chrome window blocked; snapped back to exam window",
-                                        process="com.google.Chrome",
-                                        event_type="TAB_SWITCH_ATTEMPT",
+                                        "Multiple browser windows are disabled during the exam.",
                                     )
                                 else:
                                     self._cancel_speech("focus")
