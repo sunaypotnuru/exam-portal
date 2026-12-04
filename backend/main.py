@@ -7275,13 +7275,23 @@ def _monitor_tick(scan_deadlines: bool) -> None:
             if p["agent_online"] != rep_a:
                 presence.set_reported_agent(slot_id, roll, p["agent_online"])
                 if not p["agent_online"]:
+                    browser_still_alive = bool(p["browser_online"])
+                    if browser_still_alive:
+                        agent_off_details = {
+                            "detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed while exam browser remained active.",
+                            "browser_online": True,
+                        }
+                    else:
+                        agent_off_details = {
+                            "detail": f"Workstation offline (both browser and agent lost connection after {AGENT_TIMEOUT_SECONDS}s — network drop or sleep).",
+                            "browser_online": False,
+                            "simultaneous_disconnect": True,
+                        }
                     service.log_event(
                         slot,
                         cand,
                         "AGENT_OFFLINE",
-                        {
-                            "detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed."
-                        },
+                        agent_off_details,
                         source="SERVER",
                     )
                     if slot.get("require_agent", REQUIRE_AGENT_DEFAULT):

@@ -208,8 +208,13 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       }
     };
 
+    let unloading = false;
+    let unloadTimer = null;
+
     const onVis = () => {
       if (document.hidden) {
+        if (unloading) return;
+        if (!MAC && typeof navigator !== 'undefined' && navigator.onLine === false) return;
         tabHiddenAt = Date.now();
         // Always escalate on macOS when document becomes hidden: same-PID Chrome tab switches keep bundle_id == Chrome
         if (MAC) {
@@ -498,6 +503,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       blocked('Printing is restricted during the exam.', 'print_attempt');
     };
     const onBeforeUnload = (e) => {
+      unloading = true;
+      clearTimeout(unloadTimer);
+      unloadTimer = setTimeout(() => { unloading = false; }, 4000);
       report('PAGE_UNLOAD', 'Candidate tried to reload or close the exam window');
       e.preventDefault();
       e.returnValue = '';
@@ -639,6 +647,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
 
     const onPageHide = () => {
+      if (unloading) return;
+      if (!MAC && typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (MAC) handleMacSwitchEscalation('Exam page hidden on macOS');
       report('TAB_SWITCH', 'Exam page hidden (navigation / tab switch)');
     };
@@ -679,6 +689,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       clearInterval(poll);
       clearTimeout(blurTimer);
       clearTimeout(fsDebounce);
+      clearTimeout(unloadTimer);
       if (tabChan) { try { tabChan.close(); } catch {} }
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('uai:unlock', onUnlocked);

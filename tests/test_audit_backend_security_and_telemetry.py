@@ -483,3 +483,84 @@ def test_watchdog_report_wakes_heartbeat_immediately():
     wd.report("TAB_SWITCH", "Candidate switched tabs", throttle_s=0)
     assert wd._wake_event.is_set() is True
     assert len(wd.events) == 1
+
+
+def test_agent_offline_differentiates_agent_kill_vs_simultaneous_sleep(audit_env, monkeypatch):
+    """Killing only the agent while browser stays online scores CRITICAL +4; simultaneous laptop sleep/disconnect scores +0 on AGENT_OFFLINE."""
+    import main as backend_main
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+
+    slot, cand, _ = audit_env
+    # Case 1: Candidate actively taking exam; browser online, agent killed -> CRITICAL +4
+    import sys as _sys
+    monkeypatch.setattr(_sys.modules[_monitor_tick.__module__], "BOOT_TIME", time.time() - 600)
+    pkey = presence._k(slot["id"], cand["roll_number"])
+    presence.clear_candidate(slot["id"], cand["roll_number"])
+    presence.browser_connected(slot["id"], cand["roll_number"], 1)
+    presence.browser_seen(slot["id"], cand["roll_number"])
+    presence.agent_seen(slot["id"], cand["roll_number"], {"sanitized": True})
+    cand_active = service.start_exam(slot, cand)
+    cand_active = service._update_candidate(
+        slot["id"],
+        cand["roll_number"],
+        {"start_time": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()},
+    )
+    assert cand_active["status"] == "ACTIVE"
+    _monitor_tick(scan_deadlines=False)  # baseline: both browser and agent reported online
+
+    # Expire only agent heartbeat (>25s), keep browser fresh
+    with presence._lock:
+        presence._agent[pkey] = time.time() - 60
+        presence._browser[pkey] = time.time()
+    _monitor_tick(scan_deadlines=False)
+
+    t_kill = repo.select(
+        "security_telemetry",
+        {"slot_id": slot["id"], "roll_number": cand["roll_number"], "event_type": "AGENT_OFFLINE"},
+    )
+    assert len(t_kill) == 1
+    assert t_kill[0]["severity"] == "CRITICAL"
+    assert t_kill[0]["points"] == 4
+    assert t_kill[0]["details"].get("browser_online") is True
+    assert service.get_candidate(slot["id"], cand["roll_number"], fresh=True)["violation_points"] == 4
+
+    # Case 2: Fresh candidate closes laptop / drops Wi-Fi (both browser & agent expire together) -> HEARTBEAT_LOST +2 only, AGENT_OFFLINE INFO +0
+    service._update_candidate(
+        slot["id"],
+        cand["roll_number"],
+        {"violation_points": 0, "is_locked": False, "lock_reason": ""},
+    )
+    repo.delete("security_telemetry", {"slot_id": slot["id"], "roll_number": cand["roll_number"]})
+    presence.clear_candidate(slot["id"], cand["roll_number"])
+    presence.browser_connected(slot["id"], cand["roll_number"], 1)
+    presence.browser_seen(slot["id"], cand["roll_number"])
+    presence.agent_seen(slot["id"], cand["roll_number"], {"sanitized": True})
+    _monitor_tick(scan_deadlines=False)  # baseline online again
+    with presence._lock:
+        presence._browser[pkey] = time.time() - 60
+        presence._agent[pkey] = time.time() - 60
+    _monitor_tick(scan_deadlines=False)
+
+    t_hb = repo.select(
+        "security_telemetry",
+        {"slot_id": slot["id"], "roll_number": cand["roll_number"], "event_type": "HEARTBEAT_LOST"},
+    )
+    t_sleep = repo.select(
+        "security_telemetry",
+        {"slot_id": slot["id"], "roll_number": cand["roll_number"], "event_type": "AGENT_OFFLINE"},
+    )
+    assert len(t_hb) == 1 and t_hb[0]["points"] == 2
+    assert len(t_sleep) == 1
+    assert t_sleep[0]["severity"] == "INFO"
+    assert t_sleep[0]["points"] == 0
+    assert t_sleep[0]["details"].get("simultaneous_disconnect") is True
+    assert t_sleep[0]["details"].get("browser_online") is False
+    # Must NOT stack +2 +4 = +6 (only +2 from HEARTBEAT_LOST)
+    assert service.get_candidate(slot["id"], cand["roll_number"], fresh=True)["violation_points"] == 2
+    presence.clear_candidate(slot["id"], cand["roll_number"])
+
+    hook_src = (Path(__file__).resolve().parent.parent / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
+    assert "if (unloading) return;" in hook_src
+    assert "navigator.onLine === false" in hook_src
+    assert "clearTimeout(unloadTimer)" in hook_src

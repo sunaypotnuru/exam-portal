@@ -4482,6 +4482,18 @@ class ExamService:
             ):
                 effective_severity = "HIGH"
                 effective_points = max(int(effective_points or 0), 2)
+            elif (
+                is_active_exam
+                and source == "SERVER"
+                and event_type == "AGENT_OFFLINE"
+                and isinstance(details, dict)
+                and details.get("simultaneous_disconnect") is True
+                and details.get("browser_online") is False
+            ):
+                # Browser also lost heartbeat (lid close / sleep / Wi-Fi cut) alongside the agent;
+                # HEARTBEAT_LOST (+2) was already recorded, so avoid stacking +4 tampering points.
+                effective_severity = "INFO"
+                effective_points = 0
 
             try:
                 import sys as _sys
