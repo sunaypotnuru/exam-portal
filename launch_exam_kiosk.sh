@@ -548,10 +548,10 @@ cleanup() {
             if [ "$POLICY_RESTORE_OK" -eq 1 ]; then
                 case "$HERE" in
                     "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
-                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/Restore_Student_Mac.command "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
+                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command >/dev/null 2>&1 || true
                         ;;
                     *)
-                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/Restore_Student_Mac.command "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command "$HERE"/.DS_Store "$HERE"/._* "$HERE"/finished*.flag "$HERE"/*.log >/dev/null 2>&1 || true
+                        rm -f "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/server_ca.crt "$HERE"/README_INSTRUCTIONS.txt "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command "$HERE"/.DS_Store "$HERE"/._* "$HERE"/finished*.flag "$HERE"/*.log >/dev/null 2>&1 || true
                         rm -rf "$HERE"/__pycache__ >/dev/null 2>&1 || true
                         rmdir "$HERE" >/dev/null 2>&1 || true
                         ;;
@@ -592,7 +592,9 @@ if [ "$PLATFORM" = "macos" ]; then
         echo
         echo "==============================================================================="
         echo "  [PERMISSIONS] macOS Accessibility permission required for the keyboard lock."
-        echo "  Please enable Terminal / Python in: System Settings > Privacy & Security > Accessibility"
+        echo "  Please enable Terminal / Python / exam_proctor_agent in:"
+        echo "    System Settings > Privacy & Security > Accessibility (and Input Monitoring)"
+        echo "  On macOS 15+, also ensure Google Chrome is enabled under Local Network & Camera."
         echo "==============================================================================="
         open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
         printf "  Press Enter after granting Accessibility permission (or Ctrl+C to abort)... "
@@ -623,7 +625,7 @@ MEDIA_ORIGIN_FLAG=""
 [ -n "$SERVER_ORIGIN" ] && MEDIA_ORIGIN_FLAG="--unsafely-treat-insecure-origin-as-secure=$SERVER_ORIGIN"
 
 _launch_chrome() {
-    rm -f "$PROFILE_DIR"/Singleton* >/dev/null 2>&1 || true
+    rm -f "$PROFILE_DIR"/Singleton* >/dev/null 2>&1 || sudo rm -f "$PROFILE_DIR"/Singleton* >/dev/null 2>&1 || true
     if [ "$PLATFORM" = "macos" ]; then
         # macOS Chrome 158 ignores true fullscreen under --kiosk; --app=... --start-fullscreen hides tabs, URL bar, Dock, and enters native Space fullscreen.
         # shellcheck disable=SC2086
@@ -721,7 +723,7 @@ while :; do
         sleep 2
     done
     _w=0
-    while [ "$_w" -lt 12 ]; do
+    while [ "$_w" -lt 4 ]; do
         has_valid_finish_flag && break
         if ! kill -0 "$AGENT_PID" 2>/dev/null; then break; fi
         if [ "$_w" -eq 0 ] && [ -n "${SLOT_ID:-}" ] && [ -n "${ROLL:-}" ] && [ -n "${AGENT_KEY:-}" ]; then

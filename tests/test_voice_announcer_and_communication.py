@@ -615,6 +615,10 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     assert "cancelByIssue(issueKey)" in voice_js
     assert "this.synth.cancel()" not in voice_js.split("speak(")[1]
     assert "this._hasAnnouncedLock" in voice_js
+    assert "setTimeout(() => this._drainNext(), 45)" in voice_js
+    assert "{ text, chimeFreq, issueKey }" in voice_js
+    assert "if (!MAC && (e.key === 'Meta' || e.metaKey))" in proctor_hook
+    assert "'F13', 'F14', 'F15', 'F16', 'F17', 'F18', 'F19', 'F20'" in proctor_hook
 
 
 

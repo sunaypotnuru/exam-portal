@@ -115,6 +115,8 @@ FIRST-TIME ACCESSIBILITY & INPUT MONITORING PERMISSIONS:
 - When prompted, open:
   System Settings -> Privacy & Security -> Accessibility (and Input Monitoring)
   and enable your Terminal app (or iTerm2). Exam starts once permission is active.
+- On macOS 15+ (Sequoia/later), also enable Google Chrome under:
+  System Settings -> Privacy & Security -> Local Network (and Camera) so LAN fetches work.
 
 AFTER EXAM SUBMISSION:
 - The kiosk closes and Dock/trackpad/audio settings restore automatically.

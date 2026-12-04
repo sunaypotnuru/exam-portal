@@ -331,3 +331,42 @@ Following live classroom testing (~75 students) and anomaly/screenshot telemetry
      - Verify all macOS shortcuts + paste lock (`Cmd+V`/`Ctrl+V`/`Shift+Insert` blocked; `Ctrl+C` SIGINT preserved) with real `CGEventTap` (`Accessibility` + `Input Monitoring` TCC prompts/permissions).
      - Verify HTTP LAN access, macOS Sequoia **Local Network** permission UX (`Privacy & Security -> Local Network -> Google Chrome`), and webcam capture streaming to Faculty/Admin monitor portals.
      - Verify `--preclean` terminates prohibited user apps cleanly before Chrome kiosk starts, sequential `say` + browser `VoiceAnnouncer` never overlap and cancel cleanly when fixed, and `bash ./restore_workstation.sh --force` / `Restore_Student_Mac.command` restores all user preferences losslessly.
+
+---
+
+## 11. Post-`f51edbd` Deep macOS Audit, ABI/Sequoia/TCC Fixes, Live M2 + Rosetta `x86_64` Verification & Mach-O Rebuild (2026-12-04 15:00 IST)
+
+After pulling `origin/main` through `f51edbd` (`076faf6`, `c38cddd`, `f51edbd`), audited all macOS agent, launcher, frontend, packaging, and restore code paths, fixed real macOS/Intel/Sequoia/Sonoma gaps, rebuilt the `universal2` Mach-O binary, refreshed `release-assets/`, and verified live on Apple Silicon M2 (`macOS 26.6.2`, Build `25G83`, `arm64`) plus Rosetta 2 `arch -x86_64`.
+
+- **Key Bugs & Gaps Fixed:**
+  1. **Intel `x86_64` ABI (`objc_msgSend_stret`) Fix (`client_agent/proctor_agent_posix.py`):**
+     - `_mac_screen_notch_insets()` previously invoked `objc_msgSend` for the 32-byte `_NSEdgeInsets` struct return (`safeAreaInsets`), which breaks on SysV `x86_64` ABI (`> 16 bytes` requires `objc_msgSend_stret`). Routed `x86_64`/`amd64`/`i386` through `objc_msgSend_stret`, and verified live on both `arm64` (`{1: 32.0}`) and Rosetta 2 `arch -x86_64` (`{1: 32.0}`, exit `0`).
+  2. **`sudo --policy restore` `symbolichotkeys` Permissions (`client_agent/proctor_agent_posix.py`):**
+     - `tempfile.NamedTemporaryFile()` created `0600` root-owned temp plists before running `defaults import com.apple.symbolichotkeys` as the desktop user (`launchctl asuser ... sudo -u $REAL_USER`), which failed silently under `euid == 0`. Added `os.chmod(tmp_plist, 0o644)` in both `_dock_lock()` and `_apply_posix_dock_restore()`.
+  3. **macOS `Fn`/Globe & Sequoia Window Tiling Shortcuts + Gesture Tap Coverage (`client_agent/proctor_agent_posix.py`, `restore_workstation.sh`):**
+     - Added `MAC_FN = 0x800000` (`mac_key_policy`) blocking Sequoia Window Tiling (`Ctrl+Fn+F/C/R/Return/Arrows/Home/End`, `Ctrl+Opt+Arrows/Return`), Globe shortcuts (`Fn+H/F/C/N/A/E/D/Q/M`), and `Ctrl+Home/End` while keeping plain `Ctrl+C` terminal `SIGINT` intact.
+     - Added `EVENT_ROTATE` (`18`), `EVENT_OTHER_MOUSE_DOWN` (`25`), `EVENT_OTHER_MOUSE_UP` (`26`), `EVENT_SMART_MAGNIFY` (`32`), and `EVENT_PRESSURE` (`34`) to `MacEventTap`.
+     - Locked and cleanly restored `com.apple.WindowManager` (`GloballyEnabled`, `EnableStandardClickToShowDesktop`, `EnableTilingByEdgeDrag`, `EnableTopTilingByEdgeDrag`, `EnableTiledWindowMargins`, `EnableTilingOptionAccelerator`), Magic Mouse swipe domains (`com.apple.AppleMultitouchMouse`, `com.apple.driver.AppleBluetoothMultitouch.mouse`), and expanded `_MAC_SPACES_SYMBOLIC_HOTKEY_IDS` (`28..37`, `60..65`, `79..82`, `118..127`, `160`, `164`, `184`, `190`). Aligned `restore_workstation.sh` (`sleep 8`, `-currentHost`, `WindowManager`, Magic Mouse, matching CoreFoundation distributed notifications).
+  4. **Browser Window/Tab Guard, Pre-Exam Camera/Clean & OBS `CMIOExtension` (`client_agent/proctor_agent_posix.py`):**
+     - Tightened `_close_blacklisted_browser_windows()` (`keepIdx` forward scan defaulting to `tab 1` so exam tab 1 is never accidentally closed; removed overly broad `"Exam"` substring matching `"example"`; added `as_user=True`).
+     - Added word-boundary `_POSIX_VCAM_PROCESS_RE` (avoiding false positives on `"observer"`/`"obsd"`) and `/Library/SystemExtensions` scan for macOS 13+ / OBS 30+ `CMIOExtension` plugins; fixed `preclean_posix()` `rem += 1` + `PROTECTED` guard; skipped pre-exam `capture_webcam_frame()` on macOS (`not self._is_exam_active()`) so Terminal does not pre-empt Chrome's Camera TCC grant.
+  5. **Instant Focus Check, Sequenced Cancellable `say`, & Frontend/Launcher Polish (`proctor_agent_posix.py`, `useProctoring.js`, `voice.js`, `api.js`, `PreExamBriefing.jsx`, `launch_exam_kiosk.sh`, `backend/main.py`, `scripts/package_kiosk_releases.py`, `README.md`):**
+     - Verified `_mac_instant_activate()` returns `_mac_frontmost_bundle_id() == "com.google.Chrome"` if `activateWithOptions:` succeeds cooperatively without SkyLight `_SLPSSetFrontProcessWithOptions`.
+     - Tracked `self._speech_proc` under `_speech_lock` for targeted `say` cancellation without killing unrelated concurrent utterances; added `45 ms` WebKit `synth.cancel()` drain delay and preserved `issueKey` on `_pendingSpeech` in `voice.js`.
+     - Fixed `useProctoring.js` macOS `Cmd` modifier check (`!MAC && (e.key === 'Meta' || e.metaKey)`) so `Cmd+C`/`Cmd+S` never trip Windows-key voice alerts, allowed `Opt+Left/Right` inside `.monaco-editor`, added `F13..F20`, hardened `detectPlatform()` for macOS touch monitors (`chPlat !== 'macos'`), surfaced macOS 15+ Local Network & Camera guidance in `api.js`, `PreExamBriefing.jsx`, `launch_exam_kiosk.sh`, `backend/main.py`, and `package_kiosk_releases.py`, and cleaned stale `Restore_Student_Mac.command` doc/rm refs while keeping student ZIPs cleanly limited to `launch_exam_kiosk.sh` + `restore_workstation.sh`.
+
+- **Live Physical M2 (`macOS 26.6.2`) & Post-Final-Edit Build Verification:**
+  - **Chrome Snapback Latency (`_mac_instant_activate`):** Stealing focus via TextEdit & Finder snapped `com.google.Chrome` back to foreground in **`26.35 ms`**, **`4.96 ms`**, and **`12.08 ms`** (all well under the 100 ms target).
+  - **Live `MacEventTap` (`kCGHIDEventTap`) + Notch Clamp:** `AXIsProcessTrusted() == True`, `tap.ok == True` (`has_tap_handle == True`), notch `safeAreaInsets.top == 32.0` clamped `(400, 12) -> (400.0, 39.0)` cleanly on both native `arm64` and Rosetta 2 `arch -x86_64`.
+  - **Lossless Dock / Trackpad / `-currentHost` / Magic Mouse / `WindowManager` / `symbolichotkeys` Lock & Restore:** Pre-lock vs post-restore defaults snapshot diff = **`{}`** (`0` lingering overrides).
+  - **Live Speech Cancel & Non-GUI Filter:** `process_snapshot` = `682` procs, `regular_gui_apps` = `7`, `vcam = ('', False)`, background daemons ignored (`_is_sanitized == True`), `_cancel_speech("focus")` killed PID `3236` cleanly while advancing queued `lock` `say` PID `3237`.
+  - **Frontend UA Matrix & Build (`Node v26.14.0`, `oxlint`, `vite`):** Apple Silicon Chrome & Touch-display macOS Chrome (`chPlat='macos'`) -> `'macos'` (`allowed: true`); Safari desktop -> `'macos'` (`allowed: false`); iPadOS spoof & iPhone -> `'unsupported'`. `npm run lint` (`0` warnings, `0` errors), `vite build` (`2.28 s`).
+  - **Universal2 Mach-O Binary & Release Assets:**
+    - `client_agent/dist/exam_proctor_agent_macos`: `Mach-O universal binary` (`x86_64 arm64`), **`15,010,128`** bytes, SHA-256 **`64987e822c2bdace74e56ef571d405bb7f83da1d66808ddfd76ce0c4926a7632`**.
+    - Both native `arm64 --preflight-check` and Rosetta 2 `arch -x86_64 --preflight-check` exited **`0`**.
+    - `release-assets/UAI_Exam_Kiosk_macOS.zip`: **`14,780,156`** bytes, SHA-256 **`0f806b3ad2993caa...`** (`SHA256SUMS.txt` regenerated).
+  - **Test Suites:**
+    - Targeted suites (`test_cross_platform_agent.py`, `test_voice_announcer_and_communication.py`, `test_cross_platform_downloads.py`, `test_client_agent_and_scripts.py`): **`252 passed, 3 skipped, 0 failed`** (`23.24 s`).
+    - Full non-Docker host suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`701 passed, 42 skipped, 0 failed`** (`116.94 s`; Docker-specific suites ignored on host with Docker stopped, plus Windows/Linux OS-specific skips).
+  - **Hardware Scope Note:** Verified directly on physical Apple Silicon M2 (`macOS 26.6.2`) + Rosetta 2 (`arch -x86_64`); separate physical Intel hardware and standalone Ventura 13 / Sonoma 14 / Sequoia 15 boots were not separately available on this bench.
+

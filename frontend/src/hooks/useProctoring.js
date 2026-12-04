@@ -264,12 +264,12 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
     const combo = (e) => `${e.ctrlKey ? 'Ctrl+' : ''}${e.metaKey && MAC ? 'Cmd+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${keyStr(e)}`;
 
-    const FUNCTION_KEYS = new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
+    const FUNCTION_KEYS = new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F17', 'F18', 'F19', 'F20']);
     const MOD_BLOCKED = new Set(['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm', 'l', 'e', 'k', 'd', 'b', 'u']);
 
     const onKey = (e) => {
       // 1. Windows / Meta Key Trap
-      if (e.key === 'Meta' || (!MAC && e.metaKey)) {
+      if (!MAC && (e.key === 'Meta' || e.metaKey)) {
         e.preventDefault();
         e.stopPropagation();
         report('WINDOWS_KEY_ATTEMPT', 'Windows/Meta key intercepted');
@@ -352,6 +352,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
       // 7. Alt+Tab / Alt+F4 / Alt+Esc / Chrome Menu / Address Bar / Window Switching Combos
       if (e.altKey && (['Tab', 'Escape', 'F4', 'ArrowLeft', 'ArrowRight', 'Home'].includes(e.key) || ['d', 'e', 'f', ' '].includes(k))) {
+        if (MAC && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !!e.target?.closest?.('.monaco-editor')) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', `Blocked ${combo(e)}`);

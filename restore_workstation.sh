@@ -79,7 +79,7 @@ pkill -f -- "--user-data-dir=$REAL_HOME/.uai_exam/kiosk_profile" >/dev/null 2>&1
 for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py" "exam_proctor_agent"; do
     sudo pkill -TERM -f "$agent_script" >/dev/null 2>&1
 done
-sleep 2
+sleep 8
 for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py" "exam_proctor_agent"; do
     sudo pkill -KILL -f "$agent_script" >/dev/null 2>&1
 done
@@ -159,6 +159,10 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             run_as_user defaults delete com.apple.dock "$key" >/dev/null 2>&1 || true
         done
         run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
+        for wm_key in EnableStandardClickToShowDesktop EnableTilingByEdgeDrag EnableTopTilingByEdgeDrag EnableTiledWindowMargins EnableTilingOptionAccelerator; do
+            run_as_user defaults write com.apple.WindowManager "$wm_key" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults delete com.apple.WindowManager "$wm_key" >/dev/null 2>&1 || true
+        done
         for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
             for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
                        TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
@@ -166,6 +170,12 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
                        TrackpadTwoFingerFromRightEdgeSwipeGesture; do
                 run_as_user defaults delete "$dom" "$key" >/dev/null 2>&1 || true
                 run_as_user defaults -currentHost delete "$dom" "$key" >/dev/null 2>&1 || true
+            done
+        done
+        for mdom in com.apple.AppleMultitouchMouse com.apple.driver.AppleBluetoothMultitouch.mouse; do
+            for mkey in MouseTwoFingerHorizSwipeGesture MouseTwoFingerDoubleTapGesture; do
+                run_as_user defaults delete "$mdom" "$mkey" >/dev/null 2>&1 || true
+                run_as_user defaults -currentHost delete "$mdom" "$mkey" >/dev/null 2>&1 || true
             done
         done
         for gkey in AppleEnableSwipeNavigateWithScrolls AppleEnableMouseSwipeNavigateWithScrolls; do
@@ -236,13 +246,42 @@ if [ "$OS_NAME" = "Darwin" ]; then
                 run_as_user defaults delete "$dom" "$key" >/dev/null 2>&1 || true
                 _NEED_MAC_RELOAD=1
             fi
+            if [ "$(run_as_user defaults -currentHost read "$dom" "$key" 2>/dev/null || echo "")" = "0" ]; then
+                run_as_user defaults -currentHost delete "$dom" "$key" >/dev/null 2>&1 || true
+                _NEED_MAC_RELOAD=1
+            fi
         done
     done
-    if [ "$(run_as_user defaults read -g AppleEnableSwipeNavigateWithScrolls 2>/dev/null || echo 1)" = "0" ]; then
-        run_as_user defaults write -g AppleEnableSwipeNavigateWithScrolls -bool true >/dev/null 2>&1 || true
-        run_as_user defaults delete -g AppleEnableSwipeNavigateWithScrolls >/dev/null 2>&1 || true
-        _NEED_MAC_RELOAD=1
-    fi
+    for mdom in com.apple.AppleMultitouchMouse com.apple.driver.AppleBluetoothMultitouch.mouse; do
+        for mkey in MouseTwoFingerHorizSwipeGesture MouseTwoFingerDoubleTapGesture; do
+            if [ "$(run_as_user defaults read "$mdom" "$mkey" 2>/dev/null || echo "")" = "0" ]; then
+                run_as_user defaults delete "$mdom" "$mkey" >/dev/null 2>&1 || true
+                _NEED_MAC_RELOAD=1
+            fi
+            if [ "$(run_as_user defaults -currentHost read "$mdom" "$mkey" 2>/dev/null || echo "")" = "0" ]; then
+                run_as_user defaults -currentHost delete "$mdom" "$mkey" >/dev/null 2>&1 || true
+                _NEED_MAC_RELOAD=1
+            fi
+        done
+    done
+    for wm_key in EnableStandardClickToShowDesktop EnableTilingByEdgeDrag EnableTopTilingByEdgeDrag EnableTiledWindowMargins EnableTilingOptionAccelerator; do
+        if [ "$(run_as_user defaults read com.apple.WindowManager "$wm_key" 2>/dev/null || echo 1)" = "0" ]; then
+            run_as_user defaults write com.apple.WindowManager "$wm_key" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults delete com.apple.WindowManager "$wm_key" >/dev/null 2>&1 || true
+            _NEED_MAC_RELOAD=1
+        fi
+    done
+    for gkey in AppleEnableSwipeNavigateWithScrolls AppleEnableMouseSwipeNavigateWithScrolls; do
+        if [ "$(run_as_user defaults read -g "$gkey" 2>/dev/null || echo 1)" = "0" ] || [ "$(run_as_user defaults -currentHost read -g "$gkey" 2>/dev/null || echo 1)" = "0" ]; then
+            run_as_user defaults write -g "$gkey" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults delete -g "$gkey" >/dev/null 2>&1 || true
+            run_as_user defaults -currentHost write -g "$gkey" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults -currentHost delete -g "$gkey" >/dev/null 2>&1 || true
+            run_as_user defaults write com.google.Chrome "$gkey" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults delete com.google.Chrome "$gkey" >/dev/null 2>&1 || true
+            _NEED_MAC_RELOAD=1
+        fi
+    done
     if [ "$_NEED_MAC_RELOAD" -eq 1 ]; then
         sleep 0.2
         killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
@@ -255,7 +294,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
         # Broadcast DistributedNotificationCenter gesture reload so System Settings / WindowServer sync immediately
         for _py in /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /Library/Frameworks/Python.framework/Versions/3.*/bin/python3; do
             [ -x "$_py" ] || continue
-            run_as_user "$_py" -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); cf.CFNotificationCenterGetDistributedCenter.restype=ctypes.c_void_p; cf.CFNotificationCenterPostNotification.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_bool]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; dc=cf.CFNotificationCenterGetDistributedCenter(); [cf.CFNotificationCenterPostNotification(dc,cf.CFStringCreateWithCString(None,n,0x08000100),None,None,True) for n in (b'com.apple.trackpad.gesturesChanged',b'com.apple.trackpad.behaviorChanged',b'com.apple.MultitouchSupport.HIDDriver.prefsChanged',b'com.apple.BezelServices.BMTrackpadPreferencesChanged') if dc]" >/dev/null 2>&1 && break || true
+            run_as_user "$_py" -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); cf.CFNotificationCenterGetDistributedCenter.restype=ctypes.c_void_p; cf.CFNotificationCenterPostNotification.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_bool]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; dc=cf.CFNotificationCenterGetDistributedCenter(); [cf.CFNotificationCenterPostNotification(dc,cf.CFStringCreateWithCString(None,n,0x08000100),None,None,True) for n in (b'AppleMultitouchTrackpadPrefsChanged',b'com.apple.MultitouchSupport.prefsChanged',b'com.apple.trackpad.prefsChanged',b'AppleEnableSwipeNavigateWithScrollsChanged') if dc]" >/dev/null 2>&1 && break || true
         done
     fi
     [ "$POLICY_RESTORE_RC" -eq 0 ] || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true

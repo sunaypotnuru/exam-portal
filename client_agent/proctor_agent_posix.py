@@ -639,7 +639,7 @@ MAC = {
     "F10": 109, "F12": 111, "F15": 113, "INSERT": 114, "HOME": 115, "PAGEUP": 116, "FWD_DEL": 117, "F4": 118, "END": 119, "F2": 120,
     "PAGEDOWN": 121, "F1": 122, "LEFT": 123, "RIGHT": 124, "DOWN": 125, "UP": 126,
 }
-MAC_SHIFT, MAC_CTRL, MAC_OPT, MAC_CMD = 0x20000, 0x40000, 0x80000, 0x100000
+MAC_SHIFT, MAC_CTRL, MAC_OPT, MAC_CMD, MAC_FN = 0x20000, 0x40000, 0x80000, 0x100000, 0x800000
 _MAC_DIGITS = {MAC[str(d)] for d in range(10)}
 _MAC_FKEYS_BLOCKED = {MAC[f"F{i}"] for i in range(1, 21)}
 _BLK = "KEYBOARD_TRAP_BLOCKED"
@@ -647,7 +647,17 @@ _BLK = "KEYBOARD_TRAP_BLOCKED"
 
 def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     cmd, opt, ctrl, shift = bool(flags & MAC_CMD), bool(flags & MAC_OPT), bool(flags & MAC_CTRL), bool(flags & MAC_SHIFT)
+    fn_mod = bool(flags & MAC_FN)
     K = MAC
+    # macOS Sequoia (15+) Window Tiling & Fn/Globe shortcuts; keep plain Ctrl+C (fn_mod=False) working for SIGINT
+    if fn_mod and ctrl and not cmd and code in (K["F"], K["C"], K["R"], K["RETURN"], K["LEFT"], K["RIGHT"], K["UP"], K["DOWN"], K["HOME"], K["END"]):
+        return (_BLK, "Ctrl+Fn Sequoia window tiling blocked", "Window tiling shortcuts are disabled.")
+    if ctrl and opt and not cmd and code in (K["LEFT"], K["RIGHT"], K["UP"], K["DOWN"], K["RETURN"]):
+        return (_BLK, "Ctrl+Opt window tiling shortcut blocked", "Window tiling shortcuts are disabled.")
+    if fn_mod and not (cmd or ctrl or opt) and code in (K["H"], K["F"], K["C"], K["N"], K["A"], K["E"], K["D"], K["Q"], K["M"]):
+        return (_BLK, "Fn/Globe system shortcut blocked", "System shortcuts are disabled.")
+    if ctrl and not (cmd or opt) and code in (K["HOME"], K["END"]):
+        return (_BLK, "Ctrl+Home/End system shortcut blocked", "That shortcut is disabled.")
     if cmd and code == K["TAB"]:
         return (_BLK, "Cmd+Tab blocked", "Window switching is not allowed.")
     if opt and code == K["TAB"]:
@@ -1000,9 +1010,9 @@ def _euid() -> int:
     return getattr(os, "geteuid", lambda: 1)()
 
 
-def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool = True, input_data: Any = None) -> Tuple[int, str]:
-    """Run a helper command; never raises. When root, desktop tools run as the logged-in user."""
-    if as_user and _euid() == 0:
+def _wrap_as_user_cmd(cmd: List[str]) -> List[str]:
+    """Wrap command in launchctl asuser / sudo -u when running elevated as root."""
+    if _euid() == 0:
         sudo_user = (os.environ.get("SUDO_USER") or "").strip()
         if (not sudo_user or sudo_user == "root") and IS_MAC:
             sudo_user = _mac_console_user() or ""
@@ -1017,11 +1027,17 @@ def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool
                 try:
                     import pwd
                     uid = str(pwd.getpwnam(sudo_user).pw_uid)
-                    cmd = ["launchctl", "asuser", uid, "sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+                    return ["launchctl", "asuser", uid, "sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
                 except Exception:
-                    cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
-            else:
-                cmd = ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+                    return ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+            return ["sudo", "-n", "-u", sudo_user, "env", *env_pairs, *cmd]
+    return cmd
+
+
+def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool = True, input_data: Any = None) -> Tuple[int, str]:
+    """Run a helper command; never raises. When root, desktop tools run as the logged-in user."""
+    if as_user:
+        cmd = _wrap_as_user_cmd(cmd)
     try:
         kwargs: Dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "timeout": timeout}
         if input_data is not None:
@@ -1033,6 +1049,9 @@ def _run(cmd: List[str], timeout: float = 4.0, as_user: bool = False, text: bool
         return r.returncode, (out if isinstance(out, str) else out.decode("utf-8", errors="ignore")).strip()
     except (OSError, subprocess.SubprocessError):
         return 127, ""
+
+
+_ORIG_RUN = _run
 
 
 def _have(tool: str) -> bool:
@@ -1453,6 +1472,10 @@ _POSIX_VCAM_PROCESS_TOKENS = (
     "obs", "obs-ffmpeg-mux", "manycam", "snap camera", "camtwist",
     "mmhmm", "iriun", "droidcam", "virtualcam", "vcam",
 )
+_POSIX_VCAM_PROCESS_RE = re.compile(
+    r"(?:^|[^a-z0-9])(obs|obs64|obs-ffmpeg-mux|manycam|snap[\s_-]?camera|camtwist|mmhmm|iriun|droidcam|virtualcam|vcam)(?:$|[^a-z0-9])",
+    re.IGNORECASE,
+)
 
 
 def detect_virtual_camera_status(procs: Optional[list] = None) -> Tuple[str, bool]:
@@ -1463,7 +1486,14 @@ def detect_virtual_camera_status(procs: Optional[list] = None) -> Tuple[str, boo
     for _p, _pp, name, exe in proc_list:
         low_n = (name or "").lower()
         low_x = os.path.basename(exe or "").lower()
-        if any(tok in low_n or tok in low_x for tok in _POSIX_VCAM_PROCESS_TOKENS):
+        low_full = (exe or "").lower()
+        # Word-boundary match avoids false positives on 'observer' / 'obsd' while matching OBS Studio & CMIO helpers
+        if (
+            _POSIX_VCAM_PROCESS_RE.search(low_n)
+            or _POSIX_VCAM_PROCESS_RE.search(low_x)
+            or "obs-studio" in low_full
+            or "mac-camera-extension" in low_full
+        ):
             active_proc = name or low_x
             break
     if active_proc:
@@ -1473,7 +1503,7 @@ def detect_virtual_camera_status(procs: Optional[list] = None) -> Tuple[str, boo
 
 
 def detect_virtual_camera_posix() -> str:
-    """Detect virtual webcam drivers (OBS Virtual Cam, v4l2loopback, Snap/ManyCam)."""
+    """Detect virtual webcam drivers (OBS DAL & CMIOExtension, v4l2loopback, Snap/ManyCam)."""
     if IS_LINUX:
         v4l_dir = "/sys/class/video4linux"
         if os.path.isdir(v4l_dir):
@@ -1489,6 +1519,7 @@ def detect_virtual_camera_posix() -> str:
             except OSError:
                 pass
     elif IS_MAC:
+        vcam_keywords = ("obs", "virtual", "manycam", "snap", "camtwist", "mmhmm", "iriun", "droidcam")
         for plugin_dir in (
             "/Library/CoreMediaIO/Plug-Ins/DAL",
             os.path.expanduser("~/Library/CoreMediaIO/Plug-Ins/DAL"),
@@ -1497,10 +1528,24 @@ def detect_virtual_camera_posix() -> str:
                 try:
                     for item in os.listdir(plugin_dir):
                         low = item.lower()
-                        if any(k in low for k in ("obs", "virtual", "manycam", "snap", "camtwist", "mmhmm", "iriun", "droidcam")):
+                        if any(k in low for k in vcam_keywords):
                             return item
                 except OSError:
                     pass
+        # macOS 13+ / OBS 30+ CMIO Camera Extensions installed in /Library/SystemExtensions/
+        sys_ext_root = "/Library/SystemExtensions"
+        if os.path.isdir(sys_ext_root):
+            try:
+                for uuid_dir in os.listdir(sys_ext_root):
+                    sub = os.path.join(sys_ext_root, uuid_dir)
+                    if not os.path.isdir(sub):
+                        continue
+                    for ext_item in os.listdir(sub):
+                        low = ext_item.lower()
+                        if ext_item.endswith(".systemextension") and any(k in low for k in vcam_keywords):
+                            return ext_item
+            except OSError:
+                pass
     return ""
 
 
@@ -1689,6 +1734,7 @@ def _mac_instant_activate(target_pid: Optional[int] = None) -> bool:
                     if activate_func(app, sel_activate, ctypes.c_ulong(3)):
                         activated = True
         # SkyLight _SLPSSetFrontProcessWithOptions bypasses macOS 14+ cooperative focus blocks in-memory (< 1ms)
+        sl_ok = False
         try:
             if _MAC_SL_CACHE is None:
                 hi = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
@@ -1705,9 +1751,13 @@ def _mac_instant_activate(target_pid: Optional[int] = None) -> bool:
                 psn = _PSN(0, 0)
                 if hi.GetProcessForPID(int(p), ctypes.byref(psn)) == 0:
                     if sl._SLPSSetFrontProcessWithOptions(ctypes.byref(psn), 0, 0x200) == 0:
+                        sl_ok = True
                         activated = True
         except Exception:
             pass
+        if activated and not sl_ok:
+            # activateWithOptions: may return YES while Cooperative Activation drops focus; verify live frontmost app.
+            return _mac_frontmost_bundle_id() == "com.google.Chrome"
         return activated
     except Exception:
         return activated
@@ -2337,7 +2387,12 @@ def _mac_screen_notch_insets() -> Dict[int, float]:
         class _NSEdgeInsets(ctypes.Structure):
             _fields_ = [("top", ctypes.c_double), ("left", ctypes.c_double), ("bottom", ctypes.c_double), ("right", ctypes.c_double)]
 
-        send_insets = ctypes.CFUNCTYPE(_NSEdgeInsets, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        # On Intel x86_64 SysV ABI, structs > 16 bytes (32B _NSEdgeInsets) require objc_msgSend_stret instead of objc_msgSend.
+        insets_fn_addr = msg_addr
+        if platform.machine().lower() in ("x86_64", "amd64", "i386") and hasattr(objc, "objc_msgSend_stret"):
+            objc.objc_msgSend_stret.restype = None
+            insets_fn_addr = ctypes.cast(objc.objc_msgSend_stret, ctypes.c_void_p).value
+        send_insets = ctypes.CFUNCTYPE(_NSEdgeInsets, ctypes.c_void_p, ctypes.c_void_p)(insets_fn_addr)
         sel_safe = objc.sel_registerName(b"safeAreaInsets")
         sel_resp = objc.sel_registerName(b"respondsToSelector:")
         screens = send_0(cls_scr, objc.sel_registerName(b"screens"))
@@ -2374,8 +2429,9 @@ class MacEventTap:
     EVENT_RIGHT_MOUSE_DOWN, EVENT_RIGHT_MOUSE_UP = 3, 4
     EVENT_MOUSE_MOVED, EVENT_LEFT_MOUSE_DRAGGED, EVENT_RIGHT_MOUSE_DRAGGED = 5, 6, 7
     EVENT_KEY_DOWN, EVENT_KEY_UP, EVENT_SYSTEM_DEFINED = 10, 11, 14
-    EVENT_BEGIN_GESTURE, EVENT_END_GESTURE = 19, 20
-    EVENT_GESTURE, EVENT_MAGNIFY, EVENT_SWIPE, EVENT_QUICK_LOOK = 29, 30, 31, 33
+    EVENT_ROTATE, EVENT_BEGIN_GESTURE, EVENT_END_GESTURE = 18, 19, 20
+    EVENT_OTHER_MOUSE_DOWN, EVENT_OTHER_MOUSE_UP = 25, 26
+    EVENT_GESTURE, EVENT_MAGNIFY, EVENT_SWIPE, EVENT_SMART_MAGNIFY, EVENT_QUICK_LOOK, EVENT_PRESSURE = 29, 30, 31, 32, 33, 34
     TAP_DISABLED_TIMEOUT, TAP_DISABLED_USER = 0xFFFFFFFE, 0xFFFFFFFF
 
     def __init__(self, on_block, is_browser_fg):
@@ -2594,7 +2650,16 @@ class MacEventTap:
                         self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
                         return None
                     return event
-                if etype in (self.EVENT_BEGIN_GESTURE, self.EVENT_END_GESTURE, self.EVENT_QUICK_LOOK):
+                if etype in (
+                    self.EVENT_BEGIN_GESTURE,
+                    self.EVENT_END_GESTURE,
+                    self.EVENT_QUICK_LOOK,
+                    self.EVENT_ROTATE,
+                    self.EVENT_SMART_MAGNIFY,
+                    self.EVENT_PRESSURE,
+                    self.EVENT_OTHER_MOUSE_DOWN,
+                    self.EVENT_OTHER_MOUSE_UP,
+                ):
                     return None
                 if etype in (self.EVENT_SWIPE, self.EVENT_MAGNIFY, self.EVENT_GESTURE):
                     now_g = time.monotonic()
@@ -2629,10 +2694,15 @@ class MacEventTap:
         gesture_mask = base_mask | (1 << self.EVENT_SWIPE) | (1 << self.EVENT_MAGNIFY)
         extended_gesture_mask = (
             gesture_mask
+            | (1 << self.EVENT_ROTATE)
             | (1 << self.EVENT_BEGIN_GESTURE)
             | (1 << self.EVENT_END_GESTURE)
+            | (1 << self.EVENT_OTHER_MOUSE_DOWN)
+            | (1 << self.EVENT_OTHER_MOUSE_UP)
             | (1 << self.EVENT_GESTURE)
+            | (1 << self.EVENT_SMART_MAGNIFY)
             | (1 << self.EVENT_QUICK_LOOK)
+            | (1 << self.EVENT_PRESSURE)
         )
         # Prefer kCGHIDEventTap=0 (intercepts top-edge pointer & trackpad gestures before WindowServer),
         # falling back to kCGSessionEventTap=1 if HID tap is unavailable.
@@ -2936,6 +3006,7 @@ def _make_watchdog_class():
             self._speech_active_issue: str = ""
             self._speech_lock = threading.RLock()
             self._speech_thread: Optional[threading.Thread] = None
+            self._speech_proc: Optional[subprocess.Popen] = None
             self._clip_tool = self._pick_clip_tool()
             self._tap: Optional[MacEventTap] = None
             self._guard: Optional[LinuxKeyboardGuard] = None
@@ -3102,6 +3173,7 @@ def _make_watchdog_class():
             key = (issue_key or "").strip()
             if not key:
                 return
+            proc_to_stop: Optional[subprocess.Popen] = None
             should_stop_active = False
             with self._speech_lock:
                 self._speech_cancel_generation[key] = self._speech_cancel_generation.get(key, 0) + 1
@@ -3121,8 +3193,18 @@ def _make_watchdog_class():
                     self._speech_queue.put(entry)
                 if self._speech_active_issue == key:
                     should_stop_active = True
+                    proc_to_stop = self._speech_proc
             if should_stop_active and not os.environ.get("PYTEST_CURRENT_TEST"):
-                if IS_MAC:
+                if proc_to_stop is not None:
+                    try:
+                        proc_to_stop.terminate()
+                        proc_to_stop.wait(timeout=0.5)
+                    except Exception:
+                        try:
+                            proc_to_stop.kill()
+                        except Exception:
+                            pass
+                elif IS_MAC:
                     _run(["killall", "say"], timeout=1.5, as_user=True)
                 elif IS_LINUX:
                     for _t in ("spd-say", "espeak-ng", "espeak"):
@@ -3137,6 +3219,7 @@ def _make_watchdog_class():
                         cmd, issue_key, enq_gen = self._speech_queue.get_nowait()
                     except queue.Empty:
                         self._speech_active_issue = ""
+                        self._speech_proc = None
                         self._speech_thread = None
                         return
                     if cmd:
@@ -3144,12 +3227,29 @@ def _make_watchdog_class():
                     if issue_key and self._speech_cancel_generation.get(issue_key, 0) > enq_gen:
                         continue
                     self._speech_active_issue = issue_key or ""
+                proc: Optional[subprocess.Popen] = None
                 try:
-                    _run(cmd, timeout=12, as_user=True)
+                    if _run is _ORIG_RUN and not os.environ.get("PYTEST_CURRENT_TEST"):
+                        proc = subprocess.Popen(
+                            _wrap_as_user_cmd(cmd),
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        with self._speech_lock:
+                            self._speech_proc = proc
+                        proc.wait(timeout=12)
+                    else:
+                        _run(cmd, timeout=12, as_user=True)
                 except Exception:
-                    pass
+                    if proc is not None:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
                 finally:
                     with self._speech_lock:
+                        if self._speech_proc is proc:
+                            self._speech_proc = None
                         self._speech_active_issue = ""
 
         def _speak(self, text: str, force: bool = False, issue_key: str = "") -> None:
@@ -3203,6 +3303,8 @@ def _make_watchdog_class():
                 start_thread.start()
 
         def capture_webcam_frame(self) -> Optional[bytes]:
+            if IS_MAC and not self._is_exam_active():
+                return None
             frame = super().capture_webcam_frame()
             if frame:
                 return frame
@@ -3403,7 +3505,7 @@ def _make_watchdog_class():
                                     set isExam to false
                                 else if wt is "" or wt is "Untitled" or wt contains "Loading" then
                                     set isExam to true
-                                else if wt contains "UAI Lab" or wt contains "Exam" or wt contains "Lockdown" or wt contains "Examination" then
+                                else if wt contains "UAI Lab" or wt contains "Lab Examinations" or wt contains "Student Portal" or wt contains "Lockdown" then
                                     set isExam to true
                                 else if "{srv_host}" is not "" and wu contains "{srv_host}" then
                                     set isExam to true
@@ -3415,15 +3517,21 @@ def _make_watchdog_class():
                                     try
                                         set tc to count of tabs of w
                                         if tc > 1 then
-                                            set keptOne to false
+                                            set keepIdx to 1
+                                            if "{srv_host}" is not "" then
+                                                repeat with i from 1 to tc
+                                                    set tu to ""
+                                                    try
+                                                        set tu to (URL of tab i of w) as text
+                                                    end try
+                                                    if tu contains "{srv_host}" then
+                                                        set keepIdx to i
+                                                        exit repeat
+                                                    end if
+                                                end repeat
+                                            end if
                                             repeat with i from tc to 1 by -1
-                                                set tu to ""
-                                                try
-                                                    set tu to (URL of tab i of w) as text
-                                                end try
-                                                if (not keptOne) and ("{srv_host}" is not "" and tu contains "{srv_host}") then
-                                                    set keptOne to true
-                                                else
+                                                if i is not keepIdx then
                                                     set closedTitle to "extra-tab"
                                                     close tab i of w
                                                 end if
@@ -3437,7 +3545,7 @@ def _make_watchdog_class():
                 end tell
                 return closedTitle
                 '''
-                rc, out = _run(["osascript", "-e", script], timeout=3)
+                rc, out = _run(["osascript", "-e", script], timeout=3, as_user=True)
                 if rc == 0 and out.strip():
                     self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {out.strip()[:60]}", throttle_s=5, process="google chrome")
                     self._speak("Secondary browser window closed.")
@@ -3699,7 +3807,8 @@ def _make_watchdog_class():
                         self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{label}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=label)
                         self._speak(f"Please close {label} to continue.")
             if IS_MAC:
-                proc_pids = {pid for pid, _ppid, _n, _p in procs}
+                proc_by_pid = {pid: (name or "").lower() for pid, _ppid, name, _p in procs}
+                proc_pids = set(proc_by_pid)
                 for pid, bid, lname in _mac_running_regular_apps():
                     if pid in keep or pid not in proc_pids:
                         continue
@@ -3707,7 +3816,8 @@ def _make_watchdog_class():
                     if low_bid in _MAC_ALLOWED_REGULAR_BUNDLES:
                         continue
                     label = (lname or bid or f"pid-{pid}").strip()
-                    if label.lower() in ("terminal", "iterm2", "iterm") and pid in keep:
+                    low_pname = proc_by_pid.get(pid, "")
+                    if {label.lower(), low_bid, low_pname} & PROTECTED:
                         continue
                     success = kill_tree(pid, procs)
                     if label in killed_labels:
@@ -3874,10 +3984,23 @@ def _make_watchdog_class():
             "TrackpadFiveFingerPinchGesture",             # 0 = disabled (Launchpad)
             "TrackpadTwoFingerFromRightEdgeSwipeGesture", # 0 = disabled (Notification Center)
         )
+        _MOUSE_DOMAINS = ("com.apple.AppleMultitouchMouse", "com.apple.driver.AppleBluetoothMultitouch.mouse")
+        _MOUSE_INT_KEYS = ("MouseTwoFingerHorizSwipeGesture", "MouseTwoFingerDoubleTapGesture")
+        _WM_LOCK_KEYS = (
+            "GloballyEnabled",
+            "EnableStandardClickToShowDesktop",
+            "EnableTilingByEdgeDrag",
+            "EnableTopTilingByEdgeDrag",
+            "EnableTiledWindowMargins",
+            "EnableTilingOptionAccelerator",
+        )
         _MAC_SPACES_SYMBOLIC_HOTKEY_IDS = (
+            "28", "29", "30", "31",                      # macOS Screenshot hotkeys
             "32", "33", "34", "35", "36", "37",          # Mission Control / App Expose / Show Desktop
+            "60", "61", "64", "65",                      # Input source switch / Spotlight Search / Finder Search
             "79", "80", "81", "82",                      # Switch Left/Right Space
-            "118", "160",                                # Switch to Desktop / Launchpad
+            "118", "119", "120", "121", "122", "123", "124", "125", "126", "127",  # Switch to Desktop 1..10
+            "160", "164", "184", "190",                  # Launchpad / Globe key / Screenshot UI / Quick Note
         )
 
         def _dock_lock(self) -> None:
@@ -3897,7 +4020,7 @@ def _make_watchdog_class():
                 for k in self._DOCK_KEYS[8:]:
                     _run(["defaults", "write", "com.apple.dock", k, "-int", "0"], as_user=True)
 
-                # 2. Multitouch trackpad gestures in both default AND -currentHost domains (needed on Ventura/Sonoma/Sequoia)
+                # 2. Multitouch trackpad & Magic Mouse gestures in both default AND -currentHost domains (Ventura/Sonoma/Sequoia)
                 for dom in self._TRACKPAD_DOMAINS:
                     for k in self._TRACKPAD_INT_KEYS:
                         rc, val = _run(["defaults", "read", dom, k], as_user=True)
@@ -3906,8 +4029,16 @@ def _make_watchdog_class():
                         rc_h, val_h = _run(["defaults", "-currentHost", "read", dom, k], as_user=True)
                         self._dock_saved[f"currenthost:{dom}:{k}"] = val_h if rc_h == 0 else None
                         _run(["defaults", "-currentHost", "write", dom, k, "-int", "0"], as_user=True)
+                for mdom in self._MOUSE_DOMAINS:
+                    for mk in self._MOUSE_INT_KEYS:
+                        rc, val = _run(["defaults", "read", mdom, mk], as_user=True)
+                        self._dock_saved[f"{mdom}:{mk}"] = val if rc == 0 else None
+                        _run(["defaults", "write", mdom, mk, "-int", "0"], as_user=True)
+                        rc_h, val_h = _run(["defaults", "-currentHost", "read", mdom, mk], as_user=True)
+                        self._dock_saved[f"currenthost:{mdom}:{mk}"] = val_h if rc_h == 0 else None
+                        _run(["defaults", "-currentHost", "write", mdom, mk, "-int", "0"], as_user=True)
 
-                # 3. Global & Chrome-specific swipe history navigation + Stage Manager
+                # 3. Global & Chrome-specific swipe history navigation + Stage Manager / Sequoia Window Tiling / Click Desktop
                 for gkey in ("AppleEnableSwipeNavigateWithScrolls", "AppleEnableMouseSwipeNavigateWithScrolls"):
                     rc, val = _run(["defaults", "read", "-g", gkey], as_user=True)
                     self._dock_saved[f"global:{gkey}"] = val if rc == 0 else None
@@ -3920,9 +4051,10 @@ def _make_watchdog_class():
                     self._dock_saved[f"chrome:{ckey}"] = val_c if rc_c == 0 else None
                     _run(["defaults", "write", "com.google.Chrome", ckey, "-bool", "false"], as_user=True)
 
-                rc_sm, val_sm = _run(["defaults", "read", "com.apple.WindowManager", "GloballyEnabled"], as_user=True)
-                self._dock_saved["wm:GloballyEnabled"] = val_sm if rc_sm == 0 else None
-                _run(["defaults", "write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "false"], as_user=True)
+                for wmk in self._WM_LOCK_KEYS:
+                    rc_sm, val_sm = _run(["defaults", "read", "com.apple.WindowManager", wmk], as_user=True)
+                    self._dock_saved[f"wm:{wmk}"] = val_sm if rc_sm == 0 else None
+                    _run(["defaults", "write", "com.apple.WindowManager", wmk, "-bool", "false"], as_user=True)
 
                 # 4. Losslessly backup and disable Spaces/Mission Control keyboard/gesture symbolic hotkeys
                 try:
@@ -3944,6 +4076,8 @@ def _make_watchdog_class():
                                     tf.write(plistlib.dumps(plist_obj))
                                     tmp_plist = tf.name
                                 try:
+                                    # World-readable 0644 so sudo-wrapped user defaults import succeeds even when euid == 0
+                                    os.chmod(tmp_plist, 0o644)
                                     _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
                                 finally:
                                     try:
@@ -4162,7 +4296,12 @@ def _make_watchdog_class():
     return PosixWatchdog
 
 
-_TRACKPAD_DOMAINS_ALL = ("com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad")
+_TRACKPAD_DOMAINS_ALL = (
+    "com.apple.AppleMultitouchTrackpad",
+    "com.apple.driver.AppleBluetoothMultitouch.trackpad",
+    "com.apple.AppleMultitouchMouse",
+    "com.apple.driver.AppleBluetoothMultitouch.mouse",
+)
 
 
 def _mac_post_distributed_prefs_notifications() -> None:
@@ -4323,6 +4462,8 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                         tf.write(str(v).encode("utf-8"))
                         tmp_plist = tf.name
                     try:
+                        # Ensure sudo-wrapped defaults import can read the plist when called with euid == 0
+                        os.chmod(tmp_plist, 0o644)
                         rc, _ = _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
                         if rc != 0:
                             ok = False
@@ -4335,6 +4476,8 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                     ok = False
             elif prefix == "wm":
                 if v is None:
+                    default_wm = "false" if k == "GloballyEnabled" else "true"
+                    _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", default_wm], as_user=True)
                     _run(["defaults", "delete", "com.apple.WindowManager", k], as_user=True)
                 else:
                     rc, _ = _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
@@ -4451,16 +4594,21 @@ def preclean_posix() -> int:
                 if not kill_tree(pid, procs):
                     rem += 1
         if IS_MAC:
-            proc_pids = {p for p, _pp, _n, _x in procs}
+            proc_by_pid = {p: (n or "").lower() for p, _pp, n, _x in procs}
+            proc_pids = set(proc_by_pid)
             for pid, bid, lname in _mac_running_regular_apps():
                 if pid in keep or pid not in proc_pids:
                     continue
-                if (bid or "").lower() in _MAC_ALLOWED_REGULAR_BUNDLES:
+                low_bid = (bid or "").lower()
+                if low_bid in _MAC_ALLOWED_REGULAR_BUNDLES:
                     continue
                 lbl = (lname or bid or "").replace('"', "")
+                if {lbl.lower(), low_bid, proc_by_pid.get(pid, "")} & PROTECTED:
+                    continue
                 if lbl:
                     _run(["osascript", "-e", f'tell application "{lbl}" to quit'], timeout=1.5, as_user=True)
                 kill_tree(pid, procs)
+                rem += 1
         if rem == 0:
             break
         time.sleep(0.25)

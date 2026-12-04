@@ -1769,3 +1769,91 @@ def test_macos_extended_trackpad_blocking_speech_cancellation_and_camera_origin(
     assert px.mac_key_policy(M["C"], CTRL, browser_fg=True) is None
 
 
+def test_macos_sequoia_fn_tiling_vcam_symhotkeys_and_x86_abi(tmp_path):
+    """Verify Sequoia Fn/Globe tiling shortcuts, symhotkeys 0644 chmod, WindowManager/MagicMouse lock, OBS word-boundary + CMIOExtension, and tab-1 preservation."""
+    import os
+    from unittest import mock
+
+    M = px.MAC
+    CTRL, OPT, FN = px.MAC_CTRL, px.MAC_OPT, px.MAC_FN
+
+    # 1. Sequoia Window Tiling & Fn/Globe shortcuts blocked while plain Ctrl+C remains enabled
+    for code, flags in (
+        (M["F"], FN | CTRL),
+        (M["C"], FN | CTRL),
+        (M["R"], FN | CTRL),
+        (M["RETURN"], FN | CTRL),
+        (M["LEFT"], CTRL | OPT),
+        (M["H"], FN),
+        (M["C"], FN),
+        (M["N"], FN),
+        (M["A"], FN),
+        (M["E"], FN),
+        (M["D"], FN),
+        (M["HOME"], CTRL),
+        (M["END"], CTRL),
+    ):
+        assert px.mac_key_policy(code, flags, browser_fg=True) is not None, (code, flags)
+    assert px.mac_key_policy(M["C"], CTRL, browser_fg=True) is None
+
+    # 2. Word-boundary virtual cam process check ignores unrelated 'observer'/'obsd' while matching OBS & CMIO extensions
+    lbl_ok, active_ok = px.detect_virtual_camera_status(
+        procs=[(301, 1, "observer", "/usr/libexec/observer"), (302, 1, "obsd", "/usr/sbin/obsd")]
+    )
+    assert active_ok is False, (lbl_ok, active_ok)
+    lbl_hit, active_hit = px.detect_virtual_camera_status(
+        procs=[(303, 1, "obs-ffmpeg-mux", "/Applications/OBS.app/Contents/MacOS/obs-ffmpeg-mux")]
+    )
+    assert active_hit is True and "obs" in lbl_hit.lower()
+
+    # 3. _dock_lock & _apply_posix_dock_restore chmod symhotkeys plist to 0o644 and lock/restore WindowManager + Magic Mouse
+    WatchdogCls = px._make_watchdog_class()
+    wd = WatchdogCls("http://localhost:8000", "slot1", "ROLL1", "KEY1", str(tmp_path))
+    sym_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<plist version="1.0"><dict><key>AppleSymbolicHotKeys</key><dict>'
+        '<key>164</key><dict><key>enabled</key><true/></dict>'
+        '</dict></dict></plist>\n'
+    )
+    observed_modes = []
+    recorded_cmds = []
+
+    def fake_run(cmd, **kw):
+        recorded_cmds.append(cmd)
+        if cmd[:3] == ["defaults", "export", "com.apple.symbolichotkeys"]:
+            return 0, sym_xml
+        if cmd[:3] == ["defaults", "import", "com.apple.symbolichotkeys"]:
+            observed_modes.append(os.stat(cmd[3]).st_mode & 0o777)
+            return 0, ""
+        if cmd[:3] == ["defaults", "read", "com.apple.WindowManager"]:
+            return 1, ""
+        return 0, "1"
+
+    with (
+        mock.patch.object(px, "IS_MAC", True),
+        mock.patch.object(px, "_run", side_effect=fake_run),
+        mock.patch.object(px, "_mac_reload_trackpad_and_dock"),
+    ):
+        wd._dock_lock()
+        assert wd._dock_saved["wm:EnableStandardClickToShowDesktop"] is None
+        assert "symhotkeys:xml" in wd._dock_saved
+        assert observed_modes == [0o644]
+        assert any(cmd[:4] == ["defaults", "write", "com.apple.WindowManager", "EnableStandardClickToShowDesktop"] for cmd in recorded_cmds)
+        assert any(cmd[:4] == ["defaults", "write", "com.apple.AppleMultitouchMouse", "MouseTwoFingerHorizSwipeGesture"] for cmd in recorded_cmds)
+        recorded_cmds.clear()
+        assert px._apply_posix_dock_restore(wd._dock_saved) is True
+        assert observed_modes == [0o644, 0o644]
+        assert any(cmd[:4] == ["defaults", "delete", "com.apple.WindowManager", "EnableStandardClickToShowDesktop"] for cmd in recorded_cmds)
+
+    # 4. Source invariants: x86_64 objc_msgSend_stret, CMIOExtension scan, tab-1 keepIdx guard, Rotate/Pressure/OtherMouse taps
+    posix_src = (PROJECT_ROOT / "client_agent" / "proctor_agent_posix.py").read_text(encoding="utf-8")
+    assert "objc_msgSend_stret" in posix_src
+    assert "/Library/SystemExtensions" in posix_src
+    assert "set keepIdx to 1" in posix_src
+    assert "EVENT_ROTATE" in posix_src and "EVENT_PRESSURE" in posix_src and "EVENT_SMART_MAGNIFY" in posix_src
+    assert "if IS_MAC and not self._is_exam_active():\n                return None" in posix_src
+    api_js = (PROJECT_ROOT / "frontend" / "src" / "services" / "api.js").read_text(encoding="utf-8")
+    assert "Local Network and enable Google Chrome" in api_js
+
+
+

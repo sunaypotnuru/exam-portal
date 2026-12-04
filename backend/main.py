@@ -2304,7 +2304,8 @@ def _posix_instructions(script_name: str, target: str) -> str:
             "   cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./restore_workstation.sh --force\n"
             "   (Or inside the extracted folder: bash ./restore_workstation.sh --force)\n\n"
             "3. System Settings > Privacy & Security > Accessibility AND Input Monitoring: enable 'Terminal'.\n"
-            "   (The launcher opens this page for you.) The exam starts once the agent connects.\n\n"
+            "   (macOS 15+ Sequoia/later: also enable Google Chrome under Local Network & Camera.)\n"
+            "   (The launcher opens Privacy settings for you.) The exam starts once the agent connects.\n\n"
             "Requires: Official Google Chrome (Edge, Opera, Brave, Firefox, and Safari are blocked).\n"
             "The package uses the standalone native universal2 binary when bundled (falls back to Python 3.8+ if omitted).\n"
         )

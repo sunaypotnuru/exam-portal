@@ -35,7 +35,7 @@ class VoiceAnnouncer {
         if (this._pendingSpeech && !this.synth.speaking && !this.synth.pending) {
           const pending = this._pendingSpeech;
           this._pendingSpeech = null;
-          this.speak(pending.text, true, pending.chimeFreq);
+          this.speak(pending.text, true, pending.chimeFreq, pending.issueKey || '');
         }
       };
       if (typeof this.synth.addEventListener === 'function') {
@@ -50,7 +50,7 @@ class VoiceAnnouncer {
         if (this._pendingSpeech && this.synth && !this.synth.speaking && !this.synth.pending) {
           const pending = this._pendingSpeech;
           this._pendingSpeech = null;
-          this.speak(pending.text, true, pending.chimeFreq);
+          this.speak(pending.text, true, pending.chimeFreq, pending.issueKey || '');
         }
         document.removeEventListener('pointerdown', autoUnlock, true);
         document.removeEventListener('keydown', autoUnlock, true);
@@ -146,12 +146,18 @@ class VoiceAnnouncer {
       this._pendingSpeech = null;
     }
     if (this.currentUtterance && this.currentUtterance.__issueKey === issueKey && this.synth) {
+      const wasSpeaking = !!(this.synth.speaking || this.synth.pending);
       try {
         this.synth.cancel();
       } catch { /* ignore */ }
       this.currentUtterance = null;
       this._clearTimers();
-      this._drainNext();
+      // WebKit/Chrome macOS may keep synth.speaking true briefly right after cancel(); yield briefly before draining next item.
+      if (wasSpeaking && typeof setTimeout === 'function') {
+        setTimeout(() => this._drainNext(), 45);
+      } else {
+        this._drainNext();
+      }
     }
   }
 
@@ -257,7 +263,7 @@ class VoiceAnnouncer {
       utterance.onerror = (ev) => {
         const err = ev?.error || '';
         if (!started && err === 'not-allowed') {
-          this._pendingSpeech = { text, chimeFreq };
+          this._pendingSpeech = { text, chimeFreq, issueKey };
         }
         finish();
       };

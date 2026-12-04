@@ -98,7 +98,7 @@ export function detectPlatform() {
     isExplicitMobileUa
     || isMacTabletSpoof
     || uaMobile
-    || isTouchOnlyNoMouse
+    || (isTouchOnlyNoMouse && chPlat !== 'macos')
     || isLinuxArmTouch
   ) return 'unsupported';
   if (plat.includes('mac') || ua.includes('macintosh')) return 'macos';
@@ -259,7 +259,10 @@ async function request(kind, method, path, body, opts = {}) {
     res = await fetch(`${API}${path}`, { method, headers, body: payload, signal: opts.signal, keepalive: opts.keepalive });
   } catch (e) {
     if (e && e.name === 'AbortError') throw e;
-    throw new ApiError(0, 'Network error — cannot reach the exam server.');
+    const macLanHint = isMac()
+      ? ' On macOS 15+, check System Settings → Privacy & Security → Local Network and enable Google Chrome.'
+      : '';
+    throw new ApiError(0, `Network error — cannot reach the exam server.${macLanHint}`);
   }
   let text = '';
   try {
