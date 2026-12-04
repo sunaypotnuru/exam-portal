@@ -29,6 +29,13 @@ def _env_or_dotenv(env_keys, dotenv_key: str) -> str:
 
 # Test against live Docker container
 BASE_URL = os.getenv("TEST_BASE_URL", "http://localhost:8080")
+if "localhost" in BASE_URL or "127.0.0.1" in BASE_URL:
+    for _np_var in ("NO_PROXY", "no_proxy"):
+        _cur = [x.strip() for x in os.getenv(_np_var, "").split(",") if x.strip()]
+        for _h in ("localhost", "127.0.0.1"):
+            if _h not in _cur:
+                _cur.append(_h)
+        os.environ[_np_var] = ",".join(_cur)
 CHROME_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
