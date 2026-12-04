@@ -352,6 +352,8 @@ for %%R in ("HKLM\SOFTWARE\Policies\Google\Chrome" "HKCU\SOFTWARE\Policies\Googl
     reg delete %%R\AudioCaptureAllowedUrls /f >nul 2>&1
     reg add %%R\AudioCaptureAllowedUrls /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
     reg add %%R\AudioCaptureAllowedUrls /v 2 /t REG_SZ /d "!SERVER_ORIGIN!/*" /f >nul 2>&1
+    reg delete %%R\OverrideSecurityRestrictionsOnInsecureOrigin /f >nul 2>&1
+    reg add %%R\OverrideSecurityRestrictionsOnInsecureOrigin /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
     reg add %%R /v ScreenCaptureAllowed /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R\ExtensionInstallBlocklist /v 1 /t REG_SZ /d "*" /f >nul 2>&1
@@ -414,6 +416,8 @@ for %%R in ("HKLM\SOFTWARE\Policies\Microsoft\Edge" "HKCU\SOFTWARE\Policies\Micr
     reg delete %%R\AudioCaptureAllowedUrls /f >nul 2>&1
     reg add %%R\AudioCaptureAllowedUrls /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
     reg add %%R\AudioCaptureAllowedUrls /v 2 /t REG_SZ /d "!SERVER_ORIGIN!/*" /f >nul 2>&1
+    reg delete %%R\OverrideSecurityRestrictionsOnInsecureOrigin /f >nul 2>&1
+    reg add %%R\OverrideSecurityRestrictionsOnInsecureOrigin /v 1 /t REG_SZ /d "!SERVER_ORIGIN!" /f >nul 2>&1
     reg add %%R /v ScreenCaptureAllowed /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v TaskManagerEndProcessEnabled /t REG_DWORD /d 0 /f >nul 2>&1
     reg add %%R /v SmartScreenEnabled /t REG_DWORD /d 0 /f >nul 2>&1

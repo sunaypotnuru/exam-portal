@@ -2114,6 +2114,11 @@ def test_macos_full_audit_restore_parity_and_agent_hardening(tmp_path, monkeypat
     main_py = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
     assert "req.detail " not in main_py
 
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
+    assert "OverrideSecurityRestrictionsOnInsecureOrigin" in launch_bat
+    assert "OverrideSecurityRestrictionsOnInsecureOrigin" in restore_bat
+
 
 
 
