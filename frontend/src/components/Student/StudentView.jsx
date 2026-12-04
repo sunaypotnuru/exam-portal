@@ -519,7 +519,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onThresholdExceeded: (reason) => {
-      voiceAnnouncer.announceQuarantineLock();
+      if (!(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
+        voiceAnnouncer.announceQuarantineLock();
+      }
       setState((s) => ({ ...s, is_locked: true, lock_reason: reason }));
     },
     onServerResult: (r) => {

@@ -131,7 +131,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       strikes += 1;
       if (strikes >= 5 && !thresholdReported) {
         thresholdReported = true;
-        report('LOCKDOWN_THRESHOLD_EXCEEDED', `Proctoring violation limit reached (${strikes} strikes): ${reason}`, { strikes });
+        report('LOCKDOWN_THRESHOLD_EXCEEDED', `Proctoring violation limit reached (${strikes} strikes): ${reason}`, { strikes, force_lock: true });
         if (cb.current.onThresholdExceeded) {
           cb.current.onThresholdExceeded(`Violation threshold reached (${strikes} strikes): ${reason}`);
         }
@@ -210,7 +210,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onVis = () => {
       if (document.hidden) {
         tabHiddenAt = Date.now();
-        if (MAC && (typeof window === 'undefined' || !window.__uaiAgentOnline)) {
+        // Always escalate on macOS when document becomes hidden: same-PID Chrome tab switches keep bundle_id == Chrome
+        if (MAC) {
           handleMacSwitchEscalation('Exam tab hidden on macOS');
         }
         if (report('TAB_SWITCH', 'Exam tab hidden (tab switch / minimise / another window)')) {
@@ -233,7 +234,14 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         tryAutoFullscreen();
       }
       blurTimer = setTimeout(() => {
-        if (document.hasFocus() || document.hidden || document.activeElement?.tagName === 'IFRAME') return;
+        if (document.hasFocus() || document.hidden) return;
+        if (document.activeElement?.tagName === 'IFRAME') {
+          // Do not blind-ignore iframe focus permanently: re-check if focus later left Chrome entirely
+          blurTimer = setTimeout(() => {
+            if (!document.hasFocus() && document.hidden) onVis();
+          }, 1200);
+          return;
+        }
         if (MAC && (typeof window === 'undefined' || !window.__uaiAgentOnline)) {
           handleMacSwitchEscalation('Exam window blurred on macOS');
         }
@@ -265,7 +273,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const combo = (e) => `${e.ctrlKey ? 'Ctrl+' : ''}${e.metaKey && MAC ? 'Cmd+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${keyStr(e)}`;
 
     const FUNCTION_KEYS = new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F17', 'F18', 'F19', 'F20']);
-    const MOD_BLOCKED = new Set(['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm', 'l', 'e', 'k', 'd', 'b', 'u']);
+    const MOD_BLOCKED = new Set(['t', 'n', 'w', 'p', 'o', 'r', 'j', 'q', 'h', 'm', 'l', 'e', 'k', 'd', 'b', 'u', 'y', 'f']);
 
     const onKey = (e) => {
       // 1. Windows / Meta Key Trap
@@ -298,9 +306,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         return;
       }
 
-      // 3b. Escape key fullscreen exit trap (do not swallow Escape when dismissing an open modal or input)
+      // 3b. Escape key fullscreen exit trap (never bypass for .ovl-card lockdown overlay)
       if (e.key === 'Escape') {
-        const hasOpenModal = !!document.querySelector('[role="dialog"], .f-modal, .f-modal-bg, .modal-bg, .modal-backdrop, .ovl-card, .rec-modal');
+        const hasOpenModal = !!document.querySelector('[role="dialog"], .f-modal, .f-modal-bg, .modal-bg, .modal-backdrop, .rec-modal');
         const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
         if (hasOpenModal || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
           return;
@@ -402,15 +410,28 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         return;
       }
 
-      // 11. Restricted browser shortcuts (Ctrl+P, Ctrl+O, Ctrl+H, Ctrl+T, etc.)
-      if (mod(e) && !e.altKey && MOD_BLOCKED.has(k)) {
-        const isEditorAllowed = ['f', 'h', 'd', 'k'].includes(k) && !!e.target?.closest?.('.monaco-editor');
+      // 11. Restricted browser & tab/window shortcuts (Ctrl/Cmd+T, W, N, Y, F, 0-9, [, ], `, ,, Backspace, etc.)
+      if (mod(e) && (/^[0-9]$/.test(k) || ['[', ']', '{', '}', '`', ',', '/', 'Backspace'].includes(k) || e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+        e.preventDefault();
+        e.stopPropagation();
+        const isTabMove = /^[0-9]$/.test(k) || ['[', ']', '{', '}', '`'].includes(k) || e.code === 'BracketLeft' || e.code === 'BracketRight';
+        report(isTabMove ? 'TAB_SWITCH_ATTEMPT' : 'BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
+        blocked(isTabMove ? 'Tab/window switching shortcuts are disabled during the exam.' : `Shortcut ${combo(e)} is restricted during the exam.`, `mod_${k}`);
+        if (MAC && isTabMove) handleMacSwitchEscalation(`Blocked ${combo(e)}`);
+        else trackRestrictedKey('restricted', e.repeat);
+        return;
+      }
+      if (mod(e) && MOD_BLOCKED.has(k)) {
+        const inMonaco = !!e.target?.closest?.('.monaco-editor');
+        const isEditorAllowed = !e.shiftKey && !e.altKey && inMonaco && (MAC ? ['f', 'd', 'k'].includes(k) : ['f', 'h', 'd', 'k'].includes(k));
         if (!isEditorAllowed) {
           e.preventDefault();
           e.stopPropagation();
-          report('BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
+          const isMacTabCombo = MAC && ['t', 'n'].includes(k);
+          report(isMacTabCombo ? 'TAB_SWITCH_ATTEMPT' : 'BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
           blocked(`Shortcut ${combo(e)} is restricted during the exam.`, `mod_${k}`);
-          trackRestrictedKey('restricted', e.repeat);
+          if (isMacTabCombo) handleMacSwitchEscalation(`Blocked ${combo(e)}`);
+          else trackRestrictedKey('restricted', e.repeat);
           return;
         }
       }
@@ -558,9 +579,65 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         checkStrikes('Extended desktop / multi-monitor detected');
       }
       multiMon = extended;
+
+      // Focus loss polling backstop (catches iframe-blur escapes or stale unfocused windows)
+      if (!document.hasFocus() && !document.hidden && document.activeElement?.tagName !== 'IFRAME') {
+        if (MAC && (typeof window === 'undefined' || !window.__uaiAgentOnline)) {
+          handleMacSwitchEscalation('Exam window unfocused on macOS');
+        }
+        report('WINDOW_BLUR', 'Exam window lost focus to another application');
+      }
     }, 2800);
 
+    let tabChan = null;
+    const tabInstanceId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        tabChan = new BroadcastChannel('uai_exam_kiosk');
+        tabChan.onmessage = (ev) => {
+          const d = ev?.data;
+          if (d && d.type === 'hello' && d.id !== tabInstanceId) {
+            if (MAC) handleMacSwitchEscalation('Secondary exam tab detected');
+            if (report('TAB_SWITCH', 'Secondary examination tab opened on same browser origin')) {
+              checkStrikes('Duplicate exam tab detected');
+            }
+          }
+        };
+        tabChan.postMessage({ type: 'hello', id: tabInstanceId });
+      }
+    } catch { /* ignore */ }
+
+    const onClickTrap = (e) => {
+      const a = e.target?.closest?.('a, area');
+      if (!a) return;
+      const blankTarget = (a.getAttribute('target') || '').toLowerCase() === '_blank';
+      if (blankTarget || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        report('TAB_SWITCH_ATTEMPT', 'Blocked opening link in new tab/window');
+        blocked('Opening links in external tabs or windows is disabled during the exam.', 'link_trap');
+        if (MAC) handleMacSwitchEscalation('Link new-tab click blocked');
+      }
+    };
+
+    const onAuxClick = (e) => {
+      if (e.button === 1 || e.target?.closest?.('a, area')) {
+        e.preventDefault();
+        e.stopPropagation();
+        report('TAB_SWITCH_ATTEMPT', 'Blocked middle-click / auxiliary tab open');
+        blocked('Middle-click tab opening is disabled during the exam.', 'aux_click');
+        if (MAC) handleMacSwitchEscalation('Middle-click tab open blocked');
+      }
+    };
+
+    const onPageHide = () => {
+      if (MAC) handleMacSwitchEscalation('Exam page hidden on macOS');
+      report('TAB_SWITCH', 'Exam page hidden (navigation / tab switch)');
+    };
+
     const onUnlocked = () => {
+      strikes = 0;
+      thresholdReported = false;
       macSwitchStrikes = 0;
       macLastSwitchAt = 0;
       macSwitchLocked = false;
@@ -569,10 +646,13 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     document.addEventListener('fullscreenchange', onFs);
     document.addEventListener('webkitfullscreenchange', onFs);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('uai:unlock', onUnlocked);
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
     window.addEventListener('pointerdown', tryAutoFullscreen, { passive: true });
+    window.addEventListener('click', onClickTrap, true);
+    window.addEventListener('auxclick', onAuxClick, true);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('paste', onPaste, true);
     window.addEventListener('copy', onCopy, true);
@@ -591,8 +671,12 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       clearInterval(poll);
       clearTimeout(blurTimer);
       clearTimeout(fsDebounce);
+      if (tabChan) { try { tabChan.close(); } catch {} }
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('uai:unlock', onUnlocked);
       window.removeEventListener('pointerdown', tryAutoFullscreen);
+      window.removeEventListener('click', onClickTrap, true);
+      window.removeEventListener('auxclick', onAuxClick, true);
       document.removeEventListener('fullscreenchange', onFs);
       document.removeEventListener('webkitfullscreenchange', onFs);
       document.removeEventListener('visibilitychange', onVis);

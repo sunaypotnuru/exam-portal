@@ -1494,8 +1494,8 @@ def student_telemetry(
                 reason=str(det.get("lock_reason") or "Repeated tab/window switching after 3 warnings on macOS")[:240],
             )
             res["is_locked"] = bool(locked_cand.get("is_locked"))
-        except Exception:
-            pass
+        except Exception as _lock_exc:
+            logging.getLogger("uai.main").warning("telemetry set_lock failed for %s/%s: %s", ctx.slot["id"], fresh_cand["roll_number"], _lock_exc)
     return res
 
 
@@ -3432,8 +3432,8 @@ def agent_heartbeat(req: AgentBeat, request: Request):
                 actor={"role": "SERVER", "full_name": "macOS Switch Guard", "email": "system@guard"},
                 reason=switch_force_lock_reason,
             )
-        except Exception:
-            pass
+        except Exception as _hb_lock_exc:
+            logging.getLogger("uai.main").warning("heartbeat set_lock failed for %s/%s: %s", slot["id"], cand["roll_number"], _hb_lock_exc)
     command = "continue"
     is_evac = presence.is_evacuated(slot["id"], cand["roll_number"]) if cand else False
     if not is_evac and cand and isinstance(cand.get("agent_info"), dict):

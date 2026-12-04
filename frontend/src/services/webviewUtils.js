@@ -106,11 +106,23 @@ try { Object.keys(window).forEach(function(k) { __uaiPreKeys[k] = 1; }); } catch
     var k = raw.toLowerCase();
     var fn = /^F([1-9]|1[0-2])$/.test(raw);
     var mod = e.ctrlKey || e.metaKey;
-    if (fn || raw === 'Meta' || raw === 'PrintScreen' || (e.shiftKey && raw === 'Escape') ||
-        (e.altKey && (raw === 'Tab' || raw === 'Escape' || raw === 'F4')) ||
-        (mod && e.shiftKey && ['i','j','c','k','m','e','p'].indexOf(k) !== -1) ||
-        (mod && e.altKey && ['i','j','c','u','k'].indexOf(k) !== -1) ||
-        (mod && ['u','s','p','o','t','n','w','r','h','j'].indexOf(k) !== -1)) {
+    if (fn || raw === 'Meta' || raw === 'PrintScreen' || raw === 'Escape' ||
+        (e.altKey && (raw === 'Tab' || raw === 'Escape' || raw === 'F4' || raw === 'ArrowLeft' || raw === 'ArrowRight')) ||
+        (e.ctrlKey && (raw === 'Tab' || raw === 'PageUp' || raw === 'PageDown')) ||
+        (mod && e.shiftKey && ['i','j','c','k','m','e','p','[',']','{','}'].indexOf(k) !== -1) ||
+        (mod && e.altKey && ['i','j','c','u','k','arrowleft','arrowright'].indexOf(k) !== -1) ||
+        (mod && (/^[0-9]$/.test(k) || ['u','s','p','o','t','n','w','r','h','j','y','l','e','k','d','b','q','m','[',']','\x60',','].indexOf(k) !== -1))) {
+      e.preventDefault(); e.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('click', function(e) {
+    var a = e.target && e.target.closest ? e.target.closest('a, area') : null;
+    if (a && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (a.getAttribute('target') || '').toLowerCase() === '_blank')) {
+      e.preventDefault(); e.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('auxclick', function(e) {
+    if (e.button === 1 || (e.target && e.target.closest && e.target.closest('a, area'))) {
       e.preventDefault(); e.stopPropagation();
     }
   }, true);

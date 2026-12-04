@@ -630,42 +630,54 @@ BlockResult = Optional[Tuple[str, str, str]]  # (event_type, detail, spoken warn
 
 # ---- macOS (CGEvent key codes, ANSI layout) ---------------------------------------
 MAC = {
-    "A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "B": 11, "Q": 12, "W": 13,
+    "A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "ISO_SECTION": 10, "B": 11, "Q": 12, "W": 13,
     "E": 14, "R": 15, "Y": 16, "T": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,
     "8": 28, "0": 29, "RBRACKET": 30, "O": 31, "U": 32, "LBRACKET": 33, "I": 34, "P": 35, "RETURN": 36, "L": 37, "J": 38, "K": 40, "COMMA": 43, "SLASH": 44,
-    "N": 45, "M": 46, "TAB": 48, "SPACE": 49, "GRAVE": 50, "DELETE": 51, "ESC": 53,
-    "F17": 64, "F18": 79, "F19": 80, "F20": 90,
-    "F5": 96, "F6": 97, "F7": 98, "F3": 99, "F8": 100, "F9": 101, "F11": 103, "F13": 105, "F16": 106, "F14": 107,
+    "N": 45, "M": 46, "PERIOD": 47, "TAB": 48, "SPACE": 49, "GRAVE": 50, "DELETE": 51, "ESC": 53,
+    "F17": 64, "KEYPAD_ENTER": 76, "F18": 79, "F19": 80,
+    "KEYPAD_0": 82, "KEYPAD_1": 83, "KEYPAD_2": 84, "KEYPAD_3": 85, "KEYPAD_4": 86, "KEYPAD_5": 87, "KEYPAD_6": 88, "KEYPAD_7": 89, "F20": 90,
+    "KEYPAD_8": 91, "KEYPAD_9": 92,
+    "F5": 96, "F6": 97, "F7": 98, "F3": 99, "F8": 100, "F9": 101, "EISU": 102, "F11": 103, "KANA": 104, "F13": 105, "F16": 106, "F14": 107,
     "F10": 109, "F12": 111, "F15": 113, "INSERT": 114, "HOME": 115, "PAGEUP": 116, "FWD_DEL": 117, "F4": 118, "END": 119, "F2": 120,
     "PAGEDOWN": 121, "F1": 122, "LEFT": 123, "RIGHT": 124, "DOWN": 125, "UP": 126,
+    "HW_DASHBOARD": 130, "HW_LAUNCHPAD": 131, "HW_BRIGHTNESS_UP": 144, "HW_BRIGHTNESS_DOWN": 145,
+    "HW_MISSION_CONTROL": 160, "HW_DICTATION": 176, "HW_SPOTLIGHT": 177, "HW_DND": 178, "HW_GLOBE": 179,
 }
 MAC_SHIFT, MAC_CTRL, MAC_OPT, MAC_CMD, MAC_FN = 0x20000, 0x40000, 0x80000, 0x100000, 0x800000
-_MAC_DIGITS = {MAC[str(d)] for d in range(10)}
+_MAC_DIGITS = {MAC[str(d)] for d in range(10)} | {MAC[f"KEYPAD_{d}"] for d in range(10)}
 _MAC_FKEYS_BLOCKED = {MAC[f"F{i}"] for i in range(1, 21)}
+_MAC_SPECIAL_HW_SWITCH = {130, 131, 160, 177}
+_MAC_SPECIAL_HW_OTHER = {144, 145, 176, 178, 179}
 _BLK = "KEYBOARD_TRAP_BLOCKED"
 
 
-def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
+def mac_key_policy(code: int, flags: int, browser_fg: bool, char: str = "") -> BlockResult:
     cmd, opt, ctrl, shift = bool(flags & MAC_CMD), bool(flags & MAC_OPT), bool(flags & MAC_CTRL), bool(flags & MAC_SHIFT)
     fn_mod = bool(flags & MAC_FN)
+    ch = (char or "").lower()
     K = MAC
+    # Apple Silicon / MacBook hardware media-mode top-row & Globe keys (Mission Control 160, Launchpad 131, Spotlight 177)
+    if code in _MAC_SPECIAL_HW_SWITCH:
+        return ("TAB_SWITCH_ATTEMPT", f"macOS hardware hotkey ({code}) blocked", "Desktop switching is prohibited.")
+    if code in _MAC_SPECIAL_HW_OTHER:
+        return (_BLK, f"macOS hardware special key ({code}) blocked", "Function keys are disabled.")
     # macOS Sequoia (15+) Window Tiling & Fn/Globe shortcuts; keep plain Ctrl+C (fn_mod=False) working for SIGINT
-    if fn_mod and ctrl and not cmd and code in (K["F"], K["C"], K["R"], K["RETURN"], K["LEFT"], K["RIGHT"], K["UP"], K["DOWN"], K["HOME"], K["END"]):
-        return (_BLK, "Ctrl+Fn Sequoia window tiling blocked", "Window tiling shortcuts are disabled.")
-    if ctrl and opt and not cmd and code in (K["LEFT"], K["RIGHT"], K["UP"], K["DOWN"], K["RETURN"]):
-        return (_BLK, "Ctrl+Opt window tiling shortcut blocked", "Window tiling shortcuts are disabled.")
+    if fn_mod and ctrl and not cmd and code in (K["F"], K["C"], K["R"], K["RETURN"], K["KEYPAD_ENTER"], K["LEFT"], K["RIGHT"], K["UP"], K["DOWN"], K["HOME"], K["END"]):
+        return ("TAB_SWITCH_ATTEMPT", "Ctrl+Fn Sequoia window tiling blocked", "Window tiling shortcuts are disabled.")
+    if ctrl and opt and not cmd and code in (K["LEFT"], K["RIGHT"], K["UP"], K["DOWN"], K["RETURN"], K["KEYPAD_ENTER"]):
+        return ("TAB_SWITCH_ATTEMPT", "Ctrl+Opt window tiling shortcut blocked", "Window tiling shortcuts are disabled.")
     if fn_mod and not (cmd or ctrl or opt) and code in (K["H"], K["F"], K["C"], K["N"], K["A"], K["E"], K["D"], K["Q"], K["M"]):
-        return (_BLK, "Fn/Globe system shortcut blocked", "System shortcuts are disabled.")
+        return ("TAB_SWITCH_ATTEMPT", "Fn/Globe system shortcut blocked", "System shortcuts are disabled.")
     if ctrl and not (cmd or opt) and code in (K["HOME"], K["END"]):
         return (_BLK, "Ctrl+Home/End system shortcut blocked", "That shortcut is disabled.")
     if cmd and code == K["TAB"]:
         return (_BLK, "Cmd+Tab blocked", "Window switching is not allowed.")
     if opt and code == K["TAB"]:
         return (_BLK, "Opt+Tab blocked", "Window switching is not allowed.")
-    if cmd and code == K["GRAVE"]:
-        return (_BLK, "Cmd+` blocked", "Window switching is not allowed.")
+    if cmd and (code in (K["GRAVE"], K["ISO_SECTION"]) or ch in ("`", "§", "~")):
+        return (_BLK, "Cmd+` / Cmd+§ blocked", "Window switching is not allowed.")
     if cmd and code == K["SPACE"]:
-        return (_BLK, "Cmd+Space (Spotlight) blocked", "Search is disabled.")
+        return ("TAB_SWITCH_ATTEMPT", "Cmd+Space (Spotlight) blocked", "Search/switching is disabled.")
     if (ctrl or opt) and code == K["SPACE"]:
         return (_BLK, "Ctrl/Opt+Space (Spotlight/Input Switcher) blocked", "That shortcut is disabled.")
     if cmd and opt and code == K["ESC"]:
@@ -674,26 +686,26 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
         return (_BLK, "Cmd+Esc blocked", "That shortcut is disabled.")
     if shift and code == K["ESC"]:
         return (_BLK, "Shift+Esc (Browser Task Manager) blocked", "Task Manager is prohibited.")
-    if cmd and (ctrl or shift) and code == K["Q"]:
+    if cmd and (ctrl or shift) and (code == K["Q"] or ch == "q"):
         return (_BLK, "Cmd+Ctrl/Shift+Q (Lock/Logout) blocked", "Quitting is disabled.")
-    if cmd and code == K["Q"]:
+    if cmd and (code == K["Q"] or ch == "q"):
         return (_BLK, "Cmd+Q blocked", "Quitting is disabled.")
-    if cmd and code in (K["H"], K["M"], K["W"]):
+    if cmd and (code in (K["H"], K["M"], K["W"]) or ch in ("h", "m", "w")):
         return (_BLK, "Cmd+H/M/W (hide, minimise, close) blocked", "Hiding or closing the window is disabled.")
-    if cmd and ctrl and code == K["F"]:
+    if cmd and ctrl and (code == K["F"] or ch == "f"):
         return (_BLK, "Cmd+Ctrl+F blocked", "Leaving full screen is not allowed.")
-    if cmd and shift and code == K["F"]:
+    if cmd and shift and (code == K["F"] or ch == "f"):
         return (_BLK, "Cmd+Shift+F (Fullscreen toggle) blocked", "Leaving full screen is not allowed.")
-    if cmd and opt and code == K["D"]:
+    if cmd and opt and (code == K["D"] or ch == "d"):
         return (_BLK, "Cmd+Opt+D (Dock) blocked", "That shortcut is disabled.")
     # screenshots / screen recording
-    if cmd and shift and code in (K["3"], K["4"], K["5"], K["6"]):
+    if cmd and shift and (code in (K["3"], K["4"], K["5"], K["6"]) or ch in ("3", "4", "5", "6", "#", "$", "%")):
         return ("SCREENSHOT_ATTEMPT_BLOCKED", "Cmd+Shift+3/4/5/6 screenshot shortcut blocked", "Screenshots are prohibited.")
     # developer tools
-    if code == K["F12"] or (cmd and opt and code in (K["I"], K["J"], K["C"], K["U"], K["K"], K["M"], K["E"])) or (cmd and shift and code in (K["C"], K["J"], K["I"], K["M"], K["E"], K["P"])):
+    if code == K["F12"] or (cmd and opt and (code in (K["I"], K["J"], K["C"], K["U"], K["K"], K["M"], K["E"]) or ch in ("i", "j", "c", "u", "k", "m", "e"))) or (cmd and shift and (code in (K["C"], K["J"], K["I"], K["M"], K["E"], K["P"]) or ch in ("c", "j", "i", "m", "e", "p"))):
         return ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
     # Spaces / Mission Control / Launchpad / function keys
-    if ctrl and not cmd and (code in (K["UP"], K["DOWN"], K["LEFT"], K["RIGHT"]) or code in _MAC_DIGITS):
+    if ctrl and not cmd and (code in (K["UP"], K["DOWN"], K["LEFT"], K["RIGHT"]) or code in _MAC_DIGITS or ch.isdigit()):
         return (_BLK, "Ctrl+Arrow/Digit (Mission Control / Spaces) blocked", "Desktop switching is prohibited.")
     if ctrl and code in (K["F2"], K["F3"], K["F4"], K["F5"], K["F6"], K["F7"], K["F8"]):
         return (_BLK, "Ctrl+Function (Menu/Dock/Window focus) blocked", "That shortcut is disabled.")
@@ -701,25 +713,27 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
         return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     # browser navigation / dialogs
     if ctrl and code in (K["TAB"], K["PAGEUP"], K["PAGEDOWN"]):
-        return (_BLK, "Ctrl+Tab/PageUp/Down (tab switch) blocked", "Switching tabs is not allowed.")
-    if (cmd and opt and code in (K["LEFT"], K["RIGHT"])) or (cmd and shift and code in (K["LBRACKET"], K["RBRACKET"])):
-        return ("TAB_SWITCH_ATTEMPT", "Cmd+Opt+Arrow / Cmd+Shift+[/] (tab switch) blocked", "Switching tabs is not allowed.")
-    if cmd and code in (K["T"], K["N"], K["Y"], K["D"], K["E"], K["K"], K["B"]):
-        return (_BLK, "Cmd+T/N/Y/D/E/K/B blocked", "That shortcut is disabled.")
-    if cmd and shift and code in (K["T"], K["N"], K["W"], K["B"], K["M"], K["H"], K["A"], K["G"], K["SLASH"], K["DELETE"], K["FWD_DEL"]):
+        return ("TAB_SWITCH_ATTEMPT", "Ctrl+Tab/PageUp/Down (tab switch) blocked", "Switching tabs is not allowed.")
+    if (cmd and opt and code in (K["LEFT"], K["RIGHT"])) or (cmd and (code in (K["LBRACKET"], K["RBRACKET"]) or ch in ("[", "]", "{", "}"))):
+        return ("TAB_SWITCH_ATTEMPT", "Cmd+Opt+Arrow / Cmd+([ / ]) (tab/history switch) blocked", "Switching tabs is not allowed.")
+    if cmd and (code in (K["T"], K["N"]) or ch in ("t", "n")):
+        return ("TAB_SWITCH_ATTEMPT", "Cmd+T/N/Shift+T/N blocked", "Switching tabs is not allowed.")
+    if cmd and (code in (K["Y"], K["D"], K["E"], K["K"], K["B"], K["PERIOD"]) or ch in ("y", "d", "e", "k", "b", ".")):
+        return (_BLK, "Cmd+Y/D/E/K/B/. blocked", "That shortcut is disabled.")
+    if cmd and shift and (code in (K["W"], K["B"], K["M"], K["H"], K["A"], K["G"], K["SLASH"], K["DELETE"], K["FWD_DEL"]) or ch in ("w", "b", "m", "h", "a", "g", "/", "?")):
         return (_BLK, "Cmd+Shift+browser/Finder shortcut blocked", "That shortcut is disabled.")
-    if cmd and code in _MAC_DIGITS:
-        return (_BLK, "Cmd+number tab switch blocked", "Switching tabs is not allowed.")
-    if cmd and code in (K["L"], K["R"], K["O"], K["P"], K["J"], K["COMMA"]):
+    if cmd and (code in _MAC_DIGITS or ch.isdigit()):
+        return ("TAB_SWITCH_ATTEMPT", "Cmd+number tab switch blocked", "Switching tabs is not allowed.")
+    if cmd and (code in (K["L"], K["R"], K["O"], K["P"], K["J"], K["COMMA"]) or ch in ("l", "r", "o", "p", "j", ",")):
         return (_BLK, "Cmd+browser dialog blocked", "Dialog shortcut is disabled.")
-    if cmd and code == K["S"] and not opt:
-        if browser_fg:
+    if cmd and (code == K["S"] or ch == "s"):
+        if browser_fg and not opt and not shift:
             return None  # the exam IDE's own "Save all"
-        return (_BLK, "Cmd+S dialog blocked", "Dialog shortcut is disabled.")
+        return (_BLK, "Cmd+S / Save As dialog blocked", "Dialog shortcut is disabled.")
     # Paste strictly disabled everywhere (Cmd+V / Ctrl+V / Shift+Insert); Ctrl+C remains enabled to interrupt infinite loops
-    if ((cmd or ctrl) and code == K["V"]) or (shift and code == K["INSERT"]):
+    if ((cmd or ctrl) and (code == K["V"] or ch == "v")) or (shift and code == K["INSERT"]):
         return ("CLIPBOARD_PASTE_BLOCKED", "Paste shortcut (Cmd/Ctrl+V) blocked (OS)", "Pasting is disabled.")
-    if cmd and code == K["X"]:
+    if cmd and (code == K["X"] or ch == "x"):
         if opt or not browser_fg:
             return ("CLIPBOARD_PASTE_BLOCKED", "Cut shortcut blocked (OS)", "Pasting is prohibited.")
     return None
@@ -884,6 +898,13 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "BookmarkBarEnabled": False,
         "EditBookmarksEnabled": False,
         "PromptForDownloadLocation": False,
+        "DownloadBubbleEnabled": False,
+        "AllowFileSelectionDialogs": False,
+        "DefaultNotificationsSetting": 2,
+        "SavingBrowserHistoryDisabled": True,
+        "ShowHomeButton": False,
+        "TabCompareSettings": 2,
+        **({"NewTabPageLocation": origin} if origin else {}),
         "DefaultWebBluetoothGuardSetting": 2,
         "DefaultWebUsbGuardSetting": 2,
         "VideoCaptureAllowed": True,
@@ -1755,9 +1776,8 @@ def _mac_instant_activate(target_pid: Optional[int] = None) -> bool:
                         activated = True
         except Exception:
             pass
-        if activated and not sl_ok:
-            # activateWithOptions: may return YES while Cooperative Activation drops focus; verify live frontmost app.
-            return _mac_frontmost_bundle_id() == "com.google.Chrome"
+        if activated:
+            return _mac_frontmost_bundle_id().lower() == "com.google.chrome"
         return activated
     except Exception:
         return activated
@@ -2211,6 +2231,171 @@ def _mac_chrome_window_visible() -> Optional[bool]:
                 pass
 
 
+def _mac_chrome_window_count() -> int:
+    """Count visible layer-0 Chrome windows >200x200 using CoreGraphics (requires neither Automation nor Screen Recording TCC)."""
+    if not IS_MAC:
+        return 0
+    cf_ref = None
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+        cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+        cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFNumberGetValue.restype = ctypes.c_bool
+        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+
+        class _CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+        class _CGSize(ctypes.Structure):
+            _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+        class _CGRect(ctypes.Structure):
+            _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
+
+        cg.CGRectMakeWithDictionaryRepresentation.restype = ctypes.c_bool
+        cg.CGRectMakeWithDictionaryRepresentation.argtypes = [ctypes.c_void_p, ctypes.POINTER(_CGRect)]
+        k_owner = ctypes.c_void_p.in_dll(cg, "kCGWindowOwnerName")
+        k_layer = ctypes.c_void_p.in_dll(cg, "kCGWindowLayer")
+        k_bounds = ctypes.c_void_p.in_dll(cg, "kCGWindowBounds")
+        cf_ref = cg.CGWindowListCopyWindowInfo(17, 0)
+        if not cf_ref:
+            return 0
+        buf = ctypes.create_string_buffer(256)
+        count = cf.CFArrayGetCount(cf_ref)
+        wins = 0
+        for i in range(min(count, 200)):
+            d = cf.CFArrayGetValueAtIndex(cf_ref, i)
+            if not d:
+                continue
+            optr = cf.CFDictionaryGetValue(d, k_owner)
+            if not optr or not cf.CFStringGetCString(optr, buf, 256, 0x08000100):
+                continue
+            if buf.value.decode("utf-8", "ignore") != "Google Chrome":
+                continue
+            lptr = cf.CFDictionaryGetValue(d, k_layer)
+            layer_val = ctypes.c_int(0)
+            if lptr and cf.CFNumberGetValue(lptr, 3, ctypes.byref(layer_val)) and layer_val.value != 0:
+                continue
+            bptr = cf.CFDictionaryGetValue(d, k_bounds)
+            if bptr:
+                rect = _CGRect()
+                if cg.CGRectMakeWithDictionaryRepresentation(bptr, ctypes.byref(rect)):
+                    if rect.size.width > 200 and rect.size.height > 200:
+                        wins += 1
+        return wins
+    except Exception:
+        return 0
+    finally:
+        if cf_ref:
+            try:
+                cf_rel = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+                cf_rel.CFRelease.argtypes = [ctypes.c_void_p]
+                cf_rel.CFRelease(cf_ref)
+            except Exception:
+                pass
+
+
+def _mac_ax_cleanup_chrome_windows(kiosk_pid: Optional[int], server_host: str = "") -> int:
+    """Close extra Chrome windows & unminimize exam window via Accessibility (AXUIElement), avoiding Automation -1743."""
+    if not IS_MAC or not kiosk_pid or int(kiosk_pid) <= 0:
+        return 0
+    closed = 0
+    try:
+        ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        ax.AXIsProcessTrusted.restype = ctypes.c_bool
+        if not ax.AXIsProcessTrusted():
+            return 0
+        ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
+        ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int]
+        ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+        ax.AXUIElementCopyAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        ax.AXUIElementSetAttributeValue.restype = ctypes.c_int32
+        ax.AXUIElementSetAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        ax.AXUIElementPerformAction.restype = ctypes.c_int32
+        ax.AXUIElementPerformAction.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+        cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        k_bool_false = ctypes.c_void_p.in_dll(cf, "kCFBooleanFalse")
+
+        def _cfstr(s: bytes) -> ctypes.c_void_p:
+            return cf.CFStringCreateWithCString(None, s, 0x08000100)
+
+        app_ref = ax.AXUIElementCreateApplication(int(kiosk_pid))
+        if not app_ref:
+            return 0
+        try:
+            k_wins = _cfstr(b"AXWindows")
+            k_title = _cfstr(b"AXTitle")
+            k_min = _cfstr(b"AXMinimized")
+            k_close = _cfstr(b"AXCloseButton")
+            k_press = _cfstr(b"AXPress")
+            k_raise = _cfstr(b"AXRaise")
+            wins_ref = ctypes.c_void_p(0)
+            if ax.AXUIElementCopyAttributeValue(app_ref, k_wins, ctypes.byref(wins_ref)) == 0 and wins_ref.value:
+                try:
+                    n = int(cf.CFArrayGetCount(wins_ref.value))
+                    if n > 0:
+                        titles: List[str] = []
+                        win_objs: List[ctypes.c_void_p] = []
+                        buf = ctypes.create_string_buffer(512)
+                        srv = (server_host or "").split(":")[0].lower()
+                        for idx in range(min(n, 32)):
+                            wref = cf.CFArrayGetValueAtIndex(wins_ref.value, idx)
+                            if not wref:
+                                continue
+                            win_objs.append(wref)
+                            t_txt = ""
+                            tref = ctypes.c_void_p(0)
+                            if ax.AXUIElementCopyAttributeValue(wref, k_title, ctypes.byref(tref)) == 0 and tref.value:
+                                if cf.CFStringGetCString(tref.value, buf, 512, 0x08000100):
+                                    t_txt = buf.value.decode("utf-8", "ignore")
+                                cf.CFRelease(tref.value)
+                            titles.append(t_txt)
+                        keep_idx = 0
+                        for idx, t_txt in enumerate(titles):
+                            low = t_txt.lower()
+                            if any(tok in low for tok in ("uai lab", "lab examinations", "student portal", "lockdown")) or (srv and srv in low):
+                                keep_idx = idx
+                                break
+                        for idx, wref in enumerate(win_objs):
+                            if idx == keep_idx:
+                                ax.AXUIElementSetAttributeValue(wref, k_min, k_bool_false)
+                                ax.AXUIElementPerformAction(wref, k_raise)
+                                continue
+                            cbtn = ctypes.c_void_p(0)
+                            if ax.AXUIElementCopyAttributeValue(wref, k_close, ctypes.byref(cbtn)) == 0 and cbtn.value:
+                                if ax.AXUIElementPerformAction(cbtn.value, k_press) == 0:
+                                    closed += 1
+                                cf.CFRelease(cbtn.value)
+                finally:
+                    cf.CFRelease(wins_ref.value)
+            for ptr in (k_wins, k_title, k_min, k_close, k_press, k_raise):
+                if ptr:
+                    cf.CFRelease(ptr)
+        finally:
+            cf.CFRelease(app_ref)
+    except Exception:
+        pass
+    return closed
+
+
 def _mac_unminimize_chrome() -> None:
     """Restore a minimized/hidden Google Chrome window on macOS."""
     if not IS_MAC:
@@ -2428,7 +2613,7 @@ class MacEventTap:
     EVENT_LEFT_MOUSE_DOWN, EVENT_LEFT_MOUSE_UP = 1, 2
     EVENT_RIGHT_MOUSE_DOWN, EVENT_RIGHT_MOUSE_UP = 3, 4
     EVENT_MOUSE_MOVED, EVENT_LEFT_MOUSE_DRAGGED, EVENT_RIGHT_MOUSE_DRAGGED = 5, 6, 7
-    EVENT_KEY_DOWN, EVENT_KEY_UP, EVENT_SYSTEM_DEFINED = 10, 11, 14
+    EVENT_KEY_DOWN, EVENT_KEY_UP, EVENT_FLAGS_CHANGED, EVENT_SYSTEM_DEFINED = 10, 11, 12, 14
     EVENT_ROTATE, EVENT_BEGIN_GESTURE, EVENT_END_GESTURE = 18, 19, 20
     EVENT_OTHER_MOUSE_DOWN, EVENT_OTHER_MOUSE_UP = 25, 26
     EVENT_GESTURE, EVENT_MAGNIFY, EVENT_SWIPE, EVENT_SMART_MAGNIFY, EVENT_QUICK_LOOK, EVENT_PRESSURE = 29, 30, 31, 32, 33, 34
@@ -2477,6 +2662,14 @@ class MacEventTap:
         cg.CGEventGetFlags.restype = ctypes.c_uint64
         cg.CGEventGetFlags.argtypes = [ctypes.c_void_p]
         cg.CGEventTapEnable.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+        cg.CGEventTapIsEnabled.restype = ctypes.c_bool
+        cg.CGEventTapIsEnabled.argtypes = [ctypes.c_void_p]
+        try:
+            cg.CGEventKeyboardGetUnicodeString.restype = None
+            cg.CGEventKeyboardGetUnicodeString.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p]
+            has_unicode_fn = True
+        except AttributeError:
+            has_unicode_fn = False
         cg_gfx.CGMainDisplayID.restype = ctypes.c_uint32
         cg_gfx.CGDisplayBounds.restype = _CGRect
         cg_gfx.CGDisplayBounds.argtypes = [ctypes.c_uint32]
@@ -2562,7 +2755,24 @@ class MacEventTap:
         cf.CFRelease.argtypes = [ctypes.c_void_p]
         modes = ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes")
         keycode_field = 9  # kCGKeyboardEventKeycode
+        autorepeat_field = 8  # kCGKeyboardEventAutorepeat
         swallow_next_mouse_up: Dict[int, bool] = {1: False, 3: False}
+        swallowed_keycodes: Set[int] = set()
+        uc_len = ctypes.c_ulong(0)
+        uc_buf = (ctypes.c_uint16 * 8)()
+
+        def _event_char(ev) -> str:
+            if not has_unicode_fn:
+                return ""
+            try:
+                uc_len.value = 0
+                cg.CGEventKeyboardGetUnicodeString(ev, 8, ctypes.byref(uc_len), ctypes.cast(uc_buf, ctypes.c_void_p))
+                n_ch = int(uc_len.value)
+                if n_ch > 0:
+                    return "".join(chr(int(uc_buf[i])) for i in range(min(n_ch, 4)))
+            except Exception:
+                pass
+            return ""
 
         def _drain_blocks():
             while True:
@@ -2575,6 +2785,7 @@ class MacEventTap:
                     pass
 
         gesture_warn_ts = {"ts": 0.0}
+        fn_flag_state = {"down": False}
 
         def tap_cb(_proxy, etype, event, _refcon):
             try:
@@ -2597,9 +2808,10 @@ class MacEventTap:
                 ):
                     loc = cg_gfx.CGEventGetLocation(event)
                     now_m = time.monotonic()
+                    fg_now = _cached_browser_fg(now_m)
                     dx0, dy0, trig_h, clamp_off = _display_params_for(float(loc.x), float(loc.y))
                     act, nx, ny = mac_top_bar_pointer_action(
-                        etype, float(loc.x), float(loc.y), dx0, dy0, _cached_browser_fg(now_m), trig_h, clamp_off
+                        etype, float(loc.x), float(loc.y), dx0, dy0, fg_now, trig_h, clamp_off
                     )
                     if act == "clamp":
                         pt = _CGPoint(nx, ny)
@@ -2620,13 +2832,28 @@ class MacEventTap:
                             "Window controls are prohibited during the exam.",
                         ))
                         return None
+                    if fg_now and etype == self.EVENT_RIGHT_MOUSE_DOWN:
+                        swallow_next_mouse_up[self.EVENT_RIGHT_MOUSE_DOWN] = True
+                        return None
+                    if fg_now and etype == self.EVENT_LEFT_MOUSE_DOWN:
+                        click_flags = int(cg.CGEventGetFlags(event))
+                        if click_flags & (MAC_CMD | MAC_CTRL):
+                            swallow_next_mouse_up[self.EVENT_LEFT_MOUSE_DOWN] = True
+                            self._block_q.put((
+                                "TAB_SWITCH_ATTEMPT" if (click_flags & MAC_CMD) else "KEYBOARD_TRAP_BLOCKED",
+                                "Modified click (Cmd/Ctrl+Click) blocked during exam",
+                                "Opening links in new tabs or context menus is disabled." if (click_flags & MAC_CMD) else "",
+                            ))
+                            return None
                     return event
                 if etype == self.EVENT_SYSTEM_DEFINED:
                     pool = None
+                    data1 = 0
                     try:
                         objc, msg_addr = _mac_objc_runtime()
                         fn_ev = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
                         fn_sub = ctypes.CFUNCTYPE(ctypes.c_short, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+                        fn_d1 = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
                         fn_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
                         fn_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
                         cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
@@ -2636,8 +2863,11 @@ class MacEventTap:
                         cls_nsevent = objc.objc_getClass(b"NSEvent")
                         sel_with_cg = objc.sel_registerName(b"eventWithCGEvent:")
                         sel_subtype = objc.sel_registerName(b"subtype")
+                        sel_data1 = objc.sel_registerName(b"data1")
                         ns_ev = fn_ev(cls_nsevent, sel_with_cg, event) if cls_nsevent else None
                         subtype = int(fn_sub(ns_ev, sel_subtype)) if ns_ev else 8
+                        if ns_ev and subtype == 8:
+                            data1 = int(fn_d1(ns_ev, sel_data1))
                     except Exception:
                         subtype = 8
                     finally:
@@ -2647,7 +2877,9 @@ class MacEventTap:
                             except Exception:
                                 pass
                     if subtype == 8:
-                        self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
+                        key_state = (data1 >> 8) & 0xFF
+                        if key_state in (0, 0x0A):
+                            self._block_q.put(("KEYBOARD_TRAP_BLOCKED", "Media/power key blocked", ""))
                         return None
                     return event
                 if etype in (
@@ -2667,11 +2899,34 @@ class MacEventTap:
                         gesture_warn_ts["ts"] = now_g
                         self._block_q.put(("TAB_SWITCH_ATTEMPT", "Trackpad swipe gesture blocked", "Warning: Trackpad swipe switching is prohibited during the exam."))
                     return None
+                if etype == self.EVENT_FLAGS_CHANGED:
+                    code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
+                    flags = int(cg.CGEventGetFlags(event))
+                    if code in (63, 179):
+                        is_down = bool(flags & MAC_FN)
+                        if is_down and not fn_flag_state["down"]:
+                            fn_flag_state["down"] = True
+                        elif not is_down:
+                            fn_flag_state["down"] = False
+                        return None
+                    return event
+                if etype == self.EVENT_KEY_UP:
+                    code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
+                    if code in swallowed_keycodes:
+                        swallowed_keycodes.discard(code)
+                        return None
+                    return event
                 if etype == self.EVENT_KEY_DOWN:
                     code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
-                    res = mac_key_policy(code, int(cg.CGEventGetFlags(event)), self.is_browser_fg())
+                    if bool(cg.CGEventGetIntegerValueField(event, autorepeat_field)):
+                        if code in swallowed_keycodes:
+                            return None
+                    flags = int(cg.CGEventGetFlags(event))
+                    res = mac_key_policy(code, flags, _cached_browser_fg(time.monotonic()), _event_char(event))
                     if res:
-                        self._block_q.put(res)
+                        swallowed_keycodes.add(code)
+                        if not bool(cg.CGEventGetIntegerValueField(event, autorepeat_field)):
+                            self._block_q.put(res)
                         return None
             except Exception:
                 pass
@@ -2682,6 +2937,8 @@ class MacEventTap:
         self._cb = callback_t(tap_cb)
         base_mask = (
             (1 << self.EVENT_KEY_DOWN)
+            | (1 << self.EVENT_KEY_UP)
+            | (1 << self.EVENT_FLAGS_CHANGED)
             | (1 << self.EVENT_SYSTEM_DEFINED)
             | (1 << self.EVENT_LEFT_MOUSE_DOWN)
             | (1 << self.EVENT_LEFT_MOUSE_UP)
@@ -2690,6 +2947,8 @@ class MacEventTap:
             | (1 << self.EVENT_MOUSE_MOVED)
             | (1 << self.EVENT_LEFT_MOUSE_DRAGGED)
             | (1 << self.EVENT_RIGHT_MOUSE_DRAGGED)
+            | (1 << self.EVENT_OTHER_MOUSE_DOWN)
+            | (1 << self.EVENT_OTHER_MOUSE_UP)
         )
         gesture_mask = base_mask | (1 << self.EVENT_SWIPE) | (1 << self.EVENT_MAGNIFY)
         extended_gesture_mask = (
@@ -2697,8 +2956,6 @@ class MacEventTap:
             | (1 << self.EVENT_ROTATE)
             | (1 << self.EVENT_BEGIN_GESTURE)
             | (1 << self.EVENT_END_GESTURE)
-            | (1 << self.EVENT_OTHER_MOUSE_DOWN)
-            | (1 << self.EVENT_OTHER_MOUSE_UP)
             | (1 << self.EVENT_GESTURE)
             | (1 << self.EVENT_SMART_MAGNIFY)
             | (1 << self.EVENT_QUICK_LOOK)
@@ -2738,6 +2995,8 @@ class MacEventTap:
         default_mode = ctypes.c_void_p.in_dll(cf, "kCFRunLoopDefaultMode")
         try:
             while running():
+                if self._tap and not cg.CGEventTapIsEnabled(self._tap):
+                    cg.CGEventTapEnable(self._tap, True)
                 cf.CFRunLoopRunInMode(default_mode, 0.5, False)
         finally:
             self.close()
@@ -3138,7 +3397,10 @@ def _make_watchdog_class():
             warn_text = res[2] if len(res) > 2 else ""
             if IS_MAC and (
                 res[0] == "TAB_SWITCH_ATTEMPT"
-                or any(tok in (warn_text or "").lower() for tok in ("switch", "desktop", "hiding or closing", "quitting", "full screen"))
+                or any(
+                    tok in (warn_text or "").lower()
+                    for tok in ("switch", "desktop", "hiding or closing", "quitting", "full screen", "tiling", "window controls", "force quit", "search/switching")
+                )
             ):
                 self.clear_clipboard_async()
                 self._record_mac_switch_strike("shortcut", res[1], process="keyboard", event_type=res[0])
@@ -3476,79 +3738,98 @@ def _make_watchdog_class():
             return False
 
         def _close_blacklisted_browser_windows(self) -> None:
-            """Close extra Chrome windows outside the designated exam kiosk window."""
+            """Close extra Chrome windows/tabs outside the designated exam kiosk window."""
             if IS_MAC:
                 if not self._mac_fg_armed():
                     return
                 now = time.monotonic()
-                if now - getattr(self, "_last_chrome_win_check_ts", 0.0) < 2.5:
+                if now - getattr(self, "_last_chrome_win_check_ts", 0.0) < 1.2:
                     return
                 self._last_chrome_win_check_ts = now
+                # 1. Close extra Chrome windows directly via Accessibility (works even when Automation -1743 is denied)
+                ax_closed = _mac_ax_cleanup_chrome_windows(self._kiosk_chrome_pid, self._server_host)
+                if ax_closed > 0:
+                    self._record_mac_switch_strike(
+                        "extra_window",
+                        f"Closed {ax_closed} unauthorized Chrome window(s)",
+                        process="google chrome",
+                        event_type="TAB_SWITCH_ATTEMPT",
+                    )
                 srv_host = (self._server_host or "").split(":")[0].replace('"', "")
                 script = f'''
                 set closedTitle to ""
-                tell application "System Events"
-                    if exists (processes where name is "Google Chrome") then
-                        tell application "Google Chrome"
-                            set winList to every window
-                            repeat with w in winList
-                                set wt to ""
-                                set wu to ""
-                                try
-                                    set wt to (title of w) as text
-                                end try
-                                try
-                                    set wu to (URL of active tab of w) as text
-                                end try
-                                set isExam to false
-                                if wt contains "chatgpt" or wt contains "claude" or wt contains "perplexity" or wt contains "copilot" or wt contains "gemini" or wt contains "devtools" then
-                                    set isExam to false
-                                else if wt is "" or wt is "Untitled" or wt contains "Loading" then
-                                    set isExam to true
-                                else if wt contains "UAI Lab" or wt contains "Lab Examinations" or wt contains "Student Portal" or wt contains "Lockdown" then
-                                    set isExam to true
-                                else if "{srv_host}" is not "" and wu contains "{srv_host}" then
-                                    set isExam to true
-                                end if
-                                if not isExam then
-                                    set closedTitle to wt
-                                    close w
-                                else
-                                    try
-                                        set tc to count of tabs of w
-                                        if tc > 1 then
-                                            set keepIdx to 1
-                                            if "{srv_host}" is not "" then
-                                                repeat with i from 1 to tc
-                                                    set tu to ""
-                                                    try
-                                                        set tu to (URL of tab i of w) as text
-                                                    end try
-                                                    if tu contains "{srv_host}" then
-                                                        set keepIdx to i
-                                                        exit repeat
-                                                    end if
-                                                end repeat
+                tell application "Google Chrome"
+                    set winList to every window
+                    repeat with w in winList
+                        set wt to ""
+                        set wu to ""
+                        try
+                            set wt to (title of w) as text
+                        end try
+                        try
+                            set wu to (URL of active tab of w) as text
+                        end try
+                        set isExam to false
+                        if wt contains "chatgpt" or wt contains "claude" or wt contains "perplexity" or wt contains "copilot" or wt contains "gemini" or wt contains "devtools" or wu starts with "data:" then
+                            set isExam to false
+                        else if "{srv_host}" is not "" and wu contains "{srv_host}" then
+                            set isExam to true
+                        else if wt contains "UAI Lab" or wt contains "Lab Examinations" or wt contains "Student Portal" or wt contains "Lockdown" then
+                            set isExam to true
+                        else if wt contains "Loading" and "{srv_host}" is "" then
+                            set isExam to true
+                        end if
+                        if not isExam then
+                            set closedTitle to wt
+                            if closedTitle is "" then set closedTitle to "extra-window"
+                            close w
+                        else
+                            try
+                                set tc to count of tabs of w
+                                if tc > 1 then
+                                    set keepIdx to 1
+                                    if "{srv_host}" is not "" then
+                                        repeat with i from 1 to tc
+                                            set tu to ""
+                                            try
+                                                set tu to (URL of tab i of w) as text
+                                            end try
+                                            if tu contains "{srv_host}" then
+                                                set keepIdx to i
+                                                exit repeat
                                             end if
-                                            repeat with i from tc to 1 by -1
-                                                if i is not keepIdx then
-                                                    set closedTitle to "extra-tab"
-                                                    close tab i of w
-                                                end if
-                                            end repeat
+                                        end repeat
+                                    end if
+                                    repeat with i from tc to 1 by -1
+                                        if i is not keepIdx then
+                                            set closedTitle to "extra-tab"
+                                            close tab i of w
                                         end if
-                                    end try
+                                    end repeat
                                 end if
-                            end repeat
-                        end tell
-                    end if
+                            end try
+                        end if
+                    end repeat
                 end tell
                 return closedTitle
                 '''
-                rc, out = _run(["osascript", "-e", script], timeout=3, as_user=True)
-                if rc == 0 and out.strip():
-                    self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window: {out.strip()[:60]}", throttle_s=5, process="google chrome")
-                    self._speak("Secondary browser window closed.")
+                try:
+                    r_osa = subprocess.run(
+                        _wrap_as_user_cmd(["osascript", "-e", script]),
+                        capture_output=True, text=True, timeout=3,
+                    )
+                    rc, out, err = r_osa.returncode, (r_osa.stdout or "").strip(), (r_osa.stderr or "").strip()
+                except Exception:
+                    rc, out, err = 1, "", ""
+                if rc == 0 and out:
+                    self._record_mac_switch_strike(
+                        "extra_tab",
+                        f"Closed unauthorized browser tab/window: {out[:60]}",
+                        process="google chrome",
+                        event_type="TAB_SWITCH_ATTEMPT",
+                    )
+                elif rc != 0 and ("-1743" in err or "not authorized" in err.lower()):
+                    self.report("AUTOMATION_PERMISSION_DENIED", "macOS Automation permission to Google Chrome denied (-1743); using AXUIElement fallback", throttle_s=120, process="google chrome")
             elif self._fg_supported:
                 _rc, ids = _run(["xdotool", "search", "--onlyvisible", "--class", "google-chrome|chrome"], as_user=True)
                 if _rc == 0 and ids.strip():
@@ -3603,7 +3884,7 @@ def _make_watchdog_class():
             low_title = title.lower() if title else ""
             if low_title and matches_blacklisted_title(low_title) and not self._is_exam_title(title):
                 if IS_MAC:
-                    _run(["osascript", "-e", 'tell application "System Events" to set frontProc to name of first application process whose frontmost is true\ntell application frontProc to close front window'], timeout=3)
+                    _run(["osascript", "-e", 'tell application "System Events" to set frontProc to name of first application process whose frontmost is true\ntell application frontProc to close front window'], timeout=3, as_user=True)
                 elif self._fg_supported:
                     _rc, wid = _run(["xdotool", "getwindowfocus"], as_user=True)
                     if wid.strip().isdigit():
@@ -3616,7 +3897,7 @@ def _make_watchdog_class():
             if name in EXAM_BROWSERS:
                 if title and not self._is_exam_title(title):
                     if IS_MAC:
-                        _run(["osascript", "-e", 'tell application "Google Chrome" to close active window'], timeout=3)
+                        _run(["osascript", "-e", 'tell application "Google Chrome" to close active window'], timeout=3, as_user=True)
                     elif self._fg_supported:
                         _rc, wid = _run(["xdotool", "getwindowfocus"], as_user=True)
                         if wid.strip().isdigit():
@@ -3627,7 +3908,7 @@ def _make_watchdog_class():
                 else:
                     self._cancel_speech("focus")
                 return
-            if name in FOREGROUND_OK:
+            if name in FOREGROUND_OK and (not IS_MAC or name in ("loginwindow", "securityagent", "usernotificationcenter", "coreservicesuiagent", "")):
                 self._cancel_speech("focus")
                 return
             if IS_MAC:
@@ -3672,7 +3953,8 @@ def _make_watchdog_class():
                 try:
                     if IS_MAC:
                         bid = _mac_frontmost_bundle_id()
-                        if bid == "com.google.Chrome":
+                        bid_low = bid.lower()
+                        if bid_low == "com.google.chrome":
                             self._fg_name = "google chrome"
                             if not self._mac_browser_seen and _mac_chrome_window_visible() is not False:
                                 self._mac_browser_seen = True
@@ -3701,20 +3983,31 @@ def _make_watchdog_class():
                                         process="com.google.Chrome",
                                         event_type="WINDOW_MINIMIZED",
                                     )
+                                elif _mac_chrome_window_count() > 1:
+                                    _mac_ax_cleanup_chrome_windows(self._kiosk_chrome_pid, self._server_host)
+                                    _call_mac_instant_activate(self._kiosk_chrome_pid)
+                                    self.clear_clipboard_async()
+                                    self._record_mac_switch_strike(
+                                        "extra_window",
+                                        "Secondary Chrome window blocked; snapped back to exam window",
+                                        process="com.google.Chrome",
+                                        event_type="TAB_SWITCH_ATTEMPT",
+                                    )
                                 else:
                                     self._cancel_speech("focus")
-                        elif bid:
-                            if self._mac_browser_seen:
-                                self._fg_name = bid.lower()
-                            if bid not in _MAC_SAFE_OVERLAY_BUNDLES and self._mac_fg_armed():
+                        elif bid_low not in ("com.apple.loginwindow", "com.apple.securityagent", "com.apple.usernotificationcenter", "com.apple.coreservicesuiagent"):
+                            if bid and self._mac_browser_seen:
+                                self._fg_name = bid_low
+                            if self._mac_fg_armed():
                                 _call_mac_instant_activate(self._kiosk_chrome_pid)
                                 self._mac_force_activate_async()
                                 self.clear_clipboard_async()
-                                self._record_mac_switch_strike(
-                                    "app_switch",
-                                    f"Window/tab switch blocked; snapped back to Chrome ({bid})",
-                                    process=bid,
-                                )
+                                if bid:
+                                    self._record_mac_switch_strike(
+                                        "app_switch",
+                                        f"Window/tab switch blocked; snapped back to Chrome ({bid})",
+                                        process=bid,
+                                    )
                         time.sleep(0.002)
                         continue
                     elif self._fg_supported:
@@ -3847,6 +4140,17 @@ def _make_watchdog_class():
                     remote = detect_remote_session()
                     if remote:
                         self.report("REMOTE_SESSION_DETECTED", f"Running inside a remote session: {remote}", throttle_s=60)
+                    if IS_MAC and (tick == 1 or tick % 4 == 0):
+                        try:
+                            as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+                            as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
+                            if not as_lib.AXIsProcessTrusted():
+                                self.report("ACCESSIBILITY_REVOKED", "macOS Accessibility permission was revoked during the exam; closing kiosk.", throttle_s=30)
+                                self._flush_final()
+                                self.running = False
+                                break
+                        except Exception:
+                            pass
                     if tick == 1 or tick % 20 == 0:
                         vcam_label, vcam_active = detect_virtual_camera_status()
                         if vcam_label:
@@ -3858,17 +4162,6 @@ def _make_watchdog_class():
                         hosts_tamper = detect_hosts_tampering(self._server_host)
                         if hosts_tamper:
                             self.report("HOSTS_FILE_TAMPERED", hosts_tamper, throttle_s=120)
-                        if IS_MAC:
-                            try:
-                                as_lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
-                                as_lib.AXIsProcessTrusted.restype = ctypes.c_bool
-                                if not as_lib.AXIsProcessTrusted():
-                                    self.report("ACCESSIBILITY_REVOKED", "macOS Accessibility permission was revoked during the exam; closing kiosk.", throttle_s=30)
-                                    self._flush_final()
-                                    self.running = False
-                                    break
-                            except Exception:
-                                pass
                     procs = process_snapshot()
                     self._scan_processes(procs)
                     if IS_MAC and any(n.lower() in ("screensharingd", "screensharingagent", "ardagent", "applevncserver") for _p, _pp, n, _x in procs):
@@ -4055,6 +4348,12 @@ def _make_watchdog_class():
                     rc_sm, val_sm = _run(["defaults", "read", "com.apple.WindowManager", wmk], as_user=True)
                     self._dock_saved[f"wm:{wmk}"] = val_sm if rc_sm == 0 else None
                     _run(["defaults", "write", "com.apple.WindowManager", wmk, "-bool", "false"], as_user=True)
+
+                # Disable Globe/Fn key emoji/input-source/dictation trigger in HIToolbox
+                for hkey, htype, hval in (("AppleFnUsageType", "-int", "0"), ("AppleDictationAutoEnable", "-bool", "false")):
+                    rc_ht, val_ht = _run(["defaults", "read", "com.apple.HIToolbox", hkey], as_user=True)
+                    self._dock_saved[f"hitoolbox:{hkey}"] = val_ht if rc_ht == 0 else None
+                    _run(["defaults", "write", "com.apple.HIToolbox", hkey, htype, hval], as_user=True)
 
                 # 4. Losslessly backup and disable Spaces/Mission Control keyboard/gesture symbolic hotkeys
                 try:
@@ -4483,6 +4782,13 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                     rc, _ = _run(["defaults", "write", "com.apple.WindowManager", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
                     if rc != 0:
                         ok = False
+            elif prefix == "hitoolbox":
+                if v is None:
+                    _run(["defaults", "delete", "com.apple.HIToolbox", k], as_user=True)
+                elif k == "AppleDictationAutoEnable":
+                    _run(["defaults", "write", "com.apple.HIToolbox", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
+                else:
+                    _run(["defaults", "write", "com.apple.HIToolbox", k, "-int", str(v)], as_user=True)
         _mac_reload_trackpad_and_dock()
     elif IS_LINUX:
         for entry, v in saved.items():
@@ -4543,9 +4849,17 @@ def restore_posix_dock_state(state_dir: str) -> bool:
             if IS_MAC and bdata.get("controller_power") == 1:
                 if _euid() == 0:
                     _run(["defaults", "write", "/Library/Preferences/com.apple.Bluetooth", "ControllerPowerState", "-int", "1"])
+                    _run(
+                        [
+                            "osascript", "-l", "JavaScript", "-e",
+                            'ObjC.import("IOBluetooth");ObjC.bindFunction("IOBluetoothPreferenceSetControllerPowerState",["void",["int"]]);$.IOBluetoothPreferenceSetControllerPowerState(1);',
+                        ],
+                        as_user=True,
+                    )
                     if _have("blueutil"):
                         _run(["blueutil", "-p", "1"], as_user=True)
-                _mac_bluetooth_power_set(1)
+                else:
+                    _mac_bluetooth_power_set(1)
             os.unlink(bt_file)
         except Exception:
             pass

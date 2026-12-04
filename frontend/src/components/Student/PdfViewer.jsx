@@ -209,7 +209,7 @@ export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
         ) : blobUrl ? (
           <iframe
             key={`${filePath}-${reloadKey}`}
-            src={`${blobUrl}#toolbar=1&navpanes=1&scrollbar=1`}
+            src={`${blobUrl}#toolbar=0&navpanes=0&scrollbar=1`}
             title={`PDF Preview: ${fileName}`}
             style={{
               width: '100%',

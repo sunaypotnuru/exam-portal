@@ -633,8 +633,8 @@ _launch_chrome() {
             --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
             --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
             --autoplay-policy=no-user-gesture-required $MEDIA_ORIGIN_FLAG --use-fake-ui-for-media-stream \
-            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,CalculateNativeWinOcclusion,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
-            --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
+            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,CalculateNativeWinOcclusion,TabSearch,DownloadBubble,DownloadBubbleV2,SideBySide,TabOrganization,HistoryEmbeddings,ProductSpecifications,Glic,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
+            --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-background-mode \
             --disable-component-update $EXTRA_FLAGS >/dev/null 2>&1 &
     else
         # shellcheck disable=SC2086
@@ -642,21 +642,12 @@ _launch_chrome() {
             --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
             --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
             --autoplay-policy=no-user-gesture-required $MEDIA_ORIGIN_FLAG --use-fake-ui-for-media-stream \
-            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
-            --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
+            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,TabSearch,DownloadBubble,DownloadBubbleV2,SideBySide,TabOrganization,HistoryEmbeddings,ProductSpecifications,Glic,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
+            --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking --disable-background-mode \
             --disable-component-update $EXTRA_FLAGS "$KIOSK_URL" >/dev/null 2>&1 &
     fi
     BROWSER_PID=$!
 }
-
-PRELAUNCHED_BROWSER=0
-if [ "$PLATFORM" = "macos" ]; then
-    echo "[KIOSK] Launching locked examination display..."
-    STARTED="$(date +%s)"
-    _launch_chrome
-    PRELAUNCHED_BROWSER=1
-    sleep 2
-fi
 
 echo "[AGENT] Initializing proctoring agent and keyboard lock..."
 CA_ARGS=()
@@ -686,7 +677,7 @@ if [ "$PLATFORM" = "linux" ]; then
             "$PY" "$AGENT" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} </dev/null >"$STATE_DIR/agent.log" 2>&1 &
     fi
 else
-    # Run the macOS agent inside the active user's Aqua session so Accessibility & EventTap match Terminal/user TCC even if launcher used sudo.
+    # Start MacEventTap + Dock lock BEFORE launching Chrome so no unguarded startup window exists.
     if [ -n "$AGENT_BIN" ]; then
         run_as_user env "HOME=${REAL_HOME}" "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
             "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} \
@@ -698,10 +689,20 @@ else
     fi
 fi
 AGENT_PID=$!
-sleep 3
+sleep 2
 if ! kill -0 "$AGENT_PID" 2>/dev/null; then
     echo "[ERROR] The security agent exited immediately:"; tail -n 15 "$STATE_DIR/agent.log" 2>/dev/null
     fail "The security agent could not start. Call the invigilator."
+fi
+
+PRELAUNCHED_BROWSER=0
+if [ "$PLATFORM" = "macos" ]; then
+    pkill -9 -ix "Google Chrome" >/dev/null 2>&1 || true
+    echo "[KIOSK] Launching locked examination display..."
+    STARTED="$(date +%s)"
+    _launch_chrome
+    PRELAUNCHED_BROWSER=1
+    sleep 1
 fi
 
 EXAM_LAUNCHED=1

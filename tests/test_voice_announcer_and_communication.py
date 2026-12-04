@@ -619,6 +619,8 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     assert "{ text, chimeFreq, issueKey }" in voice_js
     assert "if (!MAC && (e.key === 'Meta' || e.metaKey))" in proctor_hook
     assert "'F13', 'F14', 'F15', 'F16', 'F17', 'F18', 'F19', 'F20'" in proctor_hook
+    assert "{ strikes, force_lock: true }" in proctor_hook
+    assert "if (MAC) {\n          handleMacSwitchEscalation('Exam tab hidden on macOS');" in proctor_hook
 
 
 

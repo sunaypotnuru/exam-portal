@@ -58,19 +58,37 @@ export default function StudentApp() {
     }
     const blockPreExamDevTools = (e) => {
       const k = (e.key || '').toLowerCase();
+      const inKiosk = typeof window !== 'undefined' && (window.location.search.includes('kiosk=1') || sessionStorage.getItem('uai_kiosk') === '1');
       if (
         e.key === 'F12' ||
         ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c', 'k', 'e'].includes(k)) ||
-        ((e.ctrlKey || e.metaKey) && e.altKey && ['i', 'j', 'c'].includes(k))
+        ((e.ctrlKey || e.metaKey) && e.altKey && ['i', 'j', 'c'].includes(k)) ||
+        (inKiosk && (
+          (e.ctrlKey && ['Tab', 'PageUp', 'PageDown'].includes(e.key)) ||
+          ((e.ctrlKey || e.metaKey) && ['t', 'n', 'w', 'l', 'q', 'h', 'm', 'y', '[', ']', '`'].includes(k)) ||
+          ((e.ctrlKey || e.metaKey) && /^[0-9]$/.test(k))
+        ))
       ) {
         e.preventDefault();
         e.stopPropagation();
       }
     };
+    const blockPreExamLink = (e) => {
+      const inKiosk = typeof window !== 'undefined' && (window.location.search.includes('kiosk=1') || sessionStorage.getItem('uai_kiosk') === '1');
+      const a = e.target?.closest?.('a, area');
+      if (inKiosk && a && (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1 || (a.getAttribute('target') || '').toLowerCase() === '_blank')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
     window.addEventListener('keydown', blockPreExamDevTools, true);
+    window.addEventListener('click', blockPreExamLink, true);
+    window.addEventListener('auxclick', blockPreExamLink, true);
     return () => {
       alive = false;
       window.removeEventListener('keydown', blockPreExamDevTools, true);
+      window.removeEventListener('click', blockPreExamLink, true);
+      window.removeEventListener('auxclick', blockPreExamLink, true);
     };
   }, []);
 

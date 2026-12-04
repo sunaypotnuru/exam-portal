@@ -1856,4 +1856,64 @@ def test_macos_sequoia_fn_tiling_vcam_symhotkeys_and_x86_abi(tmp_path):
     assert "Local Network and enable Google Chrome" in api_js
 
 
+def test_macos_deep_tab_switch_layout_ax_and_restore_hardening():
+    """Verify hardware Mission Control/Spotlight keys, non-QWERTY char policy, Cmd+Shift+S/Cmd+[/], AXUIElement fallback, and standalone restore_workstation.sh fallbacks."""
+    M = px.MAC
+    CMD, CTRL, SHIFT = px.MAC_CMD, px.MAC_CTRL, px.MAC_SHIFT
+
+    # Hardware top-row media-mode keys & Cmd+[/]/./ISO_SECTION/Cmd+Shift+S blocked
+    for code, flags in (
+        (M["HW_MISSION_CONTROL"], 0),
+        (M["HW_LAUNCHPAD"], 0),
+        (M["HW_SPOTLIGHT"], 0),
+        (M["HW_DICTATION"], 0),
+        (M["HW_GLOBE"], 0),
+        (M["LBRACKET"], CMD),
+        (M["RBRACKET"], CMD),
+        (M["PERIOD"], CMD),
+        (M["ISO_SECTION"], CMD),
+        (M["S"], CMD | SHIFT),
+        (M["KEYPAD_1"], CMD),
+        (M["KEYPAD_2"], CTRL),
+    ):
+        assert px.mac_key_policy(code, flags, browser_fg=True) is not None, (code, flags)
+
+    # Non-QWERTY layout-independent character blocking (e.g., AZERTY Cmd+Q at ANSI keycode 0 'A', Dvorak Cmd+W at ',')
+    assert px.mac_key_policy(M["A"], CMD, browser_fg=True, char="q") is not None
+    assert px.mac_key_policy(M["COMMA"], CMD, browser_fg=True, char="w") is not None
+    assert px.mac_key_policy(M["B"], CMD, browser_fg=True, char="v") is not None
+    assert px.mac_key_policy(M["X"], CTRL, browser_fg=True, char="c") is None
+
+    # Browser policy locks downloads bubble, file-picker, notifications, tab compare, and NewTabPageLocation
+    pol = px.build_browser_policy("http://192.168.1.50:8080")
+    assert pol["AllowFileSelectionDialogs"] is False
+    assert pol["DownloadBubbleEnabled"] is False
+    assert pol["DefaultNotificationsSetting"] == 2
+    assert pol["TabCompareSettings"] == 2
+    assert pol["NewTabPageLocation"] == "http://192.168.1.50:8080"
+
+    # Source invariants: FlagsChanged, autorepeat, AXUIElement, HIToolbox, same-PID tab escalation, and standalone JXA restore
+    posix_src = (PROJECT_ROOT / "client_agent" / "proctor_agent_posix.py").read_text(encoding="utf-8")
+    assert "EVENT_FLAGS_CHANGED" in posix_src
+    assert "CGEventTapIsEnabled" in posix_src
+    assert "CGEventKeyboardGetUnicodeString" in posix_src
+    assert "_mac_ax_cleanup_chrome_windows" in posix_src
+    assert "AUTOMATION_PERMISSION_DENIED" in posix_src
+    assert "com.apple.HIToolbox" in posix_src
+
+    hook_src = (PROJECT_ROOT / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
+    assert "BroadcastChannel('uai_exam_kiosk')" in hook_src
+    assert "window.addEventListener('click', onClickTrap, true)" in hook_src
+    assert "window.addEventListener('auxclick', onAuxClick, true)" in hook_src
+    assert "window.addEventListener('pagehide', onPageHide)" in hook_src
+
+    restore_sh = (PROJECT_ROOT / "restore_workstation.sh").read_text(encoding="utf-8")
+    assert "-int 2" not in restore_sh
+    assert "IOBluetoothPreferenceSetControllerPowerState" in restore_sh
+    assert "NSDistributedNotificationCenter" in restore_sh
+    assert "com.apple.symbolichotkeys" in restore_sh
+    assert "autohide-delay" in restore_sh
+
+
+
 

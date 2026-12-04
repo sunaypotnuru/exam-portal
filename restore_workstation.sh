@@ -43,9 +43,9 @@ run_as_user() {
             local uid
             uid="$(id -u "$REAL_USER" 2>/dev/null)"
             if [ -n "$uid" ] && command -v launchctl >/dev/null 2>&1; then
-                launchctl asuser "$uid" sudo -u "$REAL_USER" "$@"
+                launchctl asuser "$uid" sudo -H -u "$REAL_USER" env "HOME=$REAL_HOME" "$@"
             else
-                sudo -u "$REAL_USER" "$@"
+                sudo -H -u "$REAL_USER" env "HOME=$REAL_HOME" "$@"
             fi
         else
             local -a env_args=()
@@ -79,7 +79,14 @@ pkill -f -- "--user-data-dir=$REAL_HOME/.uai_exam/kiosk_profile" >/dev/null 2>&1
 for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py" "exam_proctor_agent"; do
     sudo pkill -TERM -f "$agent_script" >/dev/null 2>&1
 done
-sleep 8
+_wait_i=0
+while [ "$_wait_i" -lt 32 ]; do
+    if ! pgrep -f "(exam_proctor_agent|[Pp]ython[0-9.]*[[:space:]]+.*(proctor_agent|cross_platform_agent)\.py)" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.25
+    _wait_i=$((_wait_i + 1))
+done
 for agent_script in "proctor_agent.py" "proctor_agent_posix.py" "cross_platform_agent.py" "exam_proctor_agent"; do
     sudo pkill -KILL -f "$agent_script" >/dev/null 2>&1
 done
@@ -95,12 +102,20 @@ HAS_DOCK_SNAPSHOT=0
 POLICY_RESTORE_RAN=0
 POLICY_RESTORE_RC=1
 
+_run_as_root_preserving_user() {
+    if [ "$(id -u)" -eq 0 ]; then
+        env "SUDO_USER=$REAL_USER" "$@"
+    else
+        sudo env "SUDO_USER=$REAL_USER" "$@"
+    fi
+}
+
 if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ -f "$VOL_STATE_FILE" ] || [ -f "$POLICY_STATE_FILE" ] || [ -f "$BT_STATE_FILE" ]; then
-    for bin in "$REAL_HOME/.uai_exam/agent/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent_macos" "$(dirname "$0")/exam_proctor_agent_linux"; do
+    for bin in "$REAL_HOME/.uai_exam/agent/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent_macos" "$(dirname "$0")/exam_proctor_agent_linux" "$(dirname "$0")/client_agent/dist/exam_proctor_agent_macos" "$(dirname "$0")/client_agent/dist/exam_proctor_agent_linux"; do
         [ "$OS_NAME" = "Darwin" ] && [ -e "$bin" ] && xattr -d com.apple.quarantine "$bin" >/dev/null 2>&1 || true
         if [ -x "$bin" ] && "$bin" --help >/dev/null 2>&1; then
             POLICY_RESTORE_RAN=1
-            sudo "$bin" --policy restore --server "http://localhost" --state-dir "$REAL_HOME/.uai_exam" >/dev/null 2>&1
+            _run_as_root_preserving_user "$bin" --policy restore --server "http://localhost" --state-dir "$REAL_HOME/.uai_exam" >/dev/null 2>&1
             POLICY_RESTORE_RC=$?
             break
         fi
@@ -122,9 +137,9 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ -f "$VOL_STATE_FILE" ] || [ -f "$POLICY_S
         fi
         if [ -n "$PY_RESTORE" ]; then
             for py_agent in "$REAL_HOME/.uai_exam/agent/proctor_agent.py" "$(dirname "$0")/proctor_agent.py" "$(dirname "$0")/client_agent/proctor_agent.py"; do
-                if [ -f "$py_agent" ]; then
+                if [ -f "$py_agent" ] && [ -f "$(dirname "$py_agent")/proctor_agent_posix.py" ]; then
                     POLICY_RESTORE_RAN=1
-                    sudo env PYTHONDONTWRITEBYTECODE=1 "$PY_RESTORE" "$py_agent" --policy restore --server "http://localhost" --state-dir "$REAL_HOME/.uai_exam" >/dev/null 2>&1
+                    _run_as_root_preserving_user env PYTHONDONTWRITEBYTECODE=1 "$PY_RESTORE" "$py_agent" --policy restore --server "http://localhost" --state-dir "$REAL_HOME/.uai_exam" >/dev/null 2>&1
                     POLICY_RESTORE_RC=$?
                     break
                 fi
@@ -146,9 +161,29 @@ if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ]; then
     fi
 fi
 
+_mac_reload_prefs() {
+    sleep 0.2
+    killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
+    sleep 0.35
+    killall -u "$REAL_USER" Dock >/dev/null 2>&1 || true
+    sleep 0.35
+    if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
+        run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
+    fi
+    # Native JXA DistributedNotificationCenter broadcast (requires zero Homebrew/Python)
+    run_as_user osascript -l JavaScript -e '
+        ObjC.import("Foundation");
+        var dc = $.NSDistributedNotificationCenter.defaultCenter;
+        ["AppleMultitouchTrackpadPrefsChanged","com.apple.MultitouchSupport.prefsChanged","com.apple.trackpad.prefsChanged","AppleEnableSwipeNavigateWithScrollsChanged"].forEach(function(n){
+            dc.postNotificationNameObjectUserInfoDeliverImmediately($(n), null, null, true);
+        });
+    ' >/dev/null 2>&1 || true
+}
+
 # Fallback defaults/gsettings/xinput reset runs ONLY if a dock_state.json snapshot still exists and agent restore failed or was unavailable
 if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
+        run_as_user defaults write com.apple.dock autohide -bool false >/dev/null 2>&1 || true
         run_as_user defaults write com.apple.dock mcx-expose-disabled -bool false >/dev/null 2>&1 || true
         run_as_user defaults write com.apple.dock showMissionControlGestureEnabled -bool true >/dev/null 2>&1 || true
         run_as_user defaults write com.apple.dock showAppExposeGestureEnabled -bool true >/dev/null 2>&1 || true
@@ -163,6 +198,8 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             run_as_user defaults write com.apple.WindowManager "$wm_key" -bool true >/dev/null 2>&1 || true
             run_as_user defaults delete com.apple.WindowManager "$wm_key" >/dev/null 2>&1 || true
         done
+        run_as_user defaults delete com.apple.HIToolbox AppleFnUsageType >/dev/null 2>&1 || true
+        run_as_user defaults delete com.apple.HIToolbox AppleDictationAutoEnable >/dev/null 2>&1 || true
         for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
             for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
                        TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
@@ -186,14 +223,22 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             run_as_user defaults write com.google.Chrome "$gkey" -bool true >/dev/null 2>&1 || true
             run_as_user defaults delete com.google.Chrome "$gkey" >/dev/null 2>&1 || true
         done
-        sleep 0.2
-        killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
-        sleep 0.35
-        killall -u "$REAL_USER" Dock >/dev/null 2>&1 || true
-        sleep 0.35
-        if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
-            run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
+        # Restore symbolichotkeys from saved snapshot via JXA when Python/agent binary was unavailable
+        _tmp_sym="/tmp/uai_sym_restore_$$.plist"
+        if run_as_user osascript -l JavaScript -e "
+            ObjC.import('Foundation');
+            var raw = $.NSString.stringWithContentsOfFileEncodingError('$DOCK_STATE_FILE', $.NSUTF8StringEncoding, null);
+            if (raw) {
+                var data = JSON.parse(ObjC.unwrap(raw));
+                var xml = data['symhotkeys:xml'];
+                if (xml) { $(xml).writeToFileAtomicallyEncodingError('$_tmp_sym', true, $.NSUTF8StringEncoding, null); 'OK'; }
+            }
+        " 2>/dev/null | grep -q OK && [ -f "$_tmp_sym" ]; then
+            chmod 644 "$_tmp_sym" >/dev/null 2>&1 || true
+            run_as_user defaults import com.apple.symbolichotkeys "$_tmp_sym" >/dev/null 2>&1 || true
+            rm -f "$_tmp_sym" >/dev/null 2>&1 || true
         fi
+        _mac_reload_prefs
     else
         if command -v gsettings >/dev/null 2>&1; then
             run_as_user gsettings reset org.gnome.desktop.peripherals.touchpad send-events >/dev/null 2>&1 || true
@@ -237,6 +282,20 @@ if [ "$OS_NAME" = "Darwin" ]; then
         run_as_user defaults delete com.apple.dock workspaces-auto-swoosh >/dev/null 2>&1 || true
         _NEED_MAC_RELOAD=1
     fi
+    for dgk in showAppExposeGestureEnabled showLaunchpadGestureEnabled showDesktopGestureEnabled; do
+        if [ "$(run_as_user defaults read com.apple.dock "$dgk" 2>/dev/null || echo 1)" = "0" ]; then
+            run_as_user defaults write com.apple.dock "$dgk" -bool true >/dev/null 2>&1 || true
+            run_as_user defaults delete com.apple.dock "$dgk" >/dev/null 2>&1 || true
+            _NEED_MAC_RELOAD=1
+        fi
+    done
+    _ah_delay="$(run_as_user defaults read com.apple.dock autohide-delay 2>/dev/null || echo 0)"
+    if [ -n "$_ah_delay" ] && awk -v v="$_ah_delay" 'BEGIN{exit !(v+0 >= 10)}' 2>/dev/null; then
+        run_as_user defaults write com.apple.dock autohide -bool false >/dev/null 2>&1 || true
+        run_as_user defaults delete com.apple.dock autohide >/dev/null 2>&1 || true
+        run_as_user defaults delete com.apple.dock autohide-delay >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
     for dom in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
         for key in TrackpadThreeFingerHorizSwipeGesture TrackpadFourFingerHorizSwipeGesture \
                    TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
@@ -264,6 +323,10 @@ if [ "$OS_NAME" = "Darwin" ]; then
             fi
         done
     done
+    if [ "$(run_as_user defaults read com.apple.WindowManager GloballyEnabled 2>/dev/null || echo "")" = "0" ]; then
+        run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
     for wm_key in EnableStandardClickToShowDesktop EnableTilingByEdgeDrag EnableTopTilingByEdgeDrag EnableTiledWindowMargins EnableTilingOptionAccelerator; do
         if [ "$(run_as_user defaults read com.apple.WindowManager "$wm_key" 2>/dev/null || echo 1)" = "0" ]; then
             run_as_user defaults write com.apple.WindowManager "$wm_key" -bool true >/dev/null 2>&1 || true
@@ -271,8 +334,18 @@ if [ "$OS_NAME" = "Darwin" ]; then
             _NEED_MAC_RELOAD=1
         fi
     done
+    if [ "$(run_as_user defaults read com.apple.HIToolbox AppleFnUsageType 2>/dev/null || echo "")" = "0" ]; then
+        run_as_user defaults delete com.apple.HIToolbox AppleFnUsageType >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
+    if [ "$(run_as_user defaults read com.apple.HIToolbox AppleDictationAutoEnable 2>/dev/null || echo "")" = "0" ]; then
+        run_as_user defaults delete com.apple.HIToolbox AppleDictationAutoEnable >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
+    fi
     for gkey in AppleEnableSwipeNavigateWithScrolls AppleEnableMouseSwipeNavigateWithScrolls; do
-        if [ "$(run_as_user defaults read -g "$gkey" 2>/dev/null || echo 1)" = "0" ] || [ "$(run_as_user defaults -currentHost read -g "$gkey" 2>/dev/null || echo 1)" = "0" ]; then
+        if [ "$(run_as_user defaults read -g "$gkey" 2>/dev/null || echo 1)" = "0" ] || \
+           [ "$(run_as_user defaults -currentHost read -g "$gkey" 2>/dev/null || echo 1)" = "0" ] || \
+           [ "$(run_as_user defaults read com.google.Chrome "$gkey" 2>/dev/null || echo 1)" = "0" ]; then
             run_as_user defaults write -g "$gkey" -bool true >/dev/null 2>&1 || true
             run_as_user defaults delete -g "$gkey" >/dev/null 2>&1 || true
             run_as_user defaults -currentHost write -g "$gkey" -bool true >/dev/null 2>&1 || true
@@ -282,23 +355,87 @@ if [ "$OS_NAME" = "Darwin" ]; then
             _NEED_MAC_RELOAD=1
         fi
     done
-    if [ "$_NEED_MAC_RELOAD" -eq 1 ]; then
-        sleep 0.2
-        killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
-        sleep 0.35
-        killall -u "$REAL_USER" Dock >/dev/null 2>&1 || true
-        sleep 0.35
-        if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
-            run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
-        fi
-        # Broadcast DistributedNotificationCenter gesture reload so System Settings / WindowServer sync immediately
-        for _py in /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /Library/Frameworks/Python.framework/Versions/3.*/bin/python3; do
-            [ -x "$_py" ] || continue
-            run_as_user "$_py" -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); cf.CFNotificationCenterGetDistributedCenter.restype=ctypes.c_void_p; cf.CFNotificationCenterPostNotification.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_bool]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; dc=cf.CFNotificationCenterGetDistributedCenter(); [cf.CFNotificationCenterPostNotification(dc,cf.CFStringCreateWithCString(None,n,0x08000100),None,None,True) for n in (b'AppleMultitouchTrackpadPrefsChanged',b'com.apple.MultitouchSupport.prefsChanged',b'com.apple.trackpad.prefsChanged',b'AppleEnableSwipeNavigateWithScrollsChanged') if dc]" >/dev/null 2>&1 && break || true
-        done
+    # Re-enable stock AppleSymbolicHotKeys (28..37, 64, 65, 79..82, 160, 184, 190) if left disabled when dock_state.json was lost
+    _sym_repaired="$(run_as_user bash -c 'defaults export com.apple.symbolichotkeys - 2>/dev/null | osascript -l JavaScript -e "
+        ObjC.import(\"Foundation\");
+        var fh = $.NSFileHandle.fileHandleWithStandardInput;
+        var data = fh.readDataToEndOfFile;
+        var p = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(data, 1, null, null);
+        var res = \"\";
+        if (p && p.objectForKey(\"AppleSymbolicHotKeys\")) {
+            var hk = $.NSMutableDictionary.dictionaryWithDictionary(p.objectForKey(\"AppleSymbolicHotKeys\"));
+            var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"160\",\"184\",\"190\"];
+            var ch = false;
+            ids.forEach(function(id){
+                var e = hk.objectForKey(id);
+                if (e && e.objectForKey(\"enabled\") && !ObjC.unwrap(e.objectForKey(\"enabled\"))) {
+                    var me = $.NSMutableDictionary.dictionaryWithDictionary(e);
+                    me.setObjectForKey($.NSNumber.numberWithBool(true), \"enabled\");
+                    hk.setObjectForKey(me, id);
+                    ch = true;
+                }
+            });
+            if (ch) {
+                var mp = $.NSMutableDictionary.dictionaryWithDictionary(p);
+                mp.setObjectForKey(hk, \"AppleSymbolicHotKeys\");
+                var out = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(mp, 100, 0, null);
+                if (out) { out.writeToFileAtomically(\"/tmp/uai_sym_fix.plist\", true); res = \"FIXED\"; }
+            }
+        }
+        res;
+    "' 2>/dev/null || true)"
+    if [ "$_sym_repaired" = "FIXED" ] && [ -f /tmp/uai_sym_fix.plist ]; then
+        chmod 644 /tmp/uai_sym_fix.plist >/dev/null 2>&1 || true
+        run_as_user defaults import com.apple.symbolichotkeys /tmp/uai_sym_fix.plist >/dev/null 2>&1 || true
+        rm -f /tmp/uai_sym_fix.plist >/dev/null 2>&1 || true
+        _NEED_MAC_RELOAD=1
     fi
-    [ "$POLICY_RESTORE_RC" -eq 0 ] || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
-    sudo security remove-trusted-cert -d "$REAL_HOME/.uai_exam/server_ca.crt" >/dev/null 2>&1 || true
+    if [ "$_NEED_MAC_RELOAD" -eq 1 ]; then
+        _mac_reload_prefs
+    fi
+    # Restore audio volume level if saved & Python/agent restore didn't run; otherwise ensure unmuted
+    if [ "$POLICY_RESTORE_RC" -eq 0 ]; then
+        :
+    else
+        if [ -f "$VOL_STATE_FILE" ]; then
+            run_as_user osascript -l JavaScript -e "
+                ObjC.import('Foundation');
+                var raw = $.NSString.stringWithContentsOfFileEncodingError('$VOL_STATE_FILE', $.NSUTF8StringEncoding, null);
+                if (raw) {
+                    var v = JSON.parse(ObjC.unwrap(raw));
+                    var pct = Math.max(0, Math.min(100, Math.round((Number(v.level || 0.5)) * 100)));
+                    var app = Application.currentApplication(); app.includeStandardAdditions = true;
+                    app.setVolume(null, { outputVolume: pct, outputMuted: Boolean(v.muted) });
+                }
+            " >/dev/null 2>&1 || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+        else
+            run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+        fi
+    fi
+    # Restore Bluetooth power in desktop user session (when bt_state.json indicates it was on, or under --force if off)
+    _want_bt=0
+    if [ -f "$BT_STATE_FILE" ]; then
+        if grep -qE '"controller_power"[[:space:]]*:[[:space:]]*1' "$BT_STATE_FILE" 2>/dev/null; then
+            _want_bt=1
+        fi
+    elif [ "$FORCE_RESTORE" -eq 1 ]; then
+        _want_bt=1
+    fi
+    if [ "$POLICY_RESTORE_RC" -ne 0 ] && [ "$_want_bt" -eq 1 ]; then
+        sudo defaults write /Library/Preferences/com.apple.Bluetooth ControllerPowerState -int 1 >/dev/null 2>&1 || true
+        run_as_user osascript -l JavaScript -e '
+            ObjC.import("IOBluetooth");
+            ObjC.bindFunction("IOBluetoothPreferenceGetControllerPowerState", ["int", []]);
+            ObjC.bindFunction("IOBluetoothPreferenceSetControllerPowerState", ["void", ["int"]]);
+            if ($.IOBluetoothPreferenceGetControllerPowerState() === 0) {
+                $.IOBluetoothPreferenceSetControllerPowerState(1);
+            }
+        ' >/dev/null 2>&1 || true
+    fi
+    for _ca_cand in "$REAL_HOME/.uai_exam/server_ca.crt" "$(dirname "$0")/server_ca.crt"; do
+        [ -f "$_ca_cand" ] && sudo security remove-trusted-cert -d "$_ca_cand" >/dev/null 2>&1 || true
+    done
+    sudo security delete-certificate -c "UAI-Exam-CA" /Library/Keychains/System.keychain >/dev/null 2>&1 || true
 else
     if [ -f /usr/local/share/ca-certificates/uai-exam-ca.crt ]; then
         sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
