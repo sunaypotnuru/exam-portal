@@ -157,7 +157,16 @@ if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; th
 fi
 chmod 700 "$STATE_DIR"
 if [ "$PLATFORM" = "macos" ] && command -v xattr >/dev/null 2>&1; then
-    xattr -dr com.apple.quarantine "$HERE" >/dev/null 2>&1 || true
+    case "$HERE" in
+        "$REAL_HOME"|"$REAL_HOME/Downloads"|"$REAL_HOME/Desktop"|"$REAL_HOME/Documents"|"$HOME"|"$HOME/Downloads"|"$HOME/Desktop"|"$HOME/Documents"|"/"|"/tmp"|"/var/tmp")
+            for qf in "$HERE"/exam_proctor_agent "$HERE"/exam_proctor_agent_* "$HERE"/proctor_agent.py "$HERE"/proctor_agent_posix.py "$HERE"/restore_workstation.sh "$HERE"/launch_exam_kiosk.sh "$HERE"/launch_exam_kiosk.command "$HERE"/UAI_Exam_Kiosk*.sh "$HERE"/UAI_Exam_Kiosk*.command; do
+                [ -e "$qf" ] && xattr -d com.apple.quarantine "$qf" >/dev/null 2>&1 || true
+            done
+            ;;
+        *)
+            xattr -dr com.apple.quarantine "$HERE" >/dev/null 2>&1 || true
+            ;;
+    esac
 fi
 
 CA_SRC=""
@@ -229,11 +238,7 @@ for cand_bin in \
     fi
 done
 if [ -z "$AGENT_BIN" ]; then
-    if curlx "${SERVER_URL}api/kiosk/agent/exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
-        chmod 755 "$BIN_CANDIDATE"
-        [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
-        if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then AGENT_BIN="$BIN_CANDIDATE"; else rm -f "$BIN_CANDIDATE" >/dev/null 2>&1 || true; fi
-    elif [ "$LOCAL_BIN_SEEN" -eq 0 ] && curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
+    if curlx "${SERVER_URL}api/kiosk/exam_proctor_agent_${PLATFORM}" -o "$BIN_CANDIDATE" 2>/dev/null && [ -s "$BIN_CANDIDATE" ]; then
         chmod 755 "$BIN_CANDIDATE"
         [ "$PLATFORM" = "macos" ] && xattr -d com.apple.quarantine "$BIN_CANDIDATE" >/dev/null 2>&1 || true
         if "$BIN_CANDIDATE" --help >/dev/null 2>&1; then
@@ -311,7 +316,14 @@ trust_ca() {
         esac
     fi
     if [ "$PLATFORM" = "macos" ]; then
-        sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$CA_SRC" >/dev/null 2>&1 && CA_TRUSTED="mac"
+        if sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$CA_SRC" >/dev/null 2>&1; then
+            CA_TRUSTED="mac"
+            if command -v openssl >/dev/null 2>&1; then
+                openssl x509 -in "$CA_SRC" -noout -fingerprint -sha1 2>/dev/null | sed 's/^.*=//; s/://g' > "$STATE_DIR/ca_sha1.txt" 2>/dev/null || true
+            elif command -v shasum >/dev/null 2>&1; then
+                shasum -a 1 "$CA_SRC" 2>/dev/null | awk '{print $1}' > "$STATE_DIR/ca_sha1.txt" 2>/dev/null || true
+            fi
+        fi
     else
         if command -v certutil >/dev/null 2>&1; then
             run_as_user mkdir -p "$REAL_HOME/.pki/nssdb" 2>/dev/null || mkdir -p "$REAL_HOME/.pki/nssdb"
@@ -320,18 +332,29 @@ trust_ca() {
         fi
         if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
             sudo cp -f "$CA_SRC" /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates >/dev/null 2>&1
+        elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev/null 2>&1; then
+            sudo cp -f "$CA_SRC" /etc/pki/ca-trust/source/anchors/uai-exam-ca.crt && sudo update-ca-trust extract >/dev/null 2>&1
         fi
         [ -n "$CA_TRUSTED" ] || echo "[WARN] Could not install the exam CA for the browser (install libnss3-tools: 'sudo apt install libnss3-tools')."
     fi
 }
 untrust_ca() {
-    [ -n "$CA_SRC" ] || return 0
     if [ "$PLATFORM" = "macos" ]; then
-        [ "$CA_TRUSTED" = "mac" ] && sudo security remove-trusted-cert -d "$CA_SRC" >/dev/null 2>&1
+        if [ -n "$CA_SRC" ] && [ -f "$CA_SRC" ]; then
+            sudo security remove-trusted-cert -d "$CA_SRC" >/dev/null 2>&1 || true
+        fi
+        if [ -f "$STATE_DIR/ca_sha1.txt" ]; then
+            _ca_sha1="$(tr -cd '0-9A-Fa-f' < "$STATE_DIR/ca_sha1.txt" 2>/dev/null || true)"
+            [ -n "$_ca_sha1" ] && sudo security delete-certificate -Z "$_ca_sha1" /Library/Keychains/System.keychain >/dev/null 2>&1 || true
+        fi
+        [ "$CA_TRUSTED" = "mac" ] && sudo security delete-certificate -c "UAI-Exam-CA" /Library/Keychains/System.keychain >/dev/null 2>&1 || true
     else
         command -v certutil >/dev/null 2>&1 && run_as_user certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1
         if [ -f /usr/local/share/ca-certificates/uai-exam-ca.crt ]; then
             sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
+        fi
+        if [ -f /etc/pki/ca-trust/source/anchors/uai-exam-ca.crt ]; then
+            sudo rm -f /etc/pki/ca-trust/source/anchors/uai-exam-ca.crt && command -v update-ca-trust >/dev/null 2>&1 && sudo update-ca-trust extract >/dev/null 2>&1 || true
         fi
     fi
     return 0
@@ -443,18 +466,22 @@ fi
 # ---- 7. locate Google Chrome (strictly Chrome only) & close pre-existing unauthorized apps ----
 if [ "$PLATFORM" = "macos" ]; then
     MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "iPhone Mirroring" "Antigravity" "ChatGPT" "Claude" "Gemini" "Cursor" "Windsurf" "Code" "Visual Studio Code" "Xcode" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "Messages" "Mail" "FaceTime" "Notes" "TextEdit" "Preview" "Calculator" "System Settings" "Music" "Photos" "zoom.us" "OBS")
+    _MAC_HAD_RUNNING=()
     for app_proc in "${MAC_TERM_FIRST[@]}"; do
-        run_as_user osascript -e "tell application \"$app_proc\" to quit" >/dev/null 2>&1 || true
-        pkill -TERM -ix "$app_proc" >/dev/null 2>&1 || true
+        if pgrep -ix "$app_proc" >/dev/null 2>&1; then
+            _MAC_HAD_RUNNING+=("$app_proc")
+            run_as_user osascript -e "tell application \"$app_proc\" to quit" >/dev/null 2>&1 || true
+            pkill -TERM -ix "$app_proc" >/dev/null 2>&1 || true
+        fi
     done
-    pkill -TERM -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
-    pkill -TERM -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
-    sleep 1
-    for app_proc in "${MAC_TERM_FIRST[@]}"; do
+    pgrep -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 && pkill -TERM -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    pgrep -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 && pkill -TERM -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    [ "${#_MAC_HAD_RUNNING[@]}" -gt 0 ] && sleep 1
+    for app_proc in "${_MAC_HAD_RUNNING[@]+"${_MAC_HAD_RUNNING[@]}"}"; do
         pkill -KILL -ix "$app_proc" >/dev/null 2>&1 || true
     done
-    pkill -KILL -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
-    pkill -KILL -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    pgrep -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 && pkill -KILL -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    pgrep -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 && pkill -KILL -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
     # Run synchronous agent --preclean so all background applications terminate BEFORE entering the exam
     run_agent_as_user --preclean >/dev/null 2>&1 || true
 else
@@ -522,14 +549,17 @@ cleanup() {
     if [ "$POLICY_RESTORE_OK" -eq 0 ] || [ -f "$STATE_DIR/dock_state.json" ]; then
         if [ -f "$HERE/restore_workstation.sh" ]; then
             if [ "$EXAM_LAUNCHED" -eq 0 ]; then
-                sudo bash "$HERE/restore_workstation.sh" --force --keep-logs >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
+                sudo bash "$HERE/restore_workstation.sh" --keep-logs >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
             else
                 sudo bash "$HERE/restore_workstation.sh" --force >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
             fi
         fi
     fi
     if [ "$PLATFORM" = "macos" ]; then
-        [ "$POLICY_RESTORE_OK" -eq 1 ] || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+        pkill -u "$REAL_USER" -x say >/dev/null 2>&1 || true
+        if [ "$POLICY_RESTORE_OK" -eq 0 ] && [ ! -f "$STATE_DIR/volume_state.json" ]; then
+            run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+        fi
     else
         command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true
         command -v pactl >/dev/null 2>&1 && run_as_user pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
@@ -541,8 +571,12 @@ cleanup() {
     [ "$PLATFORM" = "macos" ] && pkill -f "caffeinate -dims -w $$" >/dev/null 2>&1 || true
     rm -f /tmp/uai_exam/finished*.flag >/dev/null 2>&1 || true
     rmdir /tmp/uai_exam >/dev/null 2>&1 || true
-    if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
+    if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ] && [ "${POLICY_RESTORE_OK:-0}" -eq 1 ]; then
         sudo rm -rf "$STATE_DIR" >/dev/null 2>&1 || rm -rf "$STATE_DIR" >/dev/null 2>&1
+    elif [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
+        echo "[WARN] Preserving $STATE_DIR because automated policy/state restore reported incomplete status."
+    fi
+    if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
         for zdir in "$REAL_HOME/Downloads" "$REAL_HOME/Desktop" "$REAL_HOME/Documents" "$HERE" "$(dirname "$HERE")"; do
             [ -d "$zdir" ] && rm -f "$zdir"/UAI_Exam_Kiosk*.zip "$zdir"/Exam_Kiosk*.zip >/dev/null 2>&1 || true
         done
@@ -681,6 +715,10 @@ if [ "$PLATFORM" = "linux" ]; then
     fi
 else
     # Start MacEventTap + Dock lock BEFORE launching Chrome so no unguarded startup window exists.
+    run_as_user touch "$STATE_DIR/agent.log" >/dev/null 2>&1 || : >"$STATE_DIR/agent.log" 2>/dev/null || true
+    if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
+        chown "$REAL_USER" "$STATE_DIR/agent.log" >/dev/null 2>&1 || true
+    fi
     if [ -n "$AGENT_BIN" ]; then
         run_as_user env "HOME=${REAL_HOME}" "UAI_FINISH_TOKEN=${UAI_FINISH_TOKEN}" \
             "$AGENT_BIN" --server "$SERVER_URL" --roll "$ROLL" --slot "$SLOT_ID" --key "$AGENT_KEY" --state-dir "$STATE_DIR" ${CA_ARGS[@]+"${CA_ARGS[@]}"} \

@@ -1491,7 +1491,7 @@ def student_telemetry(
             lock_reason = (
                 str(det.get("lock_reason") or "Repeated tab/window switching after 3 warnings on macOS")[:240]
                 if ev_up == "MAC_SWITCH_LIMIT_LOCK"
-                else str(det.get("lock_reason") or req.detail or "Maximum proctoring infractions exceeded")[:240]
+                else str(det.get("lock_reason") or det.get("detail") or "Maximum proctoring infractions exceeded")[:240]
             )
             locked_cand = service.set_lock(
                 ctx.slot["id"],
@@ -3369,10 +3369,12 @@ def agent_heartbeat(req: AgentBeat, request: Request):
             }
     pres_before = presence.get(slot["id"], cand["roll_number"])
     was_online = pres_before["agent_online"]
-    was_sanitized = (pres_before.get("agent_info") or {}).get("sanitized", True)
-    presence.agent_seen(slot["id"], cand["roll_number"], info)
+    prev_info = pres_before.get("agent_info") or {}
+    was_sanitized = prev_info.get("sanitized", True)
+    seen_info = info if (req.info or {}) else ({**prev_info, **info} if prev_info else info)
+    presence.agent_seen(slot["id"], cand["roll_number"], seen_info)
     presence.set_reported_agent(slot["id"], cand["roll_number"], True)
-    now_sanitized = info.get("sanitized", True)
+    now_sanitized = seen_info.get("sanitized", True)
     if not was_online:
         service.log_event(
             slot,

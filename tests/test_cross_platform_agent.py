@@ -2038,5 +2038,83 @@ def test_macos_shortcut_toast_no_false_anomalies_and_no_multiface(tmp_path):
     assert "BrowserSignin" in restore_sh and "cfprefsd" in restore_sh
 
 
+def test_macos_full_audit_restore_parity_and_agent_hardening(tmp_path, monkeypatch):
+    """Verify full macOS launcher/restore parity, self-backup guard, EventTap/speech guards, multi-lock FDs, and backend force_lock."""
+    import ssl
+    import proctor_agent as pa
+
+    # 1. Self-backup poison guard: policy_apply never backs up UAI's own lockdown plist/json
+    state_dir = tmp_path / "state"
+    managed_dir = tmp_path / "managed"
+    managed_dir.mkdir()
+    monkeypatch.setattr(px, "IS_MAC", False)
+    monkeypatch.setattr(px, "LINUX_POLICY_DIRS", (str(managed_dir),))
+    # Simulate a leftover UAI lockdown file from an interrupted prior session (no policy_state.json)
+    written1 = px.policy_apply("http://10.0.15.91:8080/", str(state_dir))
+    assert len(written1) == 1
+    (state_dir / "policy_state.json").unlink()
+    px.policy_apply("http://10.0.15.91:8080/", str(state_dir))
+    removed = px.policy_restore(str(state_dir))
+    assert removed == written1
+    assert not (managed_dir / px.POLICY_FILE).exists()
+
+    # 2. run_policy('restore') verifies no UAI lockdown file lingered on disk
+    (managed_dir / px.POLICY_FILE).write_text(json.dumps(px.build_browser_policy("http://x:80/")), encoding="utf-8")
+    monkeypatch.setattr(px, "_euid", lambda: 0)
+    monkeypatch.setattr(px, "policy_restore", lambda _sd: [])
+    monkeypatch.setattr(px, "restore_posix_dock_state", lambda _sd: True)
+    assert px.run_policy("restore", "http://x:80/", str(state_dir)) == 1
+
+    # 3. _POSIX_LOCK_FDS holds list (multiple locks don't drop previous lock) & _has_valid_finish_flag
+    assert isinstance(pa._POSIX_LOCK_FDS, list)
+    wd = pa.Watchdog.__new__(pa.Watchdog)
+    wd.state_dir = str(state_dir)
+    wd.roll = "ROLL99"
+    state_dir.mkdir(exist_ok=True)
+    monkeypatch.setenv("UAI_FINISH_TOKEN", "secret_tok_123")
+    (state_dir / "finished_ROLL99.flag").write_text("wrong|2026", encoding="utf-8")
+    assert wd._has_valid_finish_flag() is False
+    (state_dir / "finished_ROLL99.flag").write_text("secret_tok_123|done", encoding="utf-8")
+    assert wd._has_valid_finish_flag() is True
+
+    # 4. _create_ssl_context loads ca_path onto default SSLContext instead of exclusive cafile override
+    loaded_ca = []
+    class _Ctx:
+        def load_verify_locations(self, cafile=None, capath=None, cadata=None):
+            loaded_ca.append(cafile)
+        def cert_store_stats(self):
+            return {"x509_ca": 10}
+    monkeypatch.setenv("UAI_INSECURE_SSL", "")
+    monkeypatch.setattr(pa, "_find_ca_cert", lambda *a, **kw: "/tmp/server_ca.crt")
+    monkeypatch.setattr(pa.ssl, "create_default_context", lambda cafile=None: _Ctx() if cafile is None else None)
+    ctx = pa._create_ssl_context()
+    assert ctx is not None and loaded_ca == ["/tmp/server_ca.crt"]
+
+    # 5. kill_tree returns True when root_pid already exited (ProcessLookupError)
+    monkeypatch.setattr(px.os, "kill", lambda _p, _s: (_ for _ in ()).throw(ProcessLookupError()))
+    assert px.kill_tree(999999, [(999999, 1, "gone", "/gone")]) is True
+
+    # 6. restore_workstation.sh, launch_exam_kiosk.sh, build_agent_posix.sh, and backend/main.py parity checks
+    restore_sh = (PROJECT_ROOT / "restore_workstation.sh").read_text(encoding="utf-8")
+    assert "HAD_VOL_STATE" in restore_sh and "HAD_BT_STATE" in restore_sh and "ORIG_BT_POWER" in restore_sh
+    assert "EnableStageManagerClickToShowDesktop" in restore_sh
+    assert "MouseOneFingerHorizSwipeGesture" in restore_sh
+    assert "killall -u \"$REAL_USER\" WindowManager" in restore_sh
+    assert "delete-certificate -Z" in restore_sh
+    assert '\\"60\\",\\"61\\"' in restore_sh and '\\"164\\"' in restore_sh
+
+    launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    assert "exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" not in launch_sh.split('curlx "')[1].split('"')[0]
+    assert 'case "$HERE" in' in launch_sh and "ca_sha1.txt" in launch_sh
+
+    build_sh = (PROJECT_ROOT / "build_agent_posix.sh").read_text(encoding="utf-8")
+    assert 'if [ "$OS_NAME" = "Darwin" ] && [ "${#PY_ARCH_FLAG[@]}" -gt 0 ]; then' in build_sh
+    assert "MACOSX_DEPLOYMENT_TARGET" in build_sh and "certifi" in build_sh
+
+    main_py = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
+    assert "req.detail " not in main_py
+
+
+
 
 

@@ -93,13 +93,26 @@ done
 sudo pkill -KILL -f "UAI Exam Virtual Keyboard" >/dev/null 2>&1
 [ "$OS_NAME" = "Darwin" ] && pkill -TERM -f "caffeinate -dims -w" >/dev/null 2>&1 || true
 
-# 2. browser lock-down policies & saved dock/trackpad/volume state
+# 2. browser lock-down policies & saved dock/trackpad/volume/bluetooth state
 DOCK_STATE_FILE="$REAL_HOME/.uai_exam/dock_state.json"
 VOL_STATE_FILE="$REAL_HOME/.uai_exam/volume_state.json"
 POLICY_STATE_FILE="$REAL_HOME/.uai_exam/policy_state.json"
 BT_STATE_FILE="$REAL_HOME/.uai_exam/bt_state.json"
+CA_SHA1_FILE="$REAL_HOME/.uai_exam/ca_sha1.txt"
 HAS_DOCK_SNAPSHOT=0
 [ -f "$DOCK_STATE_FILE" ] && HAS_DOCK_SNAPSHOT=1
+HAD_VOL_STATE=0
+[ -f "$VOL_STATE_FILE" ] && HAD_VOL_STATE=1
+HAD_BT_STATE=0
+ORIG_BT_POWER=""
+if [ -f "$BT_STATE_FILE" ]; then
+    HAD_BT_STATE=1
+    if grep -qE '"controller_power"[[:space:]]*:[[:space:]]*1' "$BT_STATE_FILE" 2>/dev/null; then
+        ORIG_BT_POWER="1"
+    elif grep -qE '"controller_power"[[:space:]]*:[[:space:]]*0' "$BT_STATE_FILE" 2>/dev/null; then
+        ORIG_BT_POWER="0"
+    fi
+fi
 POLICY_RESTORE_RAN=0
 POLICY_RESTORE_RC=1
 
@@ -111,7 +124,7 @@ _run_as_root_preserving_user() {
     fi
 }
 
-if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ -f "$VOL_STATE_FILE" ] || [ -f "$POLICY_STATE_FILE" ] || [ -f "$BT_STATE_FILE" ]; then
+if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ "$HAD_VOL_STATE" -eq 1 ] || [ -f "$POLICY_STATE_FILE" ] || [ "$HAD_BT_STATE" -eq 1 ]; then
     for bin in "$REAL_HOME/.uai_exam/agent/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent" "$(dirname "$0")/exam_proctor_agent_macos" "$(dirname "$0")/exam_proctor_agent_linux" "$(dirname "$0")/client_agent/dist/exam_proctor_agent_macos" "$(dirname "$0")/client_agent/dist/exam_proctor_agent_linux"; do
         [ "$OS_NAME" = "Darwin" ] && [ -e "$bin" ] && xattr -d com.apple.quarantine "$bin" >/dev/null 2>&1 || true
         if [ -x "$bin" ] && "$bin" --help >/dev/null 2>&1; then
@@ -149,14 +162,20 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ -f "$VOL_STATE_FILE" ] || [ -f "$POLICY_S
     fi
 fi
 
-if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ]; then
+if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$FORCE_RESTORE" -eq 1 ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
         for mp in \
             "/Library/Managed Preferences/com.google.Chrome.plist" \
+            "/Library/Managed Preferences/com.google.Chrome.canary.plist" \
+            "/Library/Managed Preferences/com.google.Chrome.beta.plist" \
             "/Library/Managed Preferences/com.microsoft.Edge.plist" \
             "/Library/Managed Preferences/$REAL_USER/com.google.Chrome.plist" \
+            "/Library/Managed Preferences/$REAL_USER/com.google.Chrome.canary.plist" \
+            "/Library/Managed Preferences/$REAL_USER/com.google.Chrome.beta.plist" \
             "/Library/Managed Preferences/$REAL_USER/com.microsoft.Edge.plist" \
             "/Library/Managed Preferences"/*/com.google.Chrome.plist \
+            "/Library/Managed Preferences"/*/com.google.Chrome.canary.plist \
+            "/Library/Managed Preferences"/*/com.google.Chrome.beta.plist \
             "/Library/Managed Preferences"/*/com.microsoft.Edge.plist; do
             [ -e "$mp" ] && sudo rm -f "$mp" >/dev/null 2>&1 || true
         done
@@ -168,19 +187,30 @@ if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ]; then
     fi
 fi
 if [ "$OS_NAME" = "Darwin" ]; then
-    for pkey in URLBlocklist URLAllowlist BrowserSignin BrowserAddPersonEnabled BrowserGuestModeEnabled SyncDisabled IncognitoModeAvailability SavingBrowserHistoryDisabled ExtensionInstallBlocklist OverrideSecurityRestrictionsOnInsecureOrigin; do
+    for pkey in URLBlocklist URLAllowlist BrowserSignin BrowserAddPersonEnabled BrowserGuestModeEnabled SyncDisabled IncognitoModeAvailability InPrivateModeAvailability SavingBrowserHistoryDisabled AllowDeletingBrowserHistory ExtensionInstallBlocklist OverrideSecurityRestrictionsOnInsecureOrigin DeveloperToolsAvailability PrintingEnabled AllowFileSelectionDialogs DefaultPopupsSetting DefaultClipboardSetting DefaultNotificationsSetting PasswordManagerEnabled AutofillAddressEnabled AutofillCreditCardEnabled ScreenCaptureAllowed TaskManagerEndProcessEnabled NewTabPageLocation SearchSuggestEnabled TranslateEnabled; do
         run_as_user defaults delete com.google.Chrome "$pkey" >/dev/null 2>&1 || true
+        run_as_user defaults delete com.google.Chrome.canary "$pkey" >/dev/null 2>&1 || true
+        run_as_user defaults delete com.google.Chrome.beta "$pkey" >/dev/null 2>&1 || true
         run_as_user defaults delete com.microsoft.Edge "$pkey" >/dev/null 2>&1 || true
+        if [ -f "/Library/Preferences/com.google.Chrome.plist" ] && sudo defaults read /Library/Preferences/com.google.Chrome "$pkey" >/dev/null 2>&1; then
+            sudo defaults delete /Library/Preferences/com.google.Chrome "$pkey" >/dev/null 2>&1 || true
+        fi
+        if [ -f "/Library/Preferences/com.microsoft.Edge.plist" ] && sudo defaults read /Library/Preferences/com.microsoft.Edge "$pkey" >/dev/null 2>&1; then
+            sudo defaults delete /Library/Preferences/com.microsoft.Edge "$pkey" >/dev/null 2>&1 || true
+        fi
     done
     sudo killall cfprefsd >/dev/null 2>&1 || true
     killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
+    sleep 0.25
 fi
 
 _mac_reload_prefs() {
     sleep 0.2
+    sudo killall cfprefsd >/dev/null 2>&1 || true
     killall -u "$REAL_USER" cfprefsd >/dev/null 2>&1 || true
     sleep 0.35
     killall -u "$REAL_USER" Dock >/dev/null 2>&1 || true
+    killall -u "$REAL_USER" WindowManager >/dev/null 2>&1 || true
     sleep 0.35
     if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
         run_as_user /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1 || true
@@ -248,7 +278,7 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             run_as_user defaults delete com.apple.dock "$key" >/dev/null 2>&1 || true
         done
         run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
-        for wm_key in EnableStandardClickToShowDesktop EnableTilingByEdgeDrag EnableTopTilingByEdgeDrag EnableTiledWindowMargins EnableTilingOptionAccelerator; do
+        for wm_key in EnableStandardClickToShowDesktop EnableStageManagerClickToShowDesktop EnableTilingByEdgeDrag EnableTopTilingByEdgeDrag EnableTiledWindowMargins EnableTilingOptionAccelerator; do
             run_as_user defaults write com.apple.WindowManager "$wm_key" -bool true >/dev/null 2>&1 || true
             run_as_user defaults delete com.apple.WindowManager "$wm_key" >/dev/null 2>&1 || true
         done
@@ -263,7 +293,7 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             done
         done
         for mdom in com.apple.AppleMultitouchMouse com.apple.driver.AppleBluetoothMultitouch.mouse; do
-            for mkey in MouseTwoFingerHorizSwipeGesture MouseTwoFingerDoubleTapGesture; do
+            for mkey in MouseOneFingerHorizSwipeGesture MouseTwoFingerHorizSwipeGesture MouseTwoFingerDoubleTapGesture; do
                 run_as_user defaults delete "$mdom" "$mkey" >/dev/null 2>&1 || true
                 run_as_user defaults -currentHost delete "$mdom" "$mkey" >/dev/null 2>&1 || true
             done
@@ -369,7 +399,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
         done
     done
     for mdom in com.apple.AppleMultitouchMouse com.apple.driver.AppleBluetoothMultitouch.mouse; do
-        for mkey in MouseTwoFingerHorizSwipeGesture MouseTwoFingerDoubleTapGesture; do
+        for mkey in MouseOneFingerHorizSwipeGesture MouseTwoFingerHorizSwipeGesture MouseTwoFingerDoubleTapGesture; do
             if [ "$(run_as_user defaults read "$mdom" "$mkey" 2>/dev/null || echo "")" = "0" ]; then
                 run_as_user defaults delete "$mdom" "$mkey" >/dev/null 2>&1 || true
                 _NEED_MAC_RELOAD=1
@@ -384,7 +414,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
         run_as_user defaults delete com.apple.WindowManager GloballyEnabled >/dev/null 2>&1 || true
         _NEED_MAC_RELOAD=1
     fi
-    for wm_key in EnableStandardClickToShowDesktop EnableTilingByEdgeDrag EnableTopTilingByEdgeDrag EnableTiledWindowMargins EnableTilingOptionAccelerator; do
+    for wm_key in EnableStandardClickToShowDesktop EnableStageManagerClickToShowDesktop EnableTilingByEdgeDrag EnableTopTilingByEdgeDrag EnableTiledWindowMargins EnableTilingOptionAccelerator; do
         if [ "$(run_as_user defaults read com.apple.WindowManager "$wm_key" 2>/dev/null || echo 1)" = "0" ]; then
             run_as_user defaults write com.apple.WindowManager "$wm_key" -bool true >/dev/null 2>&1 || true
             run_as_user defaults delete com.apple.WindowManager "$wm_key" >/dev/null 2>&1 || true
@@ -425,7 +455,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
             var res = \"\";
             if (p && p.objectForKey(\"AppleSymbolicHotKeys\")) {
                 var hk = $.NSMutableDictionary.dictionaryWithDictionary(p.objectForKey(\"AppleSymbolicHotKeys\"));
-                var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"118\",\"119\",\"120\",\"121\",\"122\",\"123\",\"124\",\"125\",\"126\",\"127\",\"160\",\"184\",\"190\"];
+                var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"60\",\"61\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"118\",\"119\",\"120\",\"121\",\"122\",\"123\",\"124\",\"125\",\"126\",\"127\",\"160\",\"164\",\"184\",\"190\"];
                 var ch = false;
                 ids.forEach(function(id){
                     var e = hk.objectForKey(id);
@@ -455,8 +485,12 @@ if [ "$OS_NAME" = "Darwin" ]; then
     if [ "$_NEED_MAC_RELOAD" -eq 1 ] || [ "$FORCE_RESTORE" -eq 1 ]; then
         _mac_reload_prefs
     fi
-    # Restore audio volume level if saved & Python/agent restore didn't run; otherwise ensure unmuted
-    if [ "$POLICY_RESTORE_RC" -eq 0 ] && [ "$FORCE_RESTORE" -eq 0 ]; then
+    # Stop any leftover exam voice warning (say) without touching unrelated sessions
+    if [ "$FORCE_RESTORE" -eq 1 ] || [ -d "$REAL_HOME/.uai_exam" ]; then
+        pkill -u "$REAL_USER" -x say >/dev/null 2>&1 || true
+    fi
+    # Restore audio volume level accurately without unmuting a user whose pre-exam state was muted
+    if [ "$POLICY_RESTORE_RC" -eq 0 ] && { [ "$HAD_VOL_STATE" -eq 1 ] || [ "$FORCE_RESTORE" -eq 0 ]; }; then
         :
     elif [ -f "$VOL_STATE_FILE" ]; then
         run_as_user env UAI_VOL_FILE="$VOL_STATE_FILE" osascript -l JavaScript -e '
@@ -471,21 +505,21 @@ if [ "$OS_NAME" = "Darwin" ]; then
                 app.setVolume(null, { outputVolume: pct, outputMuted: Boolean(v.muted) });
             }
         ' >/dev/null 2>&1 || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
-    elif [ "$POLICY_RESTORE_RC" -eq 0 ]; then
-        run_as_user osascript -e 'if output muted of (get volume settings) then set volume without output muted' >/dev/null 2>&1 || true
-    else
+    elif [ "$HAD_VOL_STATE" -eq 0 ] && [ "$POLICY_RESTORE_RC" -ne 0 ]; then
         run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
     fi
-    # Restore Bluetooth power in desktop user session (when bt_state.json indicates it was on, or under --force if off)
+    # Restore Bluetooth power in desktop user session (never overwrite an explicit 0 in bt_state.json)
     _want_bt=0
-    if [ -f "$BT_STATE_FILE" ]; then
-        if grep -qE '"controller_power"[[:space:]]*:[[:space:]]*1' "$BT_STATE_FILE" 2>/dev/null; then
-            _want_bt=1
-        fi
-    elif [ "$FORCE_RESTORE" -eq 1 ]; then
+    if [ "$POLICY_RESTORE_RC" -eq 0 ] && [ "$HAD_BT_STATE" -eq 1 ]; then
+        _want_bt=0
+    elif [ "$ORIG_BT_POWER" = "1" ]; then
+        _want_bt=1
+    elif [ "$ORIG_BT_POWER" = "0" ]; then
+        _want_bt=0
+    elif [ "$FORCE_RESTORE" -eq 1 ] && [ "$HAD_BT_STATE" -eq 0 ]; then
         _want_bt=1
     fi
-    if { [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$FORCE_RESTORE" -eq 1 ]; } && [ "$_want_bt" -eq 1 ]; then
+    if [ "$_want_bt" -eq 1 ]; then
         sudo defaults write /Library/Preferences/com.apple.Bluetooth ControllerPowerState -int 1 >/dev/null 2>&1 || true
         run_as_user osascript -l JavaScript -e '
             ObjC.import("IOBluetooth");
@@ -499,10 +533,17 @@ if [ "$OS_NAME" = "Darwin" ]; then
     for _ca_cand in "$REAL_HOME/.uai_exam/server_ca.crt" "$(dirname "$0")/server_ca.crt"; do
         [ -f "$_ca_cand" ] && sudo security remove-trusted-cert -d "$_ca_cand" >/dev/null 2>&1 || true
     done
+    if [ -f "$CA_SHA1_FILE" ]; then
+        _ca_sha1="$(tr -cd '0-9A-Fa-f' < "$CA_SHA1_FILE" 2>/dev/null || true)"
+        [ -n "$_ca_sha1" ] && sudo security delete-certificate -Z "$_ca_sha1" /Library/Keychains/System.keychain >/dev/null 2>&1 || true
+    fi
     sudo security delete-certificate -c "UAI-Exam-CA" /Library/Keychains/System.keychain >/dev/null 2>&1 || true
 else
     if [ -f /usr/local/share/ca-certificates/uai-exam-ca.crt ]; then
         sudo rm -f /usr/local/share/ca-certificates/uai-exam-ca.crt && sudo update-ca-certificates --fresh >/dev/null 2>&1
+    fi
+    if [ -f /etc/pki/ca-trust/source/anchors/uai-exam-ca.crt ]; then
+        sudo rm -f /etc/pki/ca-trust/source/anchors/uai-exam-ca.crt && command -v update-ca-trust >/dev/null 2>&1 && sudo update-ca-trust extract >/dev/null 2>&1 || true
     fi
     command -v certutil >/dev/null 2>&1 && run_as_user certutil -d "sql:$REAL_HOME/.pki/nssdb" -D -n "UAI-Exam-CA" >/dev/null 2>&1 || true
     command -v wpctl >/dev/null 2>&1 && run_as_user wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || true

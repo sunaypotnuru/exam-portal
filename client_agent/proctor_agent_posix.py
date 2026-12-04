@@ -924,6 +924,29 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
     }
 
 
+def _is_uai_lockdown_policy(path: str) -> bool:
+    """True when an existing managed policy file is UAI's own lockdown policy (never back it up as user/MDM baseline)."""
+    try:
+        if path.endswith(".plist"):
+            with open(path, "rb") as fh:
+                data = plistlib.load(fh)
+        else:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        if not isinstance(data, dict):
+            return False
+        return (
+            data.get("URLBlocklist") == ["*"]
+            and data.get("ExtensionInstallBlocklist") == ["*"]
+            and data.get("DeveloperToolsAvailability") == 2
+            and data.get("BrowserSignin") == 0
+            and data.get("SyncDisabled") is True
+            and data.get("AllowFileSelectionDialogs") is False
+        )
+    except Exception:
+        return False
+
+
 def policy_apply(server_url: str, state_dir: str) -> List[str]:
     """Writes the lockdown policies. Needs root. Returns the list of paths written."""
     policy = build_browser_policy(server_url)
@@ -943,6 +966,8 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
     def _backup_existing(target_path: str) -> None:
         if target_path in backups or not os.path.isfile(target_path):
             return
+        if _is_uai_lockdown_policy(target_path):
+            return
         os.makedirs(backup_dir, exist_ok=True)
         digest = hashlib.sha256(target_path.encode("utf-8")).hexdigest()[:16]
         bak_path = os.path.join(backup_dir, f"{digest}.bak")
@@ -958,6 +983,7 @@ def policy_apply(server_url: str, state_dir: str) -> List[str]:
             os.chmod(path, 0o644)
             written.append(path)
         _run(["killall", "cfprefsd"])
+        _run(["killall", "cfprefsd"], as_user=True)
     else:
         for d in LINUX_POLICY_DIRS:
             # Only touch browsers that are actually installed (their parent policy dir tree exists or can be made safely).
@@ -984,6 +1010,8 @@ def policy_restore(state_dir: str = "") -> List[str]:
         import glob as _glob
         for pat in (
             "/Library/Managed Preferences/*/com.google.Chrome.plist",
+            "/Library/Managed Preferences/*/com.google.Chrome.canary.plist",
+            "/Library/Managed Preferences/*/com.google.Chrome.beta.plist",
             "/Library/Managed Preferences/*/com.microsoft.Edge.plist",
         ):
             for hit in _glob.glob(pat):
@@ -1000,6 +1028,7 @@ def policy_restore(state_dir: str = "") -> List[str]:
         except (OSError, ValueError):
             pass
     removed = []
+    any_failed = False
     for path in targets:
         bak = backups.get(path)
         if bak and os.path.isfile(bak):
@@ -1009,14 +1038,14 @@ def policy_restore(state_dir: str = "") -> List[str]:
                 os.unlink(bak)
                 removed.append(path)
             except OSError:
-                pass
+                any_failed = True
         elif os.path.isfile(path):
             try:
                 os.unlink(path)
                 removed.append(path)
             except OSError:
-                pass
-    if state_file and os.path.isfile(state_file):
+                any_failed = True
+    if not any_failed and state_file and os.path.isfile(state_file):
         try:
             os.unlink(state_file)
         except OSError:
@@ -1029,6 +1058,23 @@ def policy_restore(state_dir: str = "") -> List[str]:
         except OSError:
             pass
     if IS_MAC:
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            for bdom in ("com.google.Chrome", "com.microsoft.Edge"):
+                for pkey in (
+                    "URLBlocklist",
+                    "URLAllowlist",
+                    "BrowserSignin",
+                    "BrowserAddPersonEnabled",
+                    "BrowserGuestModeEnabled",
+                    "SyncDisabled",
+                    "IncognitoModeAvailability",
+                    "InPrivateModeAvailability",
+                    "SavingBrowserHistoryDisabled",
+                    "AllowDeletingBrowserHistory",
+                    "ExtensionInstallBlocklist",
+                    "OverrideSecurityRestrictionsOnInsecureOrigin",
+                ):
+                    _run(["defaults", "delete", bdom, pkey], as_user=True)
         _run(["killall", "cfprefsd"])
         _run(["killall", "cfprefsd"], as_user=True)
     return removed
@@ -1144,12 +1190,14 @@ def kill_tree(root_pid: int, procs: List[Tuple[int, int, str, str]]) -> bool:
         order.append(cur)
         stack.extend(children.get(cur, []))
     any_killed = False
+    root_gone = False
     for pid in reversed(order):
         try:
             os.kill(pid, _SIGKILL)
             any_killed = True
         except ProcessLookupError:
-            pass
+            if pid == root_pid:
+                root_gone = True
         except (PermissionError, OSError):
             pass
     if IS_MAC:
@@ -1158,7 +1206,7 @@ def kill_tree(root_pid: int, procs: List[Tuple[int, int, str, str]]) -> bool:
                 _run(["pkill", "-9", "-P", str(pid)], timeout=1)
             except Exception:
                 pass
-    return any_killed
+    return any_killed or root_gone
 
 
 def get_process_cmdline(pid: int) -> str:
@@ -1502,9 +1550,10 @@ def detect_remote_session() -> str:
 _POSIX_VCAM_PROCESS_TOKENS = (
     "obs", "obs-ffmpeg-mux", "manycam", "snap camera", "camtwist",
     "mmhmm", "iriun", "droidcam", "virtualcam", "vcam",
+    "camo", "epoccam", "ecamm", "chromacam", "splitcam",
 )
 _POSIX_VCAM_PROCESS_RE = re.compile(
-    r"(?:^|[^a-z0-9])(obs|obs64|obs-ffmpeg-mux|manycam|snap[\s_-]?camera|camtwist|mmhmm|iriun|droidcam|virtualcam|vcam)(?:$|[^a-z0-9])",
+    r"(?:^|[^a-z0-9])(obs|obs64|obs-ffmpeg-mux|manycam|snap[\s_-]?camera|camtwist|mmhmm|iriun|droidcam|virtualcam|vcam|camo|epoccam|ecamm|chromacam|splitcam|logi[\s_-]?capture)(?:$|[^a-z0-9])",
     re.IGNORECASE,
 )
 
@@ -1550,7 +1599,10 @@ def detect_virtual_camera_posix() -> str:
             except OSError:
                 pass
     elif IS_MAC:
-        vcam_keywords = ("obs", "virtual", "manycam", "snap", "camtwist", "mmhmm", "iriun", "droidcam")
+        vcam_keywords = (
+            "obs", "virtual", "manycam", "snap", "camtwist", "mmhmm", "iriun",
+            "droidcam", "camo", "reincubate", "epoccam", "ecamm", "ndi", "chromacam", "splitcam",
+        )
         for plugin_dir in (
             "/Library/CoreMediaIO/Plug-Ins/DAL",
             os.path.expanduser("~/Library/CoreMediaIO/Plug-Ins/DAL"),
@@ -1945,18 +1997,40 @@ def _mac_blacklisted_visible_window() -> Tuple[str, str]:
         cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         cf.CFStringGetCString.restype = ctypes.c_bool
         cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFGetTypeID.restype = ctypes.c_ulong
+        cf.CFGetTypeID.argtypes = [ctypes.c_void_p]
+        cf.CFStringGetTypeID.restype = ctypes.c_ulong
+        cf.CFStringGetTypeID.argtypes = []
+        cf.CFNumberGetValue.restype = ctypes.c_bool
+        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
         cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
+
+        class _CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+        class _CGSize(ctypes.Structure):
+            _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+        class _CGRect(ctypes.Structure):
+            _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
+
+        cg.CGRectMakeWithDictionaryRepresentation.restype = ctypes.c_bool
+        cg.CGRectMakeWithDictionaryRepresentation.argtypes = [ctypes.c_void_p, ctypes.POINTER(_CGRect)]
 
         k_owner = ctypes.c_void_p.in_dll(cg, "kCGWindowOwnerName")
         k_name = ctypes.c_void_p.in_dll(cg, "kCGWindowName")
+        k_bounds = ctypes.c_void_p.in_dll(cg, "kCGWindowBounds")
 
         # kCGWindowListOptionOnScreenOnly (1) | kCGWindowListExcludeDesktopElements (16) = 17
         cf_ref = cg.CGWindowListCopyWindowInfo(17, 0)
         if not cf_ref:
             return "", ""
 
+        str_tid = cf.CFStringGetTypeID()
+
         def _cfstr(ptr: int) -> str:
-            if not ptr:
+            if not ptr or cf.CFGetTypeID(ptr) != str_tid:
                 return ""
             buf = ctypes.create_string_buffer(512)
             # kCFStringEncodingUTF8 = 0x08000100
@@ -1964,8 +2038,13 @@ def _mac_blacklisted_visible_window() -> Tuple[str, str]:
                 return buf.value.decode("utf-8", "ignore")
             return ""
 
+        _OVERLAY_OWNERS = (
+            "spotlight", "raycast", "alfred", "cluely", "interviewcoder",
+            "interview coder", "siri", "chatgpt", "claude", "perplexity",
+            "gemini", "copilot", "cursor", "windsurf", "antigravity",
+        )
         count = cf.CFArrayGetCount(cf_ref)
-        for i in range(min(count, 200)):
+        for i in range(min(count, 2048)):
             d = cf.CFArrayGetValueAtIndex(cf_ref, i)
             if not d:
                 continue
@@ -1973,6 +2052,15 @@ def _mac_blacklisted_visible_window() -> Tuple[str, str]:
             wtitle = _cfstr(cf.CFDictionaryGetValue(d, k_name))
             if wtitle and matches_blacklisted_title(wtitle.lower()):
                 return owner, wtitle
+            if owner:
+                low_o = owner.lower()
+                if any(tok in low_o for tok in _OVERLAY_OWNERS):
+                    b_ptr = cf.CFDictionaryGetValue(d, k_bounds)
+                    if b_ptr:
+                        rect = _CGRect()
+                        if cg.CGRectMakeWithDictionaryRepresentation(b_ptr, ctypes.byref(rect)):
+                            if rect.size.width > 140 and rect.size.height > 80:
+                                return owner, (wtitle or owner)
     except Exception:
         pass
     finally:
@@ -1980,6 +2068,7 @@ def _mac_blacklisted_visible_window() -> Tuple[str, str]:
             try:
                 cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
                 cf.CFRelease.argtypes = [ctypes.c_void_p]
+                cf.CFRelease.restype = None
                 cf.CFRelease(cf_ref)
             except Exception:
                 pass
@@ -2005,6 +2094,7 @@ def _mac_mission_control_active() -> bool:
         cf.CFStringGetCString.restype = ctypes.c_bool
         cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
         cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
 
         class _CGPoint(ctypes.Structure):
             _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
@@ -2026,7 +2116,7 @@ def _mac_mission_control_active() -> bool:
 
         buf = ctypes.create_string_buffer(256)
         count = cf.CFArrayGetCount(cf_ref)
-        for i in range(min(count, 200)):
+        for i in range(min(count, 2048)):
             d = cf.CFArrayGetValueAtIndex(cf_ref, i)
             if not d:
                 continue
@@ -2048,6 +2138,7 @@ def _mac_mission_control_active() -> bool:
             try:
                 cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
                 cf.CFRelease.argtypes = [ctypes.c_void_p]
+                cf.CFRelease.restype = None
                 cf.CFRelease(cf_ref)
             except Exception:
                 pass
@@ -2182,7 +2273,9 @@ def _mac_chrome_window_visible() -> Optional[bool]:
         cf.CFStringGetCString.restype = ctypes.c_bool
         cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
         cf.CFNumberGetValue.restype = ctypes.c_bool
-        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
 
         class _CGPoint(ctypes.Structure):
             _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
@@ -2204,7 +2297,7 @@ def _mac_chrome_window_visible() -> Optional[bool]:
             return None
         buf = ctypes.create_string_buffer(256)
         count = cf.CFArrayGetCount(cf_ref)
-        for i in range(min(count, 200)):
+        for i in range(min(count, 2048)):
             d = cf.CFArrayGetValueAtIndex(cf_ref, i)
             if not d:
                 continue
@@ -2231,6 +2324,7 @@ def _mac_chrome_window_visible() -> Optional[bool]:
             try:
                 cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
                 cf.CFRelease.argtypes = [ctypes.c_void_p]
+                cf.CFRelease.restype = None
                 cf.CFRelease(cf_ref)
             except Exception:
                 pass
@@ -2260,7 +2354,9 @@ def _mac_chrome_window_count() -> int:
         cf.CFStringGetCString.restype = ctypes.c_bool
         cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
         cf.CFNumberGetValue.restype = ctypes.c_bool
-        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
 
         class _CGPoint(ctypes.Structure):
             _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
@@ -2282,7 +2378,7 @@ def _mac_chrome_window_count() -> int:
         buf = ctypes.create_string_buffer(256)
         count = cf.CFArrayGetCount(cf_ref)
         wins = 0
-        for i in range(min(count, 200)):
+        for i in range(min(count, 2048)):
             d = cf.CFArrayGetValueAtIndex(cf_ref, i)
             if not d:
                 continue
@@ -2309,6 +2405,7 @@ def _mac_chrome_window_count() -> int:
             try:
                 cf_rel = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
                 cf_rel.CFRelease.argtypes = [ctypes.c_void_p]
+                cf_rel.CFRelease.restype = None
                 cf_rel.CFRelease(cf_ref)
             except Exception:
                 pass
@@ -2364,7 +2461,12 @@ def _mac_ax_cleanup_chrome_windows(kiosk_pid: Optional[int], server_host: str = 
     """Close extra Chrome windows & unminimize exam window via Accessibility (AXUIElement), avoiding Automation -1743."""
     if not IS_MAC:
         return 0
-    target_pids = [int(kiosk_pid)] if (kiosk_pid and int(kiosk_pid) > 0) else _mac_chrome_pids()
+    target_pids: List[int] = []
+    if kiosk_pid and int(kiosk_pid) > 0:
+        target_pids.append(int(kiosk_pid))
+    for p in _mac_chrome_pids():
+        if p not in target_pids:
+            target_pids.append(p)
     if not target_pids:
         return 0
     closed = 0
@@ -2386,12 +2488,18 @@ def _mac_ax_cleanup_chrome_windows(kiosk_pid: Optional[int], server_host: str = 
         cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
         cf.CFStringGetCString.restype = ctypes.c_bool
         cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFGetTypeID.restype = ctypes.c_ulong
+        cf.CFGetTypeID.argtypes = [ctypes.c_void_p]
+        cf.CFStringGetTypeID.restype = ctypes.c_ulong
+        cf.CFStringGetTypeID.argtypes = []
         cf.CFArrayGetCount.restype = ctypes.c_long
         cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
         cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
         cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
         cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
         k_bool_false = ctypes.c_void_p.in_dll(cf, "kCFBooleanFalse")
+        str_tid = cf.CFStringGetTypeID()
 
         def _cfstr(s: bytes) -> ctypes.c_void_p:
             return cf.CFStringCreateWithCString(None, s, 0x08000100)
@@ -2400,7 +2508,7 @@ def _mac_ax_cleanup_chrome_windows(kiosk_pid: Optional[int], server_host: str = 
             ref = ctypes.c_void_p(0)
             if ax.AXUIElementCopyAttributeValue(elem, attr_key, ctypes.byref(ref)) == 0 and ref.value:
                 try:
-                    if cf.CFStringGetCString(ref.value, buf, len(buf), 0x08000100):
+                    if cf.CFGetTypeID(ref.value) == str_tid and cf.CFStringGetCString(ref.value, buf, len(buf), 0x08000100):
                         return buf.value.decode("utf-8", "ignore")
                 finally:
                     cf.CFRelease(ref.value)
@@ -2484,11 +2592,12 @@ def _mac_ax_cleanup_chrome_windows(kiosk_pid: Optional[int], server_host: str = 
     return closed
 
 
-def _mac_unminimize_chrome() -> None:
-    """Restore a minimized/hidden Google Chrome window on macOS."""
+def _mac_unminimize_chrome(kiosk_pid: Optional[int] = None, server_host: str = "") -> None:
+    """Restore a minimized/hidden Google Chrome window on macOS (AXUIElement first, osascript fallback)."""
     if not IS_MAC:
         return
-    _mac_instant_activate()
+    _mac_ax_cleanup_chrome_windows(kiosk_pid, server_host)
+    _call_mac_instant_activate(kiosk_pid)
     threading.Thread(
         target=_run,
         args=(["osascript", "-e", 'tell application "Google Chrome" to set miniaturized of every window to false'],),
@@ -2577,6 +2686,10 @@ def _mac_audit_bluetooth_and_audio() -> Dict[str, Any]:
                 elif any(t in minor or t in low_name for t in _BT_AUDIO_TOKENS):
                     res["bt_audio_devices"].append(str(dev_name))
 
+    _VIRTUAL_AUDIO_TOKENS = (
+        "blackhole", "soundflower", "loopback", "vb-cable", "vbcable",
+        "krisp", "zoomaudiodevice", "teamsaudio", "existential audio", "virtual",
+    )
     for aud_entry in data.get("SPAudioDataType") or []:
         if not isinstance(aud_entry, dict):
             continue
@@ -2586,12 +2699,13 @@ def _mac_audit_bluetooth_and_audio() -> Dict[str, Any]:
             name = str(item.get("_name") or "")
             transport = str(item.get("coreaudio_device_transport") or "").lower()
             low_name = name.lower()
-            if not transport:
+            is_virtual_aud = any(vt in low_name for vt in _VIRTUAL_AUDIO_TOKENS)
+            if not transport and not is_virtual_aud:
                 continue
-            is_builtin = "builtin" in transport
-            if (not is_builtin) or any(k in low_name for k in ("bluetooth", "airpods", "headphone", "headset", "earphone")):
-                if "microphone" not in low_name and "speaker" not in low_name:
-                    res["external_audio_devices"].append(name)
+            is_builtin = "builtin" in transport or low_name.startswith(("macbook", "built-in", "imac ", "mac mini", "mac studio"))
+            has_ext_audio_token = any(k in low_name for k in ("bluetooth", "airpods", "headphone", "headset", "earphone", "usb", "wireless", "jbl", "bose", "sony", "beats"))
+            if is_virtual_aud or (not is_builtin) or has_ext_audio_token:
+                res["external_audio_devices"].append(name)
     return res
 
 
@@ -2780,8 +2894,46 @@ class MacEventTap:
             pass
 
         disp_cache: Dict[str, Any] = {"ts": 0.0, "rects": []}
+        notch_cache: Dict[int, float] = _mac_screen_notch_insets()
+        notch_lock = threading.Lock()
         fg_cache: Dict[str, Any] = {"ts": 0.0, "val": False}
         warp_cache: Dict[str, float] = {"ts": 0.0}
+
+        def _refresh_notch_cache_bg() -> None:
+            while running() and not os.environ.get("PYTEST_CURRENT_TEST"):
+                time.sleep(5.0)
+                if not running():
+                    break
+                try:
+                    fresh_insets = _mac_screen_notch_insets()
+                    with notch_lock:
+                        notch_cache.clear()
+                        notch_cache.update(fresh_insets)
+                except Exception:
+                    pass
+
+        # Pre-resolve ObjC NSEvent runtime outside HID tap_cb so EVENT_SYSTEM_DEFINED never allocates CFUNCTYPEs on the callback thread.
+        _sysdef_objc = None
+        try:
+            objc, msg_addr = _mac_objc_runtime()
+            _sysdef_objc = (
+                objc,
+                ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                ctypes.CFUNCTYPE(ctypes.c_short, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                objc.objc_getClass(b"NSAutoreleasePool"),
+                objc.objc_getClass(b"NSEvent"),
+                objc.sel_registerName(b"alloc"),
+                objc.sel_registerName(b"init"),
+                objc.sel_registerName(b"drain"),
+                objc.sel_registerName(b"eventWithCGEvent:"),
+                objc.sel_registerName(b"subtype"),
+                objc.sel_registerName(b"data1"),
+            )
+        except Exception:
+            _sysdef_objc = None
 
         def _cached_browser_fg(now: float) -> bool:
             if (now - fg_cache["ts"]) >= 0.05:
@@ -2794,7 +2946,8 @@ class MacEventTap:
                 return disp_cache["rects"]
             rects: List[Tuple[float, float, float, float, float, float]] = []
             try:
-                insets = _mac_screen_notch_insets()
+                with notch_lock:
+                    insets = dict(notch_cache)
                 ids = (ctypes.c_uint32 * 16)()
                 cnt = ctypes.c_uint32(0)
                 if cg_gfx.CGGetActiveDisplayList(16, ids, ctypes.byref(cnt)) == 0 and cnt.value > 0:
@@ -2912,8 +3065,8 @@ class MacEventTap:
                     if act == "clamp":
                         pt = _CGPoint(nx, ny)
                         cg_gfx.CGEventSetLocation(event, pt)
-                        # Sync visual cursor gently at <= ~7Hz (suppression interval=0.0 eliminates 250ms HID freeze)
-                        if (now_m - warp_cache["ts"]) >= 0.15:
+                        # Sync visual cursor cleanly at <= 50Hz so fast flicks cannot reveal menu bar
+                        if (now_m - warp_cache["ts"]) >= 0.02:
                             warp_cache["ts"] = now_m
                             cg_gfx.CGWarpMouseCursorPosition(pt)
                         return event
@@ -2948,37 +3101,40 @@ class MacEventTap:
                             return None
                     return event
                 if etype == self.EVENT_SYSTEM_DEFINED:
+                    if not _sysdef_objc:
+                        return event
+                    (
+                        _objc, fn_ev, fn_sub, fn_d1, fn_0, fn_void,
+                        cls_pool, cls_nsevent, sel_alloc, sel_init, sel_drain,
+                        sel_with_cg, sel_subtype, sel_data1,
+                    ) = _sysdef_objc
                     pool = None
                     data1 = 0
+                    subtype = -1
                     try:
-                        objc, msg_addr = _mac_objc_runtime()
-                        fn_ev = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
-                        fn_sub = ctypes.CFUNCTYPE(ctypes.c_short, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
-                        fn_d1 = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
-                        fn_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
-                        fn_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
-                        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
                         if cls_pool:
-                            praw = fn_0(cls_pool, objc.sel_registerName(b"alloc"))
-                            pool = fn_0(praw, objc.sel_registerName(b"init")) if praw else None
-                        cls_nsevent = objc.objc_getClass(b"NSEvent")
-                        sel_with_cg = objc.sel_registerName(b"eventWithCGEvent:")
-                        sel_subtype = objc.sel_registerName(b"subtype")
-                        sel_data1 = objc.sel_registerName(b"data1")
+                            praw = fn_0(cls_pool, sel_alloc)
+                            pool = fn_0(praw, sel_init) if praw else None
                         ns_ev = fn_ev(cls_nsevent, sel_with_cg, event) if cls_nsevent else None
-                        subtype = int(fn_sub(ns_ev, sel_subtype)) if ns_ev else 8
-                        if ns_ev and subtype == 8:
+                        if not ns_ev:
+                            return event
+                        subtype = int(fn_sub(ns_ev, sel_subtype))
+                        if subtype == 8:
                             data1 = int(fn_d1(ns_ev, sel_data1))
                     except Exception:
-                        subtype = 8
+                        return event
                     finally:
                         if pool:
                             try:
-                                fn_void(pool, objc.sel_registerName(b"drain"))
+                                fn_void(pool, sel_drain)
                             except Exception:
                                 pass
                     if subtype == 8:
+                        key_code = (data1 >> 16) & 0xFF
                         key_state = (data1 >> 8) & 0xFF
+                        # Swallow Volume (0,1,7) and Brightness (2,3,21,22) hardware keys silently (matches Windows)
+                        if key_code in (0, 1, 2, 3, 7, 21, 22):
+                            return None
                         if key_state in (0, 0x0A):
                             self._block_q.put((
                                 "KEYBOARD_TRAP_BLOCKED",
@@ -3092,12 +3248,20 @@ class MacEventTap:
             pass
         source = cf.CFMachPortCreateRunLoopSource(None, self._tap, 0)
         loop = cf.CFRunLoopGetCurrent()
-        if loop:
-            cf.CFRetain(loop)
+        if not source or not loop:
+            if source:
+                try:
+                    cf.CFRelease(source)
+                except Exception:
+                    pass
+            self.close()
+            return "CGEventTap RunLoop source unavailable"
+        cf.CFRetain(loop)
         with self._close_lock:
             self._loop = loop
         cf.CFRunLoopAddSource(loop, source, modes)
         cg.CGEventTapEnable(self._tap, True)
+        threading.Thread(target=_refresh_notch_cache_bg, daemon=True, name="mac-notch-cache").start()
         self.ok = True
         if on_ready:
             on_ready()
@@ -3395,6 +3559,7 @@ def _make_watchdog_class():
             self._tap: Optional[MacEventTap] = None
             self._guard: Optional[LinuxKeyboardGuard] = None
             self._dock_saved: Dict[str, Optional[str]] = {}
+            self._dock_op_lock = threading.Lock()
             self._stop_lock = threading.Lock()
             self._posix_stopped = False
             self._mac_switch_strikes: int = 0
@@ -3403,6 +3568,8 @@ def _make_watchdog_class():
             self._mac_browser_seen: bool = False
             self._mac_grace_deadline: float = time.monotonic() + 25.0
             self._last_chrome_win_check_ts: float = 0.0
+            self._last_multi_win_block_ts: float = 0.0
+            self._last_focus_warn_ts: float = 0.0
             self._last_clip_async_ts: float = 0.0
             self._kiosk_chrome_pid: Optional[int] = None
             self._last_force_act_ts: float = 0.0
@@ -3445,9 +3612,10 @@ def _make_watchdog_class():
         def clear_clipboard_async(self) -> None:
             """Non-blocking throttled clipboard flush safe to invoke from the 2ms snapback thread."""
             now = time.monotonic()
-            if now - getattr(self, "_last_clip_async_ts", 0.0) < 1.5:
-                return
-            self._last_clip_async_ts = now
+            with self._lock:
+                if now - getattr(self, "_last_clip_async_ts", 0.0) < 1.5:
+                    return
+                self._last_clip_async_ts = now
             threading.Thread(target=self.clear_clipboard, daemon=True, name="clip-clear").start()
 
         def _record_mac_switch_strike(
@@ -3467,6 +3635,7 @@ def _make_watchdog_class():
                 if now - self._mac_switch_last_ts < 1.2:
                     return
                 self._mac_switch_last_ts = now
+                self._last_focus_warn_ts = now
                 self._mac_switch_strikes += 1
                 strikes = self._mac_switch_strikes
 
@@ -3615,6 +3784,11 @@ def _make_watchdog_class():
                 proc: Optional[subprocess.Popen] = None
                 try:
                     if _run is _ORIG_RUN and not os.environ.get("PYTEST_CURRENT_TEST"):
+                        with self._speech_lock:
+                            if issue_key and self._speech_cancel_generation.get(issue_key, 0) > enq_gen:
+                                continue
+                            if not getattr(self, "running", True):
+                                continue
                         proc = subprocess.Popen(
                             _wrap_as_user_cmd(cmd),
                             stdout=subprocess.DEVNULL,
@@ -3622,7 +3796,27 @@ def _make_watchdog_class():
                         )
                         with self._speech_lock:
                             self._speech_proc = proc
-                        proc.wait(timeout=12)
+                        deadline = time.monotonic() + 12.0
+                        while proc.poll() is None:
+                            if not getattr(self, "running", True) or (
+                                issue_key and self._speech_cancel_generation.get(issue_key, 0) > enq_gen
+                            ):
+                                try:
+                                    proc.terminate()
+                                    proc.wait(timeout=0.4)
+                                except Exception:
+                                    try:
+                                        proc.kill()
+                                    except Exception:
+                                        pass
+                                break
+                            if time.monotonic() >= deadline:
+                                try:
+                                    proc.kill()
+                                except Exception:
+                                    pass
+                                break
+                            time.sleep(0.05)
                     else:
                         _run(cmd, timeout=12, as_user=True)
                 except Exception:
@@ -4028,11 +4222,12 @@ def _make_watchdog_class():
                     self.report("BLACKLISTED_PROCESS_KILLED", f"Closed unauthorized browser window / secondary profile: {title[:60]}", throttle_s=5, process=name)
                     self._speak("Secondary browser window closed.")
                     self._focus_exam_window()
-                else:
+                elif (time.monotonic() - getattr(self, "_last_focus_warn_ts", 0.0)) >= 7.0:
                     self._cancel_speech("focus")
                 return
             if name in FOREGROUND_OK and (not IS_MAC or name in ("loginwindow", "securityagent", "usernotificationcenter", "coreservicesuiagent", "")):
-                self._cancel_speech("focus")
+                if (time.monotonic() - getattr(self, "_last_focus_warn_ts", 0.0)) >= 7.0:
+                    self._cancel_speech("focus")
                 return
             if IS_MAC:
                 if not self._mac_fg_armed():
@@ -4097,7 +4292,7 @@ def _make_watchdog_class():
                                         event_type="FOREGROUND_APP_CHANGED",
                                     )
                                 elif _mac_chrome_window_visible() is False:
-                                    _mac_unminimize_chrome()
+                                    _mac_unminimize_chrome(self._kiosk_chrome_pid, self._server_host)
                                     self._mac_force_activate_async()
                                     self.clear_clipboard_async()
                                     self._record_mac_switch_strike(
@@ -4110,13 +4305,27 @@ def _make_watchdog_class():
                                     _mac_ax_cleanup_chrome_windows(self._kiosk_chrome_pid, self._server_host)
                                     _call_mac_instant_activate(self._kiosk_chrome_pid)
                                     self.clear_clipboard_async()
-                                    self.record_blocked_key(
-                                        "TAB_SWITCH_ATTEMPT",
-                                        "Secondary Chrome window blocked; snapped back to exam window",
-                                        "Multiple browser windows are disabled during the exam.",
-                                    )
+                                    now_mw = time.monotonic()
+                                    if now_mw - getattr(self, "_last_multi_win_block_ts", 0.0) >= 1.2:
+                                        self._last_multi_win_block_ts = now_mw
+                                        self.record_blocked_key(
+                                            "TAB_SWITCH_ATTEMPT",
+                                            "Secondary Chrome window blocked; snapped back to exam window",
+                                            "Multiple browser windows are disabled during the exam.",
+                                        )
                                 else:
-                                    self._cancel_speech("focus")
+                                    cg_owner, cg_title = _mac_blacklisted_visible_window()
+                                    if cg_owner or cg_title:
+                                        _call_mac_instant_activate(self._kiosk_chrome_pid)
+                                        self._mac_force_activate_async()
+                                        self.clear_clipboard_async()
+                                        self._record_mac_switch_strike(
+                                            "overlay",
+                                            f"Floating overlay blocked; snapped back to Chrome ({cg_owner or cg_title})",
+                                            process=(cg_owner or "overlay").lower(),
+                                        )
+                                    elif (time.monotonic() - getattr(self, "_last_focus_warn_ts", 0.0)) >= 7.0:
+                                        self._cancel_speech("focus")
                         elif bid_low not in ("com.apple.loginwindow", "com.apple.securityagent", "com.apple.usernotificationcenter", "com.apple.coreservicesuiagent"):
                             if bid and self._mac_browser_seen:
                                 self._fg_name = bid_low
@@ -4152,7 +4361,7 @@ def _make_watchdog_class():
                 self._posix_svc_stop_times = times
             joined = " ".join(x.lower() for x in labels)
             svc_cmds = []
-            if IS_MAC and any(k in joined for k in ("remoting", "chrome", "chromoting")):
+            if IS_MAC and any(k in joined for k in ("remoting", "chromoting", "chrome remote desktop")):
                 if now - times.get("crd-mac", 0.0) >= 3.0:
                     times["crd-mac"] = now
                     svc_cmds.append(["launchctl", "stop", "org.chromium.chromoting"])
@@ -4202,8 +4411,8 @@ def _make_watchdog_class():
                 if is_blacklisted_posix(name, path):
                     label = (app_bundle_name(path) or os.path.basename(path or name) or name)
                     success = kill_tree(pid, procs)
-                    if not success and IS_MAC and label:
-                        # Gracefully request macOS Cocoa app quit when SIGTERM/SIGKILL was deferred by WindowServer
+                    if not success and IS_MAC and label and (".app/" in (path or "").lower() or pid in mac_regular_pids):
+                        # Gracefully request macOS Cocoa GUI app quit when SIGTERM/SIGKILL was deferred by WindowServer
                         safe_lbl = label.replace('"', "")
                         _run(["osascript", "-e", f'tell application "{safe_lbl}" to quit'], timeout=2, as_user=True)
                         success = kill_tree(pid, procs)
@@ -4400,10 +4609,11 @@ def _make_watchdog_class():
             "TrackpadTwoFingerFromRightEdgeSwipeGesture", # 0 = disabled (Notification Center)
         )
         _MOUSE_DOMAINS = ("com.apple.AppleMultitouchMouse", "com.apple.driver.AppleBluetoothMultitouch.mouse")
-        _MOUSE_INT_KEYS = ("MouseTwoFingerHorizSwipeGesture", "MouseTwoFingerDoubleTapGesture")
+        _MOUSE_INT_KEYS = ("MouseOneFingerHorizSwipeGesture", "MouseTwoFingerHorizSwipeGesture", "MouseTwoFingerDoubleTapGesture")
         _WM_LOCK_KEYS = (
             "GloballyEnabled",
             "EnableStandardClickToShowDesktop",
+            "EnableStageManagerClickToShowDesktop",
             "EnableTilingByEdgeDrag",
             "EnableTopTilingByEdgeDrag",
             "EnableTiledWindowMargins",
@@ -4419,6 +4629,10 @@ def _make_watchdog_class():
         )
 
         def _dock_lock(self) -> None:
+            with self._dock_op_lock:
+                self._dock_lock_impl()
+
+        def _dock_lock_impl(self) -> None:
             if IS_MAC:
                 # 1. Dock autohide, Mission Control, spaces auto-swoosh, hot corners
                 for k in self._DOCK_KEYS:
@@ -4484,27 +4698,37 @@ def _make_watchdog_class():
                     if rc_exp == 0 and xml_out and "<plist" in xml_out:
                         self._dock_saved["symhotkeys:xml"] = xml_out
                         plist_obj = plistlib.loads(xml_out.encode("utf-8"))
-                        hotkeys = plist_obj.get("AppleSymbolicHotKeys")
-                        if isinstance(hotkeys, dict):
-                            changed = False
-                            for kid in self._MAC_SPACES_SYMBOLIC_HOTKEY_IDS:
-                                entry = hotkeys.get(kid)
-                                if isinstance(entry, dict) and entry.get("enabled", True):
-                                    entry["enabled"] = False
-                                    changed = True
-                            if changed:
-                                with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
-                                    tf.write(plistlib.dumps(plist_obj))
-                                    tmp_plist = tf.name
-                                try:
-                                    # World-readable 0644 so sudo-wrapped user defaults import succeeds even when euid == 0
-                                    os.chmod(tmp_plist, 0o644)
-                                    _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
-                                finally:
-                                    try:
-                                        os.unlink(tmp_plist)
-                                    except OSError:
-                                        pass
+                    else:
+                        self._dock_saved["symhotkeys:xml"] = None
+                        plist_obj = {"AppleSymbolicHotKeys": {}}
+                    hotkeys = plist_obj.get("AppleSymbolicHotKeys")
+                    if not isinstance(hotkeys, dict):
+                        hotkeys = {}
+                        plist_obj["AppleSymbolicHotKeys"] = hotkeys
+                    changed = False
+                    for kid in self._MAC_SPACES_SYMBOLIC_HOTKEY_IDS:
+                        entry = hotkeys.get(kid)
+                        if isinstance(entry, dict):
+                            if entry.get("enabled", True):
+                                entry["enabled"] = False
+                                changed = True
+                        elif entry is None:
+                            # On clean macOS installs uncustomized shortcuts are absent (which macOS treats as enabled)
+                            hotkeys[kid] = {"enabled": False}
+                            changed = True
+                    if changed:
+                        with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
+                            tf.write(plistlib.dumps(plist_obj))
+                            tmp_plist = tf.name
+                        try:
+                            # World-readable 0644 so sudo-wrapped user defaults import succeeds even when euid == 0
+                            os.chmod(tmp_plist, 0o644)
+                            _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
+                        finally:
+                            try:
+                                os.unlink(tmp_plist)
+                            except OSError:
+                                pass
                 except Exception:
                     pass
 
@@ -4651,26 +4875,31 @@ def _make_watchdog_class():
         def _dock_restore(self) -> None:
             if not IS_MAC and not IS_LINUX:
                 return
-            state_dir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
-            saved = self._dock_saved
-            dock_file = os.path.join(state_dir, "dock_state.json")
-            if not saved:
-                try:
-                    with open(dock_file, encoding="utf-8") as fh:
-                        saved = json.load(fh)
-                except (OSError, ValueError):
-                    return
-            restore_ok = _apply_posix_dock_restore(saved)
-            self._dock_saved = {}
-            if restore_ok or os.environ.get("PYTEST_CURRENT_TEST"):
-                try:
-                    os.unlink(dock_file)
-                except OSError:
-                    pass
+            with self._dock_op_lock:
+                state_dir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
+                saved = self._dock_saved
+                dock_file = os.path.join(state_dir, "dock_state.json")
+                if not saved:
+                    try:
+                        with open(dock_file, encoding="utf-8") as fh:
+                            saved = json.load(fh)
+                    except (OSError, ValueError):
+                        return
+                restore_ok = _apply_posix_dock_restore(saved)
+                self._dock_saved = {}
+                if restore_ok or os.environ.get("PYTEST_CURRENT_TEST"):
+                    try:
+                        os.unlink(dock_file)
+                    except OSError:
+                        pass
 
         # ---- lifecycle -----------------------------------------------------------------------------
         def start(self) -> None:
-            self._dock_lock()
+            if os.environ.get("PYTEST_CURRENT_TEST"):
+                self._dock_lock()
+            else:
+                # Apply Dock/Trackpad plist lock in background so MacEventTap + fast foreground guard arm immediately
+                threading.Thread(target=self._dock_lock, daemon=True, name="posix-dock-lock").start()
             threading.Thread(target=self._fast_foreground_loop, daemon=True, name="fast-foreground-guard").start()
             super().start()
 
@@ -4681,6 +4910,25 @@ def _make_watchdog_class():
                 self._posix_stopped = True
                 # Stop parent watchdog loops BEFORE restoring audio & Dock so background loops cannot re-apply locks
                 super().stop()
+                proc_to_stop: Optional[subprocess.Popen] = None
+                with self._speech_lock:
+                    while True:
+                        try:
+                            self._speech_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                    self._speech_queued_texts.clear()
+                    proc_to_stop = self._speech_proc
+                    self._speech_proc = None
+                if proc_to_stop is not None:
+                    try:
+                        proc_to_stop.terminate()
+                        proc_to_stop.wait(timeout=0.4)
+                    except Exception:
+                        try:
+                            proc_to_stop.kill()
+                        except Exception:
+                            pass
                 if self._guard:
                     self._guard.close()
                 if getattr(self, "_tap", None):
@@ -4741,6 +4989,8 @@ def _mac_post_distributed_prefs_notifications() -> None:
         ]
         cf.CFStringCreateWithCString.restype = ctypes.c_void_p
         cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
         center = cf.CFNotificationCenterGetDistributedCenter()
         if not center:
             return
@@ -4752,13 +5002,16 @@ def _mac_post_distributed_prefs_notifications() -> None:
         ):
             s = cf.CFStringCreateWithCString(None, name, 0x08000100)
             if s:
-                cf.CFNotificationCenterPostNotification(center, s, None, None, True)
+                try:
+                    cf.CFNotificationCenterPostNotification(center, s, None, None, True)
+                finally:
+                    cf.CFRelease(s)
     except Exception:
         pass
 
 
 def _mac_reload_trackpad_and_dock() -> None:
-    """Flush cfprefsd -> Dock -> activateSettings -u -> distributed Trackpad notifications cleanly."""
+    """Flush cfprefsd -> Dock -> WindowManager -> activateSettings -u -> distributed Trackpad notifications cleanly."""
     if not IS_MAC:
         return
     if not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -4767,6 +5020,7 @@ def _mac_reload_trackpad_and_dock() -> None:
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         time.sleep(0.35)
     _run(["killall", "Dock"], as_user=True)
+    _run(["killall", "WindowManager"], as_user=True)
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         time.sleep(0.35)
     act_settings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
@@ -4898,25 +5152,28 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                     rc, _ = _run(["defaults", "write", "com.google.Chrome", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)
                     if rc != 0:
                         ok = False
-            elif prefix == "symhotkeys" and k == "xml" and v:
-                try:
-                    import tempfile
-                    with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
-                        tf.write(str(v).encode("utf-8"))
-                        tmp_plist = tf.name
+            elif prefix == "symhotkeys" and k == "xml":
+                if v:
                     try:
-                        # Ensure sudo-wrapped defaults import can read the plist when called with euid == 0
-                        os.chmod(tmp_plist, 0o644)
-                        rc, _ = _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
-                        if rc != 0:
-                            ok = False
-                    finally:
+                        import tempfile
+                        with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
+                            tf.write(str(v).encode("utf-8"))
+                            tmp_plist = tf.name
                         try:
-                            os.unlink(tmp_plist)
-                        except OSError:
-                            pass
-                except Exception:
-                    ok = False
+                            # Ensure sudo-wrapped defaults import can read the plist when called with euid == 0
+                            os.chmod(tmp_plist, 0o644)
+                            rc, _ = _run(["defaults", "import", "com.apple.symbolichotkeys", tmp_plist], as_user=True)
+                            if rc != 0:
+                                ok = False
+                        finally:
+                            try:
+                                os.unlink(tmp_plist)
+                            except OSError:
+                                pass
+                    except Exception:
+                        ok = False
+                else:
+                    _run(["defaults", "delete", "com.apple.symbolichotkeys"], as_user=True)
             elif prefix == "wm":
                 if v is None:
                     default_wm = "false" if k == "GloballyEnabled" else "true"
@@ -5054,21 +5311,32 @@ def preclean_posix() -> int:
     for _ in range(3):
         procs = process_snapshot()
         keep = protected_pids(procs)
+        mac_reg = []
+        mac_reg_pids = set()
+        if IS_MAC:
+            try:
+                mac_reg = _mac_running_regular_apps()
+                mac_reg_pids = {p for p, _bid, _nm in mac_reg}
+            except Exception:
+                mac_reg = []
         rem = 0
         for pid, _ppid, name, path in procs:
             if pid in keep:
                 continue
             if is_blacklisted_posix(name, path):
                 label = (app_bundle_name(path) or os.path.basename(path or name) or name)
-                if IS_MAC and label:
-                    safe_lbl = label.replace('"', "")
-                    _run(["osascript", "-e", f'tell application "{safe_lbl}" to quit'], timeout=1.5, as_user=True)
                 if not kill_tree(pid, procs):
-                    rem += 1
+                    if IS_MAC and label and (".app/" in (path or "").lower() or pid in mac_reg_pids):
+                        safe_lbl = label.replace('"', "")
+                        _run(["osascript", "-e", f'tell application "{safe_lbl}" to quit'], timeout=1.5, as_user=True)
+                        if not kill_tree(pid, procs):
+                            rem += 1
+                    elif not IS_MAC:
+                        rem += 1
         if IS_MAC:
             proc_by_pid = {p: (n or "").lower() for p, _pp, n, _x in procs}
             proc_pids = set(proc_by_pid)
-            for pid, bid, lname in _mac_running_regular_apps():
+            for pid, bid, lname in mac_reg:
                 if pid in keep or pid not in proc_pids:
                     continue
                 low_bid = (bid or "").lower()
@@ -5077,10 +5345,11 @@ def preclean_posix() -> int:
                 lbl = (lname or bid or "").replace('"', "")
                 if {lbl.lower(), low_bid, proc_by_pid.get(pid, "")} & PROTECTED:
                     continue
-                if lbl:
-                    _run(["osascript", "-e", f'tell application "{lbl}" to quit'], timeout=1.5, as_user=True)
-                kill_tree(pid, procs)
-                rem += 1
+                if not kill_tree(pid, procs):
+                    if lbl:
+                        _run(["osascript", "-e", f'tell application "{lbl}" to quit'], timeout=1.5, as_user=True)
+                        if not kill_tree(pid, procs):
+                            rem += 1
         if rem == 0:
             break
         time.sleep(0.25)
@@ -5100,5 +5369,9 @@ def run_policy(action: str, server: str, state_dir: str) -> int:
     dock_ok = restore_posix_dock_state(state_dir)
     if IS_LINUX and _have("amixer"):
         _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
+    # Verify no UAI lockdown policy file survived on disk (triggers restore_workstation.sh fallback on failure)
+    check_targets: List[str] = list(_mac_policy_plist_targets() if IS_MAC else ())
+    check_targets.extend(os.path.join(d, POLICY_FILE) for d in LINUX_POLICY_DIRS)
+    lingering = any(os.path.isfile(t) and _is_uai_lockdown_policy(t) for t in check_targets)
     print(f"[POLICY] Browser lockdown & desktop state removed ({len(paths)} file(s)).")
-    return 0 if dock_ok else 1
+    return 0 if (dock_ok and not lingering) else 1

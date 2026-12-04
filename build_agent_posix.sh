@@ -54,6 +54,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
     fi
     if _is_universal2_py "$PY_BIN"; then
         PY_ARCH_FLAG=(--target-architecture universal2)
+        export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
         echo "[*] Detected universal2 Python ($PY_BIN) - building fat arm64 + x86_64 Mach-O binary..."
     else
         echo "[WARN] Only single-arch Python detected ($PY_BIN) - building host-arch macOS binary."
@@ -62,12 +63,16 @@ fi
 
 echo "[1/3] Checking PyInstaller installation ($TARGET)..."
 if ! "$PY_BIN" -m PyInstaller --version >/dev/null 2>&1; then
-    echo "[*] Installing PyInstaller..."
-    "$PY_BIN" -m pip install --no-cache-dir pyinstaller psutil
-elif [ "$OS_NAME" = "Darwin" ] && [ "${#PY_ARCH_FLAG[@]}" -gt 0 ]; then
+    echo "[*] Installing PyInstaller and dependencies..."
+    "$PY_BIN" -m pip install --no-cache-dir pyinstaller psutil certifi
+elif ! "$PY_BIN" -c "import certifi" >/dev/null 2>&1; then
+    "$PY_BIN" -m pip install --no-cache-dir certifi >/dev/null 2>&1 || true
+fi
+
+if [ "$OS_NAME" = "Darwin" ] && [ "${#PY_ARCH_FLAG[@]}" -gt 0 ]; then
     # PyPI ships single-arch macOS wheels for psutil; compile universal2 from source when non-fat so universal2 PyInstaller succeeds.
     _install_universal2_psutil() {
-        ARCHFLAGS="-arch arm64 -arch x86_64" "$PY_BIN" -m pip install --no-cache-dir --force-reinstall --no-binary psutil psutil \
+        ARCHFLAGS="-arch arm64 -arch x86_64" MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}" "$PY_BIN" -m pip install --no-cache-dir --force-reinstall --no-binary psutil psutil \
             || "$PY_BIN" -m pip install --no-cache-dir --force-reinstall --only-binary :all: psutil || true
     }
     if "$PY_BIN" -c 'import psutil' >/dev/null 2>&1; then

@@ -315,10 +315,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       }
 
       // 3b. Escape key fullscreen exit trap (never bypass for .ovl-card lockdown overlay)
+      // Block held Escape (e.repeat) even inside Monaco/inputs so holding Esc cannot exit macOS Chrome fullscreen.
       if (e.key === 'Escape') {
         const hasOpenModal = !!document.querySelector('[role="dialog"], .f-modal, .f-modal-bg, .modal-bg, .modal-backdrop, .rec-modal');
         const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
-        if (hasOpenModal || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        if (hasOpenModal || (!e.repeat && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'))) {
           return;
         }
         e.preventDefault();

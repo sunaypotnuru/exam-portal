@@ -1278,19 +1278,16 @@ def _create_ssl_context(ca_cert: Optional[str] = None, state_dir: Optional[str] 
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
 
-    if ca_path:
-        try:
-            return ssl.create_default_context(cafile=ca_path)
-        except Exception:
-            pass
-
     ctx = ssl.create_default_context()
     if ca_path:
         try:
             ctx.load_verify_locations(cafile=ca_path)
             return ctx
         except Exception:
-            pass
+            try:
+                return ssl.create_default_context(cafile=ca_path)
+            except Exception:
+                pass
 
     # Frozen PyInstaller binaries on macOS (e.g. Python.org framework builds) can have
     # zero CAs in the default OpenSSL store; fall back to bundled certifi or OS CA bundles.
@@ -2273,9 +2270,12 @@ class Watchdog:
                 if not was_exam_active and now_exam_active:
                     with self._lock:
                         self._has_announced_lock = False
-                        self._mac_switch_strikes = 0
-                        self._mac_switch_locked = False
-                        self._mac_switch_last_ts = 0.0
+                        # Reset macOS switch strikes only on initial transition to ACTIVE (preserve across Viva Pause/Resume)
+                        if not getattr(self, "_mac_initial_exam_started", False):
+                            self._mac_initial_exam_started = True
+                            self._mac_switch_strikes = 0
+                            self._mac_switch_locked = False
+                            self._mac_switch_last_ts = 0.0
                         if hasattr(self, "_mac_grace_deadline"):
                             if getattr(self, "_mac_browser_seen", False):
                                 self._mac_grace_deadline = time.monotonic() + 2.0
@@ -4551,6 +4551,9 @@ class Watchdog:
             except Exception:
                 pass
             if self._sig_exit is not None and not getattr(self, "_clean_exit", False):
+                if self._has_valid_finish_flag():
+                    self._clean_exit = True
+            if self._sig_exit is not None and not getattr(self, "_clean_exit", False):
                 try:
                     sig_name = signal.Signals(self._sig_exit).name
                 except Exception:
@@ -4560,6 +4563,30 @@ class Watchdog:
                     self._flush_final()
                 except Exception:
                     pass
+
+    def _has_valid_finish_flag(self) -> bool:
+        """True if the launcher wrote a matching UAI_FINISH_TOKEN-authenticated finish flag."""
+        fin_token = os.environ.get("UAI_FINISH_TOKEN", "").strip()
+        if not fin_token:
+            return False
+        import hmac as _hmac
+        target_dirs = [self.state_dir] if self.state_dir else []
+        target_dirs.append(os.path.join(os.path.expanduser("~"), ".uai_exam"))
+        for d in target_dirs:
+            if not d:
+                continue
+            for fn in (f"finished_{self.roll}.flag", "finished.flag"):
+                fpath = os.path.join(d, fn)
+                try:
+                    if not os.path.isfile(fpath):
+                        continue
+                    with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
+                        tok = fh.read(256).split("|", 1)[0].strip()
+                    if tok and _hmac.compare_digest(tok, fin_token):
+                        return True
+                except OSError:
+                    continue
+        return False
 
     def stop(self) -> None:
         global _hook_handle, _mouse_hook_handle, _hook_thread_id, _winevent_hook
@@ -4670,7 +4697,7 @@ class Watchdog:
         print("[AGENT] Stopped. All hooks and policies restored cleanly.")
 
 
-_POSIX_LOCK_FD = None
+_POSIX_LOCK_FDS: List[Any] = []
 
 
 def single_instance(name: str, state_dir: str = ""):
@@ -4681,9 +4708,9 @@ def single_instance(name: str, state_dir: str = ""):
             os.makedirs(lock_dir, exist_ok=True)
             safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)
             lock_path = os.path.join(lock_dir, f"{safe_name}.lock")
-            global _POSIX_LOCK_FD
-            _POSIX_LOCK_FD = open(lock_path, "w")
-            fcntl.flock(_POSIX_LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fh = open(lock_path, "w")
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _POSIX_LOCK_FDS.append(fh)
             return True
         except (ImportError, OSError):
             return False
