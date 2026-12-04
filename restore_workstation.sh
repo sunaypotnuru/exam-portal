@@ -180,6 +180,45 @@ _mac_reload_prefs() {
     ' >/dev/null 2>&1 || true
 }
 
+_mac_restore_trackpad_key() {
+    # Restores a macOS Multitouch Trackpad int key without clobbering user choice:
+    # 1) Read -currentHost -g com.apple.trackpad.<camelKey> if >0
+    # 2) Else read sibling trackpad domain (Built-in <-> Bluetooth) if >0
+    # 3) Else fall back to Apple default (3 for TwoFingerFromRightEdge, 2 for multi-finger swipes/pinches)
+    local dom="$1" key="$2" gkey="" sib_dom="" val="" def_val="2"
+    case "$key" in
+        TrackpadThreeFingerHorizSwipeGesture) gkey="com.apple.trackpad.threeFingerHorizSwipeGesture" ;;
+        TrackpadFourFingerHorizSwipeGesture)  gkey="com.apple.trackpad.fourFingerHorizSwipeGesture" ;;
+        TrackpadThreeFingerVertSwipeGesture)  gkey="com.apple.trackpad.threeFingerVertSwipeGesture" ;;
+        TrackpadFourFingerVertSwipeGesture)   gkey="com.apple.trackpad.fourFingerVertSwipeGesture" ;;
+        TrackpadFourFingerPinchGesture)       gkey="com.apple.trackpad.fourFingerPinchSwipeGesture" ;;
+        TrackpadFiveFingerPinchGesture)       gkey="com.apple.trackpad.fiveFingerPinchSwipeGesture" ;;
+        TrackpadTwoFingerFromRightEdgeSwipeGesture)
+            gkey="com.apple.trackpad.twoFingerFromRightEdgeSwipeGesture"
+            def_val="3"
+            ;;
+    esac
+    if [ "$dom" = "com.apple.AppleMultitouchTrackpad" ]; then
+        sib_dom="com.apple.driver.AppleBluetoothMultitouch.trackpad"
+    else
+        sib_dom="com.apple.AppleMultitouchTrackpad"
+    fi
+    if [ -n "$gkey" ]; then
+        val="$(run_as_user defaults -currentHost read -g "$gkey" 2>/dev/null || echo "")"
+    fi
+    if [ -z "$val" ] || [ "$val" = "0" ]; then
+        val="$(run_as_user defaults read "$sib_dom" "$key" 2>/dev/null || echo "")"
+    fi
+    if [ -z "$val" ] || [ "$val" = "0" ]; then
+        val="$def_val"
+    fi
+    run_as_user defaults write "$dom" "$key" -int "$val" >/dev/null 2>&1 || true
+    # Only update -currentHost per-domain copy if it was previously written there (avoid creating stale per-host overrides)
+    if [ "$(run_as_user defaults -currentHost read "$dom" "$key" 2>/dev/null || echo "")" = "0" ]; then
+        run_as_user defaults -currentHost delete "$dom" "$key" >/dev/null 2>&1 || true
+    fi
+}
+
 # Fallback defaults/gsettings/xinput reset runs ONLY if a dock_state.json snapshot still exists and agent restore failed or was unavailable
 if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
@@ -205,8 +244,7 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
                        TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
                        TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
                        TrackpadTwoFingerFromRightEdgeSwipeGesture; do
-                run_as_user defaults delete "$dom" "$key" >/dev/null 2>&1 || true
-                run_as_user defaults -currentHost delete "$dom" "$key" >/dev/null 2>&1 || true
+                _mac_restore_trackpad_key "$dom" "$key"
             done
         done
         for mdom in com.apple.AppleMultitouchMouse com.apple.driver.AppleBluetoothMultitouch.mouse; do
@@ -224,8 +262,8 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             run_as_user defaults delete com.google.Chrome "$gkey" >/dev/null 2>&1 || true
         done
         # Restore symbolichotkeys from saved snapshot via JXA when Python/agent binary was unavailable
-        _tmp_sym="$(mktemp /tmp/uai_sym_restore.XXXXXX)"
-        if run_as_user env UAI_DOCK_FILE="$DOCK_STATE_FILE" UAI_OUT_PLIST="$_tmp_sym" osascript -l JavaScript -e '
+        _tmp_sym="$(run_as_user mktemp /tmp/uai_sym_restore.XXXXXX)"
+        if [ -n "$_tmp_sym" ] && run_as_user env UAI_DOCK_FILE="$DOCK_STATE_FILE" UAI_OUT_PLIST="$_tmp_sym" osascript -l JavaScript -e '
             ObjC.import("Foundation");
             var env = $.NSProcessInfo.processInfo.environment;
             var df = env.objectForKey("UAI_DOCK_FILE");
@@ -240,7 +278,7 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             chmod 644 "$_tmp_sym" >/dev/null 2>&1 || true
             run_as_user defaults import com.apple.symbolichotkeys "$_tmp_sym" >/dev/null 2>&1 || true
         fi
-        rm -f "$_tmp_sym" >/dev/null 2>&1 || true
+        [ -n "$_tmp_sym" ] && rm -f "$_tmp_sym" >/dev/null 2>&1 || true
         _mac_reload_prefs
     else
         if command -v gsettings >/dev/null 2>&1; then
@@ -304,8 +342,9 @@ if [ "$OS_NAME" = "Darwin" ]; then
                    TrackpadThreeFingerVertSwipeGesture TrackpadFourFingerVertSwipeGesture \
                    TrackpadFourFingerPinchGesture TrackpadFiveFingerPinchGesture \
                    TrackpadTwoFingerFromRightEdgeSwipeGesture; do
-            if [ "$(run_as_user defaults read "$dom" "$key" 2>/dev/null || echo "")" = "0" ]; then
-                run_as_user defaults delete "$dom" "$key" >/dev/null 2>&1 || true
+            _cur_tp="$(run_as_user defaults read "$dom" "$key" 2>/dev/null || echo "")"
+            if [ "$_cur_tp" = "0" ] || { [ "$FORCE_RESTORE" -eq 1 ] && [ -z "$_cur_tp" ]; }; then
+                _mac_restore_trackpad_key "$dom" "$key"
                 _NEED_MAC_RELOAD=1
             fi
             if [ "$(run_as_user defaults -currentHost read "$dom" "$key" 2>/dev/null || echo "")" = "0" ]; then
@@ -358,9 +397,9 @@ if [ "$OS_NAME" = "Darwin" ]; then
             _NEED_MAC_RELOAD=1
         fi
     done
-    # Re-enable stock AppleSymbolicHotKeys if dock_state.json was missing or agent restore failed
-    if [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$HAS_DOCK_SNAPSHOT" -eq 0 ]; then
-        _tmp_sym_fix="$(mktemp /tmp/uai_sym_fix.XXXXXX)"
+    # Re-enable stock AppleSymbolicHotKeys if dock_state.json was missing, agent restore failed, or --force was passed
+    if [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$HAS_DOCK_SNAPSHOT" -eq 0 ] || [ "$FORCE_RESTORE" -eq 1 ]; then
+        _tmp_sym_fix="$(run_as_user mktemp /tmp/uai_sym_fix.XXXXXX)"
         _sym_repaired="$(run_as_user env UAI_SYM_OUT="$_tmp_sym_fix" bash -c 'defaults export com.apple.symbolichotkeys - 2>/dev/null | osascript -l JavaScript -e "
             ObjC.import(\"Foundation\");
             var outPath = $.NSProcessInfo.processInfo.environment.objectForKey(\"UAI_SYM_OUT\");
@@ -385,17 +424,17 @@ if [ "$OS_NAME" = "Darwin" ]; then
                     var mp = $.NSMutableDictionary.dictionaryWithDictionary(p);
                     mp.setObjectForKey(hk, \"AppleSymbolicHotKeys\");
                     var out = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(mp, 100, 0, null);
-                    if (out) { out.writeToFileAtomically(outPath, true); res = \"FIXED\"; }
+                    if (out && out.writeToFileAtomically(outPath, true)) { res = \"FIXED\"; }
                 }
             }
             res;
         "' 2>/dev/null || true)"
-        if [ "$_sym_repaired" = "FIXED" ] && [ -s "$_tmp_sym_fix" ]; then
+        if [ "$_sym_repaired" = "FIXED" ] && [ -n "$_tmp_sym_fix" ] && [ -s "$_tmp_sym_fix" ]; then
             chmod 644 "$_tmp_sym_fix" >/dev/null 2>&1 || true
             run_as_user defaults import com.apple.symbolichotkeys "$_tmp_sym_fix" >/dev/null 2>&1 || true
             _NEED_MAC_RELOAD=1
         fi
-        rm -f "$_tmp_sym_fix" >/dev/null 2>&1 || true
+        [ -n "$_tmp_sym_fix" ] && rm -f "$_tmp_sym_fix" >/dev/null 2>&1 || true
     fi
     if [ "$_NEED_MAC_RELOAD" -eq 1 ]; then
         _mac_reload_prefs

@@ -1288,8 +1288,41 @@ def _create_ssl_context(ca_cert: Optional[str] = None, state_dir: Optional[str] 
     if ca_path:
         try:
             ctx.load_verify_locations(cafile=ca_path)
+            return ctx
         except Exception:
             pass
+
+    # Frozen PyInstaller binaries on macOS (e.g. Python.org framework builds) can have
+    # zero CAs in the default OpenSSL store; fall back to bundled certifi or OS CA bundles.
+    try:
+        stats = ctx.cert_store_stats()
+        needs_fallback = int(stats.get("x509_ca", 0)) == 0
+    except Exception:
+        needs_fallback = False
+
+    if needs_fallback:
+        fallback_bundles = []
+        try:
+            import certifi  # type: ignore
+
+            c_path = certifi.where()
+            if c_path:
+                fallback_bundles.append(c_path)
+        except Exception:
+            pass
+        fallback_bundles.extend([
+            "/etc/ssl/cert.pem",
+            "/private/etc/ssl/cert.pem",
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+        ])
+        for fb in fallback_bundles:
+            if fb and os.path.isfile(fb):
+                try:
+                    ctx.load_verify_locations(cafile=fb)
+                    return ctx
+                except Exception:
+                    pass
     return ctx
 
 

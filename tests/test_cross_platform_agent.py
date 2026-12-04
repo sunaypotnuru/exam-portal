@@ -1909,6 +1909,10 @@ def test_macos_deep_tab_switch_layout_ax_and_restore_hardening():
 
     restore_sh = (PROJECT_ROOT / "restore_workstation.sh").read_text(encoding="utf-8")
     assert "-int 2" not in restore_sh
+    assert "_mac_restore_trackpad_key" in restore_sh
+    assert "run_as_user mktemp /tmp/uai_sym_fix.XXXXXX" in restore_sh
+    assert "run_as_user mktemp /tmp/uai_sym_restore.XXXXXX" in restore_sh
+    assert '"$FORCE_RESTORE" -eq 1' in restore_sh
     assert "IOBluetoothPreferenceSetControllerPowerState" in restore_sh
     assert "NSDistributedNotificationCenter" in restore_sh
     assert "com.apple.symbolichotkeys" in restore_sh
@@ -1918,15 +1922,65 @@ def test_macos_deep_tab_switch_layout_ax_and_restore_hardening():
 
     agent_src = (PROJECT_ROOT / "client_agent" / "proctor_agent.py").read_text(encoding="utf-8")
     assert "max(self._mac_grace_deadline" in agent_src
+    assert 'fallback_bundles' in agent_src
+    assert '/etc/ssl/cert.pem' in agent_src
     assert "_mac_chrome_pids" in posix_src
     assert '"online examination"' in posix_src
     assert "swallowed_keycodes.clear()" in posix_src
+    assert "with self._close_lock:\n                    tap_cur = self._tap" in posix_src
+    launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
+    assert '"iPhone Mirroring"' in launch_sh
     backend_main = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
     assert 'dir=str(_kiosk_cache_dir())' in backend_main
     assert 'not res.get("is_locked")' in backend_main
     dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "--timeout 120 --retries 10" in dockerfile
     assert '&& find /usr/local/lib/python*/site-packages/nvidia/*/lib -maxdepth 0 -type d 2>/dev/null > /etc/ld.so.conf.d/00-nvidia-pip.conf || true' not in dockerfile
+
+
+def test_create_ssl_context_zero_ca_fallback(monkeypatch):
+    """Verify _create_ssl_context() falls back to certifi/OS CA bundles when OpenSSL store is empty."""
+    import builtins
+    import ssl as _ssl
+    import client_agent.proctor_agent as pa
+
+    loaded = []
+
+    class _FakeCtx:
+        def __init__(self):
+            self.check_hostname = True
+            self.verify_mode = _ssl.CERT_REQUIRED
+
+        def cert_store_stats(self):
+            return {"x509": 0, "crl": 0, "x509_ca": 0}
+
+        def load_verify_locations(self, cafile=None, capath=None, cadata=None):
+            loaded.append(cafile)
+
+    fake_ctx = _FakeCtx()
+    monkeypatch.setenv("UAI_INSECURE_SSL", "")
+    monkeypatch.setattr(pa, "_find_ca_cert", lambda *a, **kw: None)
+    monkeypatch.setattr(pa.ssl, "create_default_context", lambda cafile=None: fake_ctx)
+    orig_isfile = pa.os.path.isfile
+    monkeypatch.setattr(pa.os.path, "isfile", lambda p: True if str(p) == "/etc/ssl/cert.pem" else orig_isfile(p))
+
+    ctx = pa._create_ssl_context()
+    assert ctx is fake_ctx
+    assert loaded and (loaded[0].endswith(".pem") or loaded[0].endswith(".crt"))
+
+    # Also verify /etc/ssl/cert.pem fallback when certifi is unavailable
+    loaded.clear()
+    orig_import = builtins.__import__
+
+    def _no_certifi(name, *args, **kwargs):
+        if name == "certifi":
+            raise ImportError("no certifi")
+        return orig_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_certifi)
+    ctx2 = pa._create_ssl_context()
+    assert ctx2 is fake_ctx
+    assert loaded == ["/etc/ssl/cert.pem"]
 
 
 

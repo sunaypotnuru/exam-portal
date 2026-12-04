@@ -442,7 +442,7 @@ fi
 
 # ---- 7. locate Google Chrome (strictly Chrome only) & close pre-existing unauthorized apps ----
 if [ "$PLATFORM" = "macos" ]; then
-    MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "Antigravity" "ChatGPT" "Claude" "Gemini" "Cursor" "Windsurf" "Code" "Visual Studio Code" "Xcode" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "Messages" "Mail" "FaceTime" "Notes" "TextEdit" "Preview" "Calculator" "System Settings" "Music" "Photos" "zoom.us" "OBS")
+    MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "iPhone Mirroring" "Antigravity" "ChatGPT" "Claude" "Gemini" "Cursor" "Windsurf" "Code" "Visual Studio Code" "Xcode" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "Messages" "Mail" "FaceTime" "Notes" "TextEdit" "Preview" "Calculator" "System Settings" "Music" "Photos" "zoom.us" "OBS")
     for app_proc in "${MAC_TERM_FIRST[@]}"; do
         run_as_user osascript -e "tell application \"$app_proc\" to quit" >/dev/null 2>&1 || true
         pkill -TERM -ix "$app_proc" >/dev/null 2>&1 || true

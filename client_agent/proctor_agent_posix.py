@@ -2704,6 +2704,7 @@ class MacEventTap:
         self._loop = None
         self._cf = None
         self._cb = None
+        self._close_lock = threading.Lock()
         self._block_q: "queue.SimpleQueue[Any]" = queue.SimpleQueue()
         self._worker: Optional[threading.Thread] = None
 
@@ -2830,7 +2831,10 @@ class MacEventTap:
         cf.CFRunLoopStop.restype = None
         cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
         cf.CFRunLoopRunInMode.restype = ctypes.c_int32
+        cf.CFRetain.argtypes = [ctypes.c_void_p]
+        cf.CFRetain.restype = ctypes.c_void_p
         cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
         modes = ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes")
         keycode_field = 9  # kCGKeyboardEventKeycode
         autorepeat_field = 8  # kCGKeyboardEventAutorepeat
@@ -3068,7 +3072,10 @@ class MacEventTap:
             pass
         source = cf.CFMachPortCreateRunLoopSource(None, self._tap, 0)
         loop = cf.CFRunLoopGetCurrent()
-        self._loop = loop
+        if loop:
+            cf.CFRetain(loop)
+        with self._close_lock:
+            self._loop = loop
         cf.CFRunLoopAddSource(loop, source, modes)
         cg.CGEventTapEnable(self._tap, True)
         self.ok = True
@@ -3077,11 +3084,18 @@ class MacEventTap:
         default_mode = ctypes.c_void_p.in_dll(cf, "kCFRunLoopDefaultMode")
         try:
             while running():
-                if self._tap and not cg.CGEventTapIsEnabled(self._tap):
-                    cg.CGEventTapEnable(self._tap, True)
+                with self._close_lock:
+                    tap_cur = self._tap
+                    if tap_cur and not cg.CGEventTapIsEnabled(tap_cur):
+                        cg.CGEventTapEnable(tap_cur, True)
                 cf.CFRunLoopRunInMode(default_mode, 0.5, False)
         finally:
             self.close()
+            if source:
+                try:
+                    cf.CFRelease(source)
+                except Exception:
+                    pass
         return ""
 
     def close(self) -> None:
@@ -3090,36 +3104,45 @@ class MacEventTap:
             self._block_q.put(None)
         except Exception:
             pass
-        if self._tap:
+        with self._close_lock:
             tap_ref = self._tap
             self._tap = None
+            loop_ref = self._loop
+            self._loop = None
+            cf_ref = self._cf
+        if tap_ref:
             try:
                 cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
                 cg.CGEventTapEnable.argtypes = [ctypes.c_void_p, ctypes.c_bool]
                 cg.CGEventTapEnable.restype = None
                 cg.CGEventTapEnable(tap_ref, False)
-                inv_fn = getattr(self._cf, "CFMachPortInvalidate", None) if self._cf else None
-                if callable(inv_fn):
-                    try:
+                if cf_ref:
+                    inv_fn = getattr(cf_ref, "CFMachPortInvalidate", None)
+                    if callable(inv_fn):
                         inv_fn.argtypes = [ctypes.c_void_p]
                         inv_fn.restype = None
-                    except Exception:
-                        pass
-                    inv_fn(tap_ref)
+                        inv_fn(tap_ref)
+                    cf_ref.CFRelease.argtypes = [ctypes.c_void_p]
+                    cf_ref.CFRelease.restype = None
+                    cf_ref.CFRelease(tap_ref)
             except Exception:
                 pass
-        if self._cf and self._loop:
+        if cf_ref and loop_ref:
             try:
-                stop_fn = getattr(self._cf, "CFRunLoopStop", None)
+                stop_fn = getattr(cf_ref, "CFRunLoopStop", None)
                 if callable(stop_fn):
-                    try:
-                        stop_fn.argtypes = [ctypes.c_void_p]
-                        stop_fn.restype = None
-                    except Exception:
-                        pass
-                    stop_fn(self._loop)
+                    stop_fn.argtypes = [ctypes.c_void_p]
+                    stop_fn.restype = None
+                    stop_fn(loop_ref)
             except Exception:
                 pass
+            finally:
+                try:
+                    cf_ref.CFRelease.argtypes = [ctypes.c_void_p]
+                    cf_ref.CFRelease.restype = None
+                    cf_ref.CFRelease(loop_ref)
+                except Exception:
+                    pass
 
 
 def mac_accessibility_trusted() -> bool:

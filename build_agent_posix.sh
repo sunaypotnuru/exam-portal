@@ -88,6 +88,11 @@ mkdir -p "$AGENT_DIR/dist"
 BUILD_TMP="$(mktemp -d)"
 trap 'rm -rf "$BUILD_TMP"' EXIT
 
+CERTIFI_FLAGS=()
+if "$PY_BIN" -c "import certifi" >/dev/null 2>&1; then
+    CERTIFI_FLAGS+=(--hidden-import=certifi --collect-data=certifi)
+fi
+
 _run_pyinstaller() {
     "$PY_BIN" -m PyInstaller \
         --onefile \
@@ -101,6 +106,7 @@ _run_pyinstaller() {
         --hidden-import=proctor_agent_posix \
         --hidden-import=psutil \
         --hidden-import=secrets \
+        "${CERTIFI_FLAGS[@]+"${CERTIFI_FLAGS[@]}"}" \
         --exclude-module=cv2 \
         --exclude-module=numpy \
         --exclude-module=scipy \

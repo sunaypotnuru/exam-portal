@@ -424,5 +424,32 @@ After `e312320`, two additional research subagents + Apple Developer documentati
   - **Apple API Compatibility:** `CGEventTapCreate` (macOS 10.0+), `CGEventKeyboardGetUnicodeString` (macOS 10.4+), `CGWindowListCopyWindowInfo` (macOS 10.5+), `AXUIElement` (macOS 10.2+), `NSScreen.safeAreaInsets` (macOS 12.0+, guarded by `respondsToSelector:`), `WindowManager` prefs (Ventura 13 / Sonoma 14 / Sequoia 15+ tiling & click-to-show-desktop; harmless no-ops on Monterey 12). Supports **macOS 12 Monterey through macOS 26 Tahoe on both Apple Silicon (`arm64`) and Intel (`x86_64`)** (tested physically on M2 `macOS 26.6.2` + Rosetta 2 `arch -x86_64`; separate physical Intel / macOS 12–15 machines were not physically available on this bench; also note `exam_proctor_agent_linux` predates `076faf6+` and should be rebuilt on x86_64 Linux before Linux exams).
   - **Post-Final-Edit Host Tests (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`):** **`702 passed, 42 skipped, 0 failed`** (`117.85 s`).
 
+---
+
+## 14. Trackpad 3/4-Finger Restore Bugfix, `MacEventTap` Teardown Guard, Frozen SSL CA Fallback & Final Universal2 Release Build (2026-12-04 18:35 IST)
+
+Following final M1–M4 / Intel release readiness inspection and trackpad restoration diagnostics on the host MacBook Air (`macOS 26.6.2`, `arm64`):
+
+- **Root Causes Diagnosed & Fixed:**
+  1. **3-Finger & 4-Finger Trackpad Swipe / Spaces Restoration ([restore_workstation.sh](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/restore_workstation.sh)):**
+     - When run under `sudo`, `mktemp /tmp/uai_sym_fix.XXXXXX` (and `/tmp/uai_sym_restore.XXXXXX`) created `root:wheel` `0600` files in sticky `/tmp`; the subsequent `run_as_user ... osascript` call could not overwrite them (`writeToFileAtomically`), silently leaving `com.apple.symbolichotkeys` Spaces keys `79, 80, 81, 82` at `{'enabled': False}`.
+     - Meanwhile, `defaults delete com.apple.AppleMultitouchTrackpad TrackpadThreeFingerHorizSwipeGesture` (and the other 6 trackpad keys) removed keys from the built-in trackpad domain instead of restoring the non-zero value from `-currentHost -g com.apple.trackpad.*` / `com.apple.driver.AppleBluetoothMultitouch.trackpad`.
+     - Fixed both temp plist files via `run_as_user mktemp ...`, extended hotkey repair to run whenever `FORCE_RESTORE=1`, added `_mac_restore_trackpad_key()` reading `-currentHost -g` -> sibling trackpad domain -> Apple default (`2` swipes/pinches, `3` edge swipe) without clobbering user preferences or snapshot restores, and restored the host MacBook Air's built-in trackpad keys (`2, 2, 2, 2, 2, 2, 3`) and `symbolichotkeys` `79–82` (`enabled: True`).
+  2. **Frozen PyInstaller Public-CA SSL Verification ([client_agent/proctor_agent.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/client_agent/proctor_agent.py), [build_agent_posix.sh](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/build_agent_posix.sh)):**
+     - Framework Python.org 3.13 builds reported `ssl.create_default_context().cert_store_stats()['x509_ca'] == 0`. Updated `_create_ssl_context()` to detect an empty CA store (`x509_ca == 0`) when no `server_ca.crt` is supplied and load `certifi.where()` or OS CA bundles (`/etc/ssl/cert.pem`, `/private/etc/ssl/cert.pem`, `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`), and updated `build_agent_posix.sh` to bundle `certifi` (`--hidden-import=certifi --collect-data=certifi`) when installed.
+  3. **`MacEventTap` Teardown Race & iPhone Mirroring Cleanup ([client_agent/proctor_agent_posix.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/client_agent/proctor_agent_posix.py), [launch_exam_kiosk.sh](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/launch_exam_kiosk.sh)):**
+     - Added `self._close_lock`, `CFRetain(loop)`, and paired `CFRelease` guards in `MacEventTap` (eliminating `SIGTRAP` on `CFRunLoopStop` shutdown and synchronizing `CGEventTapIsEnabled` polling with `close()`), and added `"iPhone Mirroring"` to `MAC_TERM_FIRST` in `launch_exam_kiosk.sh`.
+  4. **Unit Tests ([tests/test_cross_platform_agent.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/tests/test_cross_platform_agent.py)):**
+     - Added `test_create_ssl_context_zero_ca_fallback()` and regression assertions for `_mac_restore_trackpad_key`, `run_as_user mktemp`, `self._close_lock`, and `"iPhone Mirroring"`.
+
+- **Post-Final-Edit Build & Verification (Read-Only / Non-Destructive):**
+  - `bash -n launch_exam_kiosk.sh && bash -n restore_workstation.sh`: exit `0`.
+  - Universal2 binary rebuilt (`bash ./build_agent_posix.sh`): [client_agent/dist/exam_proctor_agent_macos](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/client_agent/dist/exam_proctor_agent_macos) (**`15,146,528`** bytes, `x86_64 arm64`, `arm64 minos 11.0`, `x86_64 10.13`, `adhoc` signed, `certifi/cacert.pem` embedded, SHA-256 **`45317d1e23f8fba1a9d50d9712e076ea11a7c1b477a5c1a48a2f3fc28c870f91`**).
+  - Read-only binary checks: `./client_agent/dist/exam_proctor_agent_macos --preflight-check` (`rc=0`), `arch -x86_64 ./client_agent/dist/exam_proctor_agent_macos --preflight-check` (`rc=0`), `--check-ax` (`rc=0`).
+  - Release packaging (`python3 scripts/package_kiosk_releases.py` + `shasum -a 256 -c SHA256SUMS.txt`): `release-assets/UAI_Exam_Kiosk_macOS.zip` (**`14,918,486`** bytes, SHA-256 `edba04fb05275f28...`), `restore_workstation.sh` (**`30,895`** bytes, `c5a4fb9a97323b24...`), all **15/15** `SHA256SUMS.txt` entries **`OK`**.
+  - Frontend: `npm run lint` (`0 warnings, 0 errors`), `npm run build` (`2.19 s`).
+  - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`703 passed, 42 skipped, 0 failed`** (`118.70 s`).
+
+
 
 
