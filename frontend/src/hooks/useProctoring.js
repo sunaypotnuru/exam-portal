@@ -389,6 +389,16 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         }
       }
 
+      // 10b. Explicitly block Ctrl+V / Cmd+V / Shift+Insert paste everywhere (keep Ctrl+C working to stop infinite loops)
+      if ((mod(e) && k === 'v') || (e.shiftKey && e.key === 'Insert')) {
+        e.preventDefault();
+        e.stopPropagation();
+        report('PASTE_BLOCKED', `Blocked paste shortcut ${combo(e)}`);
+        blocked('Pasting (Ctrl+V / Win+V / Cmd+V) is disabled during the exam.', 'paste_key');
+        trackRestrictedKey('restricted', e.repeat);
+        return;
+      }
+
       // 11. Restricted browser shortcuts (Ctrl+P, Ctrl+O, Ctrl+H, Ctrl+T, etc.)
       if (mod(e) && !e.altKey && MOD_BLOCKED.has(k)) {
         const isEditorAllowed = ['f', 'h', 'd', 'k'].includes(k) && !!e.target?.closest?.('.monaco-editor');
@@ -406,19 +416,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     const onCopy = (e) => {
       const isAllowed = !!e.target?.closest?.('.monaco-editor, input, textarea, [data-allow-copy="true"], .term');
       if (isAllowed) {
-        // Record copied code/text into internal clipboard (including <input>/<textarea> selection ranges)
-        try {
-          let sel = '';
-          const el = e.target;
-          if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
-            sel = String(el.value || '').slice(el.selectionStart, el.selectionEnd);
-          } else {
-            sel = window.getSelection()?.toString() || '';
-          }
-          if (sel) {
-            window.__uai_internal_clip = sel;
-          }
-        } catch { /* ignore */ }
         return;
       }
       e.preventDefault();
@@ -428,17 +425,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
 
     const onPaste = (e) => {
-      const inEditor = !!e.target?.closest?.('.monaco-editor, input, textarea');
       const pastedText = (e.clipboardData && e.clipboardData.getData('text')) || '';
-      const hasNonTextClip = ((e.clipboardData?.files?.length || 0) > 0) || (!!e.clipboardData?.getData('text/html') && !pastedText);
-      const internalClip = typeof window !== 'undefined' ? window.__uai_internal_clip : '';
-
-      // Allow only non-empty text duplication that matches our tracked internal clipboard inside editor/inputs
-      if (!hasNonTextClip && inEditor && internalClip && pastedText.trim().length > 0 && pastedText.trim() === internalClip.trim()) {
-        return;
-      }
-
-      // Block external paste and detect potential huge external solution bursts
       e.preventDefault();
       e.stopPropagation();
       const len = pastedText.length;
@@ -447,9 +434,9 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         report('CLIPBOARD_BURST', `Detected unauthorized clipboard paste burst of ${len} characters`, { length: len });
         checkStrikes('External code paste burst');
       } else {
-        report('PASTE_BLOCKED', `Blocked external paste of ${len} characters`, { length: len });
+        report('PASTE_BLOCKED', `Blocked paste attempt of ${len} characters`, { length: len });
       }
-      blocked('Pasting external content is not allowed. Copy/paste works inside your own code editor only.');
+      blocked('Pasting (Ctrl+V / Win+V) is disabled during the exam.');
     };
 
     const onDrop = (e) => {

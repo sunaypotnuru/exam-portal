@@ -94,8 +94,11 @@ def test_mac_save_and_paste_depend_on_browser_focus():
     assert px.mac_key_policy(M["S"], CMD, browser_fg=True) is None  # IDE "Save all"
     assert px.mac_key_policy(M["S"], CMD, browser_fg=False) is not None
     assert (
-        px.mac_key_policy(M["V"], CMD, browser_fg=True) is None
-    )  # in-editor paste (clipboard is flushed by the agent)
+        px.mac_key_policy(M["V"], CMD, browser_fg=True)[0] == "CLIPBOARD_PASTE_BLOCKED"
+    )  # Cmd+V strictly disabled everywhere
+    assert (
+        px.mac_key_policy(M["V"], CTRL, browser_fg=True)[0] == "CLIPBOARD_PASTE_BLOCKED"
+    )  # Ctrl+V strictly disabled everywhere
     assert (
         px.mac_key_policy(M["V"], CMD, browser_fg=False)[0] == "CLIPBOARD_PASTE_BLOCKED"
     )
@@ -103,6 +106,7 @@ def test_mac_save_and_paste_depend_on_browser_focus():
         px.mac_key_policy(M["V"], CMD | OPT, browser_fg=True)[0]
         == "CLIPBOARD_PASTE_BLOCKED"
     )
+    assert px.mac_key_policy(M["C"], CTRL, browser_fg=True) is None  # Ctrl+C kept active for SIGINT / infinite-loop break
 
 
 # -----------------------------------------------------------------------------
@@ -1742,6 +1746,26 @@ def test_macos_extended_trackpad_blocking_speech_cancellation_and_camera_origin(
     launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
     assert "--unsafely-treat-insecure-origin-as-secure=$SERVER_ORIGIN" in launch_sh
     assert "--use-fake-ui-for-media-stream" in launch_sh
+    assert "run_agent_as_user --preclean" in launch_sh
+    assert "Singleton*" in launch_sh
     webcam_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "WebcamCapture.jsx").read_text(encoding="utf-8")
     assert "CAMERA_BLOCKED" in webcam_jsx
+
+    # 7. Complete macOS shortcuts blocked (Ctrl+1..9 Spaces, Cmd+Ctrl+Q Lock, Opt+Space/Tab, Ctrl+Space, Cmd+Shift+F)
+    for combo_code, combo_flags in (
+        (M["1"], CTRL),
+        (M["9"], CTRL),
+        (M["SPACE"], CTRL),
+        (M["SPACE"], OPT),
+        (M["TAB"], OPT),
+        (M["Q"], CMD | CTRL),
+        (M["Q"], CMD | SHIFT),
+        (M["F"], CMD | SHIFT),
+        (M["F2"], CTRL),
+        (M["ESC"], CMD),
+    ):
+        assert px.mac_key_policy(combo_code, combo_flags, browser_fg=True) is not None, (combo_code, combo_flags)
+    #Ctrl+C remains permitted
+    assert px.mac_key_policy(M["C"], CTRL, browser_fg=True) is None
+
 

@@ -76,11 +76,6 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   }
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
     marksLoadedRef.current = false;
   }, [roll, slot?.id, slot?.exam_type, initialTab]);
 
@@ -281,6 +276,12 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const isExamConcluded = isSlotConcluded || isCandidateConcluded;
   const live = slotStatus === 'LAUNCHED' && c?.status === 'ACTIVE' && !isExamConcluded;
 
+  useEffect(() => {
+    if (isExamConcluded || timing?.stopped) return undefined;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [isExamConcluded, timing?.stopped]);
+
   const run = async (action, body, msg) => {
     if (isExamConcluded) {
       toast('Examination has concluded. Live proctoring actions are disabled.', 'warn');
@@ -388,11 +389,19 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </span>
             )}
             {timing?.started ? (() => {
+              const stopped = isExamConcluded || !!timing.stopped;
+              if (stopped) {
+                return (
+                  <span style={{ fontWeight: 700, color: '#64748b' }}>
+                    {isCandidateConcluded ? 'Submitted' : 'Concluded'} · {fmtClock(timing.elapsed_seconds || 0)} used
+                  </span>
+                );
+              }
               const drawerElapsed = (now - fetchedAt) / 1000;
               const drawerRemaining = Math.max(0, (timing.remaining_seconds || 0) - (c?.is_paused ? 0 : drawerElapsed));
               return <span style={{ fontWeight: 700, color: '#1d4ed8' }}>{fmtClock(drawerRemaining)} left</span>;
             })() : (
-              <span className="f-muted">not started</span>
+              <span className="f-muted">{isExamConcluded ? 'Exam ended' : 'not started'}</span>
             )}
             {(() => {
               const totalAnom = Number(c.total_violations ?? telemetry.filter(isAnomalyEvent).length ?? 0);

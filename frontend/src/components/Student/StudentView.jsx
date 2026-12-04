@@ -582,27 +582,10 @@ export default function StudentView({ state, setState, connected, agentOnline, m
       const range = sel.isEmpty() ? new monaco.Range(sel.startLineNumber, 1, sel.startLineNumber + 1, 1) : sel;
       editor.executeEdits('uai-cut', [{ range, text: '' }]);
     });
-    editor.addCommand(K | monaco.KeyCode.KeyV, async () => {
-      if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
-      let text = clipRef.current || (typeof window !== 'undefined' ? window.__uai_internal_clip : '') || '';
-      if (!text && navigator.clipboard && navigator.clipboard.readText) {
-        try {
-          const sysText = await navigator.clipboard.readText();
-          if (sysText && typeof window !== 'undefined' && window.__uai_internal_clip && sysText === window.__uai_internal_clip) {
-            text = sysText;
-          }
-        } catch { /* ignore */ }
-      }
-      if (!text) return;
-      internalEditRef.current = true;
-      if (typeof window !== 'undefined') window.__uai_pasting_internal = true;
-      try {
-        editor.executeEdits('uai-paste', editor.getSelections().map((s) => ({ range: s, text, forceMoveMarkers: true })));
-      } finally {
-        internalEditRef.current = false;
-        setTimeout(() => {
-          if (typeof window !== 'undefined') window.__uai_pasting_internal = false;
-        }, 0);
+    editor.addCommand(K | monaco.KeyCode.KeyV, () => {
+      studentApi.telemetry('PASTE_BLOCKED', { detail: 'Blocked Ctrl+V / Cmd+V paste inside code editor' }).catch(() => {});
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('uai:proctor-notice', { detail: { text: 'Pasting (Ctrl+V / Win+V) is disabled during the exam.', kind: 'warn' } }));
       }
     });
     editor.addCommand(K | monaco.KeyCode.KeyS, () => { saveAllRef.current?.().catch(() => {}); });
@@ -1403,7 +1386,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
                 </div>
               )}
               {renderTree(fileTree, 0)}
-              <div className="side-hint">{MOD}+Enter run · {MOD}+S save · {MOD}+C / {MOD}+V work inside the editor only.</div>
+              <div className="side-hint">{MOD}+Enter run · {MOD}+S save · Paste ({MOD}+V) disabled · Ctrl+C stops loops.</div>
             </div>
           )}
           {side === 'preview' && (

@@ -1456,3 +1456,51 @@ def test_windows_vcam_idle_vs_active_background_helpers_speech_cancel_and_camera
     es_src = (PROJECT_ROOT / "backend" / "exam_service.py").read_text(encoding="utf-8")
     assert '"AUTO_LOCKED"' in es_src and "_preserve_when_inactive" in es_src
 
+
+def test_victus_primary_overlap_guard_msi_cleanup_paste_lock_and_faculty_timer_freeze():
+    """Verify HP Victus primary-monitor blanker guard, MSI helpers, UltraViewer service stop, preclean gate, Ctrl+V/Win+V block, Ctrl+C preservation, and faculty timer freeze."""
+    from datetime import datetime, timedelta, timezone
+    from backend import exam_service
+
+    # 1. Faculty/Candidate timer freezes on SUBMITTED or COMPLETED slot
+    svc = exam_service.ExamService.__new__(exam_service.ExamService)
+    started_at = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    submitted_at = (datetime.now(timezone.utc) - timedelta(hours=1, minutes=30)).isoformat()
+    slot_active = {"status": "LAUNCHED", "duration_mins": 180}
+    cand_done = {"status": "SUBMITTED", "start_time": started_at, "submitted_at": submitted_at, "paused_total_secs": 0, "extra_mins": 0}
+    t_done = svc.timing(slot_active, cand_done)
+    assert t_done["stopped"] is True
+    assert 1790 <= t_done["elapsed_seconds"] <= 1810
+    assert 8990 <= t_done["remaining_seconds"] <= 9010
+
+    slot_off = {"status": "COMPLETED", "duration_mins": 180, "completed_at": submitted_at}
+    cand_active_when_closed = {"status": "ACTIVE", "start_time": started_at, "paused_total_secs": 0, "extra_mins": 0}
+    t_slot_off = svc.timing(slot_off, cand_active_when_closed)
+    assert t_slot_off["stopped"] is True
+    assert 1790 <= t_slot_off["elapsed_seconds"] <= 1810
+
+    drawer = (PROJECT_ROOT / "frontend" / "src" / "components" / "Faculty" / "CandidateDrawer.jsx").read_text(encoding="utf-8")
+    mon = (PROJECT_ROOT / "frontend" / "src" / "components" / "Faculty" / "pages" / "slot" / "MonitorTab.jsx").read_text(encoding="utf-8")
+    assert "timing?.stopped" in drawer and "isExamConcluded || !!timing.stopped" in drawer
+    assert "if (['COMPLETED', 'ARCHIVED', 'DELETED'].includes(slot?.status)) return undefined;" in mon
+
+    # 2. Ctrl+V / Win+V / Cmd+V disabled everywhere while Ctrl+C remains enabled for infinite loops
+    win_agent = (PROJECT_ROOT / "client_agent" / "proctor_agent.py").read_text(encoding="utf-8")
+    hooks_js = (PROJECT_ROOT / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
+    stu_view = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
+    assert 'Ctrl+V paste blocked (OS)' in win_agent
+    assert '(mod(e) && k === \'v\')' in hooks_js
+    assert 'internalClip' not in hooks_js
+    assert 'Pasting (Ctrl+V / Win+V) is disabled during the exam.' in stu_view
+
+    # 3. HP Victus hybrid-GPU blanker overlap protection & MSI / UltraViewer / preclean handling
+    assert "overlaps_primary" in win_agent
+    assert "slidetoshutdown.exe" in win_agent
+    assert "copilot_setup.exe" in win_agent
+    assert "UltraViewerService" in win_agent and "ASUSAppService" in win_agent
+    assert "--preclean" in win_agent
+    bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    assert "--preclean" in bat
+    assert "--disable-gpu-compositing" in bat and "CalculateNativeWinOcclusion" in bat
+
+

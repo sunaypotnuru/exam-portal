@@ -478,6 +478,14 @@ REMOTE_SHARING_SERVICE_MAP: Dict[str, tuple] = {
     "nomachine": ("nxservice",),
     "superdisplayservice": ("superdisplay",),
     "screenconnect.clientservice": ("ScreenConnect Client",),
+    "ultraviewer": ("UltraViewerService",),
+    "ultraviewer_service": ("UltraViewerService",),
+    "ultraviewer_desktop": ("UltraViewerService",),
+    "asusappservice": ("ASUSAppService",),
+    "armourycrate.service": ("ArmouryCrateService",),
+    "armourycrate.usersessionhelper": ("ArmouryCrateService",),
+    "awcc.service": ("AWCCService",),
+    "omencap": ("HpOmenCap",),
 }
 
 ALL_REMOTE_SHARING_SERVICES = tuple(
@@ -1882,6 +1890,10 @@ def _keyboard_proc(n_code, w_param, l_param):
                     blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+I (Settings) blocked", "System settings are disabled.")
                 elif vk == ord("A"):
                     blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+A (Action Center) blocked", "Action Center is disabled.")
+                elif vk in (ord("G"), ord("W"), ord("N"), ord("Z"), ord("K"), ord("H"), VK["SPACE"]):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", "Windows overlay/shell shortcut blocked", "Windows overlay shortcuts are disabled.")
+                elif ord("1") <= vk <= ord("9"):
+                    blocked = ("KEYBOARD_TRAP_BLOCKED", f"Win+{chr(vk)} taskbar switch blocked", "Taskbar switching is disabled.")
                 elif vk in (ord("S"), ord("Q")):
                     blocked = ("KEYBOARD_TRAP_BLOCKED", "Win+S (Search) blocked", "Search is disabled.")
                 else:
@@ -1897,11 +1909,14 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("FUNCTION_KEY_ATTEMPT", "F1 (Help) blocked (OS)", "Help is disabled.")
             elif vk == VK["F11"]:
                 blocked = ("FUNCTION_KEY_ATTEMPT", "F11 blocked: Fullscreen toggle is disabled (OS)", "Fullscreen toggle is disabled.")
-            elif VK["F1"] <= vk <= VK["F12"] or 0x7C <= vk <= 0x87:
-                f_num = (vk - VK["F1"] + 1) if vk <= VK["F12"] else (vk - 0x7C + 13)
+            elif 0x7C <= vk <= 0x87:
+                f_num = vk - 0x7C + 13
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"OEM/extended function key F{f_num} blocked (OS)", "")
+            elif VK["F1"] <= vk <= VK["F12"]:
+                f_num = vk - VK["F1"] + 1
                 blocked = ("FUNCTION_KEY_ATTEMPT", f"Function key F{f_num} pressed (OS)", f"Function key F{f_num} is disabled.")
-            elif (alt and not _down(VK["RMENU"]) and vk == ord("D")) or (ctrl and not alt and vk == ord("L")):
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar shortcut blocked", "Navigation is disabled.")
+            elif (alt and not _down(VK["RMENU"]) and vk == ord("D")) or (ctrl and not alt and vk in (ord("L"), ord("E"), ord("K"))):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar / search shortcut blocked", "Navigation is disabled.")
             # 5. Context menu key and Shift+F10
             elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
@@ -1921,26 +1936,23 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", f"{pref}{chr(vk)} blocked", "That shortcut is disabled.")
             elif ctrl and not alt and vk == ord("S") and _agent and _agent.is_browser_foreground():
                 pass  # the exam IDE's Ctrl+S "Save all" must reach the page without OS hook interception
-            elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J")):
-                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog blocked", "")
-            # 7. AltGr-aware Clipboard Cut/Paste Blocking
+            elif ctrl and not alt and vk in (ord("O"), ord("P"), ord("S"), ord("H"), ord("J"), ord("R")):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", f"Ctrl+{chr(vk)} dialog/reload blocked", "")
+            # 7. AltGr-aware Clipboard Paste Blocking (Ctrl+V & Shift+Insert strictly disabled; Ctrl+C stays enabled for SIGINT)
             elif shift and vk == VK["INSERT"]:
                 blocked = ("CLIPBOARD_PASTE_BLOCKED", "Shift+Insert paste blocked (OS)", "Pasting is prohibited.")
-            elif vk in (ord("V"), ord("X")):
+            elif vk == ord("V"):
+                is_rmenu = _down(VK["RMENU"])
+                if ctrl and not is_rmenu:
+                    blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+V paste blocked (OS)", "Pasting (Ctrl+V) is disabled.")
+            elif vk == ord("X"):
                 is_rmenu = _down(VK["RMENU"])
                 is_lmenu = _down(VK["LMENU"])
                 if ctrl:
                     if is_rmenu:
-                        # AltGr chord (international keyboard character input like @, €, [, ]) -> allow character!
                         pass
-                    elif is_lmenu:
-                        # Ctrl + Left Alt + V is intentional Paste Special bypass -> block!
-                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Ctrl+Alt+V paste blocked (OS)", "Pasting is prohibited.")
-                    elif _agent and _agent.is_browser_foreground():
-                        # The exam IDE's in-editor clipboard handling (external clipboard is flushed every second)
-                        pass
-                    else:
-                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+                    elif is_lmenu or not (_agent and _agent.is_browser_foreground()):
+                        blocked = ("CLIPBOARD_PASTE_BLOCKED", "Cut shortcut blocked (OS)", "Pasting is prohibited.")
 
             # 8. Filter unauthorized synthetic keystrokes and OEM touchpad driver injections
             # Executed only after all prohibited shortcut checks above pass.
@@ -3101,12 +3113,15 @@ class Watchdog:
             "lockapp.exe", "logonui.exe", "consent.exe",
             "lenovosmartkey.exe", "lenovohotkeys.exe", "lenovovantage.exe",
             "asusosd.exe", "armourycrate.exe", "hphotkey.exe", "hphotkeyservice.exe",
-            "omapsvcbroker.exe", "omencommandcenterbackground.exe",
+            "omapsvcbroker.exe", "omencommandcenterbackground.exe", "slidetoshutdown.exe",
+            "copilot_setup.exe",
             "dellservice.exe", "dellsupportassist.exe", "itcsservice.exe",
             "shellexperiencehost.exe", "systemsettings.exe", "applicationframehost.exe"
         }
         if name in OEM_HOTKEY_HELPERS:
             try:
+                if name == "slidetoshutdown.exe":
+                    user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                 user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE immediately
             except Exception:
                 pass
@@ -3323,7 +3338,7 @@ class Watchdog:
         self._secondary_blankers.clear()
 
     def _ensure_secondary_blankers(self, c_monitors: int) -> None:
-        """Covers all secondary monitors with a topmost solid black window on a dedicated message-loop thread."""
+        """Covers extended secondary monitors only, never covering any primary or cloned primary display."""
         if not IS_WINDOWS:
             return
         if c_monitors <= 1:
@@ -3331,24 +3346,42 @@ class Watchdog:
                 self._blanker_rects = []
             return
 
-        non_primary_rects: List[Tuple[int, int, int, int]] = []
+        primary_rects: List[Tuple[int, int, int, int]] = []
+        candidate_rects: List[Tuple[int, int, int, int]] = []
 
         def _enum_cb(hmon, _hdc, _lprect, _lparam):
             mi = MONITORINFO()
             mi.cbSize = ctypes.sizeof(MONITORINFO)
             if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
-                if not (mi.dwFlags & 1):  # 1 is MONITORINFOF_PRIMARY
-                    left = int(mi.rcMonitor.left)
-                    top = int(mi.rcMonitor.top)
-                    width = int(mi.rcMonitor.right - mi.rcMonitor.left)
-                    height = int(mi.rcMonitor.bottom - mi.rcMonitor.top)
-                    # Ignore invalid, inverted, or tiny phantom display rectangles
-                    if width > 200 and height > 200:
-                        non_primary_rects.append((left, top, width, height))
+                left = int(mi.rcMonitor.left)
+                top = int(mi.rcMonitor.top)
+                right = int(mi.rcMonitor.right)
+                bottom = int(mi.rcMonitor.bottom)
+                width = right - left
+                height = bottom - top
+                if width > 200 and height > 200:
+                    if mi.dwFlags & 1:  # MONITORINFOF_PRIMARY
+                        primary_rects.append((left, top, right, bottom))
+                    else:
+                        candidate_rects.append((left, top, width, height))
             return True
 
         MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
         user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(_enum_cb), 0)
+
+        non_primary_rects: List[Tuple[int, int, int, int]] = []
+        for left, top, width, height in candidate_rects:
+            right = left + width
+            bottom = top + height
+            overlaps_primary = False
+            for pl, pt, pr, pb in primary_rects:
+                iw = max(0, min(right, pr) - max(left, pl))
+                ih = max(0, min(bottom, pb) - max(top, pt))
+                if iw * ih > 0.30 * (width * height):
+                    overlaps_primary = True
+                    break
+            if not overlaps_primary:
+                non_primary_rects.append((left, top, width, height))
 
         with self._blanker_lock:
             self._blanker_rects = non_primary_rects
@@ -3612,7 +3645,7 @@ class Watchdog:
         "msedgewebview2.exe", "msedgeview2.exe",
         "asusappservice.exe", "armourycrate.service.exe", "armourycrate.usersessionhelper.exe",
         "awcc.service.exe", "hphotkeyservice.exe", "dellservice.exe",
-        "omencommandcenterbackground.exe", "nvidia overlay.exe",
+        "omencommandcenterbackground.exe", "nvidia overlay.exe", "copilot_setup.exe",
     })
 
     def _initial_cleanup(self) -> None:
@@ -4639,6 +4672,7 @@ def main() -> None:
     p.add_argument("--check-remote", action="store_true", help="Print detected remote desktop session and exit 43 if detected")
     p.add_argument("--preflight-check", action="store_true", help="Check both VM (exit 42) and Remote Desktop (exit 43) in one fast pass")
     p.add_argument("--check-ax", action="store_true", help="Check OS accessibility/input permission and exit 0")
+    p.add_argument("--preclean", action="store_true", help="Terminate all prohibited background applications and services before browser launch")
     args = p.parse_args()
     server = args.server.strip().rstrip("/")
     if not server.startswith("http://") and not server.startswith("https://"):
@@ -4651,6 +4685,29 @@ def main() -> None:
             sys.exit(0)
         import proctor_agent_posix
         sys.exit(0 if proctor_agent_posix.mac_accessibility_trusted() else 44)
+    if args.preclean:
+        if IS_WINDOWS:
+            wd_tmp = Watchdog.__new__(Watchdog)
+            wd_tmp._svc_stop_times = {}
+            wd_tmp._stop_remote_services(None)
+            wd_tmp._scan_window_titles = lambda: None
+            me_pid = os.getpid()
+            vis = wd_tmp._visible_window_pids()
+            for _sweep in range(3):
+                procs = wd_tmp._process_snapshot()
+                rem = 0
+                for pid, _ppid, name in procs:
+                    if is_blacklisted_process(name) and pid != me_pid:
+                        if name in wd_tmp._BACKGROUND_HELPER_SKIP_IF_INVISIBLE and vis is not None and pid not in vis:
+                            continue
+                        rem += 1
+                        wd_tmp._kill_tree(pid, procs, image_name=name)
+                if rem == 0:
+                    break
+                time.sleep(0.2)
+            sys.exit(0)
+        import proctor_agent_posix
+        sys.exit(proctor_agent_posix.preclean_posix())
     def _win_detect_remote() -> str:
         if user32.GetSystemMetrics(0x1000):
             return "Windows Remote Desktop (RDP)"

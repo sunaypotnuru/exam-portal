@@ -82,9 +82,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   }, 600);
 
   useEffect(() => {
+    if (['COMPLETED', 'ARCHIVED', 'DELETED'].includes(slot?.status)) return undefined;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [slot?.status]);
 
   // Periodic photo refresh for webcam grid every 30 seconds
   useEffect(() => {
@@ -447,7 +448,8 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       ) : (
         <div className="f-cand-grid" style={viewMode === 'webcam' ? { gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' } : {}}>
           {list.map((c) => {
-            const remaining = c.timing?.started ? Math.max(0, (c.timing.remaining_seconds || 0) - (c.is_paused ? 0 : elapsed)) : null;
+            const stopped = slot?.status === 'COMPLETED' || c.status === 'SUBMITTED' || !!c.timing?.stopped;
+            const remaining = c.timing?.started ? (stopped ? (c.timing.remaining_seconds || 0) : Math.max(0, (c.timing.remaining_seconds || 0) - (c.is_paused ? 0 : elapsed))) : null;
             const hot = flash[c.roll_number] && now - flash[c.roll_number] < 4000;
             const offline = c.status === 'ACTIVE' && !c.online;
             const riskInfo = getRiskInfo(c);

@@ -632,11 +632,11 @@ BlockResult = Optional[Tuple[str, str, str]]  # (event_type, detail, spoken warn
 MAC = {
     "A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "B": 11, "Q": 12, "W": 13,
     "E": 14, "R": 15, "Y": 16, "T": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,
-    "8": 28, "0": 29, "RBRACKET": 30, "O": 31, "U": 32, "LBRACKET": 33, "I": 34, "P": 35, "RETURN": 36, "L": 37, "J": 38, "K": 40, "COMMA": 43,
+    "8": 28, "0": 29, "RBRACKET": 30, "O": 31, "U": 32, "LBRACKET": 33, "I": 34, "P": 35, "RETURN": 36, "L": 37, "J": 38, "K": 40, "COMMA": 43, "SLASH": 44,
     "N": 45, "M": 46, "TAB": 48, "SPACE": 49, "GRAVE": 50, "DELETE": 51, "ESC": 53,
     "F17": 64, "F18": 79, "F19": 80, "F20": 90,
     "F5": 96, "F6": 97, "F7": 98, "F3": 99, "F8": 100, "F9": 101, "F11": 103, "F13": 105, "F16": 106, "F14": 107,
-    "F10": 109, "F12": 111, "F15": 113, "HOME": 115, "PAGEUP": 116, "FWD_DEL": 117, "F4": 118, "END": 119, "F2": 120,
+    "F10": 109, "F12": 111, "F15": 113, "INSERT": 114, "HOME": 115, "PAGEUP": 116, "FWD_DEL": 117, "F4": 118, "END": 119, "F2": 120,
     "PAGEDOWN": 121, "F1": 122, "LEFT": 123, "RIGHT": 124, "DOWN": 125, "UP": 126,
 }
 MAC_SHIFT, MAC_CTRL, MAC_OPT, MAC_CMD = 0x20000, 0x40000, 0x80000, 0x100000
@@ -650,20 +650,30 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     K = MAC
     if cmd and code == K["TAB"]:
         return (_BLK, "Cmd+Tab blocked", "Window switching is not allowed.")
+    if opt and code == K["TAB"]:
+        return (_BLK, "Opt+Tab blocked", "Window switching is not allowed.")
     if cmd and code == K["GRAVE"]:
         return (_BLK, "Cmd+` blocked", "Window switching is not allowed.")
     if cmd and code == K["SPACE"]:
         return (_BLK, "Cmd+Space (Spotlight) blocked", "Search is disabled.")
+    if (ctrl or opt) and code == K["SPACE"]:
+        return (_BLK, "Ctrl/Opt+Space (Spotlight/Input Switcher) blocked", "That shortcut is disabled.")
     if cmd and opt and code == K["ESC"]:
         return (_BLK, "Cmd+Opt+Esc (Force Quit) blocked", "Force quit is prohibited.")
+    if cmd and code == K["ESC"]:
+        return (_BLK, "Cmd+Esc blocked", "That shortcut is disabled.")
     if shift and code == K["ESC"]:
         return (_BLK, "Shift+Esc (Browser Task Manager) blocked", "Task Manager is prohibited.")
+    if cmd and (ctrl or shift) and code == K["Q"]:
+        return (_BLK, "Cmd+Ctrl/Shift+Q (Lock/Logout) blocked", "Quitting is disabled.")
     if cmd and code == K["Q"]:
         return (_BLK, "Cmd+Q blocked", "Quitting is disabled.")
     if cmd and code in (K["H"], K["M"], K["W"]):
         return (_BLK, "Cmd+H/M/W (hide, minimise, close) blocked", "Hiding or closing the window is disabled.")
     if cmd and ctrl and code == K["F"]:
         return (_BLK, "Cmd+Ctrl+F blocked", "Leaving full screen is not allowed.")
+    if cmd and shift and code == K["F"]:
+        return (_BLK, "Cmd+Shift+F (Fullscreen toggle) blocked", "Leaving full screen is not allowed.")
     if cmd and opt and code == K["D"]:
         return (_BLK, "Cmd+Opt+D (Dock) blocked", "That shortcut is disabled.")
     # screenshots / screen recording
@@ -673,8 +683,10 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
     if code == K["F12"] or (cmd and opt and code in (K["I"], K["J"], K["C"], K["U"], K["K"], K["M"], K["E"])) or (cmd and shift and code in (K["C"], K["J"], K["I"], K["M"], K["E"], K["P"])):
         return ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
     # Spaces / Mission Control / Launchpad / function keys
-    if ctrl and not cmd and code in (K["UP"], K["DOWN"], K["LEFT"], K["RIGHT"]):
-        return (_BLK, "Ctrl+Arrow (Mission Control / Spaces) blocked", "Desktop switching is prohibited.")
+    if ctrl and not cmd and (code in (K["UP"], K["DOWN"], K["LEFT"], K["RIGHT"]) or code in _MAC_DIGITS):
+        return (_BLK, "Ctrl+Arrow/Digit (Mission Control / Spaces) blocked", "Desktop switching is prohibited.")
+    if ctrl and code in (K["F2"], K["F3"], K["F4"], K["F5"], K["F6"], K["F7"], K["F8"]):
+        return (_BLK, "Ctrl+Function (Menu/Dock/Window focus) blocked", "That shortcut is disabled.")
     if code in _MAC_FKEYS_BLOCKED:
         return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     # browser navigation / dialogs
@@ -682,10 +694,10 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
         return (_BLK, "Ctrl+Tab/PageUp/Down (tab switch) blocked", "Switching tabs is not allowed.")
     if (cmd and opt and code in (K["LEFT"], K["RIGHT"])) or (cmd and shift and code in (K["LBRACKET"], K["RBRACKET"])):
         return ("TAB_SWITCH_ATTEMPT", "Cmd+Opt+Arrow / Cmd+Shift+[/] (tab switch) blocked", "Switching tabs is not allowed.")
-    if cmd and code in (K["T"], K["N"], K["Y"], K["D"], K["E"], K["K"]):
-        return (_BLK, "Cmd+T/N/Y/D/E/K blocked", "That shortcut is disabled.")
-    if cmd and shift and code in (K["T"], K["N"], K["W"], K["B"], K["M"], K["DELETE"], K["FWD_DEL"]):
-        return (_BLK, "Cmd+Shift+browser shortcut blocked", "That shortcut is disabled.")
+    if cmd and code in (K["T"], K["N"], K["Y"], K["D"], K["E"], K["K"], K["B"]):
+        return (_BLK, "Cmd+T/N/Y/D/E/K/B blocked", "That shortcut is disabled.")
+    if cmd and shift and code in (K["T"], K["N"], K["W"], K["B"], K["M"], K["H"], K["A"], K["G"], K["SLASH"], K["DELETE"], K["FWD_DEL"]):
+        return (_BLK, "Cmd+Shift+browser/Finder shortcut blocked", "That shortcut is disabled.")
     if cmd and code in _MAC_DIGITS:
         return (_BLK, "Cmd+number tab switch blocked", "Switching tabs is not allowed.")
     if cmd and code in (K["L"], K["R"], K["O"], K["P"], K["J"], K["COMMA"]):
@@ -694,10 +706,12 @@ def mac_key_policy(code: int, flags: int, browser_fg: bool) -> BlockResult:
         if browser_fg:
             return None  # the exam IDE's own "Save all"
         return (_BLK, "Cmd+S dialog blocked", "Dialog shortcut is disabled.")
-    # clipboard: allowed only inside the exam browser (the page enforces its own in-editor clipboard)
-    if cmd and code in (K["V"], K["X"]):
+    # Paste strictly disabled everywhere (Cmd+V / Ctrl+V / Shift+Insert); Ctrl+C remains enabled to interrupt infinite loops
+    if ((cmd or ctrl) and code == K["V"]) or (shift and code == K["INSERT"]):
+        return ("CLIPBOARD_PASTE_BLOCKED", "Paste shortcut (Cmd/Ctrl+V) blocked (OS)", "Pasting is disabled.")
+    if cmd and code == K["X"]:
         if opt or not browser_fg:
-            return ("CLIPBOARD_PASTE_BLOCKED", "Paste/Cut shortcut blocked (OS)", "Pasting is prohibited.")
+            return ("CLIPBOARD_PASTE_BLOCKED", "Cut shortcut blocked (OS)", "Pasting is prohibited.")
     return None
 
 
@@ -3653,12 +3667,23 @@ def _make_watchdog_class():
             keep = protected_pids(procs)
             killed_labels = set()
             prohibited_running = []
+            mac_regular_pids = set()
+            if IS_MAC:
+                try:
+                    mac_regular_pids = {p for p, _bid, _nm in _mac_running_regular_apps()}
+                except Exception:
+                    mac_regular_pids = set()
             for pid, _ppid, name, path in procs:
                 if pid in keep:
                     continue
                 if is_blacklisted_posix(name, path):
                     label = (app_bundle_name(path) or os.path.basename(path or name) or name)
                     success = kill_tree(pid, procs)
+                    if not success and IS_MAC and label:
+                        # Gracefully request macOS Cocoa app quit when SIGTERM/SIGKILL was deferred by WindowServer
+                        safe_lbl = label.replace('"', "")
+                        _run(["osascript", "-e", f'tell application "{safe_lbl}" to quit'], timeout=2, as_user=True)
+                        success = kill_tree(pid, procs)
                     if label in killed_labels:
                         continue
                     killed_labels.add(label)
@@ -3666,6 +3691,10 @@ def _make_watchdog_class():
                         self.report("BLACKLISTED_PROCESS_KILLED", f"Terminated prohibited application '{label}' (PID {pid})", throttle_s=15, process=label)
                         self._speak(f"Prohibited application {label} has been closed.")
                     else:
+                        # Non-GUI macOS developer/helper daemons (e.g. root/SIP xcode service) without a regular GUI app
+                        # should not lock a candidate out permanently on PreExamBriefing.
+                        if IS_MAC and pid not in mac_regular_pids:
+                            continue
                         prohibited_running.append(label)
                         self.report("BLACKLISTED_PROCESS_DETECTED", f"Prohibited application '{label}' is running (PID {pid}) and could not be terminated automatically", throttle_s=30, process=label)
                         self._speak(f"Please close {label} to continue.")
@@ -4403,6 +4432,39 @@ def restore_posix_dock_state(state_dir: str) -> bool:
 
 def make_watchdog(*args, **kwargs):
     return _make_watchdog_class()(*args, **kwargs)
+
+
+def preclean_posix() -> int:
+    """Terminate all blacklisted background GUI/helper apps before launching exam Chrome."""
+    for _ in range(3):
+        procs = process_snapshot()
+        keep = protected_pids(procs)
+        rem = 0
+        for pid, _ppid, name, path in procs:
+            if pid in keep:
+                continue
+            if is_blacklisted_posix(name, path):
+                label = (app_bundle_name(path) or os.path.basename(path or name) or name)
+                if IS_MAC and label:
+                    safe_lbl = label.replace('"', "")
+                    _run(["osascript", "-e", f'tell application "{safe_lbl}" to quit'], timeout=1.5, as_user=True)
+                if not kill_tree(pid, procs):
+                    rem += 1
+        if IS_MAC:
+            proc_pids = {p for p, _pp, _n, _x in procs}
+            for pid, bid, lname in _mac_running_regular_apps():
+                if pid in keep or pid not in proc_pids:
+                    continue
+                if (bid or "").lower() in _MAC_ALLOWED_REGULAR_BUNDLES:
+                    continue
+                lbl = (lname or bid or "").replace('"', "")
+                if lbl:
+                    _run(["osascript", "-e", f'tell application "{lbl}" to quit'], timeout=1.5, as_user=True)
+                kill_tree(pid, procs)
+        if rem == 0:
+            break
+        time.sleep(0.25)
+    return 0
 
 
 def run_policy(action: str, server: str, state_dir: str) -> int:

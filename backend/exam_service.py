@@ -3185,25 +3185,37 @@ class ExamService:
         total = duration * 60 + int(cand.get("extra_mins") or 0) * 60
         start = parse_ts(cand.get("start_time"))
         paused = int(cand.get("paused_total_secs") or 0)
-        now = _now()
-        if cand.get("is_paused") and cand.get("pause_started_at"):
+        cand_status = str(cand.get("status") or "").upper()
+        slot_status = str((slot.get("status") if slot else "") or "").upper()
+        is_stopped = (
+            cand_status in ("SUBMITTED", "COMPLETED", "FORCE_SUBMITTED", "FINISHED", "EVALUATED", "GRADED", "DISQUALIFIED")
+            or slot_status in ("COMPLETED", "ARCHIVED", "DELETED")
+        )
+        wall_now = _now()
+        freeze_at = None
+        if is_stopped:
+            freeze_at = parse_ts(cand.get("submitted_at")) or parse_ts(slot.get("completed_at") if slot else None)
+        now = min(wall_now, freeze_at) if freeze_at else wall_now
+        if not is_stopped and cand.get("is_paused") and cand.get("pause_started_at"):
             ps = parse_ts(cand["pause_started_at"])
             if ps:
                 paused += max(0, int((now - ps).total_seconds()))
         if not start:
             return {
                 "started": False,
+                "stopped": is_stopped,
                 "total_seconds": total,
-                "remaining_seconds": total,
+                "remaining_seconds": 0 if is_stopped else total,
                 "elapsed_seconds": 0,
                 "deadline": None,
                 "paused_seconds": paused,
             }
         elapsed = max(0, int((now - start).total_seconds()) - paused)
-        remaining = max(0, total - elapsed)
+        remaining = 0 if is_stopped and freeze_at is None else max(0, total - elapsed)
         deadline = start + timedelta(seconds=total + paused)
         return {
             "started": True,
+            "stopped": is_stopped,
             "total_seconds": total,
             "remaining_seconds": remaining,
             "elapsed_seconds": elapsed,

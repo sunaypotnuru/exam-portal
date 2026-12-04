@@ -391,6 +391,7 @@ const checks = [
   [run({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32', maxTouchPoints: 0 }, false, true), 'windows'],
   [run({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0', platform: 'Linux armv8l', maxTouchPoints: 5, userAgentData: { platform: 'Android', mobile: false } }, true, false), 'unsupported'],
   [run({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 }, true, false), 'unsupported'],
+  [run({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0', platform: 'MacIntel', maxTouchPoints: 5, userAgentData: { platform: 'macOS', mobile: false } }, false, true), 'macos'],
   [run({ userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0)', platform: 'Linux x86_64', maxTouchPoints: 0 }, false, true), 'unsupported'],
   [run({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 }, false, true), 'macos'],
   [run({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 }, false, true), 'linux'],

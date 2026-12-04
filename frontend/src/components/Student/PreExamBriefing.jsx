@@ -38,7 +38,7 @@ const stepsFor = (os, roll, isDark) => ({
 
 const RULES = [
   ['Fullscreen lockdown', 'The exam runs in fullscreen. Leaving fullscreen, switching tabs or windows is logged instantly.'],
-  ['No external content', 'Pasting, dropping files and opening developer tools are blocked and reported. Copy/paste works only inside your own editor.'],
+  ['No external content', 'Pasting (Ctrl+V / Win+V), dropping files, and developer tools are disabled and reported.'],
   ['Server-controlled timer', 'Your time is kept by the server. Reloading the page does not reset it; work auto-submits when time ends.'],
   ['Autosave', 'Your files are saved to the server every few seconds and on every run.'],
   ['Single session', 'Logging in from another computer or window closes this session and alerts the invigilator.'],

@@ -442,8 +442,9 @@ fi
 
 # ---- 7. locate Google Chrome (strictly Chrome only) & close pre-existing unauthorized apps ----
 if [ "$PLATFORM" = "macos" ]; then
-    MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "Antigravity" "ChatGPT" "Claude" "Gemini" "Cursor" "Windsurf" "Code" "Visual Studio Code" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "Messages" "Mail" "FaceTime" "Notes" "TextEdit" "Preview" "Calculator" "System Settings" "Music" "Photos" "zoom.us" "OBS")
+    MAC_TERM_FIRST=("Google Chrome" "Microsoft Edge" "Brave Browser" "Opera" "Firefox" "Safari" "Vivaldi" "Arc" "Antigravity" "ChatGPT" "Claude" "Gemini" "Cursor" "Windsurf" "Code" "Visual Studio Code" "Xcode" "AnyDesk" "TeamViewer" "RustDesk" "Discord" "Slack" "WhatsApp" "Telegram" "Messages" "Mail" "FaceTime" "Notes" "TextEdit" "Preview" "Calculator" "System Settings" "Music" "Photos" "zoom.us" "OBS")
     for app_proc in "${MAC_TERM_FIRST[@]}"; do
+        run_as_user osascript -e "tell application \"$app_proc\" to quit" >/dev/null 2>&1 || true
         pkill -TERM -ix "$app_proc" >/dev/null 2>&1 || true
     done
     pkill -TERM -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
@@ -454,6 +455,8 @@ if [ "$PLATFORM" = "macos" ]; then
     done
     pkill -KILL -f "Visual Studio Code\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
     pkill -KILL -f "Antigravity\.app/Contents/MacOS/Electron" >/dev/null 2>&1 || true
+    # Run synchronous agent --preclean so all background applications terminate BEFORE entering the exam
+    run_agent_as_user --preclean >/dev/null 2>&1 || true
 else
     LINUX_PREKILL=(google-chrome chrome chromium chromium-browser microsoft-edge msedge brave firefox opera vivaldi discord slack telegram whatsapp chatgpt claude cursor windsurf anydesk teamviewer rustdesk obs code)
     for app_proc in "${LINUX_PREKILL[@]}"; do
@@ -620,6 +623,7 @@ MEDIA_ORIGIN_FLAG=""
 [ -n "$SERVER_ORIGIN" ] && MEDIA_ORIGIN_FLAG="--unsafely-treat-insecure-origin-as-secure=$SERVER_ORIGIN"
 
 _launch_chrome() {
+    rm -f "$PROFILE_DIR"/Singleton* >/dev/null 2>&1 || true
     if [ "$PLATFORM" = "macos" ]; then
         # macOS Chrome 158 ignores true fullscreen under --kiosk; --app=... --start-fullscreen hides tabs, URL bar, Dock, and enters native Space fullscreen.
         # shellcheck disable=SC2086
@@ -627,7 +631,7 @@ _launch_chrome() {
             --disable-sync --disable-translate --disable-print-preview --disable-search-engine-choice-screen \
             --no-experiments --disable-infobars --disable-notifications --disable-hang-monitor --disable-prompt-on-repost \
             --autoplay-policy=no-user-gesture-required $MEDIA_ORIGIN_FLAG --use-fake-ui-for-media-stream \
-            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
+            --disable-features=Translate,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation,CalculateNativeWinOcclusion,EdgeSidebar,msEdgeSidebarV2,Copilot,OptimizationGuideModelDownloading,Compose,LensOverlay,SidePanel,SidePanelPinning,CustomizeChromeSidePanel,ReadAnything,SearchEngineChoiceScreen,ChromeLabs,MediaRouter,GlobalMediaControls,PrivacySandboxSettings4,EdgeContextClues,EdgeDesigner,EdgeImageCreator \
             --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble --disable-background-networking \
             --disable-component-update $EXTRA_FLAGS >/dev/null 2>&1 &
     else

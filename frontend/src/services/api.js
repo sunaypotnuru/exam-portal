@@ -90,9 +90,13 @@ export function detectPlatform() {
   const isLinuxArmTouch = (plat.includes('linux') || navPlat.includes('linux'))
     && /arm|aarch64/i.test(`${plat} ${navPlat} ${ua}`)
     && (navigator.maxTouchPoints || 0) > 1;
+  const isMacTabletSpoof = plat.includes('mac')
+    && (navigator.maxTouchPoints || 0) > 1
+    && isTouchOnlyNoMouse
+    && chPlat !== 'macos';
   if (
     isExplicitMobileUa
-    || (plat.includes('mac') && (navigator.maxTouchPoints || 0) > 1)
+    || isMacTabletSpoof
     || uaMobile
     || isTouchOnlyNoMouse
     || isLinuxArmTouch
