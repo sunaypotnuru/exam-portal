@@ -2244,7 +2244,10 @@ class Watchdog:
                         self._mac_switch_locked = False
                         self._mac_switch_last_ts = 0.0
                         if hasattr(self, "_mac_grace_deadline"):
-                            self._mac_grace_deadline = time.monotonic() + 2.0
+                            if getattr(self, "_mac_browser_seen", False):
+                                self._mac_grace_deadline = time.monotonic() + 2.0
+                            else:
+                                self._mac_grace_deadline = max(self._mac_grace_deadline, time.monotonic() + 5.0)
                 is_evac = cmd == "evacuate" or resp.get("evacuated") is True or status == "EVACUATED"
                 is_finished = (
                     is_evac or

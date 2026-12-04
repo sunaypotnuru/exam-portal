@@ -1484,14 +1484,21 @@ def student_telemetry(
         (ev_up == "MAC_SWITCH_LIMIT_LOCK" or det.get("force_lock"))
         and fresh_cand.get("status") == "ACTIVE"
         and not fresh_cand.get("is_locked")
+        and not res.get("is_locked")
     ):
         try:
+            actor_name = "macOS Switch Guard" if ev_up == "MAC_SWITCH_LIMIT_LOCK" else "Lockdown Threshold Guard"
+            lock_reason = (
+                str(det.get("lock_reason") or "Repeated tab/window switching after 3 warnings on macOS")[:240]
+                if ev_up == "MAC_SWITCH_LIMIT_LOCK"
+                else str(det.get("lock_reason") or req.detail or "Maximum proctoring infractions exceeded")[:240]
+            )
             locked_cand = service.set_lock(
                 ctx.slot["id"],
                 fresh_cand["roll_number"],
                 True,
-                actor={"role": "SERVER", "full_name": "macOS Switch Guard", "email": "system@guard"},
-                reason=str(det.get("lock_reason") or "Repeated tab/window switching after 3 warnings on macOS")[:240],
+                actor={"role": "SERVER", "full_name": actor_name, "email": "system@guard"},
+                reason=lock_reason,
             )
             res["is_locked"] = bool(locked_cand.get("is_locked"))
         except Exception as _lock_exc:
@@ -2698,7 +2705,7 @@ def _stream_kiosk_zip(
 
     script = _kiosk_script(request, lab_id, roll, slot_id, key, target)
     script_name = _launcher_filename(roll, target)
-    fd, tmp_name = tempfile.mkstemp(prefix="uai_dl_", suffix=".zip")
+    fd, tmp_name = tempfile.mkstemp(prefix="uai_dl_", suffix=".zip", dir=str(_kiosk_cache_dir()))
     os.close(fd)
     try:
         shutil.copyfile(str(base_zip), tmp_name)

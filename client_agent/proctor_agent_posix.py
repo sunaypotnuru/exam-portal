@@ -1807,7 +1807,7 @@ def _mac_force_activate(target_pid: Optional[int] = None) -> None:
     if _mac_chrome_window_visible() is False:
         _run(["osascript", "-e", 'tell application "Google Chrome" to set miniaturized of every window to false'], timeout=1.5, as_user=True)
         _run(["open", "-b", "com.google.Chrome"], timeout=1.5, as_user=True)
-    if _mac_frontmost_bundle_id() != "com.google.Chrome" or rc != 0:
+    if _mac_frontmost_bundle_id().lower() != "com.google.chrome" or rc != 0:
         if target_pid:
             _run(
                 ["osascript", "-e", f'tell application "System Events" to set frontmost of first process whose unix id is {int(target_pid)} to true'],
@@ -2304,9 +2304,58 @@ def _mac_chrome_window_count() -> int:
                 pass
 
 
+def _mac_chrome_pids() -> List[int]:
+    """Return active com.google.Chrome process IDs via NSRunningApplication (~0.2ms, in-memory)."""
+    pids: List[int] = []
+    if not IS_MAC:
+        return pids
+    pool = None
+    send_void = None
+    sel_drain = None
+    try:
+        objc, msg_addr = _mac_objc_runtime()
+        send_0 = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_cstr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p)(msg_addr)
+        send_ptr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_ul = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_idx = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(msg_addr)
+        send_pid = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        send_void = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr)
+        cls_pool = objc.objc_getClass(b"NSAutoreleasePool")
+        sel_drain = objc.sel_registerName(b"drain")
+        if cls_pool:
+            praw = send_0(cls_pool, objc.sel_registerName(b"alloc"))
+            if praw:
+                pool = send_0(praw, objc.sel_registerName(b"init"))
+        cls_ra = objc.objc_getClass(b"NSRunningApplication")
+        cls_ns = objc.objc_getClass(b"NSString")
+        if cls_ra and cls_ns:
+            bstr = send_cstr(cls_ns, objc.sel_registerName(b"stringWithUTF8String:"), b"com.google.Chrome")
+            apps = send_ptr(cls_ra, objc.sel_registerName(b"runningApplicationsWithBundleIdentifier:"), bstr) if bstr else None
+            cnt = int(send_ul(apps, objc.sel_registerName(b"count"))) if apps else 0
+            for idx in range(min(cnt, 8)):
+                app = send_idx(apps, objc.sel_registerName(b"objectAtIndex:"), ctypes.c_ulong(idx))
+                if app:
+                    p = int(send_pid(app, objc.sel_registerName(b"processIdentifier")))
+                    if p > 0 and p not in pids:
+                        pids.append(p)
+    except Exception:
+        pass
+    finally:
+        if pool and send_void and sel_drain:
+            try:
+                send_void(pool, sel_drain)
+            except Exception:
+                pass
+    return pids
+
+
 def _mac_ax_cleanup_chrome_windows(kiosk_pid: Optional[int], server_host: str = "") -> int:
     """Close extra Chrome windows & unminimize exam window via Accessibility (AXUIElement), avoiding Automation -1743."""
-    if not IS_MAC or not kiosk_pid or int(kiosk_pid) <= 0:
+    if not IS_MAC:
+        return 0
+    target_pids = [int(kiosk_pid)] if (kiosk_pid and int(kiosk_pid) > 0) else _mac_chrome_pids()
+    if not target_pids:
         return 0
     closed = 0
     try:
@@ -2337,60 +2386,89 @@ def _mac_ax_cleanup_chrome_windows(kiosk_pid: Optional[int], server_host: str = 
         def _cfstr(s: bytes) -> ctypes.c_void_p:
             return cf.CFStringCreateWithCString(None, s, 0x08000100)
 
-        app_ref = ax.AXUIElementCreateApplication(int(kiosk_pid))
-        if not app_ref:
-            return 0
-        try:
-            k_wins = _cfstr(b"AXWindows")
-            k_title = _cfstr(b"AXTitle")
-            k_min = _cfstr(b"AXMinimized")
-            k_close = _cfstr(b"AXCloseButton")
-            k_press = _cfstr(b"AXPress")
-            k_raise = _cfstr(b"AXRaise")
-            wins_ref = ctypes.c_void_p(0)
-            if ax.AXUIElementCopyAttributeValue(app_ref, k_wins, ctypes.byref(wins_ref)) == 0 and wins_ref.value:
+        def _ax_str(elem: ctypes.c_void_p, attr_key: ctypes.c_void_p, buf) -> str:
+            ref = ctypes.c_void_p(0)
+            if ax.AXUIElementCopyAttributeValue(elem, attr_key, ctypes.byref(ref)) == 0 and ref.value:
                 try:
-                    n = int(cf.CFArrayGetCount(wins_ref.value))
-                    if n > 0:
-                        titles: List[str] = []
-                        win_objs: List[ctypes.c_void_p] = []
-                        buf = ctypes.create_string_buffer(512)
-                        srv = (server_host or "").split(":")[0].lower()
-                        for idx in range(min(n, 32)):
-                            wref = cf.CFArrayGetValueAtIndex(wins_ref.value, idx)
-                            if not wref:
-                                continue
-                            win_objs.append(wref)
-                            t_txt = ""
-                            tref = ctypes.c_void_p(0)
-                            if ax.AXUIElementCopyAttributeValue(wref, k_title, ctypes.byref(tref)) == 0 and tref.value:
-                                if cf.CFStringGetCString(tref.value, buf, 512, 0x08000100):
-                                    t_txt = buf.value.decode("utf-8", "ignore")
-                                cf.CFRelease(tref.value)
-                            titles.append(t_txt)
-                        keep_idx = 0
-                        for idx, t_txt in enumerate(titles):
-                            low = t_txt.lower()
-                            if any(tok in low for tok in ("uai lab", "lab examinations", "student portal", "lockdown")) or (srv and srv in low):
-                                keep_idx = idx
-                                break
-                        for idx, wref in enumerate(win_objs):
-                            if idx == keep_idx:
-                                ax.AXUIElementSetAttributeValue(wref, k_min, k_bool_false)
-                                ax.AXUIElementPerformAction(wref, k_raise)
-                                continue
-                            cbtn = ctypes.c_void_p(0)
-                            if ax.AXUIElementCopyAttributeValue(wref, k_close, ctypes.byref(cbtn)) == 0 and cbtn.value:
-                                if ax.AXUIElementPerformAction(cbtn.value, k_press) == 0:
-                                    closed += 1
-                                cf.CFRelease(cbtn.value)
+                    if cf.CFStringGetCString(ref.value, buf, len(buf), 0x08000100):
+                        return buf.value.decode("utf-8", "ignore")
                 finally:
-                    cf.CFRelease(wins_ref.value)
-            for ptr in (k_wins, k_title, k_min, k_close, k_press, k_raise):
+                    cf.CFRelease(ref.value)
+            return ""
+
+        k_wins = _cfstr(b"AXWindows")
+        k_role = _cfstr(b"AXRole")
+        k_sub = _cfstr(b"AXSubrole")
+        k_title = _cfstr(b"AXTitle")
+        k_doc = _cfstr(b"AXDocument")
+        k_min = _cfstr(b"AXMinimized")
+        k_close = _cfstr(b"AXCloseButton")
+        k_press = _cfstr(b"AXPress")
+        k_raise = _cfstr(b"AXRaise")
+        try:
+            buf = ctypes.create_string_buffer(2048)
+            srv = (server_host or "").split(":")[0].lower()
+            for pid in target_pids[:4]:
+                app_ref = ax.AXUIElementCreateApplication(int(pid))
+                if not app_ref:
+                    continue
+                try:
+                    wins_ref = ctypes.c_void_p(0)
+                    if ax.AXUIElementCopyAttributeValue(app_ref, k_wins, ctypes.byref(wins_ref)) == 0 and wins_ref.value:
+                        try:
+                            n = int(cf.CFArrayGetCount(wins_ref.value))
+                            std_wins: List[Tuple[ctypes.c_void_p, str, str]] = []
+                            for idx in range(min(n, 32)):
+                                wref = cf.CFArrayGetValueAtIndex(wins_ref.value, idx)
+                                if not wref:
+                                    continue
+                                role = _ax_str(wref, k_role, buf)
+                                sub = _ax_str(wref, k_sub, buf)
+                                if role and role != "AXWindow":
+                                    continue
+                                if sub and sub not in ("AXStandardWindow", "AXDialog"):
+                                    continue
+                                std_wins.append((wref, _ax_str(wref, k_title, buf), _ax_str(wref, k_doc, buf)))
+                            if len(std_wins) > 1:
+                                keep_idx = -1
+                                for idx, (_w, t_txt, d_txt) in enumerate(std_wins):
+                                    low_t = t_txt.lower()
+                                    low_d = d_txt.lower()
+                                    if (
+                                        any(tok in low_t for tok in ("uai lab", "online examination", "lab examinations", "student portal", "lockdown"))
+                                        or ("exam" in low_t and "example" not in low_t)
+                                        or (srv and (srv in low_t or srv in low_d))
+                                    ):
+                                        keep_idx = idx
+                                        break
+                                if keep_idx < 0:
+                                    # Prefer oldest non-rogue window (back of z-order) if no title matched cleanly
+                                    keep_idx = len(std_wins) - 1
+                                    for idx, (_w, t_txt, _d) in enumerate(std_wins):
+                                        low_t = t_txt.lower()
+                                        if not any(bad in low_t for bad in ("chatgpt", "claude", "perplexity", "copilot", "gemini", "devtools", "new tab", "settings", "extensions")):
+                                            keep_idx = idx
+                                for idx, (wref, _t, _d) in enumerate(std_wins):
+                                    if idx == keep_idx:
+                                        ax.AXUIElementSetAttributeValue(wref, k_min, k_bool_false)
+                                        ax.AXUIElementPerformAction(wref, k_raise)
+                                        continue
+                                    cbtn = ctypes.c_void_p(0)
+                                    if ax.AXUIElementCopyAttributeValue(wref, k_close, ctypes.byref(cbtn)) == 0 and cbtn.value:
+                                        if ax.AXUIElementPerformAction(cbtn.value, k_press) == 0:
+                                            closed += 1
+                                        cf.CFRelease(cbtn.value)
+                            elif len(std_wins) == 1:
+                                wref = std_wins[0][0]
+                                ax.AXUIElementSetAttributeValue(wref, k_min, k_bool_false)
+                        finally:
+                            cf.CFRelease(wins_ref.value)
+                finally:
+                    cf.CFRelease(app_ref)
+        finally:
+            for ptr in (k_wins, k_role, k_sub, k_title, k_doc, k_min, k_close, k_press, k_raise):
                 if ptr:
                     cf.CFRelease(ptr)
-        finally:
-            cf.CFRelease(app_ref)
     except Exception:
         pass
     return closed
@@ -2434,7 +2512,7 @@ def _mac_bluetooth_power_set(power: int) -> bool:
         fn = getattr(iob, "IOBluetoothPreferenceSetControllerPowerState", None)
         if fn is not None:
             fn.argtypes = [ctypes.c_int]
-            fn.restype = ctypes.c_void_p
+            fn.restype = None
             fn(ctypes.c_int(val))
             return True
     except Exception:
@@ -2790,6 +2868,10 @@ class MacEventTap:
         def tap_cb(_proxy, etype, event, _refcon):
             try:
                 if etype in (self.TAP_DISABLED_TIMEOUT, self.TAP_DISABLED_USER):
+                    swallowed_keycodes.clear()
+                    swallow_next_mouse_up[1] = False
+                    swallow_next_mouse_up[3] = False
+                    fn_flag_state["down"] = False
                     if self.ok and self._tap and running():
                         cg.CGEventTapEnable(self._tap, True)
                     return event
@@ -2918,16 +3000,16 @@ class MacEventTap:
                     return event
                 if etype == self.EVENT_KEY_DOWN:
                     code = int(cg.CGEventGetIntegerValueField(event, keycode_field))
-                    if bool(cg.CGEventGetIntegerValueField(event, autorepeat_field)):
-                        if code in swallowed_keycodes:
-                            return None
+                    is_repeat = bool(cg.CGEventGetIntegerValueField(event, autorepeat_field))
                     flags = int(cg.CGEventGetFlags(event))
                     res = mac_key_policy(code, flags, _cached_browser_fg(time.monotonic()), _event_char(event))
                     if res:
                         swallowed_keycodes.add(code)
-                        if not bool(cg.CGEventGetIntegerValueField(event, autorepeat_field)):
+                        if not is_repeat:
                             self._block_q.put(res)
                         return None
+                    if not is_repeat:
+                        swallowed_keycodes.discard(code)
             except Exception:
                 pass
             return event
@@ -3774,7 +3856,7 @@ def _make_watchdog_class():
                             set isExam to false
                         else if "{srv_host}" is not "" and wu contains "{srv_host}" then
                             set isExam to true
-                        else if wt contains "UAI Lab" or wt contains "Lab Examinations" or wt contains "Student Portal" or wt contains "Lockdown" then
+                        else if wt contains "UAI Lab" or wt contains "Online Examination" or wt contains "Lab Examinations" or wt contains "Student Portal" or wt contains "Lockdown" or ((wt contains "Exam") and (wt does not contain "example")) then
                             set isExam to true
                         else if wt contains "Loading" and "{srv_host}" is "" then
                             set isExam to true
@@ -4784,6 +4866,10 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                         ok = False
             elif prefix == "hitoolbox":
                 if v is None:
+                    if k == "AppleFnUsageType":
+                        _run(["defaults", "write", "com.apple.HIToolbox", k, "-int", "2"], as_user=True)
+                    elif k == "AppleDictationAutoEnable":
+                        _run(["defaults", "write", "com.apple.HIToolbox", k, "-bool", "true"], as_user=True)
                     _run(["defaults", "delete", "com.apple.HIToolbox", k], as_user=True)
                 elif k == "AppleDictationAutoEnable":
                     _run(["defaults", "write", "com.apple.HIToolbox", k, "-bool", ("true" if v in ("1", "true") else "false")], as_user=True)

@@ -59,11 +59,12 @@ export default function StudentApp() {
     const blockPreExamDevTools = (e) => {
       const k = (e.key || '').toLowerCase();
       const inKiosk = typeof window !== 'undefined' && (window.location.search.includes('kiosk=1') || sessionStorage.getItem('uai_kiosk') === '1');
+      const inPreExam = stateRef.current?.status !== 'ACTIVE';
       if (
         e.key === 'F12' ||
         ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c', 'k', 'e'].includes(k)) ||
         ((e.ctrlKey || e.metaKey) && e.altKey && ['i', 'j', 'c'].includes(k)) ||
-        (inKiosk && (
+        (inKiosk && inPreExam && (
           (e.ctrlKey && ['Tab', 'PageUp', 'PageDown'].includes(e.key)) ||
           ((e.ctrlKey || e.metaKey) && ['t', 'n', 'w', 'l', 'q', 'h', 'm', 'y', '[', ']', '`'].includes(k)) ||
           ((e.ctrlKey || e.metaKey) && /^[0-9]$/.test(k))

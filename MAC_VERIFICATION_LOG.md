@@ -397,4 +397,32 @@ Prompted by production telemetry showing Mac users switching Chrome tabs in betw
   - Targeted suites: **`257 passed, 3 skipped, 0 failed`** (`22.78 s`).
   - Full non-Docker host suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`702 passed, 42 skipped, 0 failed`** (`115.86 s`).
 
+---
+
+## 13. Iterative Cross-Version Audit (macOS 12–26, `arm64` + Intel `x86_64`), Apple Docs, `Dockerfile` & Host Restore Verification (2026-12-04 17:50 IST)
+
+After `e312320`, two additional research subagents + Apple Developer documentation review + `otool -l` Mach-O binary inspection + Docker build verification uncovered subtle regressions and edge cases, all of which were fixed, rebuilt, and verified:
+
+- **Additional Bugs & Regressions Fixed After `e312320`:**
+  1. **`AXUIElement` Exam Window Matching & Chrome PID Fallback (`client_agent/proctor_agent_posix.py`):**
+     - Added `"online examination"`, `"examination"`, `"exam"` (excluding `"example"`), `kAXRole == "AXWindow"` / `kAXSubrole in ("AXStandardWindow", "AXDialog")` filtering, `AXDocument` URL checks, oldest-non-rogue fallback (instead of z-order index `0`, which could misidentify a newly opened front window as the exam when the title was `"Online Examination System"`), enlarged UTF-8 buffer (`2048` bytes), `CFRelease` in `finally`, and `_mac_chrome_pids()` fallback when `_kiosk_chrome_pid` is initially `None`/stale.
+     - Verified live on real Chrome windows: `"Online Examination System"` stayed open while `"ExternalTab"` closed cleanly (`before=2 closed=1 after=1`).
+  2. **Reconnect Launch Grace Race & Stuck-Key Guard (`client_agent/proctor_agent.py`, `proctor_agent_posix.py`):**
+     - Prevented `heartbeat_loop()` from cutting `_mac_grace_deadline` down to `2.0s` before Chrome has appeared on screen (`_mac_browser_seen == False`), eliminating false pre-launch lockouts on reconnecting `ACTIVE` candidates.
+     - Cleared `swallowed_keycodes`, `swallow_next_mouse_up`, and `fn_flag_state` on `TAP_DISABLED_TIMEOUT`/`TAP_DISABLED_USER`, cleared `swallowed_keycodes` on allowed `EVENT_KEY_DOWN` (`res is None`), lowercased `_mac_force_activate()` comparison, set `IOBluetoothPreferenceSetControllerPowerState` `restype = None`, and pre-wrote macOS default `-int 2` / `-bool true` before deleting `com.apple.HIToolbox` keys.
+  3. **`restore_workstation.sh` JXA Command-Substitution & Volume Zero Bugs (`restore_workstation.sh`):**
+     - Replaced double-quoted `$(xml)` (which bash expanded as command substitution!) with single-quoted JXA reading `UAI_DOCK_FILE` / `UAI_OUT_PLIST` / `UAI_VOL_FILE` / `UAI_SYM_OUT` via `NSProcessInfo` environment variables; fixed `v.level || 0.5` so saved `0%` volume restores accurately as `0%`; used `mktemp /tmp/uai_sym_fix.XXXXXX`; gated stock hotkey repair when snapshot restore already succeeded.
+     - Verified live JXA `symhotkeys` extraction (`OK`) and `0%` volume parsing (`pct=0`), plus verified host state after the user's `bash ./restore_workstation.sh --force` run (`/Users/abdulwasay/.uai_exam` and `/tmp/uai_exam` removed, `IOBluetoothPreferenceGetControllerPowerState() == 1`).
+  4. **Frontend/Backend Synchronization & Monaco Shortcuts (`useProctoring.js`, `StudentApp.jsx`, `StudentView.jsx`, `backend/main.py`):**
+     - Exempted Monaco/editor shortcuts (`Cmd+/` / `Ctrl+/`, `Cmd+[`/`]` / `Ctrl+[`/`]` indent/outdent when `!shift`, `Backspace` in inputs, `Ctrl+Y` redo on `!MAC`); restricted `onAuxClick` to `e.button === 1`; gated `useProctoring` switch/lock TTS and `StudentView.jsx` `onServerResult` lock TTS behind `!window.__uaiAgentOnline`; stopped `blurTimer` from double-invoking `onVis()`; gated `StudentApp.jsx` pre-exam traps when `status === 'ACTIVE'`.
+     - Fixed `backend/main.py` `student_telemetry()` double-lock / `"macOS Switch Guard"` misattribution (`not res.get("is_locked")`, actor `"Lockdown Threshold Guard"`), and pointed `tempfile.mkstemp(..., dir=str(_kiosk_cache_dir()))` away from the `1G` `/tmp` tmpfs.
+  5. **`Dockerfile` Silent `pip install` Swallowing Fix (`Dockerfile`):**
+     - Fixed ungrouped `pip install -r /app/backend/requirements.txt && find ... || true` where `|| true` could swallow a PyPI `ReadTimeoutError` and leave a container without `uvicorn`; added `--timeout 120 --retries 10`, braced `{ find ... || true; }`, and gated x86_64-only `nvidia-*-cu12` wheels behind `uname -m = x86_64`.
+
+- **Cross-macOS Version & Silicon/Intel Readiness Assessment:**
+  - **`exam_proctor_agent_macos` (`15,020,720` bytes, SHA-256 `c0c94c1939883cc96bdc0621095d528c425f20a75abc6ca70d7eac4d9c7941e3`):** Universal2 Mach-O binary (`arm64` `minos 11.0`, `x86_64` `LC_VERSION_MIN_MACOSX 10.13`; bundled `_psutil_osx.abi3.so` also `arm64 minos 11.0` / `x86_64 10.13`). Both `arm64` and `arch -x86_64 --preflight-check` exit `0`.
+  - **Apple API Compatibility:** `CGEventTapCreate` (macOS 10.0+), `CGEventKeyboardGetUnicodeString` (macOS 10.4+), `CGWindowListCopyWindowInfo` (macOS 10.5+), `AXUIElement` (macOS 10.2+), `NSScreen.safeAreaInsets` (macOS 12.0+, guarded by `respondsToSelector:`), `WindowManager` prefs (Ventura 13 / Sonoma 14 / Sequoia 15+ tiling & click-to-show-desktop; harmless no-ops on Monterey 12). Supports **macOS 12 Monterey through macOS 26 Tahoe on both Apple Silicon (`arm64`) and Intel (`x86_64`)** (tested physically on M2 `macOS 26.6.2` + Rosetta 2 `arch -x86_64`; separate physical Intel / macOS 12–15 machines were not physically available on this bench; also note `exam_proctor_agent_linux` predates `076faf6+` and should be rebuilt on x86_64 Linux before Linux exams).
+  - **Post-Final-Edit Host Tests (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`):** **`702 passed, 42 skipped, 0 failed`** (`117.85 s`).
+
+
 

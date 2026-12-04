@@ -526,7 +526,9 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     },
     onServerResult: (r) => {
       if (!r || r.throttled) return;
-      if (r.is_locked) voiceAnnouncer.announceQuarantineLock();
+      if (r.is_locked && !(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
+        voiceAnnouncer.announceQuarantineLock();
+      }
       setState((s) => ({
         ...s,
         violation_points: r.violation_points !== undefined ? r.violation_points : s.violation_points,

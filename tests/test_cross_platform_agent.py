@@ -1913,6 +1913,20 @@ def test_macos_deep_tab_switch_layout_ax_and_restore_hardening():
     assert "NSDistributedNotificationCenter" in restore_sh
     assert "com.apple.symbolichotkeys" in restore_sh
     assert "autohide-delay" in restore_sh
+    assert "UAI_DOCK_FILE" in restore_sh
+    assert "$(xml).writeToFileAtomicallyEncodingError" in restore_sh and "osascript -l JavaScript -e '" in restore_sh
+
+    agent_src = (PROJECT_ROOT / "client_agent" / "proctor_agent.py").read_text(encoding="utf-8")
+    assert "max(self._mac_grace_deadline" in agent_src
+    assert "_mac_chrome_pids" in posix_src
+    assert '"online examination"' in posix_src
+    assert "swallowed_keycodes.clear()" in posix_src
+    backend_main = (PROJECT_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
+    assert 'dir=str(_kiosk_cache_dir())' in backend_main
+    assert 'not res.get("is_locked")' in backend_main
+    dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "--timeout 120 --retries 10" in dockerfile
+    assert '&& find /usr/local/lib/python*/site-packages/nvidia/*/lib -maxdepth 0 -type d 2>/dev/null > /etc/ld.so.conf.d/00-nvidia-pip.conf || true' not in dockerfile
 
 
 

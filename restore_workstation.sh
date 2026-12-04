@@ -224,20 +224,23 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] && [ -f "$DOCK_STATE_FILE" ]; then
             run_as_user defaults delete com.google.Chrome "$gkey" >/dev/null 2>&1 || true
         done
         # Restore symbolichotkeys from saved snapshot via JXA when Python/agent binary was unavailable
-        _tmp_sym="/tmp/uai_sym_restore_$$.plist"
-        if run_as_user osascript -l JavaScript -e "
-            ObjC.import('Foundation');
-            var raw = $.NSString.stringWithContentsOfFileEncodingError('$DOCK_STATE_FILE', $.NSUTF8StringEncoding, null);
+        _tmp_sym="$(mktemp /tmp/uai_sym_restore.XXXXXX)"
+        if run_as_user env UAI_DOCK_FILE="$DOCK_STATE_FILE" UAI_OUT_PLIST="$_tmp_sym" osascript -l JavaScript -e '
+            ObjC.import("Foundation");
+            var env = $.NSProcessInfo.processInfo.environment;
+            var df = env.objectForKey("UAI_DOCK_FILE");
+            var op = env.objectForKey("UAI_OUT_PLIST");
+            var raw = $.NSString.stringWithContentsOfFileEncodingError(df, $.NSUTF8StringEncoding, null);
             if (raw) {
                 var data = JSON.parse(ObjC.unwrap(raw));
-                var xml = data['symhotkeys:xml'];
-                if (xml) { $(xml).writeToFileAtomicallyEncodingError('$_tmp_sym', true, $.NSUTF8StringEncoding, null); 'OK'; }
+                var xml = data["symhotkeys:xml"];
+                if (xml) { $(xml).writeToFileAtomicallyEncodingError(op, true, $.NSUTF8StringEncoding, null); "OK"; }
             }
-        " 2>/dev/null | grep -q OK && [ -f "$_tmp_sym" ]; then
+        ' 2>/dev/null | grep -q OK && [ -s "$_tmp_sym" ]; then
             chmod 644 "$_tmp_sym" >/dev/null 2>&1 || true
             run_as_user defaults import com.apple.symbolichotkeys "$_tmp_sym" >/dev/null 2>&1 || true
-            rm -f "$_tmp_sym" >/dev/null 2>&1 || true
         fi
+        rm -f "$_tmp_sym" >/dev/null 2>&1 || true
         _mac_reload_prefs
     else
         if command -v gsettings >/dev/null 2>&1; then
@@ -355,40 +358,44 @@ if [ "$OS_NAME" = "Darwin" ]; then
             _NEED_MAC_RELOAD=1
         fi
     done
-    # Re-enable stock AppleSymbolicHotKeys (28..37, 64, 65, 79..82, 160, 184, 190) if left disabled when dock_state.json was lost
-    _sym_repaired="$(run_as_user bash -c 'defaults export com.apple.symbolichotkeys - 2>/dev/null | osascript -l JavaScript -e "
-        ObjC.import(\"Foundation\");
-        var fh = $.NSFileHandle.fileHandleWithStandardInput;
-        var data = fh.readDataToEndOfFile;
-        var p = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(data, 1, null, null);
-        var res = \"\";
-        if (p && p.objectForKey(\"AppleSymbolicHotKeys\")) {
-            var hk = $.NSMutableDictionary.dictionaryWithDictionary(p.objectForKey(\"AppleSymbolicHotKeys\"));
-            var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"160\",\"184\",\"190\"];
-            var ch = false;
-            ids.forEach(function(id){
-                var e = hk.objectForKey(id);
-                if (e && e.objectForKey(\"enabled\") && !ObjC.unwrap(e.objectForKey(\"enabled\"))) {
-                    var me = $.NSMutableDictionary.dictionaryWithDictionary(e);
-                    me.setObjectForKey($.NSNumber.numberWithBool(true), \"enabled\");
-                    hk.setObjectForKey(me, id);
-                    ch = true;
+    # Re-enable stock AppleSymbolicHotKeys if dock_state.json was missing or agent restore failed
+    if [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$HAS_DOCK_SNAPSHOT" -eq 0 ]; then
+        _tmp_sym_fix="$(mktemp /tmp/uai_sym_fix.XXXXXX)"
+        _sym_repaired="$(run_as_user env UAI_SYM_OUT="$_tmp_sym_fix" bash -c 'defaults export com.apple.symbolichotkeys - 2>/dev/null | osascript -l JavaScript -e "
+            ObjC.import(\"Foundation\");
+            var outPath = $.NSProcessInfo.processInfo.environment.objectForKey(\"UAI_SYM_OUT\");
+            var fh = $.NSFileHandle.fileHandleWithStandardInput;
+            var data = fh.readDataToEndOfFile;
+            var p = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(data, 1, null, null);
+            var res = \"\";
+            if (p && p.objectForKey(\"AppleSymbolicHotKeys\")) {
+                var hk = $.NSMutableDictionary.dictionaryWithDictionary(p.objectForKey(\"AppleSymbolicHotKeys\"));
+                var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"118\",\"160\",\"184\",\"190\"];
+                var ch = false;
+                ids.forEach(function(id){
+                    var e = hk.objectForKey(id);
+                    if (e && e.objectForKey(\"enabled\") && !ObjC.unwrap(e.objectForKey(\"enabled\"))) {
+                        var me = $.NSMutableDictionary.dictionaryWithDictionary(e);
+                        me.setObjectForKey($.NSNumber.numberWithBool(true), \"enabled\");
+                        hk.setObjectForKey(me, id);
+                        ch = true;
+                    }
+                });
+                if (ch) {
+                    var mp = $.NSMutableDictionary.dictionaryWithDictionary(p);
+                    mp.setObjectForKey(hk, \"AppleSymbolicHotKeys\");
+                    var out = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(mp, 100, 0, null);
+                    if (out) { out.writeToFileAtomically(outPath, true); res = \"FIXED\"; }
                 }
-            });
-            if (ch) {
-                var mp = $.NSMutableDictionary.dictionaryWithDictionary(p);
-                mp.setObjectForKey(hk, \"AppleSymbolicHotKeys\");
-                var out = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(mp, 100, 0, null);
-                if (out) { out.writeToFileAtomically(\"/tmp/uai_sym_fix.plist\", true); res = \"FIXED\"; }
             }
-        }
-        res;
-    "' 2>/dev/null || true)"
-    if [ "$_sym_repaired" = "FIXED" ] && [ -f /tmp/uai_sym_fix.plist ]; then
-        chmod 644 /tmp/uai_sym_fix.plist >/dev/null 2>&1 || true
-        run_as_user defaults import com.apple.symbolichotkeys /tmp/uai_sym_fix.plist >/dev/null 2>&1 || true
-        rm -f /tmp/uai_sym_fix.plist >/dev/null 2>&1 || true
-        _NEED_MAC_RELOAD=1
+            res;
+        "' 2>/dev/null || true)"
+        if [ "$_sym_repaired" = "FIXED" ] && [ -s "$_tmp_sym_fix" ]; then
+            chmod 644 "$_tmp_sym_fix" >/dev/null 2>&1 || true
+            run_as_user defaults import com.apple.symbolichotkeys "$_tmp_sym_fix" >/dev/null 2>&1 || true
+            _NEED_MAC_RELOAD=1
+        fi
+        rm -f "$_tmp_sym_fix" >/dev/null 2>&1 || true
     fi
     if [ "$_NEED_MAC_RELOAD" -eq 1 ]; then
         _mac_reload_prefs
@@ -398,16 +405,18 @@ if [ "$OS_NAME" = "Darwin" ]; then
         :
     else
         if [ -f "$VOL_STATE_FILE" ]; then
-            run_as_user osascript -l JavaScript -e "
-                ObjC.import('Foundation');
-                var raw = $.NSString.stringWithContentsOfFileEncodingError('$VOL_STATE_FILE', $.NSUTF8StringEncoding, null);
+            run_as_user env UAI_VOL_FILE="$VOL_STATE_FILE" osascript -l JavaScript -e '
+                ObjC.import("Foundation");
+                var vf = $.NSProcessInfo.processInfo.environment.objectForKey("UAI_VOL_FILE");
+                var raw = $.NSString.stringWithContentsOfFileEncodingError(vf, $.NSUTF8StringEncoding, null);
                 if (raw) {
                     var v = JSON.parse(ObjC.unwrap(raw));
-                    var pct = Math.max(0, Math.min(100, Math.round((Number(v.level || 0.5)) * 100)));
+                    var lvl = (v.level !== undefined && v.level !== null) ? v.level : 0.5;
+                    var pct = Math.max(0, Math.min(100, Math.round(Number(lvl) * 100)));
                     var app = Application.currentApplication(); app.includeStandardAdditions = true;
                     app.setVolume(null, { outputVolume: pct, outputMuted: Boolean(v.muted) });
                 }
-            " >/dev/null 2>&1 || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
+            ' >/dev/null 2>&1 || run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
         else
             run_as_user osascript -e 'set volume without output muted' >/dev/null 2>&1 || true
         fi

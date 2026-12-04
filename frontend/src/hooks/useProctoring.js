@@ -187,16 +187,17 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       macSwitchStrikes += 1;
       try { window.focus(); } catch {}
       tryAutoFullscreen();
+      const agentWillSpeak = typeof window !== 'undefined' && !!window.__uaiAgentOnline;
       if (macSwitchStrikes <= 3) {
         const msg = macSwitchStrikes < 3
           ? `Warning ${macSwitchStrikes} of 3: You are trying to switch tabs. Return to the examination page.`
           : 'Final warning 3 of 3: You are trying to switch tabs. Next attempt will lock your system.';
-        voiceAnnouncer.speak(msg, true, 780, 'focus');
+        if (!agentWillSpeak) voiceAnnouncer.speak(msg, true, 780, 'focus');
         blocked(msg, `mac_sw_${macSwitchStrikes}`, 400);
       } else {
         macSwitchLocked = true;
         const lockMsg = 'Student is trying to switch tabs repeatedly after 3 warnings. System is locked. Contact the invigilator.';
-        voiceAnnouncer.speak(lockMsg, true, 440, 'lock');
+        if (!agentWillSpeak) voiceAnnouncer.speak(lockMsg, true, 440, 'lock');
         blocked(lockMsg, 'mac_sw_lock', 400);
         report('MAC_SWITCH_LIMIT_LOCK', `${lockMsg} (${reasonLabel})`, {
           force_lock: true,
@@ -236,9 +237,11 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       blurTimer = setTimeout(() => {
         if (document.hasFocus() || document.hidden) return;
         if (document.activeElement?.tagName === 'IFRAME') {
-          // Do not blind-ignore iframe focus permanently: re-check if focus later left Chrome entirely
+          // Wait briefly after clicking inside iframe: only report WINDOW_BLUR if Chrome actually lost focus
           blurTimer = setTimeout(() => {
-            if (!document.hasFocus() && document.hidden) onVis();
+            if (!document.hasFocus() && !document.hidden) {
+              report('WINDOW_BLUR', 'Exam window lost focus while preview frame active');
+            }
           }, 1200);
           return;
         }
@@ -410,20 +413,25 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         return;
       }
 
-      // 11. Restricted browser & tab/window shortcuts (Ctrl/Cmd+T, W, N, Y, F, 0-9, [, ], `, ,, Backspace, etc.)
+      // 11. Restricted browser & tab/window shortcuts (preserve Monaco IDE comments/indent/delete/redo shortcuts)
+      const inMonaco = !!e.target?.closest?.('.monaco-editor');
+      const inEditable = !!e.target?.closest?.('.monaco-editor, input, textarea, .term');
       if (mod(e) && (/^[0-9]$/.test(k) || ['[', ']', '{', '}', '`', ',', '/', 'Backspace'].includes(k) || e.code === 'BracketLeft' || e.code === 'BracketRight')) {
-        e.preventDefault();
-        e.stopPropagation();
-        const isTabMove = /^[0-9]$/.test(k) || ['[', ']', '{', '}', '`'].includes(k) || e.code === 'BracketLeft' || e.code === 'BracketRight';
-        report(isTabMove ? 'TAB_SWITCH_ATTEMPT' : 'BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
-        blocked(isTabMove ? 'Tab/window switching shortcuts are disabled during the exam.' : `Shortcut ${combo(e)} is restricted during the exam.`, `mod_${k}`);
-        if (MAC && isTabMove) handleMacSwitchEscalation(`Blocked ${combo(e)}`);
-        else trackRestrictedKey('restricted', e.repeat);
-        return;
+        const isIdeShortcut = (inMonaco && !e.shiftKey && !e.altKey && ['/', '[', ']'].includes(k))
+          || (inEditable && !e.shiftKey && k === 'Backspace');
+        if (!isIdeShortcut) {
+          e.preventDefault();
+          e.stopPropagation();
+          const isTabMove = /^[0-9]$/.test(k) || ['[', ']', '{', '}', '`'].includes(k) || e.code === 'BracketLeft' || e.code === 'BracketRight';
+          report(isTabMove ? 'TAB_SWITCH_ATTEMPT' : 'BROWSER_SHORTCUT_BLOCKED', `Blocked browser shortcut ${combo(e)}`);
+          blocked(isTabMove ? 'Tab/window switching shortcuts are disabled during the exam.' : `Shortcut ${combo(e)} is restricted during the exam.`, `mod_${k}`);
+          if (MAC && isTabMove) handleMacSwitchEscalation(`Blocked ${combo(e)}`);
+          else trackRestrictedKey('restricted', e.repeat);
+          return;
+        }
       }
       if (mod(e) && MOD_BLOCKED.has(k)) {
-        const inMonaco = !!e.target?.closest?.('.monaco-editor');
-        const isEditorAllowed = !e.shiftKey && !e.altKey && inMonaco && (MAC ? ['f', 'd', 'k'].includes(k) : ['f', 'h', 'd', 'k'].includes(k));
+        const isEditorAllowed = !e.shiftKey && !e.altKey && inMonaco && (MAC ? ['f', 'd', 'k'].includes(k) : ['f', 'h', 'd', 'k', 'y'].includes(k));
         if (!isEditorAllowed) {
           e.preventDefault();
           e.stopPropagation();
@@ -580,8 +588,8 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       }
       multiMon = extended;
 
-      // Focus loss polling backstop (catches iframe-blur escapes or stale unfocused windows)
-      if (!document.hasFocus() && !document.hidden && document.activeElement?.tagName !== 'IFRAME') {
+      // Focus loss polling backstop (catches stale unfocused windows cleanly)
+      if (!document.hasFocus() && !document.hidden) {
         if (MAC && (typeof window === 'undefined' || !window.__uaiAgentOnline)) {
           handleMacSwitchEscalation('Exam window unfocused on macOS');
         }
@@ -621,7 +629,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
     };
 
     const onAuxClick = (e) => {
-      if (e.button === 1 || e.target?.closest?.('a, area')) {
+      if (e.button === 1) {
         e.preventDefault();
         e.stopPropagation();
         report('TAB_SWITCH_ATTEMPT', 'Blocked middle-click / auxiliary tab open');
