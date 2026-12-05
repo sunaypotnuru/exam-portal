@@ -1059,21 +1059,36 @@ def policy_restore(state_dir: str = "") -> List[str]:
             pass
     if IS_MAC:
         if not os.environ.get("PYTEST_CURRENT_TEST"):
-            for bdom in ("com.google.Chrome", "com.microsoft.Edge"):
-                for pkey in (
-                    "URLBlocklist",
-                    "URLAllowlist",
-                    "BrowserSignin",
-                    "BrowserAddPersonEnabled",
-                    "BrowserGuestModeEnabled",
-                    "SyncDisabled",
-                    "IncognitoModeAvailability",
-                    "InPrivateModeAvailability",
-                    "SavingBrowserHistoryDisabled",
-                    "AllowDeletingBrowserHistory",
-                    "ExtensionInstallBlocklist",
-                    "OverrideSecurityRestrictionsOnInsecureOrigin",
-                ):
+            _CHROME_CLEAR_KEYS = (
+                "URLBlocklist",
+                "URLAllowlist",
+                "BrowserSignin",
+                "BrowserAddPersonEnabled",
+                "BrowserGuestModeEnabled",
+                "SyncDisabled",
+                "IncognitoModeAvailability",
+                "InPrivateModeAvailability",
+                "SavingBrowserHistoryDisabled",
+                "AllowDeletingBrowserHistory",
+                "ExtensionInstallBlocklist",
+                "OverrideSecurityRestrictionsOnInsecureOrigin",
+                "DeveloperToolsAvailability",
+                "PrintingEnabled",
+                "AllowFileSelectionDialogs",
+                "DefaultPopupsSetting",
+                "DefaultClipboardSetting",
+                "DefaultNotificationsSetting",
+                "PasswordManagerEnabled",
+                "AutofillAddressEnabled",
+                "AutofillCreditCardEnabled",
+                "ScreenCaptureAllowed",
+                "TaskManagerEndProcessEnabled",
+                "NewTabPageLocation",
+                "SearchSuggestEnabled",
+                "TranslateEnabled",
+            )
+            for bdom in ("com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta", "com.microsoft.Edge"):
+                for pkey in _CHROME_CLEAR_KEYS:
                     _run(["defaults", "delete", bdom, pkey], as_user=True)
         _run(["killall", "cfprefsd"])
         _run(["killall", "cfprefsd"], as_user=True)
@@ -5196,16 +5211,6 @@ def _apply_posix_dock_restore(saved: Dict[str, Any]) -> bool:
                     _run(["defaults", "write", "com.apple.HIToolbox", k, "-int", str(v)], as_user=True)
         _mac_reload_trackpad_and_dock()
     elif IS_LINUX:
-        _TRACKPAD_GLOBAL_MAP = {
-            "TrackpadThreeFingerHorizSwipeGesture": ("com.apple.trackpad.threeFingerHorizSwipeGesture", "2"),
-            "TrackpadFourFingerHorizSwipeGesture": ("com.apple.trackpad.fourFingerHorizSwipeGesture", "2"),
-            "TrackpadThreeFingerVertSwipeGesture": ("com.apple.trackpad.threeFingerVertSwipeGesture", "2"),
-            "TrackpadFourFingerVertSwipeGesture": ("com.apple.trackpad.fourFingerVertSwipeGesture", "2"),
-            "TrackpadFourFingerPinchGesture": ("com.apple.trackpad.fourFingerPinchSwipeGesture", "2"),
-            "TrackpadFiveFingerPinchGesture": ("com.apple.trackpad.fiveFingerPinchSwipeGesture", "2"),
-            "TrackpadTwoFingerFromRightEdgeSwipeGesture": ("com.apple.trackpad.twoFingerFromRightEdgeSwipeGesture", "3"),
-        }
-
         for entry, v in saved.items():
             if entry.startswith("gsettings:"):
                 _, schema, k = entry.split(":", 2)

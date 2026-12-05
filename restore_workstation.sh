@@ -162,6 +162,18 @@ if [ "$HAS_DOCK_SNAPSHOT" -eq 1 ] || [ "$HAD_VOL_STATE" -eq 1 ] || [ -f "$POLICY
     fi
 fi
 
+_is_uai_mac_plist() {
+    local p="$1"
+    [ -f "$p" ] || return 1
+    local xml
+    xml="$(plutil -convert xml1 -o - "$p" 2>/dev/null || cat "$p" 2>/dev/null || true)"
+    case "$xml" in *URLBlocklist*) ;; *) return 1 ;; esac
+    case "$xml" in *ExtensionInstallBlocklist*) ;; *) return 1 ;; esac
+    case "$xml" in *BrowserSignin*) ;; *) return 1 ;; esac
+    case "$xml" in *SyncDisabled*) return 0 ;; esac
+    return 1
+}
+
 if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$FORCE_RESTORE" -eq 1 ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
         for mp in \
@@ -177,7 +189,12 @@ if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ] || [ "$FORC
             "/Library/Managed Preferences"/*/com.google.Chrome.canary.plist \
             "/Library/Managed Preferences"/*/com.google.Chrome.beta.plist \
             "/Library/Managed Preferences"/*/com.microsoft.Edge.plist; do
-            [ -e "$mp" ] && sudo rm -f "$mp" >/dev/null 2>&1 || true
+            if [ -e "$mp" ]; then
+                # Preserve non-UAI campus/enterprise MDM profiles restored from policy_backups when --policy restore succeeded
+                if [ "$POLICY_RESTORE_RAN" -eq 0 ] || [ "$POLICY_RESTORE_RC" -ne 0 ] || _is_uai_mac_plist "$mp"; then
+                    sudo rm -f "$mp" >/dev/null 2>&1 || true
+                fi
+            fi
         done
     else
         for d in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed \
@@ -455,7 +472,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
             var res = \"\";
             if (p && p.objectForKey(\"AppleSymbolicHotKeys\")) {
                 var hk = $.NSMutableDictionary.dictionaryWithDictionary(p.objectForKey(\"AppleSymbolicHotKeys\"));
-                var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"60\",\"61\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"118\",\"119\",\"120\",\"121\",\"122\",\"123\",\"124\",\"125\",\"126\",\"127\",\"160\",\"164\",\"184\",\"190\"];
+                var ids = [\"28\",\"29\",\"30\",\"31\",\"32\",\"33\",\"34\",\"35\",\"36\",\"37\",\"64\",\"65\",\"79\",\"80\",\"81\",\"82\",\"118\",\"119\",\"120\",\"121\",\"122\",\"123\",\"124\",\"125\",\"126\",\"127\",\"160\",\"184\",\"190\"];
                 var ch = false;
                 ids.forEach(function(id){
                     var e = hk.objectForKey(id);

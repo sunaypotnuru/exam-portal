@@ -2103,7 +2103,16 @@ def test_macos_full_audit_restore_parity_and_agent_hardening(tmp_path, monkeypat
     assert "MouseOneFingerHorizSwipeGesture" in restore_sh
     assert "killall -u \"$REAL_USER\" WindowManager" in restore_sh
     assert "delete-certificate -Z" in restore_sh
-    assert '\\"60\\",\\"61\\"' in restore_sh and '\\"164\\"' in restore_sh
+    assert "_is_uai_mac_plist" in restore_sh
+    assert '\\"60\\",\\"61\\"' not in restore_sh and '\\"164\\"' not in restore_sh
+    assert '\\"118\\",\\"119\\"' in restore_sh
+
+    posix_src = (PROJECT_ROOT / "client_agent" / "proctor_agent_posix.py").read_text(encoding="utf-8")
+    assert "_CHROME_CLEAR_KEYS" in posix_src
+    assert posix_src.count("_TRACKPAD_GLOBAL_MAP = {") == 1
+
+    monitor_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Faculty" / "pages" / "slot" / "MonitorTab.jsx").read_text(encoding="utf-8")
+    assert "Delivery mode: Text Only (default) or Text + Voice." in monitor_jsx
 
     launch_sh = (PROJECT_ROOT / "launch_exam_kiosk.sh").read_text(encoding="utf-8")
     assert "exam_proctor_agent_${PLATFORM}_${HOST_ARCH}" not in launch_sh.split('curlx "')[1].split('"')[0]

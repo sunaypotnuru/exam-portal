@@ -536,6 +536,32 @@ Performed a complete line-by-line audit comparing every macOS workstation mutati
   - Windows `pytest -q`: **`738 passed, 10 skipped, 0 failed`** (`305.60s`).
   - Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run --basetemp=/var/tmp/pytest_run/b`): **`712 passed, 36 skipped, 0 failed`** (`143.90s`).
 
+---
+
+## 19. Final Parity Fixes, Isolated `arm64` + Rosetta 2 `x86_64` Live Verification & Zero-Discrepancy Sign-Off (2026-12-05 10:33 IST)
+
+Fixed all five discrepancies uncovered during the Section 18 read-only parity inspection, rebuilt the `universal2` Mach-O binary on physical Apple Silicon (M2) hardware, and verified safely across both native `arm64` and Rosetta 2 (`arch -x86_64`) without impacting Antigravity or altering live workstation state:
+
+- **Fixes Applied:**
+  1. **MDM Profile Preservation Under `--force` ([restore_workstation.sh](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/restore_workstation.sh)):** Added `_is_uai_mac_plist()` (`plutil -convert xml1 -o -` checking `URLBlocklist`, `ExtensionInstallBlocklist`, `BrowserSignin`, and `SyncDisabled` regardless of plist key ordering) so when `--policy restore` already succeeded (`POLICY_RESTORE_RC=0`), `--force` removes any lingering UAI plist without deleting a restored campus/enterprise MDM profile.
+  2. **`AppleSymbolicHotKeys` `60`, `61`, `164` Default Preservation ([restore_workstation.sh](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/restore_workstation.sh)):** Removed `60`, `61`, `164` from the unconditional fallback re-enable list when `dock_state.json` is absent so `Ctrl+Space` IDE autocomplete is not unexpectedly hijacked on single-layout Macs (`symhotkeys:xml` still restores exact prior state when `dock_state.json` is present).
+  3. **Full Chrome/Edge Policy Key Parity & Dead Code Removal ([client_agent/proctor_agent_posix.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/client_agent/proctor_agent_posix.py)):** Synced `_CHROME_CLEAR_KEYS` (26 keys across `com.google.Chrome`, `Chrome.canary`, `Chrome.beta`, and `com.microsoft.Edge`) with `restore_workstation.sh` and removed the duplicate dead `_TRACKPAD_GLOBAL_MAP` block inside `elif IS_LINUX:`.
+  4. **Faculty Modal Subtitle Parity ([frontend/src/components/Faculty/pages/slot/MonitorTab.jsx](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/frontend/src/components/Faculty/pages/slot/MonitorTab.jsx)):** Updated line 664 subtitle to `"Delivery mode: Text Only (default) or Text + Voice."`.
+  5. **Regression Tests ([tests/test_cross_platform_agent.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/tests/test_cross_platform_agent.py)):** Verified `_is_uai_mac_plist`, `60`/`61`/`164` fallback preservation, `118`/`119` hotkey restoration, `_CHROME_CLEAR_KEYS`, single `_TRACKPAD_GLOBAL_MAP`, and `MonitorTab.jsx` subtitle text.
+
+- **Post-Final-Edit Build & Safe Hardware Verification (Apple Silicon M2 `macOS 26.6.2` + Rosetta 2):**
+  - `bash -n launch_exam_kiosk.sh restore_workstation.sh build_agent_posix.sh`: exit `0`.
+  - Universal2 binary rebuilt (`bash build_agent_posix.sh`): [client_agent/dist/exam_proctor_agent_macos](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/client_agent/dist/exam_proctor_agent_macos) (**`15,155,536`** bytes, `x86_64 arm64`, `arm64 minos 11.0`, `x86_64 10.13`, `sdk 15.5`, `adhoc` signed, SHA-256 **`93ca2d22ca1cc19bcbf630e904f17d38f920022e6d5268db0d25b3b9454dc9a4`**).
+  - Release assets (`python3 scripts/package_kiosk_releases.py` + `shasum -a 256 -c`): `UAI_Exam_Kiosk_macOS.zip` (**`14,929,228`** bytes, SHA-256 **`20a821fbcbe26fdd356688834153ebdab0e6c6a30c549e70f7c281b359f335df`**), `restore_workstation.sh` (**`35,840`** bytes, SHA-256 **`0252d1cb13e6b939d9120f358a6469c7d48834e30867493d77cf026e8bbc3be0`**), **15/15 `OK`**.
+  - Binary preflight & Accessibility checks: `--preflight-check` native `arm64` (`rc=0`), `arch -x86_64 --preflight-check` Rosetta 2 (`rc=0`), `--check-ax` (`rc=0`).
+  - Temp plist helper validation (`_is_uai_mac_plist` evaluated on XML/binary UAI plists vs synthetic enterprise MDM plist): `uai.plist: MATCHED`, `uai_bin.plist: MATCHED`, `mdm.plist: PRESERVED`.
+  - Live CoreGraphics / AppKit hardware tap & Notch inset verification (`MacEventTap` start -> 0.8s poll -> clean `close()` without process-killing or Dock changes):
+    - `arm64`: `insets={1: 32.0} tap_created=True thread_alive=False`
+    - `x86_64` (Rosetta 2 `objc_msgSend_stret` ABI): `insets={1: 32.0} tap_created=True thread_alive=False`
+  - Frontend: `npm run lint` (`0 warnings, 0 errors`, `178ms`), `vite build` (`1.99s`).
+  - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`706 passed, 42 skipped, 0 failed`** (`120.65 s`).
+
+
 
 
 

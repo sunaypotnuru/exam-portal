@@ -661,7 +661,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       {broadcast && (
         <Modal
           title="Message every candidate"
-          subtitle="Appears instantly on all screens in this exam. Audio announcement is OFF by default."
+          subtitle="Appears instantly on all screens in this exam. Delivery mode: Text Only (default) or Text + Voice."
           onClose={() => { setBroadcast(false); setBroadcastAudio(false); }}
           width={520}
           footer={
