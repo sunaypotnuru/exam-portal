@@ -145,7 +145,9 @@ export default function StudentMCQView({
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onThresholdExceeded: (reason) => {
-      if (!(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
+      if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+        voiceAnnouncer.noteExternalSpeech(7500);
+      } else {
         voiceAnnouncer.announceQuarantineLock();
       }
       setState((prev) => ({
@@ -156,8 +158,12 @@ export default function StudentMCQView({
     },
     onServerResult: (res) => {
       if (!res || res.throttled) return;
-      if (res.is_locked && !(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
-        voiceAnnouncer.announceQuarantineLock();
+      if (res.is_locked) {
+        if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+          voiceAnnouncer.noteExternalSpeech(7500);
+        } else {
+          voiceAnnouncer.announceQuarantineLock();
+        }
       }
       setState((prev) => ({
         ...prev,

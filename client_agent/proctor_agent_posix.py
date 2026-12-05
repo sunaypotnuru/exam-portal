@@ -3680,11 +3680,12 @@ def _make_watchdog_class():
             else:
                 with self._lock:
                     self._mac_switch_locked = True
+                    self._has_announced_lock = True
                 lock_msg = (
                     "Student is trying to switch tabs repeatedly after 3 warnings. "
                     "System is locked. Please contact the invigilator."
                 )
-                self._speak(lock_msg, force=True)
+                self._speak(lock_msg, force=True, issue_key="lock")
                 self.report(
                     "MAC_SWITCH_LIMIT_LOCK",
                     lock_msg,
@@ -3849,7 +3850,7 @@ def _make_watchdog_class():
             if not self._is_exam_active():
                 return
             low = (text or "").lower()
-            is_lock = "locked" in low
+            is_lock = bool(re.search(r"\blocked\b", low))
             # Restrict native agent TTS strictly to critical lock announcements across macOS & Linux.
             if not is_lock:
                 return

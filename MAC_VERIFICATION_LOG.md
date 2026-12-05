@@ -633,7 +633,38 @@ Analyzed live Supabase `security_telemetry` for `UAI-TEST` (`UAI05BT12538`, MacB
   - `npm run lint`: `0 warnings, 0 errors`; `npm run build`: `5.47s`; Docker `examproctor-cloud:v1` rebuilt & `/api/health` -> `ok` (`supabase`, `monitor: healthy`).
   - **Full Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`713 passed, 36 skipped, 0 failed`** (`143.87s`).
   - **Full Windows Host `pytest -q`:** **`739 passed, 10 skipped, 0 failed`** (`291.88s`).
-  - **Pending on macOS Hardware:** Run `git pull origin main && bash build_agent_posix.sh && python3 scripts/package_kiosk_releases.py` (without launching the live agent manually) so `exam_proctor_agent_macos` embeds the updated `proctor_agent_posix.py` (`_speak` lock-only filter).
+  - **Pending on macOS Hardware:** Run `git pull origin main && bash build_agent_posix.sh && python3 scripts/package_kiosk_releases.py` (without launching the live agent manually) so `exam_proctor_agent_macos` embeds the updated `proctor_agent_posix.py` (`_speak` lock-only filter). *(Completed in Section 24 below.)*
+
+---
+
+## 24. macOS Audit Fixes, Universal2 Binary Rebuild & Post-`def58d0` Verification (2026-12-05 15:39 IST)
+
+- **Scope & Safety Constraint:** Pulled `origin/main` through commit `def58d0`, audited all macOS code & cross-platform TTS/telemetry integrations (`client_agent/proctor_agent.py`, `client_agent/proctor_agent_posix.py`, `launch_exam_kiosk.sh`, `restore_workstation.sh`, `build_agent_posix.sh`, `scripts/package_kiosk_releases.py`, `frontend/src/**`, `backend/exam_service.py`), fixed 3 concrete bugs, rebuilt the `universal2` macOS binary & frontend & release ZIPs cleanly, and ran non-locking verification only (NO live kiosk launch, NO `MacEventTap` activation, NO `--policy apply`, NO `--dock-lock`).
+- **Issues Found & Fixed:**
+  1. **Substring `"locked" in low` falsely matched `"blocked"` (`client_agent/proctor_agent_posix.py`, `client_agent/proctor_agent.py`):**
+     - Replaced `if "locked" not in low:` with word-boundary `if not re.search(r"\blocked\b", low):` in both `MacProctorAgent._speak()` (`proctor_agent_posix.py`) and `speak()` (`proctor_agent.py`) so messages containing `"blocked"` cannot slip past the lock-only speech gate.
+  2. **Duplicate Lock TTS on macOS 4th-Strike `MAC_SWITCH_LIMIT_LOCK` (`client_agent/proctor_agent_posix.py`):**
+     - `_record_mac_switch_strike()` previously spoke the lock message via `self._speak(lock_msg, force=True)` without setting `self._has_announced_lock = True` or passing `issue_key="lock"`, allowing `heartbeat_loop()` to speak a duplicate lock announcement 2–4 seconds later.
+     - Fixed by setting `self._has_announced_lock = True` and calling `self._speak(lock_msg, force=True, issue_key="lock")` in `_record_mac_switch_strike()`.
+  3. **macOS Native `say` Lock Speech Could Trigger `AUDIO_ANOMALY` + Queued TTS Start Timing (`frontend/src/**`):**
+     - In `frontend/src/components/Student/StudentApp.jsx`, `StudentView.jsx`, and `StudentMCQView.jsx`, when browser Web Speech lock TTS is skipped because `isMac() && window.__uaiAgentOnline` (the native macOS agent speaks via `say`), added `voiceAnnouncer.noteExternalSpeech(7500);` so `WebcamCapture.jsx`'s `isAudioOutputActive(4500)` suppresses microphone self-trigger `AUDIO_ANOMALY`.
+     - In `frontend/src/services/voice.js`, set `this.lastSpeechStartedAt = now || Date.now();` immediately inside `_startUtterance()` before `window.speechSynthesis.speak(utter)` so queued utterances activate the suppression window right away even before async `onstart` fires.
+  4. **Regression Coverage (`tests/test_voice_announcer_and_communication.py`):**
+     - Extended `test_faculty_portal_bugfixes_and_alignment` with direct runtime tests for `proctor_agent.speak()` (`"blocked"` rejected, `"locked"` queued) and source assertions for `proctor_agent_posix.py`, `voice.js`, `StudentApp.jsx`, `StudentView.jsx`, and `StudentMCQView.jsx`.
+- **Verification & Build Outputs (Observed After Final Code Edits):**
+  - **Shell Syntax:** `bash -n launch_exam_kiosk.sh restore_workstation.sh build_agent_posix.sh` -> exited `0`.
+  - **Frontend Lint, Hook Check & Build:**
+    - `npm run lint` (`oxlint`): `Found 0 warnings and 0 errors.` (`69` files).
+    - `npm run build` (`vite build`): `3264` modules transformed cleanly in `2.35s`.
+    - `python3 tests/validate_frontend_and_system.py`: `PASSED: All React hooks across all JSX/JS files are properly imported!`
+  - **`universal2` Native Agent Binary & Safe Read-Only CLI Checks:**
+    - `bash build_agent_posix.sh` -> `client_agent/dist/exam_proctor_agent_macos` (`15,155,536` bytes), `lipo -archs`: `x86_64 arm64`, SHA-256: `50517206ee0422bf7c1ac4b278be6ae4e4a15ad6ae0feb17d6c16fe6b64fb3bd`.
+    - Safe non-locking binary invocations: `--help` (`rc=0`), `--preflight-check` under `arm64` (`rc=0`) and `arch -x86_64` (`rc=0`), `--check-ax` (`rc=0`).
+  - **Release Packaging & Checksums:**
+    - `python3 scripts/package_kiosk_releases.py` refreshed `release-assets/UAI_Exam_Kiosk_macOS.zip` (`14,929,314` bytes, SHA-256 `44645d560b6a92c2b31a1a49221b1cc00e36d1c32eff0f02398fb160ac8e5745`) and `release-assets/SHA256SUMS.txt` (`shasum -a 256 -c SHA256SUMS.txt`: `15/15 OK`). *(Note: Windows `.exe` / Linux binaries in `client_agent/dist/` were not rebuilt from this macOS host; `client_agent/proctor_agent.py` received the `\blocked\b` `speak()` guard update.)*
+  - **Automated Mocked Tests (after final test edit):**
+    - `python3 -m pytest -q tests/test_cross_platform_agent.py tests/test_voice_announcer_and_communication.py tests/test_pre_exam_sanitation_and_anomaly_suppression.py`: **`189 passed`** in `22.71s`.
+    - `python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`: **`707 passed, 42 skipped`** in `116.12s` *(Docker suites excluded for non-Docker host run).*
 
 
 

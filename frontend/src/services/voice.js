@@ -239,6 +239,7 @@ class VoiceAnnouncer {
     try {
       if (typeof this.synth.resume === 'function') this.synth.resume();
       this._clearTimers();
+      this.lastSpeechStartedAt = now || Date.now();
 
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.__issueKey = issueKey;

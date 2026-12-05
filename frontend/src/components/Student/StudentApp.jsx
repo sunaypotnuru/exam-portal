@@ -297,8 +297,12 @@ export default function StudentApp() {
             lock_reason: msg.is_locked ? (msg.lock_reason || prev.lock_reason || '') : '',
           };
         });
-        if (msg.is_locked && !(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
-          voiceAnnouncer.announceQuarantineLock();
+        if (msg.is_locked) {
+          if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+            voiceAnnouncer.noteExternalSpeech(7500);
+          } else {
+            voiceAnnouncer.announceQuarantineLock();
+          }
         }
         break;
       }
@@ -332,7 +336,9 @@ export default function StudentApp() {
       case 'lock':
       case 'locked':
         applyPatch({ is_locked: true, lock_reason: msg.reason || '' });
-        if (!(isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline)) {
+        if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+          voiceAnnouncer.noteExternalSpeech(7500);
+        } else {
           voiceAnnouncer.announceQuarantineLock();
         }
         break;

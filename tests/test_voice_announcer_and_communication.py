@@ -785,6 +785,43 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     assert cand_after["violation_points"] == 0
     assert cand_after["is_locked"] is False
 
+    # 5. Lock-only speech word-boundary guard must reject "blocked" while allowing "locked",
+    # and 4th-strike macOS lock must set _has_announced_lock + issue_key="lock" to avoid duplicate lock speech.
+    import os
+    import client_agent.proctor_agent as pa
+
+    orig_pytest_env = os.environ.pop("PYTEST_CURRENT_TEST", None)
+    orig_mock_env = os.environ.pop("UAI_MOCK_ENV", None)
+    orig_worker_started = pa._speech_worker_started
+    pa._speech_worker_started = True
+    try:
+        pa._speech_queue.clear()
+        pa.speak("Keyboard shortcut blocked during exam.", issue_key="kb")
+        pa.speak("Blocked due to virtual machine policy.", issue_key="vm")
+        assert len(pa._speech_queue) == 0
+        pa.speak("Workstation is locked.", issue_key="lock")
+        assert len(pa._speech_queue) == 1
+        assert "locked" in pa._speech_queue.popleft()[0].lower()
+    finally:
+        pa._speech_queue.clear()
+        pa._speech_worker_started = orig_worker_started
+        if orig_pytest_env is not None:
+            os.environ["PYTEST_CURRENT_TEST"] = orig_pytest_env
+        if orig_mock_env is not None:
+            os.environ["UAI_MOCK_ENV"] = orig_mock_env
+
+    posix_src = (root / "client_agent" / "proctor_agent_posix.py").read_text(encoding="utf-8")
+    assert r're.search(r"\blocked\b", low)' in posix_src
+    assert 'self._has_announced_lock = True' in posix_src
+    assert 'self._speak(lock_msg, force=True, issue_key="lock")' in posix_src
+    voice_js = (root / "frontend" / "src" / "services" / "voice.js").read_text(encoding="utf-8")
+    student_view = (root / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
+    student_mcq = (root / "frontend" / "src" / "components" / "Student" / "StudentMCQView.jsx").read_text(encoding="utf-8")
+    assert "this.lastSpeechStartedAt = now || Date.now();" in voice_js
+    assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_app_jsx
+    assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_view
+    assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_mcq
+
 
 
 
