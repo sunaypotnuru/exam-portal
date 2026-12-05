@@ -357,6 +357,9 @@ ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC NOT NULL DEFAULT 0.25;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS auto_lock BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS max_violations INTEGER NOT NULL DEFAULT 10 CHECK (max_violations BETWEEN 1 AND 1000);
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS audio_proctoring BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE public.exam_slots DROP CONSTRAINT IF EXISTS exam_slots_exam_type_check;
 ALTER TABLE public.exam_slots ADD CONSTRAINT exam_slots_exam_type_check CHECK (exam_type IN ('LAB', 'MCQ'));
@@ -383,6 +386,10 @@ ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS agent_last_seen_at TIMEST
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS agent_info JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS keystrokes INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS strike_reset_at TIMESTAMPTZ;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_b64 TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_b64 TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_at TIMESTAMPTZ;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_at TIMESTAMPTZ;
 ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 -- 5b. Code Drafts

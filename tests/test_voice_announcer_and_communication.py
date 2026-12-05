@@ -1054,3 +1054,23 @@ def test_classroom_audio_grace_suppresses_neighbor_audio_anomaly(client, fac, mo
         assert slot_meta.get("auto_lock") is True
 
 
+def test_supabase_schema_idempotent_column_migrations_before_views():
+    from pathlib import Path
+
+    schema = (Path(__file__).resolve().parents[1] / "supabase_schema.sql").read_text(encoding="utf-8")
+    view_pos = schema.index("CREATE OR REPLACE VIEW public.v_candidate_summary")
+    required_alters = (
+        "ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS auto_lock",
+        "ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS max_violations",
+        "ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS audio_proctoring",
+        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_b64",
+        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_b64",
+        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_at",
+        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_at",
+    )
+    for stmt in required_alters:
+        pos = schema.find(stmt)
+        assert pos != -1, f"Missing idempotent migration in supabase_schema.sql: {stmt}"
+        assert pos < view_pos, f"Migration must run before v_candidate_summary: {stmt}"
+
+
