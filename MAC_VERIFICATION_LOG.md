@@ -666,6 +666,23 @@ Analyzed live Supabase `security_telemetry` for `UAI-TEST` (`UAI05BT12538`, MacB
     - `python3 -m pytest -q tests/test_cross_platform_agent.py tests/test_voice_announcer_and_communication.py tests/test_pre_exam_sanitation_and_anomaly_suppression.py`: **`189 passed`** in `22.71s`.
     - `python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`: **`707 passed, 42 skipped`** in `116.12s` *(Docker suites excluded for non-Docker host run).*
 
+---
+
+## 25. Final Sync, Windows Binary Rebuild & Production Server Readiness (2026-12-05 16:30 IST)
+
+Pulled commit `e5ee543` (`def58d0..e5ee543`) onto the server host, verified the updated `universal2` macOS binary (`15,155,536` bytes, SHA-256 `50517206ee0422bf7c1ac4b278be6ae4e4a15ad6ae0feb17d6c16fe6b64fb3bd`), rebuilt the matching Windows executable (`r"\blocked\b"` word-boundary fix in `client_agent/proctor_agent.py`), regenerated all release packages, rebuilt Docker `examproctor-cloud:v1`, and verified live serving & test suites:
+
+- **Windows & Cross-Platform Release Builds:**
+  - `build_agent_exe.bat --no-pause` -> `client_agent/dist/exam_proctor_agent.exe` (`7,707,046` bytes, SHA-256 prefix `9ed2ad4d5075900d...`).
+  - `npm run lint`: `0 warnings, 0 errors` (`69` files); `npm run build`: `4.71s`; `tests/validate_frontend_and_system.py`: `PASSED`.
+  - `scripts/package_kiosk_releases.py`: `UAI_Exam_Kiosk_Windows.zip` (`7,534,985` bytes), `UAI_Exam_Kiosk_macOS.zip` (`14,929,314` bytes), `UAI_Exam_Kiosk_Linux.zip` (`8,718,447` bytes), plus updated `SHA256SUMS.txt`.
+- **Docker Server (`examproctor-cloud:v1`) & Live Endpoints (`http://localhost:8080`):**
+  - `GET /api/health` -> `{"status":"ok","version":"1.0.0","database":"supabase","monitor":"healthy","dropped_events":0}` (`HTTP 200`).
+  - Verified live `HTTP 200` on `/`, `/faculty`, `/unlock`, `/api/public/languages` (`1,265` B), `/api/kiosk/exam_proctor_agent.exe` (`7,707,046` B), `/api/kiosk/exam_proctor_agent_macos` (`15,155,536` B), `/api/kiosk/exam_proctor_agent_linux` (`8,824,072` B), `/api/kiosk/restore_workstation.sh` (`35,840` B), and `/api/kiosk/launcher.zip` (`7,734,316` B).
+- **Post-Rebuild Automated Verification:**
+  - **Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`713 passed, 36 skipped, 0 failed`** (`189.11s`).
+  - **Windows Host `pytest -q`:** **`726 passed, 23 skipped, 0 failed`** (`318.25s`), plus `17 passed` in `tests/test_docker_comprehensive.py` & `tests/test_docker_privilege_and_runtime.py` and `13 passed` in `tests/test_languages.py`.
+
 
 
 
