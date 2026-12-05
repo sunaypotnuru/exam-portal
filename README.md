@@ -1,7 +1,7 @@
 # ExamProctor v1
 
 > **High-Security, Cross-Platform BYOD Laboratory, SQL, and MCQ Examination Platform**  
-> Built specifically for **Windows 10/11**, **macOS (Intel & Apple Silicon)**, and **Linux (X11 / Wayland)** laptops. Smartphones and tablets are blocked at the portal, API, and WebSocket layers.
+> Built specifically for **Windows 10/11**, **macOS 12–26 (Intel & Apple Silicon M1–M4, `universal2`)**, and **Linux (X11 / Wayland)** laptops. Smartphones and tablets are blocked at the portal, API, and WebSocket layers.
 
 ---
 
@@ -22,7 +22,7 @@
   - Single master set (`SET_A`) authoring with automatic multi-set derivation (`SET_B`–`SET_H`), question and option shuffling with dynamic answer re-keying, multi-choice (MSQ) partial credit, section `max_attempt` limits, optional "OR" choice groups, Best-N scoring, and a 5-state question palette UI.
 - **Cross-Platform Native Kiosk & Security Watchdogs**:
   - **Windows** (`exam_proctor_agent.exe` — 64-bit PyInstaller PE binary): Win32 `WH_KEYBOARD_LL` & `WH_MOUSE_LL` hooks, isolated desktop & `explorer.exe` shell suspension, secondary monitor blankers, Bluetooth radio & audio endpoint PnP disabling (chassis speakers forced unmuted at 100%), Precision/ELAN/Synaptics/ALPS/ASUS multi-finger gesture suppression, VM & remote desktop blocking, and registry/workstation snapshot restoration (`RESTORE_STUDENT_LAPTOP.bat`, `unlock.ps1`).
-  - **macOS** (`proctor_agent_posix.py` / `exam_proctor_agent_macos` + `launch_exam_kiosk.sh` / `.command`): Quartz `CGEventTapCreate` shortcut interception (`Cmd+Tab`, `Cmd+Space`, `Cmd+H/M/W`, Mission Control), CoreGraphics visible window title checks, Dock & trackpad gesture suppression, CoreAudio speaker volume lock, Accessibility focus snapback (`lsappinfo` + AppleScript + AppKit), secondary display detection, managed `/Library/Managed Preferences/` Chrome/Edge policies, VM & remote session detection, and automatic restoration on exit (`restore_workstation.sh`).
+  - **macOS** (`proctor_agent_posix.py` / `exam_proctor_agent_macos` universal2 `arm64`+`x86_64` + `launch_exam_kiosk.sh` / `.command`): Quartz `kCGHIDEventTap` shortcut & trackpad-swipe interception (`Cmd+Tab`, `Cmd+Space`, `Cmd+H/M/W`, Mission Control, hardware media/Fn/Globe keys, Sequoia `WindowManager` tiling, notched top-edge pointer clamping), `HIServices` / SkyLight foreground snapback + `AXUIElement` extra-window/unminimize cleanup, CoreGraphics visible overlay checks, Dock/trackpad/hotkey snapshot locking, `IOBluetooth` radio/audio enforcement, CoreAudio volume lock, `caffeinate -dims` sleep prevention, Chrome `--app=... --start-fullscreen --test-type` + `/Library/Managed Preferences/` Chrome/Edge policies (preserving external MDM baselines), 3-warning `say` TTS -> 4th-strike `MAC_SWITCH_LIMIT_LOCK` (with 0-pt blocked-shortcut/gesture toasts), VM & remote session detection, and automatic 1:1 restoration on exit (`restore_workstation.sh`).
   - **Linux** (`proctor_agent_posix.py` / `exam_proctor_agent_linux` + `launch_exam_kiosk.sh`): Linux `evdev` `EVIOCGRAB` + `uinput` virtual keyboard filtering, `xdotool`/`wmctrl` X11 active-window enforcement, PulseAudio/PipeWire/ALSA chassis speaker routing, GNOME/KDE/libinput 3/4-finger workspace gesture blocking (keeping 2-finger scrolling active), DRM secondary monitor detection, managed Chromium/Chrome JSON policies, VM & VNC/XRDP/X11-forwarding blocking, and cleanup via `restore_workstation.sh`.
 - **Webcam, Audio & Browser Anti-Malpractice**:
   - Periodic webcam baseline and anomaly snapshots (absence, multiple faces, head deviation, lens blackout, camera block detection), virtual camera/audio device detection, Web Audio voice-activity monitoring, fullscreen/focus/DevTools traps, clipboard burst telemetry, and automated weighted workstation locking with spoken hall announcements.
@@ -90,7 +90,7 @@ Docker Compose Stack (uai-exam)
 
 ### B. GPU-Accelerated ML/DL Mode
 
-For TensorFlow/PyTorch GPU labs, ensure NVIDIA drivers and the NVIDIA Container Toolkit are installed (see [docs/GPU_SETUP_GUIDE.md](docs/GPU_SETUP_GUIDE.md)):
+For TensorFlow/PyTorch GPU labs, ensure NVIDIA drivers and the NVIDIA Container Toolkit are installed (`docker-compose.gpu.yml`, or `SETUP_GPU_DOCKER.bat` on Windows):
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
@@ -106,11 +106,15 @@ Personalized or generic kiosk ZIP packages are downloaded from the Student Porta
 
 | Platform | ZIP / Archive Contents | Launch Command | Emergency Restore |
 | :--- | :--- | :--- | :--- |
-| **Windows 10/11** | `launch_exam_kiosk.bat` (or `UAI_Exam_Kiosk_<roll>.bat`), `exam_proctor_agent.exe`, `RESTORE_STUDENT_LAPTOP.bat`, `unlock.ps1`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | Right-click `launch_exam_kiosk.bat` -> **Run as administrator** | Run `RESTORE_STUDENT_LAPTOP.bat` as Administrator (or use `/unlock`) |
+| **Windows 10/11** | `launch_exam_kiosk.bat` (or `UAI_Exam_Kiosk_<roll>.bat`), `exam_proctor_agent.exe`, `RESTORE_STUDENT_LAPTOP.bat`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | Right-click `launch_exam_kiosk.bat` -> **Run as administrator** | Run `RESTORE_STUDENT_LAPTOP.bat` as Administrator (or use `unlock.ps1` / `/unlock`) |
 | **Linux (X11/Wayland)** | `launch_exam_kiosk.sh` (or `UAI_Exam_Kiosk_<roll>.sh`), `exam_proctor_agent` (or `.py` fallback), `restore_workstation.sh`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `bash ./launch_exam_kiosk.sh` | `sudo bash ./restore_workstation.sh` |
-| **macOS 12+** | `UAI_Exam_Kiosk_<roll>.command` / `.sh`, `launch_exam_kiosk.sh`, `exam_proctor_agent` (or `.py` fallback), `restore_workstation.sh`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./launch_exam_kiosk.sh` (or right-click `.command` -> Open) | `cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./restore_workstation.sh --force` |
+| **macOS 12–26 (Intel & Apple Silicon M1–M4)** | `UAI_Exam_Kiosk_<roll>.command` (or generic `launch_exam_kiosk.command`), `launch_exam_kiosk.sh`, `exam_proctor_agent` (`universal2` binary or `.py` fallback), `restore_workstation.sh`, `README_INSTRUCTIONS.txt`, optional `server_ca.crt` | `cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./launch_exam_kiosk.sh` (or right-click `.command` -> **Open**, no `sudo` upfront) | `cd ~/Downloads/UAI_Exam_Kiosk*/ && bash ./restore_workstation.sh --force` (or use `/unlock`) |
 
-> **macOS 15+ (Sequoia) Local Network Note**: If Chrome fails to reach a LAN exam server IP (`ERR_CONNECTION_REFUSED` / `ERR_NETWORK_ACCESS_DENIED` or stuck preflight fetch), enable **System Settings -> Privacy & Security -> Local Network -> Google Chrome** before launching the kiosk.
+> **macOS Student Prerequisites (Before First Exam Launch)**:
+> 1. **Official Google Chrome** must be installed in `/Applications/Google Chrome.app` (Safari, Edge, Brave, Opera, Firefox, and Chromium are blocked).
+> 2. **Run without `sudo` upfront**: Run `bash ./launch_exam_kiosk.sh` (or right-click `.command` -> Open); the script prompts for your Mac admin password automatically so the agent stays inside your desktop session.
+> 3. **Accessibility & Input Monitoring**: Enable **Terminal** (or **iTerm2**) and **`exam_proctor_agent`** under **System Settings -> Privacy & Security -> Accessibility** and **Input Monitoring**.
+> 4. **Camera & Local Network**: Enable **Camera** for **Google Chrome** on all macOS versions, and on **macOS 15+ (Sequoia/later)** also enable **Local Network** for **Google Chrome** so LAN exam fetches succeed.
 
 ### Building Standalone Agent Binaries
 
@@ -118,7 +122,7 @@ Personalized or generic kiosk ZIP packages are downloaded from the Student Porta
   ```batch
   build_agent_exe.bat
   ```
-- **Linux / macOS** (must be built natively on the target OS/architecture):
+- **macOS (`universal2` `arm64` + `x86_64`) & Linux (`x86_64`)** (macOS produces one universal binary covering M1–M4 and Intel Macs; Linux must be built on the target Linux architecture):
   ```bash
   bash build_agent_posix.sh
   ```

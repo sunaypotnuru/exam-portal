@@ -2,8 +2,8 @@
 
 ## 1. Environment & Toolchain Baseline
 - **Start Timestamp:** 2026-12-03 12:15 IST (`+05:30`)
-- **Final Verification Timestamp:** 2026-12-03 23:14 IST (`+05:30`)
-- **Latest Verified Upstream Commit:** `78e7907` (`main`; earlier commits `e23551c`..`aeda1c7`)
+- **Final Verification Timestamp:** 2026-12-05 11:08 IST (`+05:30`)
+- **Latest Verified Upstream Commit:** `3da38c9` (`main`, with Section 20 documentation & instruction updates pushed right after)
 - **Mac Hardware / Model:** Apple Silicon (`arm64`), `Mac14,2` (MacBook Air M2, FaceTime HD Camera, MacBook Air Microphone & Speakers)
 - **macOS Version (`sw_vers`):** `26.6.2` (`BuildVersion: 25G83`)
 - **Xcode Command Line Tools (`xcode-select -p`):** `26.6` (`/Library/Developer/CommandLineTools`)
@@ -148,7 +148,7 @@ Run these final interactive checks as a real student on a dedicated test Mac (se
    - Verify awake FaceTime HD / Continuity Camera `getUserMedia` snapshot uploads and zero false `NO_FACE` alerts during normal exam typing.
    - Verify forced recovery via `sudo bash ./restore_workstation.sh --force` after killing the agent mid-exam.
 4. **When Pulling onto Windows/Linux Hosts:**
-   - `client_agent/dist/exam_proctor_agent_macos` is updated for `arm64` macOS; Windows (`exam_proctor_agent.exe`) and Linux (`exam_proctor_agent_linux`) binaries remain valid (`launch_exam_kiosk.sh` falls back to Python on Intel `x86_64` Macs automatically).
+   - *(Historical note — superseded by Sections 6 & 19–20, where `client_agent/dist/exam_proctor_agent_macos` is now built as a single `universal2` `arm64 + x86_64` binary with no Intel Python fallback required.)*
    - Run `git pull origin main && docker compose up -d --build` (or `npm --prefix frontend run build`) on Windows/Linux to activate all backend/frontend updates.
 
 ---
@@ -560,6 +560,23 @@ Fixed all five discrepancies uncovered during the Section 18 read-only parity in
     - `x86_64` (Rosetta 2 `objc_msgSend_stret` ABI): `insets={1: 32.0} tap_created=True thread_alive=False`
   - Frontend: `npm run lint` (`0 warnings, 0 errors`, `178ms`), `vite build` (`1.99s`).
   - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`706 passed, 42 skipped, 0 failed`** (`120.65 s`).
+
+---
+
+## 20. Documentation, Student Instructions & Final Readiness Sign-Off (2026-12-05 11:08 IST)
+
+Completed dedicated documentation & macOS/UI alignment review following commit `3da38c9`:
+
+- **Updates Applied:**
+  1. **[README.md](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/README.md):** Updated platform badge/summary to **macOS 12–26 (Intel & Apple Silicon M1–M4, `universal2`)** with accurate technical details (`kCGHIDEventTap`, `HIServices`/SkyLight/`AXUIElement`, `IOBluetooth`, `caffeinate -dims`, Chrome `--app=... --start-fullscreen --test-type`, 3-warning `say` TTS, MDM baseline preservation), removed broken `docs/GPU_SETUP_GUIDE.md` link, corrected Section 5 Windows/macOS archive tables, added full macOS student prerequisites (Chrome, no upfront `sudo`, Accessibility + Input Monitoring, Camera on all macOS + Local Network on 15+), and clarified single-build `universal2` macOS support.
+  2. **Student Instructions & Recovery UI ([scripts/package_kiosk_releases.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/scripts/package_kiosk_releases.py), [backend/main.py](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/backend/main.py), [PreExamBriefing.jsx](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/frontend/src/components/Student/PreExamBriefing.jsx), [UnlockPortal.jsx](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/frontend/src/components/Student/UnlockPortal.jsx)):** Added `universal2` / M1–M4 & Intel / macOS 12–26 clarity, explicit `exam_proctor_agent` permission note, separated all-macOS Camera permission from macOS 15+ Local Network permission, and updated `/unlock` copy to cover macOS Dock/Trackpad/Hotkeys/Bluetooth/Audio/Chrome policies alongside Windows and Linux.
+  3. **[MAC_VERIFICATION_LOG.md](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/MAC_VERIFICATION_LOG.md) & [logs/integration-test-results.md](file:///Users/abdulwasay/Projects/Online_Exam_Deployment/logs/integration-test-results.md):** Updated Section 1 baseline timestamp/commit, marked Section 4 historical fallback note as superseded, and added an archived currency note at the top of `logs/integration-test-results.md`.
+
+- **Post-Final-Edit Verification:**
+  - Frontend: `npm run lint` (`0 warnings, 0 errors`, `184ms`), `vite build` (`1.91s`).
+  - Release assets (`python3 scripts/package_kiosk_releases.py` + `shasum -a 256 -c`): `UAI_Exam_Kiosk_macOS.zip` (`14,929,265` bytes, SHA-256 prefix `6b67987389cfb999...`), `exam_proctor_agent_macos` (`15,155,536` bytes, SHA-256 `93ca2d22ca1cc19b...`), **15/15 `OK`**.
+  - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`706 passed, 42 skipped, 0 failed`** (`148.14 s`).
+
 
 
 

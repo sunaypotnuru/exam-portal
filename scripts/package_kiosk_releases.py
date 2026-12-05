@@ -93,7 +93,7 @@ AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
 
 MACOS_README = """==========================================================
    UAI LAB EXAMINATIONS - SECURE KIOSK WORKSTATION LAUNCHER
-   PLATFORM: macOS 12+ (INTEL & APPLE SILICON)
+   PLATFORM: macOS 12–26 (INTEL & APPLE SILICON M1–M4, UNIVERSAL2)
 ==========================================================
 
 QUICK START (IN YOUR DOWNLOADS FOLDER — TWO COMMANDS):
@@ -109,14 +109,15 @@ QUICK START (IN YOUR DOWNLOADS FOLDER — TWO COMMANDS):
 
    (Or in Finder: right-click 'launch_exam_kiosk.command' -> Open.)
 
-FIRST-TIME ACCESSIBILITY & INPUT MONITORING PERMISSIONS:
+FIRST-TIME PERMISSIONS & PREREQUISITES:
 - Requires Official Google Chrome (Safari, Edge, Brave, Opera, Firefox are blocked).
-- Bundled with standalone compiled macOS binary (or Python 3.8+ fallback if omitted).
+- Bundled with standalone native universal2 binary (or Python 3.8+ fallback if omitted).
 - When prompted, open:
   System Settings -> Privacy & Security -> Accessibility (and Input Monitoring)
-  and enable your Terminal app (or iTerm2). Exam starts once permission is active.
+  and enable your Terminal app (or iTerm2) and 'exam_proctor_agent'.
+- Allow Camera permission for Google Chrome (all macOS versions) for webcam proctoring.
 - On macOS 15+ (Sequoia/later), also enable Google Chrome under:
-  System Settings -> Privacy & Security -> Local Network (and Camera) so LAN fetches work.
+  System Settings -> Privacy & Security -> Local Network so LAN fetches work.
 
 AFTER EXAM SUBMISSION:
 - The kiosk closes and Dock/trackpad/audio settings restore automatically.

@@ -303,7 +303,7 @@ export default function UnlockPortal() {
           </h1>
 
           <p style={{ fontSize: '1rem', color: '#bae6fd', lineHeight: 1.6, maxWidth: 520, margin: '0 0 32px' }}>
-            Restores Task Manager, Windows system shortcuts, taskbar, Explorer shell, and trackpad gestures on your examination workstation once your exam is completed.
+            Restores system shortcuts, Dock/taskbar, Explorer/WindowManager settings, trackpad gestures, and managed browser policies across Windows, macOS, and Linux once your exam is completed.
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 520 }}>
@@ -356,7 +356,7 @@ export default function UnlockPortal() {
                   Complete System Normalization
                 </div>
                 <div style={{ fontSize: '.82rem', color: '#93c5fd', lineHeight: 1.45 }}>
-                  Restores Explorer, Task Manager, Alt+Tab, Windows keys, xinput trackpad gestures, and clears background agents.
+                  Restores Explorer/Dock, Task Manager, Alt+Tab/Cmd+Tab, system shortcuts, trackpad gestures, audio/Bluetooth state, and Chrome policies while clearing background agents.
                 </div>
               </div>
             </div>
@@ -734,7 +734,7 @@ export default function UnlockPortal() {
                           </span>
                         </div>
                         <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.4 }}>
-                          Restores xinput gesture states, kills lingering agent processes, and restores window focus.
+                          Restores macOS Dock/Trackpad/Hotkeys/Bluetooth/Audio/Chrome policies (and Linux xinput/GNOME gestures), and kills lingering agent processes.
                         </p>
                       </div>
                     </div>

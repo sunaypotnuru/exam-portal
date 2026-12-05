@@ -23,9 +23,9 @@ const stepsFor = (os, roll, isDark) => ({
     <><b>Workstation Lock:</b> The kiosk agent will start, verify connectivity, and the badge above will turn <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>. You can then click the button below to start the examination.</>,
   ],
   macos: [
-    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it. Includes the compiled macOS binary and requires <b>Google Chrome only</b> (Safari, Edge, Opera, Brave, Firefox, and Chromium are blocked).</>,
+    <><b>Download and Extract:</b> Click <b>Download .zip</b> above and double-click the zip to extract it. Includes the <code>universal2</code> macOS binary (Apple Silicon M1–M4 &amp; Intel, macOS 12–26) and requires <b>Google Chrome only</b> (Safari, Edge, Opera, Brave, Firefox, and Chromium are blocked).</>,
     <><b>Run in Terminal (Downloads folder, no <code>sudo</code> needed upfront):</b> After extracting the zip in Downloads, run <code>cd ~/Downloads/UAI_Exam_Kiosk*/ &amp;&amp; bash ./launch_exam_kiosk.sh</code> (or right-click <code>UAI_Exam_Kiosk_{roll}.command</code> → <b>Open</b>). Enter your Mac password only when prompted inside the script. To restore manually anytime, run <code>cd ~/Downloads/UAI_Exam_Kiosk*/ &amp;&amp; bash ./restore_workstation.sh --force</code>.</>,
-    <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> and <b>exam_proctor_agent</b> under <b>Accessibility</b> and <b>Input Monitoring</b>. On macOS 15+, also enable <b>Google Chrome</b> under <b>Local Network</b> and <b>Camera</b> so LAN server fetches and webcam proctoring work smoothly.</>,
+    <><b>Grant permissions:</b> In <b>System Settings → Privacy &amp; Security</b> enable <b>Terminal</b> and <b>exam_proctor_agent</b> under <b>Accessibility</b> and <b>Input Monitoring</b>, and allow <b>Camera</b> for <b>Google Chrome</b> (plus <b>Local Network</b> on macOS 15+ so LAN server fetches work smoothly).</>,
     <><b>Workstation Lock:</b> When the badge above turns <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b>, click the button below to start the examination.</>,
   ],
   linux: [
