@@ -3979,6 +3979,163 @@ async def ws_run(websocket: WebSocket):
         pass
 
 
+@app.websocket("/ws/faculty/run")
+async def ws_faculty_run(websocket: WebSocket):
+    """Interactive PTY execution terminal for faculty authoring starter papers or reviewing/viva-running candidate code."""
+    ua = websocket.headers.get("user-agent", "")
+    if is_mobile_user_agent(ua, websocket.headers):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    q = websocket.query_params
+
+    async def _abort(msg: str) -> None:
+        try:
+            await websocket.send_json({"type": "error", "data": msg})
+            await websocket.close(code=1008)
+        except Exception:
+            pass
+
+    try:
+        user = await run_in_threadpool(
+            faculty_editor, await run_in_threadpool(_resolve_faculty, q.get("token"))
+        )
+        slot_id = (q.get("slot_id") or "").strip()
+        if not slot_id:
+            raise HTTPException(400, "slot_id is required.")
+        slot = await run_in_threadpool(service.require_slot, slot_id)
+        _assert_slot_access(slot, user, require_owner=True)
+        if str(slot.get("exam_type") or "LAB").upper() == "MCQ":
+            raise HTTPException(403, "Interactive code runner is not available for MCQ slots.")
+    except (HTTPException, ServiceError) as exc:
+        await _abort(getattr(exc, "detail", str(exc)))
+        return
+
+    email = str(user.get("email") or "").strip().lower()
+    run_key = f"facrun|{email}|{slot['id']}"
+    if not sandbox_limiter.hit(run_key):
+        await _abort("Too many code execution requests. Please wait a moment.")
+        return
+
+    fac_ws_key = f"fac|{email}"
+    max_fac_ws = max(2, MAX_WS_RUN_PER_STUDENT + 1)
+    with _ws_run_active_lock:
+        cur = _ws_run_active.get(fac_ws_key, 0)
+        if cur >= max_fac_ws:
+            await _abort("Too many active terminal sessions. Close an existing run first.")
+            return
+        _ws_run_active[fac_ws_key] = cur + 1
+
+    try:
+        roll = (q.get("roll") or "").strip().upper()
+        set_code = (q.get("set_code") or "SET_A").strip().upper()
+        entry = (q.get("entry_file") or "").strip()
+        files: Optional[List[Dict[str, Any]]] = None
+
+        if q.get("expect_init") == "1":
+            try:
+                init_msg = await asyncio.wait_for(websocket.receive_json(), timeout=5.0)
+            except Exception:
+                init_msg = {}
+            if isinstance(init_msg, dict) and init_msg.get("type") == "init":
+                if init_msg.get("entry_file"):
+                    entry = str(init_msg.get("entry_file") or "").strip()
+                raw_files = init_msg.get("files")
+                if isinstance(raw_files, list) and raw_files:
+                    if len(raw_files) > 200:
+                        await _abort("Too many workspace files in request.")
+                        return
+                    cleaned: List[Dict[str, Any]] = []
+                    total_chars = 0
+                    for item in raw_files:
+                        if not isinstance(item, dict):
+                            continue
+                        fp = str(item.get("file_path") or "").strip()
+                        fc = str(item.get("file_content") or "")
+                        if not fp:
+                            continue
+                        total_chars += len(fc)
+                        if total_chars > 10 * 1024 * 1024:
+                            await _abort("Workspace size exceeds 10 MB limit.")
+                            return
+                        cleaned.append({"file_path": fp, "file_content": fc})
+                    if cleaned:
+                        files = cleaned
+
+        if roll:
+            cand = await run_in_threadpool(service.get_candidate, slot["id"], roll, True)
+            if not cand:
+                await _abort("Candidate not found in slot.")
+                return
+            if not files:
+                files = await run_in_threadpool(_load_candidate_files_sync, slot["id"], roll)
+            actor_key = f"FAC_{cand['roll_number']}"
+            sql_roll = cand["roll_number"]
+        else:
+            qs = await run_in_threadpool(
+                repo.select,
+                "question_sets",
+                {"id": f"{slot['id']}:{set_code}"},
+                None,
+                1,
+            )
+            if not files:
+                if not qs:
+                    await _abort("Question set not found.")
+                    return
+                files = qs[0].get("files") or []
+            user_tag = hashlib.sha256(email.encode("utf-8")).hexdigest()[:8].upper()
+            actor_key = f"FAC_{user_tag}_{set_code}"
+            sql_roll = actor_key
+
+        if not files:
+            await _abort("No code files found to execute.")
+            return
+        if not entry:
+            entry = str(files[0].get("file_path") or "")
+
+        env = await run_in_threadpool(_program_env, slot, sql_roll)
+        try:
+            cols = max(20, min(300, int(q.get("cols") or 120)))
+        except (ValueError, TypeError):
+            cols = 120
+        try:
+            rows = max(5, min(100, int(q.get("rows") or 30)))
+        except (ValueError, TypeError):
+            rows = 30
+        guarded_ws = _RateLimitedWebSocket(websocket)
+        try:
+            await sandbox.interactive_session(
+                guarded_ws,
+                slot["id"],
+                actor_key,
+                files,
+                entry,
+                _sql_factory(slot, sql_roll),
+                cols=cols,
+                rows=rows,
+                extra_env=env,
+            )
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:
+            try:
+                await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
+            except Exception:
+                pass
+    finally:
+        with _ws_run_active_lock:
+            nxt = _ws_run_active.get(fac_ws_key, 1) - 1
+            if nxt <= 0:
+                _ws_run_active.pop(fac_ws_key, None)
+            else:
+                _ws_run_active[fac_ws_key] = nxt
+    try:
+        await websocket.close()
+    except Exception:
+        pass
+
+
 # =============================================================================
 # Faculty API — auth & profile
 # =============================================================================
@@ -4998,13 +5155,22 @@ def cand_reset_password(
 ):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user, require_owner=True)
+    if str(slot.get("status") or "").strip().upper() == "COMPLETED":
+        raise HTTPException(
+            409, "Cannot issue a temporary password after the examination has concluded."
+        )
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found.")
+    if str(cand.get("status") or "").strip().upper() == "SUBMITTED":
+        raise HTTPException(
+            409, "Cannot issue a temporary password: candidate has already submitted."
+        )
     pw = (req.password or "").strip()
     if not pw:
         raise HTTPException(400, "Password cannot be empty.")
     pw_hash = hash_password(pw, validate_strength=False)
+    # Updates only this slot's candidate row; never mutates global student_accounts directory password.
     with service.lock_for(slot["id"], cand["roll_number"]):
         service._update_candidate(
             slot["id"],
@@ -5015,7 +5181,7 @@ def cand_reset_password(
         slot["id"],
         roll.upper(),
         "session_revoked",
-        message="Password reset by faculty.",
+        message="Temporary exam password issued by faculty.",
     )
     service.audit(
         user["email"],
@@ -5025,7 +5191,7 @@ def cand_reset_password(
         roll.upper(),
     )
     hub.publish_faculty("candidate_changed", slot["id"], roll_number=roll.upper())
-    return {"success": True, "roll_number": roll.upper()}
+    return {"success": True, "roll_number": roll.upper(), "scope": "SLOT_ONLY"}
 
 
 @app.post("/api/faculty/slots/{slot_id}/lock-all")
@@ -5247,6 +5413,57 @@ async def cand_evaluate(
     )
 
 
+def _load_candidate_files_sync(slot_id: str, roll: str) -> List[Dict[str, Any]]:
+    """Load candidate's submitted archive files if sealed, else live workspace drafts."""
+    files: Optional[List[Dict[str, Any]]] = None
+    subs = repo.select(
+        "final_submissions",
+        {"slot_id": slot_id, "roll_number": roll.upper()},
+        None,
+        1,
+    )
+    if subs and subs[0].get("layer2_zip_b64"):
+        try:
+            import zipfile
+            import io
+            import base64
+
+            with zipfile.ZipFile(
+                io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))
+            ) as zf:
+                extracted = []
+                total_uncompressed = 0
+                max_uncompressed = 64 * 1024 * 1024
+                for info in zf.infolist():
+                    if not info.is_dir() and not info.filename.endswith("/"):
+                        if (
+                            info.file_size > max_uncompressed
+                            or total_uncompressed + info.file_size > max_uncompressed
+                        ):
+                            raise ValueError("Submission archive exceeds size limit.")
+                        raw_b = zf.read(info.filename)
+                        total_uncompressed += len(raw_b)
+                        if total_uncompressed > max_uncompressed:
+                            raise ValueError("Submission archive exceeds size limit.")
+                        try:
+                            f_txt = raw_b.decode("utf-8")
+                        except UnicodeDecodeError:
+                            f_txt = "__BASE64__:" + base64.b64encode(raw_b).decode("ascii")
+                        extracted.append(
+                            {
+                                "file_path": info.filename,
+                                "file_content": f_txt,
+                            }
+                        )
+                if extracted:
+                    files = extracted
+        except Exception as exc:
+            logger.warning(f"Error unpacking submission zip for {roll}: {exc}")
+    if not files:
+        files = service.get_drafts(slot_id, roll)
+    return files or []
+
+
 @app.post("/api/faculty/slots/{slot_id}/candidates/{roll}/run")
 async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
     """Faculty dry-run / execution of candidate code in polyglot sandbox for manual verification & viva grading."""
@@ -5261,49 +5478,7 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
 
     files = [f.model_dump() for f in req.files] if req.files else None
     if not files:
-        subs = await run_in_threadpool(
-            repo.select,
-            "final_submissions",
-            {"slot_id": slot["id"], "roll_number": roll.upper()},
-            None,
-            1,
-        )
-        if subs and subs[0].get("layer2_zip_b64"):
-            try:
-                import zipfile
-                import io
-                import base64
-
-                with zipfile.ZipFile(
-                    io.BytesIO(base64.b64decode(subs[0]["layer2_zip_b64"]))
-                ) as zf:
-                    extracted = []
-                    total_uncompressed = 0
-                    max_uncompressed = 64 * 1024 * 1024
-                    for info in zf.infolist():
-                        if not info.is_dir() and not info.filename.endswith("/"):
-                            if info.file_size > max_uncompressed or total_uncompressed + info.file_size > max_uncompressed:
-                                raise ValueError("Submission archive exceeds size limit.")
-                            raw_b = zf.read(info.filename)
-                            total_uncompressed += len(raw_b)
-                            if total_uncompressed > max_uncompressed:
-                                raise ValueError("Submission archive exceeds size limit.")
-                            try:
-                                f_txt = raw_b.decode("utf-8")
-                            except UnicodeDecodeError:
-                                f_txt = "__BASE64__:" + base64.b64encode(raw_b).decode("ascii")
-                            extracted.append(
-                                {
-                                    "file_path": info.filename,
-                                    "file_content": f_txt,
-                                }
-                            )
-                    if extracted:
-                        files = extracted
-            except Exception as exc:
-                logger.warning(f"Error unpacking submission zip for {roll}: {exc}")
-        if not files:
-            files = await run_in_threadpool(service.get_drafts, slot["id"], roll)
+        files = await run_in_threadpool(_load_candidate_files_sync, slot["id"], roll)
 
     if not files:
         raise HTTPException(400, "No code files found for this candidate.")

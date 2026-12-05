@@ -16,8 +16,9 @@
   - Client-side live preview support for **React JSX**, **HTML**, and **CSS**.
 - **Multi-Engine SQL Laboratory**:
   - Provisioned **SQLite**, **MySQL / MariaDB**, and **PostgreSQL** sandboxes per candidate with schema introspection, reset controls, tabular query output, and visualizers.
-- **Monaco IDE with Toggleable Offline IntelliSense**:
+- **Monaco IDE, Live Interactive Terminal & Toggleable Offline IntelliSense**:
   - Bundled Monaco Editor with zero external CDN dependencies and custom AST/symbol-aware IntelliSense across 13 languages (`allow_code_completion` toggleable per exam slot, including Monaco built-in language workers).
+  - Full `xterm.js` PTY WebSocket execution terminal (`/ws/run` for students, `/ws/faculty/run` for faculty authoring and candidate viva runs) supporting live interactive `cin` / `scanf` / `input()` streams and real-time compiler/runtime diagnostics alongside batch test-case dry runs.
 - **Enterprise MCQ / MSQ Examination Engine**:
   - Single master set (`SET_A`) authoring with automatic multi-set derivation (`SET_B`–`SET_H`), question and option shuffling with dynamic answer re-keying, multi-choice (MSQ) partial credit, section `max_attempt` limits, optional "OR" choice groups, Best-N scoring, and a 5-state question palette UI.
 - **Cross-Platform Native Kiosk & Security Watchdogs**:
@@ -27,7 +28,7 @@
 - **Webcam, Audio & Browser Anti-Malpractice**:
   - Periodic webcam baseline and anomaly snapshots (absence, multiple faces, head deviation, lens blackout, camera block detection), virtual camera/audio device detection, Web Audio voice-activity monitoring, fullscreen/focus/DevTools traps, clipboard burst telemetry, and automated weighted workstation locking with spoken hall announcements.
 - **Security, Integrity & Role Governance**:
-  - **Three-Tier RBAC**: `SUPER_ADMIN` (global settings, academic structure, branding, user management, global audit logs, system health), `FACULTY` (slot owners manage their own exams/papers/candidates/marks; non-owner faculty assigned as invigilators have read/monitor-only access), and `INVIGILATOR` (live monitoring, warnings, incidents, locking/unlocking, time extensions on assigned slots only).
+  - **Three-Tier RBAC**: `SUPER_ADMIN` (global settings, academic structure, branding, user management, global audit logs, system health), `FACULTY` (slot owners manage their own exams/papers/candidates/marks and issue slot-only temporary student passwords during live exams without modifying Admin directory accounts; non-owner faculty assigned as invigilators have read/monitor-only access), and `INVIGILATOR` (live monitoring, warnings, incidents, locking/unlocking, time extensions on assigned slots only).
   - **Tamper-Proof Evidence & Resilience**: HMAC-SHA256 signed submission evidence packages (`/api/faculty/verify-evidence`), post-submission permanent lockout, multi-layer rate limiting and account lockouts (`login_limiter`, `ip_limiter`, `slot_limiter`, `_override_lockout`, `_unlock_verify_lockout`), Supabase cloud persistence with local SQLite resilience, and database-verified workstation self-recovery at `/unlock`.
 
 ---
@@ -116,7 +117,7 @@ Personalized or generic kiosk ZIP packages are downloaded from the Student Porta
 > 4. **Camera & Local Network**: Enable **Camera** for **Google Chrome** on all macOS versions, and on **macOS 15+ (Sequoia/later)** also enable **Local Network** for **Google Chrome** so LAN exam fetches succeed.
 
 > **Shared Lab Desktops (Persistent Windows Setup)**:
-> BYOD student ZIPs self-delete after exam completion so personal laptops are left spotless. For **permanent college lab desktops**, place an empty `KEEP_LAB_FILES.flag` file beside `launch_exam_kiosk.bat`, `RESTORE_STUDENT_LAPTOP.bat`, and `exam_proctor_agent.exe` (or run with `--keep-files` / `UAI_KEEP_LAB_FILES=1`). Both launcher and restore scripts will still clear temporary `%ProgramData%\ExamProctor` session flags and restore Windows policies/hotkeys, while **preserving** the launcher, restore utility, agent binary, and ZIP for subsequent exam sessions.
+> BYOD student ZIPs automatically self-delete (along with any duplicate extracted `UAI_Exam_Kiosk*` sibling folders and matching Recycle Bin / Trash entries) after exam completion so personal laptops are left spotless. For **permanent college lab desktops**, place an empty `KEEP_LAB_FILES.flag` file beside `launch_exam_kiosk.bat`, `RESTORE_STUDENT_LAPTOP.bat`, and `exam_proctor_agent.exe` (or run with `--keep-files` / `UAI_KEEP_LAB_FILES=1`). Both launcher and restore scripts will still clear temporary `%ProgramData%\ExamProctor` session flags and restore Windows policies/hotkeys, while **preserving** the launcher, restore utility, agent binary, and ZIP for subsequent exam sessions.
 
 ### Building Standalone Agent Binaries
 

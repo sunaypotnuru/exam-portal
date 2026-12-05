@@ -1,17 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
   Lock, Unlock, PauseCircle, PlayCircle, TimerReset, MessageSquare, RotateCcw,
   Send, Download, FlaskConical, Code2, History, ShieldAlert, ShieldCheck, ShieldOff,
   AlertTriangle, Info, RefreshCw, Undo2, LifeBuoy, Award, CheckCircle, Save, Camera,
-  Play, Terminal, Copy, Check, Loader2, X, Volume2, VolumeX,
+  Play, Terminal, Copy, Check, Loader2, X, Volume2, VolumeX, KeyRound,
 } from 'lucide-react';
-import { Drawer, CandidateStatus, SetBadge, Modal, AuthImage } from './common';
+import { Drawer, CandidateStatus, SetBadge, Modal, AuthImage, Field } from './common';
 import { useToast, fmtClock, fmtTime, fmtDateTime } from './facultyUtils';
 import AnomalyTable from './AnomalyTable';
 import CandidateMCQReview from './CandidateMCQReview';
-import { facultyApi } from '../../services/api';
+import { facultyApi, tokens } from '../../services/api';
 import { useLiveEvent } from '../../hooks/useFacultySocket';
+import TerminalPanel from '../Student/TerminalPanel';
+
+const genTempPassword = () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < buf.length; i += 1) buf[i] = Math.floor(Math.random() * 256);
+  }
+  return `TMP-${Array.from(buf, (b) => chars[b % chars.length]).join('')}`;
+};
 
 const lang = (p) => ({
   py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
@@ -55,7 +67,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [customStdin, setCustomStdin] = useState('');
   const [showStdinBox, setShowStdinBox] = useState(false);
   const [showConsole, setShowConsole] = useState(false);
+  const [showTerm, setShowTerm] = useState(false);
+  const [tempPw, setTempPw] = useState('');
   const [copiedStdout, setCopiedStdout] = useState(false);
+  const drawerTermRef = useRef(null);
 
   const resetKey = `${roll || ''}|${slot?.id || ''}|${slot?.exam_type || ''}|${initialTab || ''}`;
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
@@ -73,6 +88,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     setRemarks('');
     setExecResult(null);
     setShowConsole(false);
+    setShowTerm(false);
   }
 
   useEffect(() => {
@@ -575,6 +591,17 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </button>
             )}
 
+            {isOwner && !isExamConcluded && c.status !== 'SUBMITTED' && (
+              <button
+                className="f-btn sm"
+                disabled={busy}
+                onClick={() => { setTempPw(genTempPassword()); setDialog('temp-pw'); }}
+                title="Issue a slot-only temporary login password (leaves Admin directory password unchanged)"
+              >
+                <KeyRound size={14} /> Temp Password
+              </button>
+            )}
+
             {isOwner && c.status !== 'REGISTERED' && (
               <button className="f-btn sm" disabled={busy} onClick={evaluate}>
                 <FlaskConical size={14} /> Evaluate
@@ -697,17 +724,35 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                   </button>
                 )}
                 {isOwner && (
-                  <button
-                    type="button"
-                    className="f-btn sm f-btn-primary"
-                    style={{ padding: '3px 12px', fontSize: '.78rem', background: '#0284c7', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                    disabled={runningCode}
-                    onClick={() => handleCompileRun()}
-                    title="Run / Compile candidate code"
-                  >
-                    {runningCode ? <Loader2 size={13} className="f-spin" /> : <Play size={13} />}
-                    {runningCode ? 'Running...' : 'Run / Compile'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className={`f-btn sm ${showTerm ? 'f-btn-primary' : ''}`}
+                      style={{ padding: '3px 10px', fontSize: '.75rem' }}
+                      disabled={busy}
+                      onClick={() => {
+                        const next = !showTerm;
+                        setShowTerm(next);
+                        if (next) {
+                          setTimeout(() => drawerTermRef.current?.run(file || files[0]?.file_path), 140);
+                        }
+                      }}
+                      title="Open live interactive terminal to enter cin/input values step by step"
+                    >
+                      <Terminal size={13} /> {showTerm ? 'Hide Terminal' : 'Interactive Terminal'}
+                    </button>
+                    <button
+                      type="button"
+                      className="f-btn sm f-btn-primary"
+                      style={{ padding: '3px 12px', fontSize: '.78rem', background: '#0284c7', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      disabled={runningCode}
+                      onClick={() => handleCompileRun()}
+                      title="Run / Compile candidate code"
+                    >
+                      {runningCode ? <Loader2 size={13} className="f-spin" /> : <Play size={13} />}
+                      {runningCode ? 'Running...' : 'Run / Compile'}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -874,6 +919,29 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                     <span style={{ color: '#64748b', fontStyle: 'italic' }}>Program finished with no stdout or stderr output.</span>
                   )}
                 </div>
+              </div>
+            )}
+            {showTerm && isOwner && (
+              <div className="f-drawer-term">
+                <TerminalPanel
+                  ref={drawerTermRef}
+                  theme="dark"
+                  title="VIVA / LIVE TERMINAL"
+                  entryFile={file || files[0]?.file_path}
+                  wsPath="/ws/faculty/run"
+                  getToken={() => tokens.faculty() || ''}
+                  wsParams={() => ({ slot_id: slot.id, roll, expect_init: '1' })}
+                  getInitPayload={(entry) => ({
+                    entry_file: entry,
+                    files: tab === 'timeline' && snap ? files.map((item) => (item.file_path === file ? { ...item, file_content: snap.file_content } : item)) : files,
+                  })}
+                  onRestFallback={async (term, entry) => {
+                    const res = await facultyApi.candRun(slot.id, roll, entry, customStdin || '', null);
+                    if (res.stdout) term.write(res.stdout);
+                    if (res.stderr) term.write(`\x1b[31m${res.stderr}\x1b[0m`);
+                    term.writeln(`\r\n[Exited with code ${res.exit_code}]`);
+                  }}
+                />
               </div>
             )}
             {isOwner && (
@@ -1370,6 +1438,73 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       {dialog === 'unsubmit' && (
         <Modal title={`Unsubmit ${roll}?`} subtitle="Restores candidate status to ACTIVE and grants additional time if the timer has expired, allowing them to resume writing." onClose={() => setDialog(null)} width={500}
           footer={<><button className="f-btn" onClick={() => setDialog(null)}>Cancel</button><button className="f-btn f-btn-primary" disabled={busy} onClick={() => run('unsubmit', {}, 'Candidate unsubmitted')}>Unsubmit</button></>} />
+      )}
+      {dialog === 'temp-pw' && (
+        <Modal
+          title={`Temporary Exam Password — ${roll}`}
+          subtitle="Updates ONLY this candidate's password for this exam slot (even after launch). The student's permanent directory password set by Admin is NOT changed."
+          onClose={() => setDialog(null)}
+          width={480}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setDialog(null)} disabled={busy}>Cancel</button>
+              <button
+                className="f-btn f-btn-primary"
+                disabled={busy || !tempPw.trim()}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await facultyApi.resetCandidatePassword(slot.id, roll, tempPw.trim());
+                    toast(`Temporary password set for ${roll} (this exam slot only).`, 'success');
+                    setDialog(null);
+                    await load();
+                    onChanged();
+                  } catch (e) {
+                    toast(e.message, 'error');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <KeyRound size={14} /> Apply Temp Password
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <Field label="Temporary password (this exam slot only)">
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  className="f-input mono"
+                  autoFocus
+                  value={tempPw}
+                  onChange={(e) => setTempPw(e.target.value)}
+                  placeholder="e.g. TMP-8K2P9Q"
+                />
+                <button
+                  type="button"
+                  className="f-btn sm"
+                  onClick={() => setTempPw(genTempPassword())}
+                  title="Generate a fresh temporary password"
+                >
+                  <RefreshCw size={13} /> Generate
+                </button>
+                <button
+                  type="button"
+                  className="f-btn sm"
+                  onClick={() => {
+                    if (tempPw.trim() && navigator.clipboard?.writeText) {
+                      navigator.clipboard.writeText(tempPw.trim()).then(() => toast('Password copied', 'info')).catch(() => {});
+                    }
+                  }}
+                  title="Copy password"
+                >
+                  <Copy size={13} />
+                </button>
+              </div>
+            </Field>
+          </div>
+        </Modal>
       )}
     </Drawer>
   );

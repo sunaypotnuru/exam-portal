@@ -1,13 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import {
   UserPlus, Users, Shuffle, Trash2, Search, FileSpreadsheet,
-  Upload, Key, Send, TimerReset, Printer, KeyRound, Eye, EyeOff,
+  Upload, Key, Send, TimerReset, Printer, KeyRound, Eye, EyeOff, RefreshCw, Copy,
 } from 'lucide-react';
 import { CandidateStatus, SetBadge, Empty, Modal, Field, FacultyConfirmModal } from '../../common';
 import { executeWithConfirm } from '../../confirmHelper';
 import { useAsync, useToast, useThrottled, getStoredAcademicYears, getStoredDepartments } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
+
+const genTempPassword = () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < buf.length; i += 1) buf[i] = Math.floor(Math.random() * 256);
+  }
+  return `TMP-${Array.from(buf, (b) => chars[b % chars.length]).join('')}`;
+};
 
 export default function CandidatesTab({ slot, editor, owner, user }) {
   const toast = useToast();
@@ -479,11 +490,11 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
                   <td>{c.total_draft_files}</td>
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'inline-flex', gap: '4px', justifyContent: 'flex-end' }}>
-                      {isOwner && (
+                      {isOwner && !locked && c.status !== 'SUBMITTED' && (
                         <button
                           className="f-icon-btn"
-                          title="Reset Candidate Password"
-                          onClick={() => { setActiveCandidate(c); setNewPw(''); setDialog('reset-pw'); }}
+                          title="Issue Temporary Exam Password (this slot only; Admin directory password unchanged)"
+                          onClick={() => { setActiveCandidate(c); setNewPw(genTempPassword()); setDialog('reset-pw'); }}
                         >
                           <KeyRound size={14} />
                         </button>
@@ -710,10 +721,10 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
 
       {dialog === 'reset-pw' && activeCandidate && (
         <Modal
-          title={`Reset Password for ${activeCandidate.roll_number}`}
-          subtitle={`Set a new temporary password for ${activeCandidate.full_name || activeCandidate.roll_number}`}
+          title={`Temporary Exam Password for ${activeCandidate.roll_number}`}
+          subtitle={`Sets a temporary login password for ${activeCandidate.full_name || activeCandidate.roll_number} in this exam slot only (even after exam launch). The student's permanent password in the Admin directory is NOT changed.`}
           onClose={() => { setDialog(null); setActiveCandidate(null); }}
-          width={440}
+          width={480}
           footer={
             <>
               <button type="button" className="f-btn" onClick={() => { setDialog(null); setActiveCandidate(null); }}>Cancel</button>
@@ -721,44 +732,66 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
                 type="button"
                 className="f-btn f-btn-primary"
                 disabled={!newPw.trim()}
-                onClick={() => act(() => facultyApi.resetCandidatePassword(slot.id, activeCandidate.roll_number, newPw.trim()), 'Password reset successfully')}
+                onClick={() => act(() => facultyApi.resetCandidatePassword(slot.id, activeCandidate.roll_number, newPw.trim()), 'Temporary slot password issued')}
               >
-                Update Password
+                <KeyRound size={14} /> Apply Temp Password
               </button>
             </>
           }
         >
-          <Field label="New Password *">
-            <div className="f-input-icon">
-              <KeyRound size={15} />
-              <input
-                type={showNewPw ? 'text' : 'password'}
-                name="uai_cand_pw_reset"
-                className="mono"
-                style={{ paddingRight: 42 }}
-                autoFocus
-                autoComplete="new-password"
-                data-lpignore="true"
-                data-1p-ignore="true"
-                aria-autocomplete="none"
-                spellCheck={false}
-                value={newPw}
-                onChange={(e) => setNewPw(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && newPw.trim()) {
-                    act(() => facultyApi.resetCandidatePassword(slot.id, activeCandidate.roll_number, newPw.trim()), 'Password reset successfully');
-                  }
-                }}
-                placeholder="e.g. TempPass@123"
-              />
+          <Field label="Temporary Password (this slot only) *">
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div className="f-input-icon" style={{ flex: 1 }}>
+                <KeyRound size={15} />
+                <input
+                  type={showNewPw ? 'text' : 'password'}
+                  name="uai_cand_pw_reset"
+                  className="mono"
+                  style={{ paddingRight: 42 }}
+                  autoFocus
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  aria-autocomplete="none"
+                  spellCheck={false}
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newPw.trim()) {
+                      act(() => facultyApi.resetCandidatePassword(slot.id, activeCandidate.roll_number, newPw.trim()), 'Temporary slot password issued');
+                    }
+                  }}
+                  placeholder="e.g. TMP-8K2P9Q"
+                />
+                <button
+                  type="button"
+                  className="f-pw-toggle"
+                  onClick={() => setShowNewPw((v) => !v)}
+                  title={showNewPw ? 'Hide password' : 'Show password'}
+                  aria-label={showNewPw ? 'Hide password' : 'Show password'}
+                >
+                  {showNewPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
               <button
                 type="button"
-                className="f-pw-toggle"
-                onClick={() => setShowNewPw((v) => !v)}
-                title={showNewPw ? 'Hide password' : 'Show password'}
-                aria-label={showNewPw ? 'Hide password' : 'Show password'}
+                className="f-btn sm"
+                onClick={() => setNewPw(genTempPassword())}
+                title="Generate a fresh temporary password"
               >
-                {showNewPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                <RefreshCw size={13} /> Generate
+              </button>
+              <button
+                type="button"
+                className="f-btn sm"
+                onClick={() => {
+                  if (newPw.trim() && navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(newPw.trim()).then(() => toast('Password copied', 'info')).catch(() => {});
+                  }
+                }}
+                title="Copy password"
+              >
+                <Copy size={13} />
               </button>
             </div>
           </Field>

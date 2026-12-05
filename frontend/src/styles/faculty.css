@@ -495,3 +495,88 @@ body.theme-dark .f-exec-console {
   border-top-color: #232541;
   background: #0b0f19;
 }
+
+.f-term-wrap {
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  overflow: hidden;
+  height: 260px;
+  display: flex;
+  flex-direction: column;
+  background: #131421;
+  margin-top: 12px;
+}
+.f-term-wrap .term,
+.f-drawer-term .term {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #131421;
+  color: #e2e8f0;
+}
+.f-term-wrap .term-head,
+.f-drawer-term .term-head {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+  font-size: .74rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: .04em;
+}
+.f-term-wrap .term-head > span,
+.f-drawer-term .term-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.f-term-wrap .term-head em,
+.f-drawer-term .term-head em {
+  font-style: normal;
+  color: #94a3b8;
+  font-family: var(--font-mono, monospace);
+  font-weight: 500;
+}
+.f-term-wrap .term-body,
+.f-drawer-term .term-body {
+  flex: 1;
+  padding: 6px 8px;
+  min-height: 0;
+}
+.f-term-wrap .stu-mini,
+.f-drawer-term .stu-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #334155;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  padding: 3px 9px;
+  font-size: .72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.f-term-wrap .stu-mini.success,
+.f-drawer-term .stu-mini.success {
+  background: #059669;
+  border-color: #059669;
+  color: #fff;
+}
+.f-term-wrap .stu-mini.danger,
+.f-drawer-term .stu-mini.danger {
+  background: #b91c1c;
+  border-color: #dc2626;
+  color: #fff;
+}
+.f-drawer-term {
+  height: 220px;
+  border-top: 1px solid #334155;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+}

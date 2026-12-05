@@ -82,7 +82,20 @@ const XTERM_THEMES = {
  * - Interactive stdin buffering & immediate Ctrl+C interrupt handling.
  * - Automatic PTY resizing and leak-free resource lifecycle.
  */
-const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun, onDiagnostics, onRunningChange, disabled, theme = 'light' }, ref) {
+const TerminalPanel = forwardRef(function TerminalPanel({
+  entryFile,
+  onBeforeRun,
+  onDiagnostics,
+  onRunningChange,
+  disabled,
+  theme = 'light',
+  wsPath = '/ws/run',
+  getToken = null,
+  wsParams = null,
+  getInitPayload = null,
+  onRestFallback = null,
+  title = 'TERMINAL',
+}, ref) {
   const hostRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -91,6 +104,11 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   const restRunningRef = useRef(false);
   const runningRef = useRef(false);
   const [running, setRunning] = useState(false);
+
+  const cfgRef = useRef({ entryFile, wsPath, getToken, wsParams, getInitPayload, onRestFallback });
+  useEffect(() => {
+    cfgRef.current = { entryFile, wsPath, getToken, wsParams, getInitPayload, onRestFallback };
+  });
 
   // High-throughput output buffering
   const outputQueueRef = useRef([]);
@@ -252,6 +270,11 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   }, []);
 
   const restRun = async (term, file) => {
+    const fallbackFn = cfgRef.current.onRestFallback;
+    if (fallbackFn) {
+      await fallbackFn(term, file);
+      return;
+    }
     try {
       const res = await studentApi.run(file, '');
       if (!isMountedRef.current) return;
@@ -265,9 +288,11 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
     }
   };
 
-  const run = async () => {
+  const run = async (overrideEntry = null) => {
+    const cfg = cfgRef.current;
+    const activeEntry = overrideEntry || cfg.entryFile;
     const term = termRef.current;
-    if (!term || !entryFile || runningRef.current || running || disabled) return;
+    if (!term || !activeEntry || runningRef.current || running || disabled) return;
     setRun(true);
     try {
       if (onBeforeRun) await onBeforeRun();
@@ -282,23 +307,26 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
       wsRef.current = null;
     }
 
-    term.writeln(`\r\n\x1b[33m▶ ${entryFile}\x1b[0m`);
-    if (onDiagnostics) onDiagnostics([], entryFile);
+    term.writeln(`\r\n\x1b[33m▶ ${activeEntry}\x1b[0m`);
+    if (onDiagnostics) onDiagnostics([], activeEntry);
     modeRef.current = { pty: true, line: '', sigintSent: false };
     restRunningRef.current = false;
     let opened = false;
 
     let ws;
     try {
-      ws = new WebSocket(wsUrl('/ws/run', {
-        token: tokens.student() || '',
-        entry_file: entryFile,
+      const tok = cfg.getToken ? cfg.getToken() : (tokens.student() || '');
+      const extra = typeof cfg.wsParams === 'function' ? cfg.wsParams() : (cfg.wsParams || {});
+      ws = new WebSocket(wsUrl(cfg.wsPath || '/ws/run', {
+        token: tok,
+        entry_file: activeEntry,
         cols: term.cols,
         rows: term.rows,
+        ...extra,
       }));
     } catch {
       restRunningRef.current = true;
-      restRun(term, entryFile)
+      restRun(term, activeEntry)
         .catch((e) => {
           if (isMountedRef.current) term.writeln(`\x1b[31m${e.message}\x1b[0m`);
         })
@@ -312,6 +340,14 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
 
     ws.onopen = () => {
       opened = true;
+      if (cfg.getInitPayload) {
+        try {
+          const payload = cfg.getInitPayload(activeEntry);
+          if (payload) ws.send(JSON.stringify({ type: 'init', ...payload }));
+        } catch {
+          /* ignore */
+        }
+      }
       if (termRef.current) termRef.current.focus();
     };
 
@@ -454,12 +490,12 @@ const TerminalPanel = forwardRef(function TerminalPanel({ entryFile, onBeforeRun
   return (
     <div className="term">
       <div className="term-head">
-        <span><TerminalIcon size={14} color="#38bdf8" /> TERMINAL {entryFile ? <em>— {entryFile}</em> : null}</span>
+        <span><TerminalIcon size={14} color="#38bdf8" /> {title} {entryFile ? <em>— {entryFile}</em> : null}</span>
         <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
           {running ? (
             <button className="stu-mini danger" onClick={stop} title="Stop process (Ctrl+C)"><Square size={12} /> Stop</button>
           ) : (
-            <button className="stu-mini success" onClick={run} disabled={!entryFile || disabled} title="Run active file (Ctrl+Enter)"><Play size={12} /> Run</button>
+            <button className="stu-mini success" onClick={() => run()} disabled={!entryFile || disabled} title="Run active file (Ctrl+Enter)"><Play size={12} /> Run</button>
           )}
           <button className="stu-mini" onClick={copyOutput} title="Copy terminal output to clipboard">
             {copied ? <Check size={12} color="#4ade80" /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy'}

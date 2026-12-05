@@ -576,9 +576,23 @@ cleanup() {
     elif [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
         echo "[WARN] Preserving $STATE_DIR because automated policy/state restore reported incomplete status."
     fi
-    if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
+    if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ] && [ "${UAI_KEEP_LAB_FILES:-0}" != "1" ] && [ ! -f "$HERE/KEEP_LAB_FILES.flag" ]; then
         for zdir in "$REAL_HOME/Downloads" "$REAL_HOME/Desktop" "$REAL_HOME/Documents" "$HERE" "$(dirname "$HERE")"; do
             [ -d "$zdir" ] && rm -f "$zdir"/UAI_Exam_Kiosk*.zip "$zdir"/Exam_Kiosk*.zip >/dev/null 2>&1 || true
+            if [ -d "$zdir" ] && [ "$POLICY_RESTORE_OK" -eq 1 ]; then
+                for dup in "$zdir"/UAI_Exam_Kiosk* "$zdir"/Exam_Kiosk*; do
+                    [ -d "$dup" ] || continue
+                    [ "$dup" = "$HERE" ] && continue
+                    [ -e "$dup/KEEP_LAB_FILES.flag" ] && continue
+                    [ -d "$dup/.git" ] || [ -d "$dup/backend" ] || [ -d "$dup/client_agent" ] || [ -d "$dup/tests" ] && continue
+                    if [ -f "$dup/launch_exam_kiosk.sh" ] || [ -f "$dup/exam_proctor_agent" ] || [ -f "$dup/restore_workstation.sh" ]; then
+                        rm -rf "$dup" >/dev/null 2>&1 || true
+                    fi
+                done
+            fi
+        done
+        for tdir in "$REAL_HOME/.Trash" "$REAL_HOME/.local/share/Trash/files" "$REAL_HOME/.local/share/Trash/info"; do
+            [ -d "$tdir" ] && rm -rf "$tdir"/UAI_Exam_Kiosk* "$tdir"/Exam_Kiosk* >/dev/null 2>&1 || true
         done
         if [ ! -d "$HERE/.git" ] && [ ! -d "$HERE/backend" ] && [ ! -d "$HERE/client_agent" ] && [ ! -d "$HERE/tests" ]; then
             cd /tmp >/dev/null 2>&1 || true

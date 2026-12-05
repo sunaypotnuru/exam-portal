@@ -706,6 +706,29 @@ Completed every remaining optional UI item, cleaned obsolete batch scripts, upda
   - **Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`712 passed, 38 skipped, 0 failed`** (`227.72s`, excluding `test_docker_comprehensive.py`).
   - **Windows Host `pytest -q`:** **`740 passed, 10 skipped, 0 failed`** (`293.51s`, excluding Docker suites), plus **`17 passed`** (`67.04s`) in `tests/test_docker_comprehensive.py` + `tests/test_docker_privilege_and_runtime.py`.
 
+---
+
+## 27. Faculty Interactive Terminal (`/ws/faculty/run`), Slot-Only Temp Password, Kiosk Duplicate/Recycle Bin Cleanup & Final Verification (2026-12-05 17:23 IST)
+
+- **Faculty Interactive Execution Terminal (`/ws/faculty/run`):**
+  - Added owner-gated WebSocket `/ws/faculty/run` (`backend/main.py`) reusing `sandbox.interactive_session` + `_RateLimitedWebSocket` + shared `_load_candidate_files_sync`, supporting unsaved starter/solution buffers (`expect_init=1`) as well as candidate submission/draft viva execution.
+  - Parameterized `frontend/src/components/Student/TerminalPanel.jsx` and wired dark `xterm.js` interactive terminals into `PapersTab.jsx` (**"Run in Interactive Terminal"**) and `CandidateDrawer.jsx` (**"Interactive Terminal"**) so faculty can compile, inspect live diagnostics, and type interactive `cin`/`scanf`/`input()` values directly like VS Code.
+- **Slot-Scoped Temporary Candidate Password After Exam Launch:**
+  - Confirmed and hardened `POST /api/faculty/slots/{slot_id}/candidates/{roll}/reset-password` (`scope: "SLOT_ONLY"`) to work during `DRAFT` and `LAUNCHED` exams while returning `409 Conflict` if the slot is `COMPLETED` or candidate `SUBMITTED`, updating only the slot's `candidates` row (`academic_students` Admin directory password remains 100% untouched).
+  - Enhanced `CandidatesTab.jsx` and added a **"Temp Password"** modal directly inside `CandidateDrawer.jsx` with a random generator (`TMP-XXXXXX`), copy button, and slot-only scope notice.
+- **Duplicate Kiosk Folder & Targeted Recycle Bin / Trash Cleanup:**
+  - Updated `launch_exam_kiosk.bat` and `launch_exam_kiosk.sh` (BYOD mode only, strictly skipped when `KEEP_LAB_FILES.flag` / `--keep-files` / `UAI_KEEP_LAB_FILES=1` is present) to remove duplicate extracted `UAI_Exam_Kiosk*` / `Exam_Kiosk*` folders and purge matching `UAI_Exam_Kiosk*` / `Exam_Kiosk*` entries from Windows Recycle Bin (`Shell.Application` `Namespace(10)` `$R`/`$I` pairs) and macOS/Linux Trash without touching unrelated user files.
+- **New Regression Suite (`tests/test_faculty_terminal_and_temp_password.py`):**
+  - Covers slot-only temp password isolation after launch vs `academic_students`, `/ws/faculty/run` interactive Python & `g++` C++ BST runs + RBAC, `grading.output_matches` modes (`exact`, `contains`, `ignore_whitespace`), and cleanup script guards.
+- **Observed Final Parallel Verification (Post-Final Edit):**
+  - `oxlint`: **`0 warnings and 0 errors`** (`69` files); `vite build`: `3,264` modules (`6.09s`).
+  - `release-assets/` + OneDrive persistent Lab Desktop archive (`UAI_Exam_Lab_Desktop_Windows.zip`: `7,535,696` bytes, SHA-256 `d93aefcdf06cf48dbf26cb003d4b06e031fdc4b463c7ad5d291ceb986a6bbc85`).
+  - Docker `GET http://localhost:8080/api/health`: `HTTP 200` (`"status":"ok","database":"supabase","monitor":"healthy","dropped_events":0`).
+  - **Docker Linux `pytest -q` + `bash -n`:** **`716 passed, 38 skipped, 0 failed`** (`225.18s`, including live `g++` C++ BST interactive terminal & test-case evaluation).
+  - **Windows Host `pytest -q`:** **`744 passed, 10 skipped, 0 failed`** (`294.78s`).
+  - **Docker Live Comprehensive & Runtime Suites:** **`17 passed, 0 failed`** (`77.03s`).
+
+
 
 
 

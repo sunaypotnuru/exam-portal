@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText, Shuffle, RefreshCw, Layers, Crown } from 'lucide-react';
+import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText, Shuffle, RefreshCw, Layers, Crown, Terminal } from 'lucide-react';
 import { SetBadge, Field, Empty, FacultyConfirmModal, Modal } from '../../common';
 import { executeWithConfirm } from '../../confirmHelper';
 import { useAsync, useToast } from '../../facultyUtils';
-import { facultyApi } from '../../../../services/api';
+import { facultyApi, tokens } from '../../../../services/api';
+import TerminalPanel from '../../../Student/TerminalPanel';
 
 const lang = (p) => ({
   py: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
@@ -39,6 +40,8 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   const [confirmModal, setConfirmModal] = useState(null);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newFileName, setNewFileName] = useState('');
+  const [termOpen, setTermOpen] = useState(false);
+  const termRef = useRef(null);
 
   const upd = (patch) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -157,7 +160,22 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        <button
+          className={`f-btn sm ${termOpen ? 'f-btn-primary' : ''}`}
+          type="button"
+          onClick={() => {
+            const next = !termOpen;
+            setTermOpen(next);
+            if (next && file) {
+              setTimeout(() => termRef.current?.run(file), 140);
+            }
+          }}
+          disabled={!draft?.files?.length}
+          title="Open an interactive terminal (like VS Code) to compile, run, and type stdin live"
+        >
+          <Terminal size={14} /> {termOpen ? 'Hide Interactive Terminal' : 'Run in Interactive Terminal'}
+        </button>
         <button className="f-btn sm" onClick={dryRun} disabled={busy || !draft?.test_cases?.length}><FlaskConical size={14} /> Dry-run tests on starter code</button>
         {!frozen && <button className="f-btn sm f-btn-primary" onClick={save} disabled={busy || !dirty}><Save size={14} /> {dirty ? 'Save set' : 'Saved'}</button>}
       </div>
@@ -230,6 +248,23 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
               ) : <Empty text="No starter file selected." />}
             </div>
           </div>
+          {termOpen && (
+            <div className="f-term-wrap">
+              <TerminalPanel
+                ref={termRef}
+                theme="dark"
+                title="FACULTY SANDBOX TERMINAL"
+                entryFile={file}
+                wsPath="/ws/faculty/run"
+                getToken={() => tokens.faculty() || ''}
+                wsParams={() => ({ slot_id: slot.id, set_code: active, expect_init: '1' })}
+                getInitPayload={(entry) => ({ entry_file: entry, files: draft.files })}
+                onRestFallback={async (term) => {
+                  term.writeln('\r\n\x1b[33m[Note] WebSocket interactive terminal disconnected. Ensure Docker/backend supports WebSockets.\x1b[0m');
+                }}
+              />
+            </div>
+          )}
         </section>
 
         <section className="f-card">
