@@ -578,7 +578,8 @@ def test_scripts_secondary_blanker_and_safe_taskbar_handling():
         content = script_path.read_text(encoding="utf-8", errors="ignore")
         # 1. Blanker window cleanup routine present
         assert (
-            "UAI Exam - Secondary Display Disabled" in content
+            "ExamProctor - Secondary Display Disabled" in content
+            or "UAI Exam - Secondary Display Disabled" in content
         ), f"Missing blanker cleanup in {s}"
         # 2. XamlExplorerHostIslandWindow must NOT be in ShowWindow 5 restore list
         assert (

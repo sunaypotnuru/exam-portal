@@ -129,7 +129,7 @@ jobs:
           echo "docker pull $FULL_IMAGE" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "docker run -d \\" >> $GITHUB_STEP_SUMMARY
-          echo "  --name uai-exam-server \\" >> $GITHUB_STEP_SUMMARY
+          echo "  --name exam-server \\" >> $GITHUB_STEP_SUMMARY
           echo "  -p 8000:8000 \\" >> $GITHUB_STEP_SUMMARY
           echo "  --cap-add=NET_ADMIN \\" >> $GITHUB_STEP_SUMMARY
           echo "  -v exam_data:/app/data \\" >> $GITHUB_STEP_SUMMARY

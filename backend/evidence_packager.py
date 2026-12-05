@@ -241,7 +241,7 @@ def package_draft_files(
             rel: hashlib.sha256(data).hexdigest() for rel, data in file_entries
         },
         "violations": student_info.get("violations", []),
-        "platform": "UAI_Lab_Examinations_v7",
+        "platform": "ExamProctor_v7",
     }
     for key in (
         "assigned_set",

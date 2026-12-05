@@ -40,7 +40,7 @@ def test_launch_kiosk_bat_watchdog_and_restoration():
     assert "ThreeFingerSlideHorzAction" in kiosk_bat
     assert "FourFingerSlideHorzAction" in kiosk_bat
     assert 'set "EXAM_LAUNCHER_HANDLES_RESTORE=1"' in kiosk_bat
-    assert "UaiKernUnlock2" in kiosk_bat
+    assert "ExamKernUnlock2" in kiosk_bat or "UaiKernUnlock2" in kiosk_bat
     # Restoration MUST run synchronously BEFORE any script/zip/folder deletion
     restore_pos = kiosk_bat.index('call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent')
     cd_temp_pos = kiosk_bat.index('cd /d "%TEMP%"')
@@ -118,3 +118,19 @@ def test_students_directory_uses_inportal_reset_pw_modal():
     assert 'f-btn f-btn-primary' in students_src
     assert 'autoComplete="new-password"' in students_src
     assert 'data-lpignore="true"' in students_src
+
+
+def test_restore_student_laptop_bat_complete_parity():
+    """Verify RESTORE_STUDENT_LAPTOP.bat restores HKLM touchpad snapshots, NoLogoff/NoClose, firewall rules, and blankers."""
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
+    assert "orig_touchpad_hklm.reg" in restore_bat
+    assert "NoLogoff" in restore_bat
+    assert "NoClose" in restore_bat
+    assert "ExamProctor - Secondary Display Disabled" in restore_bat
+    assert "UAI Exam - Secondary Display Disabled" in restore_bat
+    assert "ExamProctor - HTTP" in restore_bat
+    assert "ExamKernUnlock" in restore_bat
+    assert "VideoCaptureAllowed" in restore_bat
+    assert "AudioCaptureAllowed" in restore_bat
+    assert "DisableTaskMgr" in restore_bat
+    assert "bthserv" in restore_bat and "Audiosrv" in restore_bat

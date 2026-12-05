@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS (ExamProctor v7) — CONFIGURATION
+ExamProctor — CONFIGURATION
 ===============================================================================
 All settings come from environment variables. For local (non-docker) runs the
 project-level `.env` (and optionally `backend/.env`) is loaded automatically.
@@ -233,7 +233,7 @@ if not SUPER_ADMIN_PASSWORD:
         logger.info(
             "Set SUPER_ADMIN_PASSWORD environment variable (NOT in .env file) for production."
         )
-SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Prof. Sunay Potnuru")
+SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Exam Administrator")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 
 # ---- Server -----------------------------------------------------------------------

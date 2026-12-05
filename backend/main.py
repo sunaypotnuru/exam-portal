@@ -148,7 +148,7 @@ logging.getLogger("uvicorn.access").setLevel(
 
 logger = logging.getLogger(__name__)
 logger.info("========================================")
-logger.info("UAI Lab Examinations Server Starting")
+logger.info("ExamProctor Server Starting")
 logger.info("========================================")
 
 APP_VERSION = "1.0.0"
@@ -2273,7 +2273,7 @@ def _launcher_filename(roll: str, target: str) -> str:
 def _windows_kiosk_instructions(script_name: str) -> str:
     return (
         "==========================================================\r\n"
-        "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\r\n"
+        "   EXAMPROCTOR - KIOSK WORKSTATION LAUNCHER\r\n"
         "==========================================================\r\n\r\n"
         "QUICK START INSTRUCTIONS:\r\n"
         "1. Extract this entire zip file to a folder on your computer\r\n"
@@ -2330,7 +2330,7 @@ def _posix_instructions(script_name: str, target: str) -> str:
         )
     return (
         "==========================================================\n"
-        "   UAI LAB EXAMINATIONS - KIOSK WORKSTATION LAUNCHER\n"
+        "   EXAMPROCTOR - KIOSK WORKSTATION LAUNCHER\n"
         "==========================================================\n\n"
         + steps
         + "\nAFTER EXAM SUBMISSION the kiosk unlocks, removes temporary files and exits automatically.\n"
@@ -6105,7 +6105,7 @@ def _build_export_zip_file(slot_id: str) -> str:
                     "total_submitted": len(subs),
                     "total_anomalies": len(telemetry),
                     "archive_generated_at": utcnow(),
-                    "platform": f"UAI Lab Examinations v{APP_VERSION}",
+                    "platform": f"ExamProctor v{APP_VERSION}",
                 }
             )
             zf.writestr(
@@ -6339,7 +6339,7 @@ async def create_export_job(slot_id: str, request: Request):
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True)
     job_id = secrets.token_hex(8)
-    filename = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    filename = f"EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     with _export_jobs_lock:
         # Clean up and supersede any existing export jobs/files for this slot to avoid disk bloat or 409 loops
         for old_id, old_job in list(_export_jobs.items()):
@@ -6490,7 +6490,7 @@ async def export_zip(slot_id: str, request: Request, background_tasks: Backgroun
         slot["id"],
         slot["exam_lab_id"],
     )
-    name = f"UAI_EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    name = f"EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     background_tasks.add_task(os.unlink, tmp_path)
     return FileResponse(
         tmp_path,
@@ -7585,7 +7585,7 @@ async def _startup():
             if int(workers_env) > 1:
                 raise RuntimeError(
                     f"[FATAL CONFIGURATION ERROR] {workers_env} workers configured. "
-                    "UAI Exam Platform relies on single-process in-memory session/presence synchronization. "
+                    "ExamProctor relies on single-process in-memory session/presence synchronization. "
                     "Multi-worker mode is strictly unsupported and causes state fragmentation. Set WEB_CONCURRENCY=1."
                 )
         except ValueError:
@@ -7614,7 +7614,7 @@ async def _startup():
 
     _background_tasks.append(asyncio.create_task(_safe_warmup()))
     logger.info(
-        f"UAI Exams v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})"
+        f"ExamProctor v{APP_VERSION} ready on {SERVER_HOST}:{SERVER_PORT} (database: {repo.name}, sandbox privilege drop: {sandbox.CAN_DROP_PRIVS})"
     )
 
 
@@ -7663,7 +7663,7 @@ def spa(full_path: str = ""):
         )
     return JSONResponse(
         {
-            "status": "UAI Lab Examinations API is running. Build the frontend (frontend → npm run build)."
+            "status": "ExamProctor API is running. Build the frontend (frontend → npm run build)."
         }
     )
 

@@ -2,10 +2,10 @@
 # Prerequisites: NVIDIA GPU + latest NVIDIA Drivers (+ NVIDIA Container Toolkit on Linux / WSL2 on Windows)
 # Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 
-name: uai-exam
+name: examproctor
 
 services:
-  uai-exam-server:
+  exam-server:
     shm_size: "2gb"
     deploy:
       resources:

@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — AUTO-EVALUATION & SIMILARITY ANALYSIS
+EXAMPROCTOR — AUTO-EVALUATION & SIMILARITY ANALYSIS
 ===============================================================================
   * Test cases per paper set: {id, name, entry_file, stdin, expected_output,
     match: exact|ignore_whitespace|contains|regex, hidden, marks}

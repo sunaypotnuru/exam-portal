@@ -1325,7 +1325,7 @@ def _create_ssl_context(ca_cert: Optional[str] = None, state_dir: Optional[str] 
 
 def post_json(url: str, payload: Dict[str, Any], timeout: float = 6.0, ca_cert: Optional[str] = None, state_dir: Optional[str] = None) -> Dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": f"UAI-Agent/{AGENT_VERSION}"})
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": f"ExamProctor-Agent/{AGENT_VERSION}"})
     context = None
     if url.lower().startswith("https://"):
         context = _create_ssl_context(ca_cert, state_dir)
@@ -1349,7 +1349,7 @@ def post_multipart(url: str, fields: Dict[str, str], files: Dict[str, Tuple[str,
         data=body,
         headers={
             "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "User-Agent": f"UAI-Agent/{AGENT_VERSION}",
+            "User-Agent": f"ExamProctor-Agent/{AGENT_VERSION}",
             "Content-Length": str(len(body)),
         }
     )
@@ -3346,7 +3346,7 @@ class Watchdog:
                         hwnd = user32.CreateWindowExW(
                             0x00000008 | 0x00000080,  # WS_EX_TOPMOST | WS_EX_TOOLWINDOW
                             "STATIC",
-                            "UAI Exam - Secondary Display Disabled",
+                            "ExamProctor - Secondary Display Disabled",
                             0x90000000 | 0x00000004,  # WS_VISIBLE | WS_POPUP | SS_BLACKRECT
                             left, top, width, height,
                             None, None, None, None
@@ -4358,6 +4358,16 @@ class Watchdog:
 
         try:
             for rule_name in (
+                "ExamProctor - HTTP (Port 8080)",
+                "ExamProctor - HTTP (Port 8000)",
+                "ExamProctor - HTTP (Port 80)",
+                "ExamProctor - HTTP (Custom)",
+                "ExamProctor - HTTP Outbound",
+                "ExamProctor - HTTPS Outbound",
+                "ExamProctor - HTTPS Redirect",
+                "ExamProctor - Dev Port Outbound",
+                "ExamProctor - Dev Port",
+                "ExamProctor - WebSocket",
                 "UAI Exam - HTTP (Port 8080)",
                 "UAI Exam - HTTP (Port 8000)",
                 "UAI Exam - HTTP (Port 80)",
@@ -4380,7 +4390,8 @@ class Watchdog:
             if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
                 subprocess.run(
                     ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                     "Get-NetFirewallRule -DisplayName '*UAI Exam*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
+                     "Get-NetFirewallRule -DisplayName 'ExamProctor - *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
+                     "Get-NetFirewallRule -DisplayName 'UAI Exam - *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
                      "Get-NetFirewallRule -DisplayName '*sandbox*block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue"],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False, **_hidden_spawn_kwargs()
                 )

@@ -1,6 +1,6 @@
 #!/bin/sh
 # =============================================================================
-# UAI Lab Examinations — container entrypoint
+# ExamProctor — container entrypoint
 #
 # SECURITY ARCHITECTURE & PRIVILEGE NOTE (MEDIUM-003):
 # This container initializes and runs as root inside its isolated container

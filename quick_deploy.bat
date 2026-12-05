@@ -1,11 +1,11 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title UAI Quick Deploy - HTTP Server Setup
+title ExamProctor Quick Deploy - HTTP Server Setup
 cd /d "%~dp0"
 color 0b
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS - QUICK DEPLOY (HTTP)
+echo   EXAMPROCTOR - QUICK DEPLOY (HTTP)
 echo ===============================================================================
 echo   This script will:
 echo   1. Verify Docker is running
@@ -78,9 +78,10 @@ netsh advfirewall firewall delete rule name="UAI Exam Server - HTTP" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam Server" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam HTTPS" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam HTTP Redirect" >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor Server - HTTP" >nul 2>&1
 
 :: Add HTTP rule
-netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
+netsh advfirewall firewall add rule name="ExamProctor Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
 if %errorLevel% equ 0 (
     echo [FIREWALL] Port %EXAM_PORT% opened successfully
 ) else (
@@ -117,7 +118,7 @@ echo [STEP 5/5] Waiting for server to be healthy...
 set /a WAIT_COUNT=0
 :wait_check
 if %WAIT_COUNT% geq 60 goto :timeout
-docker ps --filter "name=uai-exam-server" --filter "health=healthy" --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
+docker ps --filter "name=exam-server" --filter "health=healthy" --format "{{.Names}}" | findstr "exam-server" >nul 2>&1
 if errorlevel 1 (
     set /a WAIT_COUNT+=1
     timeout /t 1 /nobreak >nul
@@ -137,7 +138,7 @@ echo ===========================================================================
 echo   DEPLOYMENT COMPLETE!
 echo ===============================================================================
 echo.
-docker ps --filter "name=uai-exam" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+docker ps --filter "name=exam-" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 echo.
 echo ===============================================================================
 echo   Admin Portal: http://localhost:%EXAM_PORT%/
@@ -163,6 +164,6 @@ exit /b 0
 
 :timeout
 echo [WARNING] Server took longer than expected to start.
-echo           Check Docker logs: docker logs uai-exam-server
+echo           Check Docker logs: docker logs exam-server
 pause
 exit /b 1

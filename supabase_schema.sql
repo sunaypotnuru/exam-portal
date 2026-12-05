@@ -1,5 +1,5 @@
 -- =============================================================================
--- UAI LAB EXAMINATIONS (ExamProctor v7) — SUPABASE / POSTGRESQL SCHEMA
+-- EXAMPROCTOR — SUPABASE / POSTGRESQL SCHEMA
 -- =============================================================================
 -- Apply once on a fresh Supabase project (SQL editor or `supabase db push`).
 -- The backend talks to these tables ONLY with the service-role key, so every

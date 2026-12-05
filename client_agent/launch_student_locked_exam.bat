@@ -1,11 +1,11 @@
 @echo off
 :: =============================================================================
-:: UAI Lab Examinations - lab-PC shortcut launcher
+:: ExamProctor - lab-PC shortcut launcher
 :: Asks for the exam server address once, then runs the main kiosk launcher
 :: (..\launch_exam_kiosk.bat), which prompts for Lab ID / roll number and
 :: registers the security agent with the exam entry password.
 :: =============================================================================
-title UAI Lab Examinations - Workstation Launcher
+title ExamProctor - Workstation Launcher
 set "SERVER_ADDR="
 if not "%~1"=="" (
     set "SERVER_ADDR=%~1"

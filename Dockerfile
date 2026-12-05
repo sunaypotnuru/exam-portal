@@ -1,5 +1,5 @@
 # =============================================================================
-# UAI LAB EXAMINATIONS (ExamProctor v1) — PRODUCTION IMAGE
+# EXAMPROCTOR (v1) — PRODUCTION IMAGE
 # =============================================================================
 # Stage 1 builds the React frontend; stage 2 is the exam server with every
 # language toolchain students may use:

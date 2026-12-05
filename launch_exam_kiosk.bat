@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title UAI Lab Examinations - Secure Kiosk Launcher
+title ExamProctor - Secure Kiosk Launcher
 color 0b
 
 :: =============================================================================
-:: UAI LAB EXAMINATIONS - SECURE STUDENT KIOSK LAUNCHER (v1.0)
+:: EXAMPROCTOR - SECURE STUDENT KIOSK LAUNCHER (v1.0)
 :: -----------------------------------------------------------------------------
 :: Enterprise Workstation Lockdown & Kiosk Execution Engine
 :: =============================================================================
@@ -72,7 +72,7 @@ taskkill /F /IM remoting-me2me-host.exe >nul 2>&1
 if "%SERVER_URL%"=="http://localhost:8080/" (
     echo.
     echo ===============================================================================
-    echo   UAI LAB EXAMINATIONS - SERVER CONNECTION SETUP
+    echo   EXAMPROCTOR - SERVER CONNECTION SETUP
     echo ===============================================================================
     echo   Default Server: %SERVER_URL%
     set "INPUT_IP="
@@ -106,7 +106,8 @@ netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8080)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Custom)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" >nul 2>&1
-netsh advfirewall firewall add rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" dir=out action=allow protocol=TCP remoteport=!PARSED_PORT! >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor - HTTP (Port !PARSED_PORT!)" >nul 2>&1
+netsh advfirewall firewall add rule name="ExamProctor - HTTP (Port !PARSED_PORT!)" dir=out action=allow protocol=TCP remoteport=!PARSED_PORT! >nul 2>&1
 cls
 echo ===============================================================================
 echo     ONLINE LAB EXAMINATIONS - SECURE KIOSK
@@ -792,21 +793,35 @@ reg delete "HKCU\SOFTWARE\Policies\Google\Chrome" /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
 reg delete "HKCU\SOFTWARE\Policies\Microsoft\Edge" /f >nul 2>&1
 
-:: Remove any stray outbound firewall rules, UAI Exam rules, ensure normal outbound access, and flush DNS
-netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 80)" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8000)" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port 8080)" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Custom)" >nul 2>&1
-if defined PARSED_PORT netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - HTTP Outbound" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Outbound" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - Dev Port Outbound" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - Dev Port" >nul 2>&1
-netsh advfirewall firewall delete rule name="UAI Exam - WebSocket" >nul 2>&1
+:: Remove any stray outbound firewall rules (ExamProctor & legacy UAI Exam), ensure normal outbound access, and flush DNS
+for %%R in (
+    "ExamProctor - HTTP (Port 80)"
+    "ExamProctor - HTTP (Port 8000)"
+    "ExamProctor - HTTP (Port 8080)"
+    "ExamProctor - HTTP (Custom)"
+    "ExamProctor - HTTP Outbound"
+    "ExamProctor - HTTPS Outbound"
+    "ExamProctor - HTTPS Redirect"
+    "ExamProctor - Dev Port Outbound"
+    "ExamProctor - Dev Port"
+    "ExamProctor - WebSocket"
+    "UAI Exam - HTTP (Port 80)"
+    "UAI Exam - HTTP (Port 8000)"
+    "UAI Exam - HTTP (Port 8080)"
+    "UAI Exam - HTTP (Custom)"
+    "UAI Exam - HTTP Outbound"
+    "UAI Exam - HTTPS Outbound"
+    "UAI Exam - HTTPS Redirect"
+    "UAI Exam - Dev Port Outbound"
+    "UAI Exam - Dev Port"
+    "UAI Exam - WebSocket"
+) do netsh advfirewall firewall delete rule name=%%R >nul 2>&1
+if defined PARSED_PORT (
+    netsh advfirewall firewall delete rule name="ExamProctor - HTTP (Port !PARSED_PORT!)" >nul 2>&1
+    netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" >nul 2>&1
+)
 powershell -NoProfile -Command ^
-    "Get-NetFirewallRule -DisplayName '*UAI Exam*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; " ^
-    "Get-NetFirewallRule -DisplayName '*sandbox*block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; " ^
+    "Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^(ExamProctor|UAI Exam) - (HTTP|HTTPS|Dev Port|WebSocket)' -or $_.DisplayName -like '*sandbox*block*' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue; " ^
     "try { Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Disabled' } | Enable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
 netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound >nul 2>&1
 ipconfig /flushdns >nul 2>&1
@@ -857,10 +872,10 @@ powershell -NoProfile -Command ^
     "$code = '[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool EnableWindow(IntPtr hWnd, bool bEnable); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName); [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags); [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex); [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam); public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam); [DllImport(\"user32.dll\")] public static extern bool SystemParametersInfoW(int uAction, int uParam, IntPtr lpvParam, int fuWinIni); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(int uLockCode);'; " ^
     "try { $w = Add-Type -MemberDefinition $code -Name Win32Restore -PassThru; foreach ($c in @('Shell_TrayWnd', 'Shell_SecondaryTrayWnd')) { $h = $w::FindWindow($c, $null); if ($h -ne [IntPtr]::Zero) { [void]$w::ShowWindow($h, 5); [void]$w::EnableWindow($h, $true) } }; [void]$w::SystemParametersInfoW(0x2001, 0, [IntPtr]::Zero, 3); [void]$w::LockSetForegroundWindow(2); $w::EnumWindows({ param($h, $l) if ($w::IsWindowVisible($h) -and ($w::GetWindowLong($h, -20) -band 0x0008)) { [void]$w::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0013) }; return $true }, [IntPtr]::Zero) } catch {}" >nul 2>&1
 
-:: Close any orphaned secondary screen blanker windows
+:: Close any orphaned secondary screen blanker windows (ExamProctor & legacy UAI Exam)
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$code = '[DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string c, string t); [DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport(\"user32.dll\")] public static extern bool DestroyWindow(IntPtr h);'; " ^
-    "try { $w = Add-Type -MemberDefinition $code -Name Win32KillBlankers -PassThru; do { $h = $w::FindWindow($null, 'UAI Exam - Secondary Display Disabled'); if ($h -ne [IntPtr]::Zero) { [void]$w::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); [void]$w::DestroyWindow($h) } } while ($h -ne [IntPtr]::Zero) } catch {}" >nul 2>&1
+    "try { $w = Add-Type -MemberDefinition $code -Name Win32KillBlankers -PassThru; foreach ($ttl in @('ExamProctor - Secondary Display Disabled', 'UAI Exam - Secondary Display Disabled')) { do { $h = $w::FindWindow($null, $ttl); if ($h -ne [IntPtr]::Zero) { [void]$w::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); [void]$w::DestroyWindow($h) } } while ($h -ne [IntPtr]::Zero) } } catch {}" >nul 2>&1
 
 :: Restore disabled audio endpoints and Bluetooth hardware / service
 sc config bthserv start= auto >nul 2>&1
@@ -1015,8 +1030,8 @@ reg delete "HKCU\SOFTWARE\Policies\Microsoft\Windows\System" /v AllowClipboardHi
 :: Refresh per-user shell parameters, FilterKeys/StickyKeys/ToggleKeys kernel state, and broadcast WM_SETTINGCHANGE
 rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$cs = 'using System; using System.Runtime.InteropServices; public class UaiKernUnlock2 { [DllImport(\"user32.dll\", SetLastError=true)] public static extern bool SystemParametersInfoW(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni); [DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(uint uLockCode); [StructLayout(LayoutKind.Sequential)] public struct FILTERKEYS { public uint cbSize; public uint dwFlags; public uint iWaitMSec; public uint iDelayMSec; public uint iRepeatMSec; public uint iBounceMSec; } [StructLayout(LayoutKind.Sequential)] public struct STICKYKEYS { public uint cbSize; public uint dwFlags; } [StructLayout(LayoutKind.Sequential)] public struct TOGGLEKEYS { public uint cbSize; public uint dwFlags; } public static void Apply() { try { var fk = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf(typeof(FILTERKEYS)), dwFlags = 0 }; IntPtr pFk = Marshal.AllocHGlobal(Marshal.SizeOf(fk)); Marshal.StructureToPtr(fk, pFk, false); SystemParametersInfoW(0x0033, (uint)Marshal.SizeOf(fk), pFk, 3); Marshal.FreeHGlobal(pFk); var sk = new STICKYKEYS { cbSize = (uint)Marshal.SizeOf(typeof(STICKYKEYS)), dwFlags = 506 }; IntPtr pSk = Marshal.AllocHGlobal(Marshal.SizeOf(sk)); Marshal.StructureToPtr(sk, pSk, false); SystemParametersInfoW(0x003B, (uint)Marshal.SizeOf(sk), pSk, 3); Marshal.FreeHGlobal(pSk); var tk = new TOGGLEKEYS { cbSize = (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), dwFlags = 58 }; IntPtr pTk = Marshal.AllocHGlobal(Marshal.SizeOf(tk)); Marshal.StructureToPtr(tk, pTk, false); SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(tk), pTk, 3); Marshal.FreeHGlobal(pTk); IntPtr pGv = Marshal.AllocHGlobal(4); Marshal.WriteInt32(pGv, 0x1F); SystemParametersInfoW(0x201B, 0, pGv, 3); Marshal.FreeHGlobal(pGv); SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3); LockSetForegroundWindow(2); IntPtr res = IntPtr.Zero; foreach (var p in new[] { \"Policy\", \"Environment\", \"PrecisionTouchPad\", \"TouchGestureSetting\", \"Keyboard\", \"\" }) { SendMessageTimeout((IntPtr)0xffff, 0x001a, IntPtr.Zero, p, 2, 250, out res); } } catch {} } }'; " ^
-    "try { Add-Type -TypeDefinition $cs -Language CSharp -ErrorAction SilentlyContinue; [UaiKernUnlock2]::Apply() } catch {}" >nul 2>&1
+    "$cs = 'using System; using System.Runtime.InteropServices; public class ExamKernUnlock2 { [DllImport(\"user32.dll\", SetLastError=true)] public static extern bool SystemParametersInfoW(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni); [DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult); [DllImport(\"user32.dll\")] public static extern bool LockSetForegroundWindow(uint uLockCode); [StructLayout(LayoutKind.Sequential)] public struct FILTERKEYS { public uint cbSize; public uint dwFlags; public uint iWaitMSec; public uint iDelayMSec; public uint iRepeatMSec; public uint iBounceMSec; } [StructLayout(LayoutKind.Sequential)] public struct STICKYKEYS { public uint cbSize; public uint dwFlags; } [StructLayout(LayoutKind.Sequential)] public struct TOGGLEKEYS { public uint cbSize; public uint dwFlags; } public static void Apply() { try { var fk = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf(typeof(FILTERKEYS)), dwFlags = 0 }; IntPtr pFk = Marshal.AllocHGlobal(Marshal.SizeOf(fk)); Marshal.StructureToPtr(fk, pFk, false); SystemParametersInfoW(0x0033, (uint)Marshal.SizeOf(fk), pFk, 3); Marshal.FreeHGlobal(pFk); var sk = new STICKYKEYS { cbSize = (uint)Marshal.SizeOf(typeof(STICKYKEYS)), dwFlags = 506 }; IntPtr pSk = Marshal.AllocHGlobal(Marshal.SizeOf(sk)); Marshal.StructureToPtr(sk, pSk, false); SystemParametersInfoW(0x003B, (uint)Marshal.SizeOf(sk), pSk, 3); Marshal.FreeHGlobal(pSk); var tk = new TOGGLEKEYS { cbSize = (uint)Marshal.SizeOf(typeof(TOGGLEKEYS)), dwFlags = 58 }; IntPtr pTk = Marshal.AllocHGlobal(Marshal.SizeOf(tk)); Marshal.StructureToPtr(tk, pTk, false); SystemParametersInfoW(0x0035, (uint)Marshal.SizeOf(tk), pTk, 3); Marshal.FreeHGlobal(pTk); IntPtr pGv = Marshal.AllocHGlobal(4); Marshal.WriteInt32(pGv, 0x1F); SystemParametersInfoW(0x201B, 0, pGv, 3); Marshal.FreeHGlobal(pGv); SystemParametersInfoW(0x2001, 0, IntPtr.Zero, 3); LockSetForegroundWindow(2); IntPtr res = IntPtr.Zero; foreach (var p in new[] { \"Policy\", \"Environment\", \"PrecisionTouchPad\", \"TouchGestureSetting\", \"Keyboard\", \"\" }) { SendMessageTimeout((IntPtr)0xffff, 0x001a, IntPtr.Zero, p, 2, 250, out res); } } catch {} } }'; " ^
+    "try { Add-Type -TypeDefinition $cs -Language CSharp -ErrorAction SilentlyContinue; [ExamKernUnlock2]::Apply() } catch {}" >nul 2>&1
 
 :: Restart Explorer cleanly ONCE so taskbar and hotkey registrations (Win+D, Win+X, Win+V) are 100% refreshed
 taskkill /F /IM explorer.exe >nul 2>&1
@@ -1093,5 +1108,6 @@ exit /b
 
 :early_abort
 sc config chromoting start= demand >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor - HTTP (Port !PARSED_PORT!)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTP (Port !PARSED_PORT!)" >nul 2>&1
 exit /b 1

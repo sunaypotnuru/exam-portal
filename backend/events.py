@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — REAL-TIME EVENT HUB
+EXAMPROCTOR — REAL-TIME EVENT HUB
 ===============================================================================
 In-process publish/subscribe used by the WebSocket channels:
   * faculty subscribers receive anomalies, presence, status and submission

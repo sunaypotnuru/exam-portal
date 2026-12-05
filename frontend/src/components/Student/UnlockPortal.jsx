@@ -102,7 +102,7 @@ export default function UnlockPortal() {
 
   const portalTitle = (branding?.portal_title || 'Online Examination System').trim();
   const brandName = (branding?.institution_name || '').trim();
-  const shortBrand = (branding?.short_name || 'EXAM').trim().toUpperCase();
+  const shortBrand = (branding?.short_name || 'EXAM').trim();
 
   return (
     <div className="rec-root">

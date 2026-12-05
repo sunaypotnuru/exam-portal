@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# UAI LAB EXAMINATIONS - WORKSTATION RESTORE for macOS and Linux (lab assistants)
+# EXAMPROCTOR - WORKSTATION RESTORE for macOS and Linux (lab assistants)
 # Undoes everything the kiosk launcher / security agent changes, if an exam was
 # interrupted (power cut, crash, killed terminal). Safe to run at any time.
 #   bash ./restore_workstation.sh        (asks for the administrator password)
@@ -15,7 +15,7 @@ for arg in "$@"; do
     esac
 done
 OS_NAME="$(uname -s)"
-echo "UAI Lab Examinations - restoring this workstation ($OS_NAME)..."
+echo "ExamProctor - restoring this workstation ($OS_NAME)..."
 
 if [ "$FORCE_RESTORE" -eq 0 ] && command -v pgrep >/dev/null 2>&1; then
     if pgrep -f "(exam_proctor_agent|[Pp]ython[0-9.]*[[:space:]]+.*(proctor_agent|cross_platform_agent)\.py)" >/dev/null 2>&1; then

@@ -1,22 +1,24 @@
 # =============================================================================
-# UAI LAB EXAMINATIONS — docker compose stack
-#   uai-exam-server : FastAPI + React + polyglot sandbox (host HOST_PORT -> 8000)
-#   exam-mysql      : MySQL-compatible SQL lab server (MariaDB 11.4 LTS)
-#   exam-postgres   : PostgreSQL 16 SQL lab server
+# EXAMPROCTOR — docker compose stack
+#   exam-server   : FastAPI + React + polyglot sandbox (host HOST_PORT -> 8000)
+#   exam-mysql    : MySQL-compatible SQL lab server (MariaDB 11.4 LTS)
+#   exam-postgres : PostgreSQL 16 SQL lab server
 # Secrets come from .env (same folder). SQL servers are NOT exposed to the LAN.
 #   docker compose up -d --build
 # =============================================================================
-name: uai-exam
+name: examproctor
 
 services:
-  uai-exam-server:
+  exam-server:
     build:
       context: .
       dockerfile: Dockerfile
     image: examproctor-cloud:v1
-    container_name: uai-exam-server
+    container_name: exam-server
     restart: unless-stopped
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       HOST: 0.0.0.0
       PORT: 8000
@@ -66,7 +68,7 @@ services:
 
   exam-mysql:
     image: mariadb:11.4
-    container_name: uai-exam-mysql
+    container_name: exam-mysql
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -106,7 +108,7 @@ services:
 
   exam-postgres:
     image: postgres:16.14-alpine
-    container_name: uai-exam-postgres
+    container_name: exam-postgres
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

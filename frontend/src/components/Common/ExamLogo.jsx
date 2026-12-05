@@ -7,7 +7,7 @@ export default function ExamLogo({ size = 32, showText = true, isLight = null, b
   const branding = customBranding || contextBranding || {};
   const logoSrc = (branding.logo_url || '').trim();
   const portalTitle = branding.portal_title || DEFAULT_BRANDING.portal_title;
-  const shortName = (branding.short_name || DEFAULT_BRANDING.short_name || 'EXAM').trim().toUpperCase();
+  const shortName = (branding.short_name || DEFAULT_BRANDING.short_name || 'EXAM').trim();
   const institutionName = (branding.institution_name ?? DEFAULT_BRANDING.institution_name) || '';
 
   // Automatically adapt to dark mode if isLight is not explicitly set

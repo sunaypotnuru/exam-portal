@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — EXAM DOMAIN SERVICE
+EXAMPROCTOR — EXAM DOMAIN SERVICE
 ===============================================================================
 All business rules live here (the HTTP layer in main.py stays thin):
 
@@ -4603,7 +4603,7 @@ class ExamService:
                         _fg_proc in ("cmd.exe", "conhost.exe", "windowsterminal.exe")
                         and any(
                             k in _fg_detail
-                            for k in ("uai lab exam", "uai exam kiosk", "kiosk launcher")
+                            for k in ("examproctor", "kiosk launcher", "uai lab exam", "uai exam kiosk")
                         )
                     )
                 )

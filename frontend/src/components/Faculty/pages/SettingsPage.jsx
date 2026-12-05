@@ -339,14 +339,14 @@ function BrandingSection({ user }) {
           />
         </Field>
 
-        <Field label="Short Name / Badge" hint="Short 2-6 letter acronym displayed in pill badge and used for Exam Lab IDs (e.g. EXAM, MIT, IIT)">
+        <Field label="Short Name / Badge" hint="Short badge text displayed in the portal pill and used as a prefix hint for Exam Lab IDs (e.g. EXAM, MIT, MyLab)">
           <input
             required
             disabled={!admin || saving}
             maxLength={10}
             value={current.short_name}
-            onChange={(e) => setF({ ...current, short_name: e.target.value.toUpperCase() })}
-            placeholder="e.g. EXAM, MIT, IIT"
+            onChange={(e) => setF({ ...current, short_name: e.target.value })}
+            placeholder="e.g. EXAM, MIT, MyLab"
             style={{ maxWidth: 160 }}
           />
         </Field>

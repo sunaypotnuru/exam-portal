@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===============================================================================
-# UAI LAB EXAMINATIONS - POSIX SECURITY AGENT EXECUTABLE BUILDER (Linux / macOS)
+# EXAMPROCTOR - POSIX SECURITY AGENT EXECUTABLE BUILDER (Linux / macOS)
 # ===============================================================================
 # Compiles client_agent/proctor_agent.py + proctor_agent_posix.py into a
 # standalone single-file binary so students never receive readable .py source:

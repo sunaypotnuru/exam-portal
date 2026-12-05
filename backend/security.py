@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — SECURITY PRIMITIVES
+EXAMPROCTOR — SECURITY PRIMITIVES
 ===============================================================================
   * PBKDF2-SHA256 password hashing (stdlib only)
   * Compact HMAC-signed session tokens for students, faculty and agents

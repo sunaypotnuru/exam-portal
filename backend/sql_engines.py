@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — SQL LABORATORY ENGINES
+EXAMPROCTOR — SQL LABORATORY ENGINES
 ===============================================================================
 Every candidate gets a PRIVATE database + user on the lab SQL servers that run
 next to the exam server in docker-compose:

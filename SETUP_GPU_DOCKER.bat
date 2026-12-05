@@ -20,7 +20,7 @@ if %errorlevel% neq 0 (
 )
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS (ExamProctor v1) - ONE-CLICK GPU DOCKER SETUP
+echo   EXAMPROCTOR (v1) - ONE-CLICK GPU DOCKER SETUP
 echo ===============================================================================
 echo   This script will:
 echo     1. Verify NVIDIA GPU and drivers (nvidia-smi)
@@ -181,7 +181,7 @@ if "%WRITE_ENV%"=="1" (
       "$ErrorActionPreference = 'Stop'; " ^
       "function New-Secret([int]$len = 32) { $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'; $bytes = New-Object byte[] $len; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); -join ($bytes | ForEach-Object { $chars[$_ -band 63] }) }; " ^
       "$basePath = if (Test-Path '.env.example') { '.env.example' } else { '' }; " ^
-      "$adminEmail = Read-Host 'Super Admin Email [faculty.admin@universalai.in]'; if ([string]::IsNullOrWhiteSpace($adminEmail)) { $adminEmail = 'faculty.admin@universalai.in' }; " ^
+      "$adminEmail = Read-Host 'Super Admin Email [admin@institution.edu]'; if ([string]::IsNullOrWhiteSpace($adminEmail)) { $adminEmail = 'admin@institution.edu' }; " ^
       "$adminPass = Read-Host 'Super Admin Password [press Enter to auto-generate strong password]'; if ([string]::IsNullOrWhiteSpace($adminPass)) { $adminPass = New-Secret 16; Write-Host ('[GENERATED] Admin Password: ' + $adminPass) -ForegroundColor Yellow }; " ^
       "$hostPort = Read-Host 'Server HTTP Port [8080]'; if ($hostPort -notmatch '^\d+$' -or [int]$hostPort -lt 1 -or [int]$hostPort -gt 65535) { $hostPort = '8080' }; " ^
       "Write-Host 'Database backend modes:'; Write-Host '  1) sqlite (standalone offline on this GPU server)'; Write-Host '  2) auto   (cloud Supabase + offline SQLite fallback)'; " ^
@@ -230,14 +230,16 @@ if errorlevel 1 set "EXAM_PORT=8080"
 
 echo [STEP 5/6] Configuring Windows Firewall on TCP port %EXAM_PORT%...
 netsh advfirewall firewall delete rule name="UAI Exam Server - HTTP" >nul 2>&1
-netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor Server - HTTP" >nul 2>&1
+netsh advfirewall firewall add rule name="ExamProctor Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
 if errorlevel 1 (
     echo [WARNING] Could not add firewall rule for port %EXAM_PORT%.
 ) else (
     echo [OK] Windows Firewall rule added for port %EXAM_PORT%.
 )
 netsh advfirewall firewall delete rule name="UAI Exam - Docker Backend" >nul 2>&1
-netsh advfirewall firewall add rule name="UAI Exam - Docker Backend" dir=in action=allow program="C:\Program Files\Docker\Docker\resources\com.docker.backend.exe" >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor - Docker Backend" >nul 2>&1
+netsh advfirewall firewall add rule name="ExamProctor - Docker Backend" dir=in action=allow program="C:\Program Files\Docker\Docker\resources\com.docker.backend.exe" >nul 2>&1
 echo.
 
 :: -----------------------------------------------------------------------------
@@ -256,32 +258,32 @@ if errorlevel 1 (
 )
 
 echo.
-echo [INFO] Waiting for uai-exam-server health check...
+echo [INFO] Waiting for exam-server health check...
 set /a HEALTH_WAIT=0
 :wait_health
 if %HEALTH_WAIT% geq 90 (
-    echo [WARNING] Server health check timed out after 90s. Check: docker logs uai-exam-server
+    echo [WARNING] Server health check timed out after 90s. Check: docker logs exam-server
     goto :after_health
 )
-docker ps --filter "name=uai-exam-server" --filter "health=healthy" --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
+docker ps --filter "name=exam-server" --filter "health=healthy" --format "{{.Names}}" | findstr "exam-server" >nul 2>&1
 if errorlevel 1 (
     set /a HEALTH_WAIT+=2
     timeout /t 2 /nobreak >nul
     goto :wait_health
 )
-echo [OK] uai-exam-server is healthy!
+echo [OK] exam-server is healthy!
 
 :after_health
 echo.
-echo [INFO] Verifying GPU visibility inside uai-exam-server container...
-docker exec uai-exam-server nvidia-smi
+echo [INFO] Verifying GPU visibility inside exam-server container...
+docker exec exam-server nvidia-smi
 if errorlevel 1 (
     echo [WARNING] Container started, but nvidia-smi inside container returned an error.
     echo           Ensure Docker Desktop GPU / WSL2 integration is enabled, NVIDIA drivers are up to date, and restart Docker Desktop.
 ) else (
     echo [OK] GPU passthrough confirmed via nvidia-smi!
-    echo [INFO] Verifying PyTorch CUDA inside uai-exam-server...
-    docker exec uai-exam-server python -c "import torch; print('PyTorch:', torch.__version__, 'CUDA available:', torch.cuda.is_available(), 'Device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'N/A')"
+    echo [INFO] Verifying PyTorch CUDA inside exam-server...
+    docker exec exam-server python -c "import torch; print('PyTorch:', torch.__version__, 'CUDA available:', torch.cuda.is_available(), 'Device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'N/A')"
 )
 
 set "LAN_IP="

@@ -762,3 +762,31 @@ Completed every remaining optional UI item, cleaned obsolete batch scripts, upda
   - **Docker Linux `pytest -q`:** **`716 passed, 38 skipped, 0 failed`** (`237.00s`).
   - **Windows Host `pytest -q`:** **`744 passed, 10 skipped, 0 failed`** (`312.15s`).
   - **Docker Live Comprehensive & Runtime Suites:** **`17 passed, 0 failed`** (`78.11s`).
+
+---
+
+## 29. CI/CD Pipeline Fix, Container Rename, Branding Neutralization & Restoration Hardening (2026-12-05)
+
+- **CI/CD Pipeline Fix (`docker-compose.yml`, `.github/workflows/ci.yml`):**
+  - Updated `docker-compose.yml` `env_file` from required `.env` to `{ path: .env, required: false }` so `docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet` succeeds cleanly in fresh CI runners where `.env` is absent/gitignored.
+  - Updated `.github/workflows/ci.yml` launcher verification check (`curl ... /api/kiosk/launcher.bat | grep -q "SECURE STUDENT KIOSK LAUNCHER"`).
+- **Removed `.toUpperCase()` from `short_name`:**
+  - Removed forced `.toUpperCase()` transformations on branding `short_name` in `SettingsPage.jsx`, `ExamLogo.jsx`, `UnlockPortal.jsx`, `StudentLoginModal.jsx`, and `SlotFormModal.jsx` so any casing configured by the administrator is preserved verbatim.
+  - Added `test_branding_short_name_dynamic` mixed-case verification and `test_frontend_short_name_preserves_admin_casing` in `tests/test_in_person_unlock.py`.
+- **Docker Container Rename & Removal of Hardcoded Institution Defaults:**
+  - Renamed Compose stack (`examproctor`) and container names across `docker-compose.yml`, `docker-compose.gpu.yml`, `.github/workflows/docker-publish.yml`, `SETUP_GPU_DOCKER.bat`, `quick_deploy.bat`, `pre_exam_check.bat`, `open_server_firewall.bat`, `clear_database.bat`, `cleanup_old_data.bat`, `stop_server.bat`, `stop_server.sh`, `scripts/backup_exam_data.py`, `README.md`, and `tests/conftest.py`:
+    - `uai-exam-server` -> `exam-server`
+    - `uai-exam-mysql` -> `exam-mysql`
+    - `uai-exam-postgres` -> `exam-postgres`
+  - Removed hardcoded institution branding/emails/names from defaults across `.env.example`, `backend/config.py`, `backend/main.py`, `backend/exam_service.py`, `backend/evidence_packager.py`, `backend/*.py` headers, `Dockerfile`, `docker-entrypoint.sh`, `supabase_schema.sql`, `client_agent/proctor_agent.py`, `launch_exam_kiosk.bat`, `launch_exam_kiosk.sh`, `restore_workstation.sh`, `RESTORE_STUDENT_LAPTOP.bat`, `unlock.ps1`, and `scripts/package_kiosk_releases.py` (while retaining backward-compatible cleanup of legacy `UAI Exam*` / `uai-exam-*` artifacts/rules).
+- **Hardened `RESTORE_STUDENT_LAPTOP.bat` & Rebuilt Binaries/Archives:**
+  - Added `Policies\Explorer` `NoLogoff`/`NoClose` and `Policies\System` `NoLogoff`/`HideFastUserSwitching` cleanup to Step 1 & Step 5/7, `VideoCaptureAllowed`/`AudioCaptureAllowed` cleanup to Step 4, `orig_touchpad_hklm.reg` + per-SID snapshot imports across both `ExamProctor` and `UAIExam` state directories before `ExamKernUnlock`, dual secondary blanker destruction (`ExamProctor - Secondary Display Disabled` + legacy `UAI Exam - Secondary Display Disabled`), and scoped firewall rule cleanup (`^(ExamProctor|UAI Exam) - (HTTP|HTTPS|Dev Port|WebSocket)`) that avoids removing server firewall rules.
+  - Added `test_restore_student_laptop_bat_complete_parity` in `tests/test_kiosk_restoration_guarantee.py`.
+  - Rebuilt `client_agent/dist/exam_proctor_agent.exe` (`7,707,145` bytes), regenerated `release-assets/` ZIPs/SHA256SUMS (`UAI_Exam_Kiosk_Windows.zip` `7,536,625` bytes), and updated `C:\Users\venka\OneDrive - Universal Ai University\UAI_Exam_Lab_Desktop_Windows.zip` (`7,536,135` bytes).
+- **Observed Final Parallel Verification:**
+  - `oxlint`: **`0 warnings, 0 errors`** (`69` files); `npm test` + `vite build` (`3,264` modules); `python tests/validate_frontend_and_system.py`: `PASSED`.
+  - Docker containers (`exam-server`, `exam-mysql`, `exam-postgres`): all **`Up (healthy)`**; `GET http://localhost:8080/api/health` returned `HTTP 200`.
+  - **Docker Linux `pytest -q`:** **`718 passed, 38 skipped, 0 failed`** (`212.08s`).
+  - **Windows Host `pytest -q`:** **`746 passed, 10 skipped, 0 failed`** (`296.50s`).
+  - **Docker Live Comprehensive & Runtime Suites:** **`17 passed, 0 failed`** (`76.31s`).
+

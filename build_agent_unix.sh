@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# UAI LAB EXAMINATIONS - OPTIONAL single-file agent builder for macOS / Linux
+# EXAMPROCTOR - OPTIONAL single-file agent builder for macOS / Linux
 # The launcher works with plain Python 3.8+ (no build needed). Use this only to
 # ship a self-contained binary: build ON the target OS and CPU architecture
 # (PyInstaller cannot cross-compile). Output: client_agent/dist/exam_proctor_agent_<os>_<arch>

@@ -33,24 +33,24 @@ def main():
     
     # Backup SQLite
     print("[1/4] Backing up SQLite...")
-    ok, _ = run(["docker", "cp", "uai-exam-server:/app/data/local_exam_store_v7.sqlite3", str(backup_dir / "exam_data.sqlite3")], check=False)
+    ok, _ = run(["docker", "cp", "exam-server:/app/data/local_exam_store_v7.sqlite3", str(backup_dir / "exam_data.sqlite3")], check=False)
     if not ok:
         print("WARNING: SQLite backup failed (container may not be running)")
         backup_success = False
     
     # Backup exam data
     print("[2/4] Backing up exam files...")
-    ok, _ = run(["docker", "cp", "uai-exam-server:/app/data", str(backup_dir / "data")], check=False)
+    ok, _ = run(["docker", "cp", "exam-server:/app/data", str(backup_dir / "data")], check=False)
     if not ok:
         print("WARNING: Exam data backup failed")
         backup_success = False
     
     # Backup MySQL
     print("[3/4] Backing up MySQL...")
-    ok_pw, mysql_pw = run(["docker", "exec", "uai-exam-mysql", "printenv", "MYSQL_ROOT_PASSWORD"], check=False)
+    ok_pw, mysql_pw = run(["docker", "exec", "exam-mysql", "printenv", "MYSQL_ROOT_PASSWORD"], check=False)
     if ok_pw and mysql_pw.strip():
         ok_ms, _ = run(
-            ["docker", "exec", "-e", f"MYSQL_PWD={mysql_pw.strip()}", "uai-exam-mysql", "mysqldump", "-u", "root", "--all-databases"],
+            ["docker", "exec", "-e", f"MYSQL_PWD={mysql_pw.strip()}", "exam-mysql", "mysqldump", "-u", "root", "--all-databases"],
             check=False,
             stdout_file=str(backup_dir / "mysql_backup.sql"),
         )
@@ -63,13 +63,13 @@ def main():
     
     # Backup PostgreSQL
     print("[4/4] Backing up PostgreSQL...")
-    ok_pgu, pg_user = run(["docker", "exec", "uai-exam-postgres", "printenv", "POSTGRES_USER"], check=False)
-    ok_pgp, pg_pw = run(["docker", "exec", "uai-exam-postgres", "printenv", "POSTGRES_PASSWORD"], check=False)
+    ok_pgu, pg_user = run(["docker", "exec", "exam-postgres", "printenv", "POSTGRES_USER"], check=False)
+    ok_pgp, pg_pw = run(["docker", "exec", "exam-postgres", "printenv", "POSTGRES_PASSWORD"], check=False)
     pg_user_val = (pg_user or "").strip() or "examadmin"
     pg_cmd = ["docker", "exec"]
     if ok_pgp and pg_pw.strip():
         pg_cmd.extend(["-e", f"PGPASSWORD={pg_pw.strip()}"])
-    pg_cmd.extend(["uai-exam-postgres", "pg_dumpall", "-U", pg_user_val])
+    pg_cmd.extend(["exam-postgres", "pg_dumpall", "-U", pg_user_val])
     ok_pg, _ = run(
         pg_cmd,
         check=False,

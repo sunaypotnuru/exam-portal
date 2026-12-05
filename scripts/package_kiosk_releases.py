@@ -29,7 +29,7 @@ CLIENT_AGENT_DIR = PROJECT_ROOT / "client_agent"
 
 
 WINDOWS_README = """==========================================================
-   UAI LAB EXAMINATIONS - SECURE KIOSK WORKSTATION LAUNCHER
+   EXAMPROCTOR - SECURE KIOSK WORKSTATION LAUNCHER
    PLATFORM: WINDOWS 10 / 11
 ==========================================================
 
@@ -63,14 +63,14 @@ AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
 """
 
 LINUX_README = """==========================================================
-   UAI LAB EXAMINATIONS - SECURE KIOSK WORKSTATION LAUNCHER
+   EXAMPROCTOR - SECURE KIOSK WORKSTATION LAUNCHER
    PLATFORM: LINUX (X11 / WAYLAND)
 ==========================================================
 
 QUICK START INSTRUCTIONS:
 1. Extract this entire zip file:
-   unzip UAI_Exam_Kiosk_Linux.zip -d uai_exam
-   cd uai_exam
+   unzip UAI_Exam_Kiosk_Linux.zip -d exam_kiosk
+   cd exam_kiosk
 2. Make sure execution permissions are set:
    chmod +x launch_exam_kiosk.sh restore_workstation.sh
 3. Run the launcher:
@@ -92,7 +92,7 @@ AFTER EXAM SUBMISSION / EMERGENCY RESTORE:
 """
 
 MACOS_README = """==========================================================
-   UAI LAB EXAMINATIONS - SECURE KIOSK WORKSTATION LAUNCHER
+   EXAMPROCTOR - SECURE KIOSK WORKSTATION LAUNCHER
    PLATFORM: macOS 12–26 (INTEL & APPLE SILICON M1–M4, UNIVERSAL2)
 ==========================================================
 

@@ -4,7 +4,7 @@ against an isolated SQLite database and a temporary data directory, so it
 never touches the production Supabase project.
 
     cd backend && python -m pytest ../tests -q
-    # inside docker:  docker exec -it uai-exam-server python -m pytest /app/tests -q
+    # inside docker:  docker exec -it exam-server python -m pytest /app/tests -q
 """
 
 import os

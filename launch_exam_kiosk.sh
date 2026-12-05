@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# UAI LAB EXAMINATIONS - SECURE STUDENT KIOSK LAUNCHER for macOS and Linux (v1.0)
+# EXAMPROCTOR - SECURE STUDENT KIOSK LAUNCHER for macOS and Linux (v1.0)
 # -----------------------------------------------------------------------------
 # macOS : double-click UAI_Exam_Kiosk_<roll>.command  (or: bash ./UAI_Exam_Kiosk_<roll>.command)
 # Linux : bash ./UAI_Exam_Kiosk_<roll>.sh

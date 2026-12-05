@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — POLYGLOT EXECUTION SANDBOX
+EXAMPROCTOR — POLYGLOT EXECUTION SANDBOX
 ===============================================================================
 Runs candidate code for 14 language targets:
 

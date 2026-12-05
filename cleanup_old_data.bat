@@ -1,11 +1,11 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title UAI System Cleanup - Old Data Archival
+title ExamProctor System Cleanup - Old Data Archival
 cd /d "%~dp0"
 color 0e
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS - SYSTEM CLEANUP AND DATA ARCHIVAL
+echo   EXAMPROCTOR - SYSTEM CLEANUP AND DATA ARCHIVAL
 echo ===============================================================================
 echo.
 echo   ⚠️  WARNING: This script will clean up old data and archive evidence files.
@@ -90,7 +90,7 @@ if "%DOCKER_AVAILABLE%"=="YES" (
     if not exist "logs" mkdir "logs"
     
     :: Backup logs for main containers
-    for %%C in (uai-exam-server uai-exam-postgres uai-exam-mysql) do (
+    for %%C in (exam-server exam-postgres exam-mysql) do (
         docker logs %%C > "logs\%%C_%STAMP%.log" 2>&1
         if exist "logs\%%C_%STAMP%.log" (
             echo   [INFO] Backed up %%C logs
@@ -106,7 +106,7 @@ if "%DOCKER_AVAILABLE%"=="YES" (
 :: Step 4: Vacuum SQLite database
 if "%DOCKER_AVAILABLE%"=="YES" (
     echo [4/6] Vacuuming SQLite database ^(optimize and reclaim space^)...
-    docker exec uai-exam-server sqlite3 /app/data/local_exam_store_v7.sqlite3 "VACUUM;" 2>nul
+    docker exec exam-server sqlite3 /app/data/local_exam_store_v7.sqlite3 "VACUUM;" 2>nul
     if not errorlevel 1 (
         echo   [SUCCESS] Database vacuumed successfully
     ) else (

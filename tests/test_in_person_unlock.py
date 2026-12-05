@@ -115,13 +115,37 @@ def test_restore_scripts_download(client):
 def test_branding_short_name_dynamic():
     from exam_service import service
 
-    actor = {"email": "admin@uai.edu", "role": "SUPER_ADMIN"}
-    service.update_branding({"short_name": "UAI"}, actor)
-    b = service.get_branding()
-    assert b.get("short_name") == "UAI"
+    actor = {"email": "admin@institution.edu", "role": "SUPER_ADMIN"}
+    orig = service.get_branding()
+    try:
+        service.update_branding({"short_name": "EXAM"}, actor)
+        b = service.get_branding()
+        assert b.get("short_name") == "EXAM"
 
-    service.update_branding({"short_name": "TESTLAB"}, actor)
-    b2 = service.get_branding()
-    assert b2.get("short_name") == "TESTLAB"
+        service.update_branding({"short_name": "TESTLAB"}, actor)
+        b2 = service.get_branding()
+        assert b2.get("short_name") == "TESTLAB"
 
-    service.update_branding({"short_name": "UAI"}, actor)
+        # Mixed/lowercase short_name must be preserved verbatim (no forced uppercase)
+        service.update_branding({"short_name": "MyUni"}, actor)
+        b3 = service.get_branding()
+        assert b3.get("short_name") == "MyUni"
+    finally:
+        service.update_branding(orig, actor)
+
+
+def test_frontend_short_name_preserves_admin_casing():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    for rel in (
+        "frontend/src/components/Faculty/pages/SettingsPage.jsx",
+        "frontend/src/components/Common/ExamLogo.jsx",
+        "frontend/src/components/Student/UnlockPortal.jsx",
+        "frontend/src/components/Student/StudentLoginModal.jsx",
+        "frontend/src/components/Faculty/SlotFormModal.jsx",
+    ):
+        src = (root / rel).read_text(encoding="utf-8")
+        for line in src.splitlines():
+            if "short_name" in line:
+                assert ".toUpperCase()" not in line, f"{rel} still uppercases short_name: {line}"

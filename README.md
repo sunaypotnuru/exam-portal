@@ -7,7 +7,7 @@
 
 ## 1. Project Overview
 
-**UAI ExamProctor** is a Bring-Your-Own-Device (BYOD) university examination platform designed for proctored programming, database, and objective assessments. It combines an isolated multi-language execution backend, native workstation lockdown agents for all three desktop operating systems, live invigilator telemetry, and automated reversible workstation restoration.
+**ExamProctor** is a Bring-Your-Own-Device (BYOD) university examination platform designed for proctored programming, database, and objective assessments. It combines an isolated multi-language execution backend, native workstation lockdown agents for all three desktop operating systems, live invigilator telemetry, and automated reversible workstation restoration.
 
 ### Core Capabilities
 
@@ -57,8 +57,8 @@ Student Laptop (Google Chrome Kiosk + OS Watchdog Agent)
    └── Linux:   exam_proctor_agent_linux (or Python fallback) + launch_exam_kiosk.sh / restore_workstation.sh
          │
          ▼ HTTP/WebSocket (HOST_PORT default: 8080 -> Container Port: 8000)
-Docker Compose Stack (uai-exam)
-   ├── uai-exam-server (FastAPI + React dist + Polyglot Sandbox w/ CAP_NET_ADMIN iptables isolation)
+Docker Compose Stack (examproctor)
+   ├── exam-server     (FastAPI + React dist + Polyglot Sandbox w/ CAP_NET_ADMIN iptables isolation)
    ├── exam-mysql      (MariaDB 11.4 LTS, internal only — port 3306)
    └── exam-postgres   (PostgreSQL 16 Alpine, internal only — port 5432, default DB: examlab)
 ```

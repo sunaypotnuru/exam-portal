@@ -1,4 +1,4 @@
-# UAI Lab Examinations — React Frontend
+# ExamProctor — React Frontend
 
 Single-page Vite + React application bundled locally with Monaco Editor, xterm.js, and Lucide icons (zero external CDN requirements on exam LANs).
 

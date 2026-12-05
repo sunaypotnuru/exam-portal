@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions
-title UAI Lab Examinations - Stop Docker servers
+title ExamProctor - Stop Docker Servers
 cd /d "%~dp0"
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS - STOPPING DOCKER CONTAINERS
+echo   EXAMPROCTOR - STOPPING DOCKER CONTAINERS
 echo ===============================================================================
 
 set "COMPOSE_CMD=docker compose"
@@ -14,14 +14,14 @@ if errorlevel 1 (
     if not errorlevel 1 set "COMPOSE_CMD=docker-compose"
 )
 
-echo [1/2] Stopping container stack (uai-exam-server, exam-mysql, exam-postgres, uai-exam-caddy)...
+echo [1/2] Stopping container stack (exam-server, exam-mysql, exam-postgres, exam-caddy)...
 if exist "docker-compose.https.yml" (
     %COMPOSE_CMD% -f docker-compose.yml -f docker-compose.https.yml down >nul 2>&1
 )
 %COMPOSE_CMD% down
 
 echo [2/2] Ensuring all exam container processes are terminated...
-docker rm -f uai-exam-server uai-exam-mysql uai-exam-postgres uai-exam-caddy exam-mysql exam-postgres >nul 2>&1
+docker rm -f exam-server exam-mysql exam-postgres exam-caddy uai-exam-server uai-exam-mysql uai-exam-postgres uai-exam-caddy >nul 2>&1
 
 echo.
 echo ===============================================================================

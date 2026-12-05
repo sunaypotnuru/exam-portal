@@ -1,15 +1,15 @@
 @echo off
 :: =============================================================================
-:: UAI Lab Examinations - Open Server Firewall (Run on Admin/Server Laptop)
+:: ExamProctor - Open Server Firewall (Run on Admin/Server Laptop)
 :: =============================================================================
 :: This allows student laptops to connect to your exam server
 :: =============================================================================
 
-title UAI Exam - Open Server Firewall
+title ExamProctor - Open Server Firewall
 color 0b
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS - OPEN SERVER FIREWALL
+echo   EXAMPROCTOR - OPEN SERVER FIREWALL
 echo ===============================================================================
 echo.
 echo This will allow student laptops to connect to your exam server.
@@ -37,6 +37,7 @@ netsh advfirewall firewall delete rule name="UAI Exam HTTP Redirect" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam - HTTPS Redirect" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam Server (Port 8000)" >nul 2>&1
 netsh advfirewall firewall delete rule name="UAI Exam Server - HTTP" >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor Server - HTTP" >nul 2>&1
 
 set "EXAM_PORT=8080"
 if exist "%~dp0.env" (
@@ -48,7 +49,7 @@ powershell -NoProfile -Command "if ($env:EXAM_PORT -match '^\d+$' -and [int]$env
 if %errorLevel% neq 0 set "EXAM_PORT=8080"
 
 :: Allow inbound TCP port %EXAM_PORT% (HTTP exam server)
-netsh advfirewall firewall add rule name="UAI Exam Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
+netsh advfirewall firewall add rule name="ExamProctor Server - HTTP" dir=in action=allow protocol=TCP localport=%EXAM_PORT% >nul 2>&1
 if %errorLevel% equ 0 (
     echo [SUCCESS] Port %EXAM_PORT% ^(HTTP^) - Incoming connections allowed
 ) else (
@@ -57,7 +58,8 @@ if %errorLevel% equ 0 (
 
 :: Allow Docker backend through firewall
 netsh advfirewall firewall delete rule name="UAI Exam - Docker Backend" >nul 2>&1
-netsh advfirewall firewall add rule name="UAI Exam - Docker Backend" dir=in action=allow program="C:\Program Files\Docker\Docker\resources\com.docker.backend.exe" >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor - Docker Backend" >nul 2>&1
+netsh advfirewall firewall add rule name="ExamProctor - Docker Backend" dir=in action=allow program="C:\Program Files\Docker\Docker\resources\com.docker.backend.exe" >nul 2>&1
 if %errorLevel% equ 0 (
     echo [SUCCESS] Docker backend - Allowed through firewall
 ) else (
@@ -66,8 +68,9 @@ if %errorLevel% equ 0 (
 
 :: Allow Python (if running outside Docker)
 netsh advfirewall firewall delete rule name="UAI Exam - Python" >nul 2>&1
+netsh advfirewall firewall delete rule name="ExamProctor - Python" >nul 2>&1
 for /f "usebackq delims=" %%P in (`where python 2^>nul`) do (
-    netsh advfirewall firewall add rule name="UAI Exam - Python" dir=in action=allow program="%%P" >nul 2>&1
+    netsh advfirewall firewall add rule name="ExamProctor - Python" dir=in action=allow program="%%P" >nul 2>&1
     goto :py_fw_done
 )
 :py_fw_done

@@ -1,6 +1,6 @@
 """
 ===============================================================================
-UAI LAB EXAMINATIONS — DATA ACCESS LAYER
+EXAMPROCTOR — DATA ACCESS LAYER
 ===============================================================================
 One small repository API implemented twice:
 

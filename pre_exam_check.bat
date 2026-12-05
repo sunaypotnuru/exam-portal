@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-title UAI Pre-Exam Readiness Check
+title ExamProctor Pre-Exam Readiness Check
 cd /d "%~dp0"
 color 0b
 
@@ -12,7 +12,7 @@ if not defined LOG_STAMP set "LOG_STAMP=check"
 set "LOG_FILE=logs\pre_exam_check_%LOG_STAMP%.log"
 
 echo ===============================================================================
-echo   UAI LAB EXAMINATIONS - PRE-EXAM READINESS CHECK
+echo   EXAMPROCTOR - PRE-EXAM READINESS CHECK
 echo ===============================================================================
 echo   Running comprehensive system checks before exam starts...
 echo   Log file: %LOG_FILE%
@@ -21,7 +21,7 @@ echo.
 
 :: Log header
 echo =============================================================================== > "%LOG_FILE%"
-echo   UAI LAB EXAMINATIONS - PRE-EXAM READINESS CHECK >> "%LOG_FILE%"
+echo   EXAMPROCTOR - PRE-EXAM READINESS CHECK >> "%LOG_FILE%"
 echo   Date: %DATE% %TIME% >> "%LOG_FILE%"
 echo =============================================================================== >> "%LOG_FILE%"
 echo. >> "%LOG_FILE%"
@@ -34,13 +34,13 @@ set "TOTAL_CHECKS=10"
 :: Check 1: Docker containers running
 echo [CHECK 1/%TOTAL_CHECKS%] Docker containers status...
 echo [CHECK 1/%TOTAL_CHECKS%] Docker containers status... >> "%LOG_FILE%"
-docker ps --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
+docker ps --format "{{.Names}}" | findstr "exam-server" >nul 2>&1
 if errorlevel 1 (
-    echo   [FAIL] ❌ uai-exam-server container is not running!
-    echo   [FAIL] uai-exam-server container is not running! >> "%LOG_FILE%"
+    echo   [FAIL] ❌ exam-server container is not running!
+    echo   [FAIL] exam-server container is not running! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
-    docker ps --format "{{.Names}} {{.Status}}" | findstr "uai-exam-server.*healthy" >nul 2>&1
+    docker ps --format "{{.Names}} {{.Status}}" | findstr "exam-server.*healthy" >nul 2>&1
     if errorlevel 1 (
         echo   [WARN] ⚠️  Container running but not healthy
         echo   [WARN] Container running but not healthy >> "%LOG_FILE%"
@@ -55,13 +55,13 @@ if errorlevel 1 (
 :: Check 2: Database containers
 echo [CHECK 2/%TOTAL_CHECKS%] Database containers...
 echo [CHECK 2/%TOTAL_CHECKS%] Database containers... >> "%LOG_FILE%"
-docker ps --format "{{.Names}}" | findstr "uai-exam-postgres" >nul 2>&1
+docker ps --format "{{.Names}}" | findstr "exam-postgres" >nul 2>&1
 if errorlevel 1 (
     echo   [FAIL] ❌ PostgreSQL container not running!
     echo   [FAIL] PostgreSQL container not running! >> "%LOG_FILE%"
     set /a ERRORS+=1
 ) else (
-    docker ps --format "{{.Names}}" | findstr "uai-exam-mysql" >nul 2>&1
+    docker ps --format "{{.Names}}" | findstr "exam-mysql" >nul 2>&1
     if errorlevel 1 (
         echo   [WARN] ⚠️  MySQL container not running
         echo   [WARN] MySQL container not running >> "%LOG_FILE%"
@@ -97,9 +97,9 @@ if errorlevel 1 (
 :: Check 4: Windows Firewall rules
 echo [CHECK 4/%TOTAL_CHECKS%] Windows Firewall configuration...
 echo [CHECK 4/%TOTAL_CHECKS%] Windows Firewall configuration... >> "%LOG_FILE%"
-netsh advfirewall firewall show rule name="UAI Exam Server - HTTP" >nul 2>&1
+netsh advfirewall firewall show rule name="ExamProctor Server - HTTP" >nul 2>&1 || netsh advfirewall firewall show rule name="UAI Exam Server - HTTP" >nul 2>&1
 if errorlevel 1 (
-    netsh advfirewall firewall show rule name="UAI Exam Server (Port %EXAM_PORT%)" >nul 2>&1
+    netsh advfirewall firewall show rule name="ExamProctor Server (Port %EXAM_PORT%)" >nul 2>&1 || netsh advfirewall firewall show rule name="UAI Exam Server (Port %EXAM_PORT%)" >nul 2>&1
     if errorlevel 1 (
         echo   [FAIL] ❌ Port %EXAM_PORT% firewall rule not configured!
         echo   [FAIL] Port %EXAM_PORT% firewall rule not configured! >> "%LOG_FILE%"
@@ -186,14 +186,14 @@ if exist "client_agent\dist\exam_proctor_agent.exe" (
 :: Check 10: Recent Docker logs for errors
 echo [CHECK 10/%TOTAL_CHECKS%] Recent system logs...
 echo [CHECK 10/%TOTAL_CHECKS%] Recent system logs... >> "%LOG_FILE%"
-docker logs uai-exam-server --tail 30 2>&1 | findstr /C:" ERROR " /C:"CRITICAL" /C:"Traceback" >nul 2>&1
+docker logs exam-server --tail 30 2>&1 | findstr /C:" ERROR " /C:"CRITICAL" /C:"Traceback" >nul 2>&1
 if not errorlevel 1 (
     echo   [WARN] ⚠️  Recent errors found in logs
     echo   [WARN] Recent errors found in logs >> "%LOG_FILE%"
-    echo         Review logs: docker logs uai-exam-server
+    echo         Review logs: docker logs exam-server
     set /a WARNINGS+=1
 ) else (
-    docker ps --format "{{.Names}}" | findstr "uai-exam-server" >nul 2>&1
+    docker ps --format "{{.Names}}" | findstr "exam-server" >nul 2>&1
     if errorlevel 1 (
         echo   [INFO] ℹ️  Server not running - no logs to check
         echo   [INFO] Server not running - no logs to check >> "%LOG_FILE%"

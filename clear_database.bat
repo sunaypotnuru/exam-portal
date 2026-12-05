@@ -1,11 +1,11 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title UAI Lab Examinations - Complete Database Reset
+title ExamProctor - Complete Database Reset
 color 0c
 cd /d "%~dp0"
 
 echo ===============================================================================
-echo     UAI LAB EXAMINATIONS - COMPLETE DATABASE PURGE ^& RESET
+echo     EXAMPROCTOR - COMPLETE DATABASE PURGE ^& RESET
 echo ===============================================================================
 echo.
 echo   WARNING: This script will completely clear all exam data from the database!
@@ -67,7 +67,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "'if not admins_after:'," ^
     "'    repo.insert(\"faculty_users\", [admin])'," ^
     "'print(\"[SUCCESS] Database completely cleared! Preserved SUPER_ADMIN:\", admin.get(\"email\"))'" ^
-    "); $py = ($pyLines -join \"`n\"); $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($py)); docker exec -e PYTHONPATH=/app/backend uai-exam-server python3 -c \"import base64; exec(base64.b64decode('$b64').decode())\""
+    "); $py = ($pyLines -join \"`n\"); $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($py)); docker exec -e PYTHONPATH=/app/backend exam-server python3 -c \"import base64; exec(base64.b64decode('$b64').decode())\""
 
 echo.
 if /i not "%~1"=="--force" pause

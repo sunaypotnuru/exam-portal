@@ -1,5 +1,5 @@
 """
-Automatic visualization capture and network lockdown hook for UAI Exam Python Sandbox.
+Automatic visualization capture and network lockdown hook for ExamProctor Python Sandbox.
 Enforces defense-in-depth network isolation to block external socket connections and DNS lookups.
 Enables headless automatic figure saving for Matplotlib, Seaborn, and Pandas plotting.
 

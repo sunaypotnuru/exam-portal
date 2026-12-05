@@ -1,18 +1,18 @@
 @echo off
 setlocal EnableExtensions
-title UAI Lab Examinations - Build Security Agent Executable
+title ExamProctor - Build Security Agent Executable
 color 0a
 cd /d "%~dp0"
 
 :: =============================================================================
-:: UAI LAB EXAMINATIONS - STANDALONE AGENT BUILDER (v1.0)
+:: EXAMPROCTOR - STANDALONE AGENT BUILDER (v1.0)
 :: -----------------------------------------------------------------------------
 :: Compiles client_agent\proctor_agent.py into a self-contained, dependency-free
 :: Windows PE executable: client_agent\dist\exam_proctor_agent.exe
 :: =============================================================================
 
 echo ===============================================================================
-echo     UAI LAB EXAMINATIONS - SECURITY AGENT EXECUTABLE BUILDER
+echo     EXAMPROCTOR - SECURITY AGENT EXECUTABLE BUILDER
 echo ===============================================================================
 echo.
 

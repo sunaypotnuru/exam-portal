@@ -23,7 +23,7 @@ export default class ErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     this.setState({ errorInfo });
     // Log error to console for diagnostics
-    console.error('[UAI Exam Error Boundary Caught Exception]:', error, errorInfo);
+    console.error('[ExamProctor Error Boundary Caught Exception]:', error, errorInfo);
 
     // If chunk load failure detected, auto-reload immediately to bust cache
     const isChunkError =

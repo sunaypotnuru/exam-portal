@@ -331,7 +331,7 @@ jobs:
 
           echo "[3/5] Verifying kiosk script downloads..."
           curl -fs http://localhost:8000/api/kiosk/launcher.sh | grep -q "SECURE STUDENT KIOSK LAUNCHER"
-          curl -fs http://localhost:8000/api/kiosk/launcher.bat | grep -q "UAI LAB EXAMINATIONS"
+          curl -fs http://localhost:8000/api/kiosk/launcher.bat | grep -q "SECURE STUDENT KIOSK LAUNCHER"
 
           echo "[4/5] Verifying frontend static distribution..."
           curl -fs http://localhost:8000/ | grep -qi "html"
