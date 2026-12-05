@@ -23,6 +23,7 @@ export function BrandingProvider({ children }) {
           const next = { ...prev, ...data };
           try {
             localStorage.setItem('uai_branding', JSON.stringify(next));
+            localStorage.setItem('uai_branding_ts', String(Date.now()));
           } catch {
             /* ignore */
           }
@@ -36,6 +37,15 @@ export function BrandingProvider({ children }) {
 
   useEffect(() => {
     let ignore = false;
+    try {
+      const lastTs = Number(localStorage.getItem('uai_branding_ts') || 0);
+      const hasCached = !!localStorage.getItem('uai_branding');
+      if (hasCached && lastTs && (Date.now() - lastTs) < 60000) {
+        return undefined;
+      }
+    } catch {
+      /* ignore */
+    }
     const myGen = genRef.current;
     publicApi.branding().then((data) => {
       if (!ignore && myGen === genRef.current && data && typeof data === 'object') {
@@ -43,6 +53,7 @@ export function BrandingProvider({ children }) {
           const next = { ...prev, ...data };
           try {
             localStorage.setItem('uai_branding', JSON.stringify(next));
+            localStorage.setItem('uai_branding_ts', String(Date.now()));
           } catch {
             /* ignore */
           }
@@ -63,15 +74,18 @@ export function BrandingProvider({ children }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const iconEl = document.querySelector('link[rel="icon"]');
-    if (!iconEl) return;
     const logo = (branding?.logo_url || '').trim();
+    let iconEl = document.querySelector('link[rel="icon"]');
     if (logo) {
+      if (!iconEl) {
+        iconEl = document.createElement('link');
+        iconEl.setAttribute('rel', 'icon');
+        document.head.appendChild(iconEl);
+      }
       iconEl.setAttribute('href', logo);
       iconEl.removeAttribute('type');
-    } else {
-      iconEl.setAttribute('href', '/favicon.svg');
-      iconEl.setAttribute('type', 'image/svg+xml');
+    } else if (iconEl) {
+      iconEl.remove();
     }
   }, [branding?.logo_url]);
 
@@ -81,6 +95,7 @@ export function BrandingProvider({ children }) {
       const updated = { ...prev, ...newValues };
       try {
         localStorage.setItem('uai_branding', JSON.stringify(updated));
+        localStorage.setItem('uai_branding_ts', String(Date.now()));
       } catch {
         /* ignore */
       }

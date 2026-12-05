@@ -14,7 +14,7 @@ const FILTERS = [['ALL', 'All slots'], ['LAUNCHED', 'Live'], ['DRAFT', 'Draft'],
 
 export default function SlotsPage({ go, user }) {
   const toast = useToast();
-  const { data, loading, error, reload, setData } = useAsync(() => facultyApi.slots(), [], { interval: 20000 });
+  const { data, loading, error, reload, setData } = useAsync(() => facultyApi.slots(), [], { interval: 30000 });
   const [filter, setFilter] = useState('ALL');
   const [q, setQ] = useState('');
   const [year, setYear] = useState('ALL');
@@ -26,6 +26,7 @@ export default function SlotsPage({ go, user }) {
   const [cloning, setCloning] = useState(false);
 
   const refresh = useThrottled(reload, 600);
+  const bgRefresh = useThrottled(reload, 8000);
   useLiveEvent((m) => {
     if (m.event === 'telemetry' && m.telemetry && m.slot_id) {
       const t = m.telemetry;
@@ -43,8 +44,10 @@ export default function SlotsPage({ go, user }) {
           };
         });
       }
+      bgRefresh();
+      return;
     }
-    if (['slot_changed', 'candidate_changed', 'submission', 'telemetry'].includes(m.event)) refresh();
+    if (['slot_changed', 'candidate_changed', 'submission'].includes(m.event)) refresh();
   });
 
   const isInvigilator = user?.role === 'INVIGILATOR';

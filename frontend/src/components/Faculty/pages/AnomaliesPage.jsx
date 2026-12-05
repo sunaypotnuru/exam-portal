@@ -8,7 +8,7 @@ import { useLiveEvent } from '../../../hooks/useFacultySocket';
 /** Global real-time anomaly radar across every exam slot. */
 export default function AnomaliesPage({ go }) {
   const toast = useToast();
-  const { data, error, loading } = useAsync(() => facultyApi.telemetry({ limit: 1500 }), []);
+  const { data, error, loading } = useAsync(() => facultyApi.telemetry({ limit: 500 }), []);
   const { data: slotsData } = useAsync(() => facultyApi.slots(), []);
   const [liveEvents, setLiveEvents] = useState([]);
   const [lockTarget, setLockTarget] = useState(null);

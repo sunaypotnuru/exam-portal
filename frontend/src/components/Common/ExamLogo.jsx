@@ -1,42 +1,6 @@
-import React, { useId } from 'react';
+import React from 'react';
 import { useBranding } from '../../hooks/useBranding';
 import { DEFAULT_BRANDING } from '../../context/brandingConstants';
-
-function DefaultCrestSvg({ size }) {
-  const gradId = useId();
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      width="100%"
-      height="100%"
-      aria-hidden="true"
-      style={{ display: 'block' }}
-    >
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#1d4ed8" />
-          <stop offset="100%" stopColor="#059669" />
-        </linearGradient>
-      </defs>
-      <rect width="100" height="100" rx={size > 40 ? '20' : '22'} fill={`url(#${gradId})`} />
-      <path
-        d="M50 18 L76 28 V49 C76 66 64.5 78.5 50 84 C35.5 78.5 24 66 24 49 V28 Z"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth="6"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M39 50 L47 58 L63 41"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth="6.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
 
 export default function ExamLogo({ size = 32, showText = true, isLight = null, banner = false, customBranding = null }) {
   const { branding: contextBranding } = useBranding();
@@ -56,13 +20,7 @@ export default function ExamLogo({ size = 32, showText = true, isLight = null, b
   const effectiveLight = !isDarkMode;
 
   if (banner) {
-    if (!logoSrc) {
-      return (
-        <div style={{ width: `${size}px`, height: `${size}px`, display: 'inline-block' }}>
-          <DefaultCrestSvg size={size} />
-        </div>
-      );
-    }
+    if (!logoSrc) return null;
     return (
       <img
         src={logoSrc}
@@ -79,23 +37,23 @@ export default function ExamLogo({ size = 32, showText = true, isLight = null, b
 
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', userSelect: 'none' }}>
-      <div
-        style={{
-          width: `${size}px`,
-          height: `${size}px`,
-          borderRadius: size > 40 ? '12px' : '8px',
-          overflow: 'hidden',
-          backgroundColor: '#ffffff',
-          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-          border: '1.5px solid rgba(226, 232, 240, 0.9)',
-          padding: '2px'
-        }}
-      >
-        {logoSrc ? (
+      {logoSrc && (
+        <div
+          style={{
+            width: `${size}px`,
+            height: `${size}px`,
+            borderRadius: size > 40 ? '12px' : '8px',
+            overflow: 'hidden',
+            backgroundColor: '#ffffff',
+            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+            border: '1.5px solid rgba(226, 232, 240, 0.9)',
+            padding: '2px'
+          }}
+        >
           <img
             src={logoSrc}
             alt={`${institutionName || portalTitle} Logo`}
@@ -106,10 +64,8 @@ export default function ExamLogo({ size = 32, showText = true, isLight = null, b
               display: 'block'
             }}
           />
-        ) : (
-          <DefaultCrestSvg size={size} />
-        )}
-      </div>
+        </div>
+      )}
 
       {showText && (
         <div style={{ display: 'flex', flexDirection: 'column' }}>

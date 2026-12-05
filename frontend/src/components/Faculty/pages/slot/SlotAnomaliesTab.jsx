@@ -7,7 +7,7 @@ import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 
 export default function SlotAnomaliesTab({ slot, go }) {
   const toast = useToast();
-  const { data } = useAsync(() => facultyApi.slotTelemetry(slot.id, { limit: 3000 }), [slot.id]);
+  const { data } = useAsync(() => facultyApi.slotTelemetry(slot.id, { limit: 600 }), [slot.id]);
   const [liveEvents, setLiveEvents] = useState([]);
   const [lockTarget, setLockTarget] = useState(null);
   const [lockReason, setLockReason] = useState('');

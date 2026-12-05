@@ -728,13 +728,37 @@ Completed every remaining optional UI item, cleaned obsolete batch scripts, upda
   - **Windows Host `pytest -q`:** **`744 passed, 10 skipped, 0 failed`** (`294.78s`).
   - **Docker Live Comprehensive & Runtime Suites:** **`17 passed, 0 failed`** (`77.03s`).
 
+---
 
+## 28. Default Logo Asset Removal & Faculty Portal Performance Optimization (2026-12-05)
 
-
-
-
-
-
-
-
-
+- **Default Logo Removal (Zero Code-Bundled Image Assets):**
+  - Removed `DefaultCrestSvg` from `frontend/src/components/Common/ExamLogo.jsx`; only renders the logo `<img>` wrapper when an optional custom `branding.logo_url` is configured (`banner && !logoSrc` returns `null`).
+  - Deleted `frontend/public/favicon.svg` and removed `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />` from `frontend/index.html`.
+  - Updated `frontend/src/context/BrandingContext.jsx` to remove the `/favicon.svg` fallback `<link>` injection and added `uai_branding_ts` (`60s` client `localStorage` cache) so `/api/public/branding` does not block mount on repeat page loads.
+  - Note: If an administrator previously uploaded a custom logo PNG into live Supabase `system_settings`, it remains stored until cleared via **Settings -> Branding & Logo -> Remove Custom Logo**.
+- **Backend & Faculty Portal Latency Optimization:**
+  - `backend/exam_service.py` & `backend/main.py`:
+    - Raised `get_branding()` cache TTL from `5.0s` to `300.0s` (still invalidated immediately in `update_branding()`) and added `Cache-Control: public, max-age=60` on `GET /api/public/branding`.
+    - Added `_slots_overview_cache` (`4.0s` TTL) in `list_slots()` with write-through invalidation on slot/candidate/question-set/telemetry writes.
+    - Added `_qsets_cache` (`30.0s` TTL) in `get_question_sets()`, invalidated on slot/question-set/clone mutations.
+    - Added `_cand_names_cache` (`20.0s` TTL) and replaced the N+1 `for sid in slot_ids:` loop in `service.telemetry()` with a single batch `IN` query (`candidates`, `columns="slot_id,roll_number,full_name,assigned_set"`).
+    - Pruned `candidate_summaries()` `security_telemetry` columns to `roll_number,severity,event_type,timestamp,points` and parallelized `v_candidate_summary` + `telemetry_batch` via `ThreadPoolExecutor(max_workers=2)`.
+    - Parallelized `service.dashboard()`, `_slot_detail()`, and `all_telemetry()` queries via `ThreadPoolExecutor(max_workers=2)`.
+  - Frontend Polling & WebSocket Throttling (`DashboardPage.jsx`, `SlotsPage.jsx`, `SlotDetailPage.jsx`, `MonitorTab.jsx`, `AnomaliesPage.jsx`, `SlotAnomaliesTab.jsx`):
+    - Lengthened background poll intervals (`15s->30s`, `20s->30s`, `30s->45s`, `10s->20s`).
+    - Separated high-frequency WebSocket bursts (`telemetry`, `presence`, `draft_saved`) onto an `8000ms` debounced `bgRefresh` while preserving `600ms`/`700ms` fast refresh for structural mutations (`slot_changed`, `candidate_changed`, `submission`, `submission_removed`).
+    - Reduced initial telemetry fetch limits in `AnomaliesPage.jsx` (`1500 -> 500`) and `SlotAnomaliesTab.jsx` (`3000 -> 600`).
+  - Updated `tests/test_voice_announcer_and_communication.py` to assert default logo removal cleanly against `frontend/dist/index.html` and optional `frontend/index.html`.
+- **Observed Live & Parallel Verification (Post-Final Edit):**
+  - `GET http://localhost:8080/api/health`: `HTTP 200` (`x-request-time: 0.001s`, `"status":"ok","database":"supabase","monitor":"healthy","dropped_events":0`).
+  - `GET http://localhost:8080/api/public/branding`: `HTTP 200`, `0.545s` cold -> `0.024s` warm (`size=30927B`).
+  - Faculty endpoint benchmarks against live Docker server (`http://localhost:8080` after backend/frontend build):
+    - `/api/faculty/slots`: `619.8ms / 487.2ms` -> `15.6ms / 17.9ms`
+    - `/api/faculty/telemetry`: `1,304.1ms / 1,131.0ms` (`limit=1500`, `525,670B`) -> `514.4ms / 416.9ms` (`limit=500`, `288,848B`)
+    - `/api/faculty/slots/slot-356edfed749a4a97`: `711.4ms / 652.2ms` -> `482.9ms / 204.3ms`
+    - `/api/faculty/slots/slot-356edfed749a4a97/telemetry`: `761.4ms / 746.0ms` -> `347.1ms / 349.8ms`
+  - `oxlint`: **`0 warnings and 0 errors`** (`69` files, `105` rules); `python tests/validate_frontend_and_system.py`: `PASSED`.
+  - **Docker Linux `pytest -q`:** **`716 passed, 38 skipped, 0 failed`** (`237.00s`).
+  - **Windows Host `pytest -q`:** **`744 passed, 10 skipped, 0 failed`** (`312.15s`).
+  - **Docker Live Comprehensive & Runtime Suites:** **`17 passed, 0 failed`** (`78.11s`).

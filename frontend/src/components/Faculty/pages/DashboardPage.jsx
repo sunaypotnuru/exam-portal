@@ -6,10 +6,11 @@ import { facultyApi } from '../../../services/api';
 import { useLiveEvent, useLive } from '../../../hooks/useFacultySocket';
 
 export default function DashboardPage({ go, user }) {
-  const dash = useAsync(() => facultyApi.dashboard(), [], { interval: 15000 });
+  const dash = useAsync(() => facultyApi.dashboard(), [], { interval: 30000 });
   const recent = useAsync(() => facultyApi.telemetry({ min_severity: 'MEDIUM', limit: 60 }), []);
   const { feed } = useLive();
   const refresh = useThrottled(dash.reload, 700);
+  const bgRefresh = useThrottled(dash.reload, 8000);
   useLiveEvent((m) => {
     if (m.event === 'telemetry' && m.telemetry) {
       const t = m.telemetry;
@@ -34,10 +35,14 @@ export default function DashboardPage({ go, user }) {
           };
         });
       }
-      refresh();
+      bgRefresh();
       return;
     }
-    if (['slot_changed', 'candidate_changed', 'submission', 'submission_removed', 'presence'].includes(m.event)) {
+    if (m.event === 'presence') {
+      bgRefresh();
+      return;
+    }
+    if (['slot_changed', 'candidate_changed', 'submission', 'submission_removed'].includes(m.event)) {
       refresh();
     }
   });

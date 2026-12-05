@@ -1084,7 +1084,8 @@ def public_languages():
 
 
 @app.get("/api/public/branding")
-def public_branding():
+def public_branding(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=60"
     return service.get_branding()
 
 
@@ -4550,14 +4551,34 @@ def _strip_passwords(slot: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _slot_detail(slot_id: str, include_papers: bool = True) -> Dict[str, Any]:
-    slot = service.require_slot(slot_id)
-    overview = repo.select("v_slot_overview", {"id": slot["id"]}, limit=1)
-    data = dict(overview[0]) if overview else dict(slot)
+    slot = service.get_slot(slot_id, use_cache=True)
+    if not slot:
+        raise ServiceError(404, "Exam slot not found.")
+    sid = slot["id"]
+    cached_ov = None
+    with service._cache_lock:
+        if service._slots_overview_cache and (time.time() - service._slots_overview_cache[0]) < 4.0:
+            cached_ov = next((dict(r) for r in service._slots_overview_cache[1] if r.get("id") == sid), None)
+    if cached_ov is not None and not include_papers:
+        data = cached_ov
+    elif cached_ov is not None:
+        data = cached_ov
+        data["question_sets"] = service.get_question_sets(sid)
+    elif include_papers:
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_ov = pool.submit(repo.select, "v_slot_overview", {"id": sid}, None, 1)
+            f_qs = pool.submit(service.get_question_sets, sid)
+            overview = f_ov.result()
+            qsets = f_qs.result()
+        data = dict(overview[0]) if overview else dict(slot)
+        data["question_sets"] = qsets
+    else:
+        overview = repo.select("v_slot_overview", {"id": sid}, limit=1)
+        data = dict(overview[0]) if overview else dict(slot)
     for k in ("entry_password", "viva_password", "finish_password"):
         data.pop(k, None)
-    if include_papers:
-        data["question_sets"] = service.get_question_sets(slot["id"])
-    else:
+    if not include_papers:
         data.pop("question_sets", None)
     data["set_codes"] = set_codes(slot["num_sets"])
     if data.get("assigned_invigilators") is None:
@@ -5658,15 +5679,22 @@ def all_telemetry(
         raise HTTPException(
             403, "Invigilators do not have access to global system telemetry."
         )
-    slots = {s["id"]: s for s in service.list_slots(user=user)}
-    rows = service.telemetry(
-        None,
-        since=since,
-        min_severity=min_severity,
-        limit=limit,
-        filter_slot_ids=list(slots.keys()) if user.get("role") != "SUPER_ADMIN" else None,
-    )
-    if user.get("role") != "SUPER_ADMIN":
+    if user.get("role") == "SUPER_ADMIN":
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_slots = pool.submit(service.list_slots, user)
+            f_rows = pool.submit(service.telemetry, None, None, limit, since, min_severity, None)
+            slots = {s["id"]: s for s in f_slots.result()}
+            rows = f_rows.result()
+    else:
+        slots = {s["id"]: s for s in service.list_slots(user=user)}
+        rows = service.telemetry(
+            None,
+            since=since,
+            min_severity=min_severity,
+            limit=limit,
+            filter_slot_ids=list(slots.keys()),
+        )
         rows = [r for r in rows if r.get("slot_id") in slots]
     for r in rows:
         s = slots.get(r["slot_id"], {})

@@ -32,7 +32,7 @@ const FILTERS = [
 
 export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const toast = useToast();
-  const { data, reload, loading, fetchedAt } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 10000 });
+  const { data, reload, loading, fetchedAt } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 20000 });
   const [now, setNow] = useState(() => Date.now());
   const [baseSnapTime, setBaseSnapTime] = useState(() => Date.now());
   const [snapTimes, setSnapTimes] = useState({});
@@ -80,6 +80,17 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       return next;
     });
   }, 600);
+  const bgRefresh = useThrottled(async () => {
+    const startedAt = Date.now();
+    await reload();
+    setDeltas((prev) => {
+      const next = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if ((v._deltaAt || 0) >= startedAt) next[k] = v;
+      }
+      return next;
+    });
+  }, 8000);
 
   useEffect(() => {
     if (['COMPLETED', 'ARCHIVED', 'DELETED'].includes(slot?.status)) return undefined;
@@ -204,8 +215,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       }
     }
 
-    if (['telemetry', 'presence', 'candidate_changed', 'submission', 'submission_removed', 'evaluation', 'draft_saved', 'candidate_warned', 'incident_reported'].includes(m.event)) {
+    if (['candidate_changed', 'submission', 'submission_removed', 'evaluation', 'candidate_warned', 'incident_reported'].includes(m.event)) {
       refresh();
+    } else if (['telemetry', 'presence', 'draft_saved'].includes(m.event)) {
+      bgRefresh();
     }
   }, [slot.id]);
 

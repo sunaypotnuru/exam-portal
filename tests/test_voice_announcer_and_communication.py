@@ -840,6 +840,16 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     ]:
         assert "downloadArchive" in arch_file.read_text(encoding="utf-8")
 
+    # 7. Default logo removal & Faculty latency / branding caching checks.
+    exam_logo_jsx = (root / "frontend" / "src" / "components" / "Common" / "ExamLogo.jsx").read_text(encoding="utf-8")
+    branding_ctx = (root / "frontend" / "src" / "context" / "BrandingContext.jsx").read_text(encoding="utf-8")
+    assert "DefaultCrestSvg" not in exam_logo_jsx
+    assert "favicon.svg" not in branding_ctx
+    for idx_file in (root / "frontend" / "index.html", root / "frontend" / "dist" / "index.html"):
+        if idx_file.exists():
+            assert "/favicon.svg" not in idx_file.read_text(encoding="utf-8")
+    assert not (root / "frontend" / "public" / "favicon.svg").exists()
+
 
 
 

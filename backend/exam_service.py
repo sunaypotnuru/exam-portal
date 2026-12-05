@@ -484,6 +484,9 @@ class ExamService:
         self._summary_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
         self._telem_cache: Dict[str, Tuple[float, Dict[str, List[Dict[str, Any]]]]] = {}
         self._ro_paths_cache: Dict[Tuple[str, str], set] = {}
+        self._slots_overview_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
+        self._qsets_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+        self._cand_names_cache: Dict[str, Tuple[float, Dict[str, Tuple[str, str]]]] = {}
         self._branding_cache: Optional[Tuple[float, Dict[str, str]]] = None
         self._branding_lock = threading.Lock()
         self._lock_stripes: List[threading.RLock] = [threading.RLock() for _ in range(1024)]
@@ -717,7 +720,15 @@ class ExamService:
 
     # ------------------------------------------------------------------ slots
     def list_slots(self, user: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        rows = repo.select("v_slot_overview", order=[("created_at", True)])
+        now_ts = time.time()
+        with self._cache_lock:
+            cached_all = self._slots_overview_cache
+        if cached_all and (now_ts - cached_all[0]) < 4.0:
+            rows = [dict(r) for r in cached_all[1]]
+        else:
+            rows = repo.select("v_slot_overview", order=[("created_at", True)])
+            with self._cache_lock:
+                self._slots_overview_cache = (time.time(), [dict(r) for r in rows])
         user_email = str(user.get("email") or "").strip().lower() if user else ""
         user_role = str(user.get("role") or "").strip() if user else ""
 
@@ -792,11 +803,14 @@ class ExamService:
     def _invalidate_slot(self, slot: Dict[str, Any]) -> None:
         sid = str(slot.get("id") or "").strip()
         with self._cache_lock:
+            self._slots_overview_cache = None
             for k in (slot.get("id"), slot.get("exam_lab_id")):
                 self._slot_cache.pop(k, None)
             if sid:
                 self._summary_cache.pop(sid, None)
                 self._telem_cache.pop(sid, None)
+                self._qsets_cache.pop(sid, None)
+                self._cand_names_cache.pop(sid, None)
                 for ck in [k for k in self._cand_cache if k[0] == sid]:
                     self._cand_cache.pop(ck, None)
                 for rk in [k for k in self._ro_paths_cache if k[0] == sid]:
@@ -1082,6 +1096,8 @@ class ExamService:
             lab_id,
             {"enrolled": enrolled},
         )
+        with self._cache_lock:
+            self._slots_overview_cache = None
         hub.publish_faculty("slot_changed", slot_id)
         slot = self.require_slot(slot_id)
         slot["enrolled"] = enrolled
@@ -1155,6 +1171,9 @@ class ExamService:
                 qs["test_cases"],
                 qs.get("questions"),
             )
+        with self._cache_lock:
+            self._slots_overview_cache = None
+            self._qsets_cache.pop(new_slot["id"], None)
         return new_slot
 
     def update_slot(
@@ -1828,9 +1847,19 @@ class ExamService:
         return sum(effective_pts)
 
     def get_question_sets(self, slot_id: str) -> List[Dict[str, Any]]:
+        clean_sid = str(slot_id or "").strip()
+        now_ts = time.time()
+        with self._cache_lock:
+            cached = self._qsets_cache.get(clean_sid)
+        if cached and (now_ts - cached[0]) < 30.0:
+            return [dict(r) for r in cached[1]]
         rows = repo.select(
-            "question_sets", {"slot_id": slot_id}, order=[("set_code", False)]
+            "question_sets", {"slot_id": clean_sid}, order=[("set_code", False)]
         )
+        with self._cache_lock:
+            if len(self._qsets_cache) >= 512:
+                self._qsets_cache.clear()
+            self._qsets_cache[clean_sid] = (time.time(), [dict(r) for r in rows])
         return rows
 
     def get_question_set(
@@ -1901,6 +1930,8 @@ class ExamService:
                 )
                 with self._cache_lock:
                     self._ro_paths_cache.pop((slot["id"], code), None)
+                    self._qsets_cache.pop(slot["id"], None)
+                    self._slots_overview_cache = None
                 # Single master set input: Auto-propagate to SET_B, SET_C... with randomized question & option jumbling
                 if (
                     slot.get("exam_type") == "MCQ"
@@ -2686,6 +2717,9 @@ class ExamService:
         with self._cache_lock:
             self._cand_cache[(slot_id, clean_roll)] = (time.time(), dict(rows[0]))
             self._summary_cache.pop(str(slot_id).strip(), None)
+            self._slots_overview_cache = None
+            if "assigned_set" in values or "full_name" in values:
+                self._cand_names_cache.pop(str(slot_id).strip(), None)
         return rows[0]
 
     @staticmethod
@@ -2768,10 +2802,12 @@ class ExamService:
         now_ts = time.time()
         with self._cache_lock:
             cached = self._summary_cache.get(clean_sid)
-        if cached and (now_ts - cached[0]) < 2.5:
-            rows = [dict(r) for r in cached[1]]
-        else:
-            rows = repo.select(
+            cached_telem = self._telem_cache.get(clean_sid)
+        need_summary = not (cached and (now_ts - cached[0]) < 3.0)
+        need_telem = not (cached_telem and (now_ts - cached_telem[0]) < 3.0)
+
+        def _fetch_summary() -> List[Dict[str, Any]]:
+            res = repo.select(
                 "v_candidate_summary",
                 {"slot_id": clean_sid},
                 order=[("roll_number", False)],
@@ -2780,37 +2816,46 @@ class ExamService:
             with self._cache_lock:
                 if len(self._summary_cache) >= 512:
                     self._summary_cache.clear()
-                self._summary_cache[clean_sid] = (now_ts, [dict(r) for r in rows])
+                self._summary_cache[clean_sid] = (time.time(), [dict(r) for r in res])
+            return res
 
-        slot = self.get_slot(clean_sid, use_cache=True)
-        now = _now()
-        from main_state import presence  # late import (runtime state)
-
-        # Batch telemetry to compute real-time risk scores and lifetime anomalies across whole slot
-        from collections import defaultdict
-        with self._cache_lock:
-            cached_telem = self._telem_cache.get(clean_sid)
-        if cached_telem and (now_ts - cached_telem[0]) < 2.0:
-            telem_by_roll = cached_telem[1]
-        else:
-            telem_by_roll = defaultdict(list)
+        def _fetch_telem() -> Dict[str, List[Dict[str, Any]]]:
+            from collections import defaultdict
+            t_map: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
             try:
                 telemetry_batch = repo.select(
                     "security_telemetry",
                     [("slot_id", "eq", clean_sid), ("severity", "neq", "INFO")],
                     order=[("timestamp", True)],
                     limit=5000,
+                    columns="roll_number,severity,event_type,timestamp,points",
                 )
                 for t in telemetry_batch:
                     r_roll = (t.get("roll_number") or "").strip().upper()
                     if r_roll:
-                        telem_by_roll[r_roll].append(t)
+                        t_map[r_roll].append(t)
                 with self._cache_lock:
                     if len(self._telem_cache) >= 256:
                         self._telem_cache.clear()
-                    self._telem_cache[clean_sid] = (now_ts, dict(telem_by_roll))
+                    self._telem_cache[clean_sid] = (time.time(), dict(t_map))
             except Exception as telem_err:
                 logger.warning(f"Failed to fetch batch telemetry for slot {clean_sid}: {telem_err}")
+            return dict(t_map)
+
+        if need_summary and need_telem:
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                f_sum = pool.submit(_fetch_summary)
+                f_tel = pool.submit(_fetch_telem)
+                rows = f_sum.result()
+                telem_by_roll = f_tel.result()
+        else:
+            rows = [dict(r) for r in cached[1]] if not need_summary else _fetch_summary()
+            telem_by_roll = cached_telem[1] if not need_telem else _fetch_telem()
+
+        slot = self.get_slot(clean_sid, use_cache=True)
+        now = _now()
+        from main_state import presence  # late import (runtime state)
 
         for r in rows:
             ai = r.get("agent_info")
@@ -2949,7 +2994,10 @@ class ExamService:
                     ),
                 )[0]
             with self._cache_lock:
-                self._summary_cache.pop(str(slot["id"]).strip(), None)
+                sid_clean = str(slot["id"]).strip()
+                self._summary_cache.pop(sid_clean, None)
+                self._slots_overview_cache = None
+                self._cand_names_cache.pop(sid_clean, None)
         self.audit(
             actor["email"],
             actor["role"],
@@ -3039,7 +3087,10 @@ class ExamService:
             repo.insert("candidates", new_rows[i : i + 200])
         if new_rows:
             with self._cache_lock:
-                self._summary_cache.pop(str(slot["id"]).strip(), None)
+                sid_clean = str(slot["id"]).strip()
+                self._summary_cache.pop(sid_clean, None)
+                self._slots_overview_cache = None
+                self._cand_names_cache.pop(sid_clean, None)
         if not quiet:
             self.audit(
                 actor["email"],
@@ -3071,8 +3122,11 @@ class ExamService:
                 )
             repo.delete("candidates", {"slot_id": slot["id"], "roll_number": clean_roll})
             with self._cache_lock:
+                sid_clean = str(slot["id"]).strip()
                 self._cand_cache.pop((slot["id"], clean_roll), None)
-                self._summary_cache.pop(str(slot["id"]).strip(), None)
+                self._summary_cache.pop(sid_clean, None)
+                self._slots_overview_cache = None
+                self._cand_names_cache.pop(sid_clean, None)
         from main_state import presence
         from polyglot_sandbox import purge_workspace
         from snapshot_manager import snapshot_manager
@@ -3176,7 +3230,9 @@ class ExamService:
                         self._cand_cache.pop((slot["id"], r), None)
 
         with self._cache_lock:
-            self._summary_cache.pop(str(slot["id"]).strip(), None)
+            sid_clean = str(slot["id"]).strip()
+            self._summary_cache.pop(sid_clean, None)
+            self._cand_names_cache.pop(sid_clean, None)
         if not quiet:
             self.audit(
                 actor["email"],
@@ -4111,7 +4167,10 @@ class ExamService:
                 )
             self._update_candidate(slot["id"], cand["roll_number"], upd)
             with self._cache_lock:
-                self._summary_cache.pop(str(slot["id"]).strip(), None)
+                sid_clean = str(slot["id"]).strip()
+                self._summary_cache.pop(sid_clean, None)
+                self._slots_overview_cache = None
+                self._cand_names_cache.pop(sid_clean, None)
             hub.publish_faculty(
                 "draft_saved",
                 slot["id"],
@@ -4704,9 +4763,14 @@ class ExamService:
             if upd:
                 fresh = self._update_candidate(slot["id"], roll, upd)
             with self._cache_lock:
-                self._summary_cache.pop(str(slot["id"]).strip(), None)
+                sid_clean = str(slot["id"]).strip()
+                self._summary_cache.pop(sid_clean, None)
+                self._slots_overview_cache = None
+                self._cand_names_cache.pop(sid_clean, None)
         with self._cache_lock:
             self._telem_cache.pop(str(slot["id"]).strip(), None)
+            if effective_severity != "INFO" or effective_points > 0:
+                self._slots_overview_cache = None
         row["student_name"] = fresh.get("full_name", "")
         row["assigned_set"] = fresh.get("assigned_set", "")
         current_points = int(fresh.get("violation_points") or 0)
@@ -4826,14 +4890,40 @@ class ExamService:
             limit=min(limit, 5000),
         )
         names: Dict[Tuple[str, str], Tuple[str, str]] = {}
-        slot_ids = {r["slot_id"] for r in rows}
-        for sid in slot_ids:
+        slot_ids = {r["slot_id"] for r in rows if r.get("slot_id")}
+        missing_sids: List[str] = []
+        now_ts = time.time()
+        with self._cache_lock:
+            for sid in slot_ids:
+                cn = self._cand_names_cache.get(sid)
+                if cn and (now_ts - cn[0]) < 20.0:
+                    for rn, info_pair in cn[1].items():
+                        names[(sid, rn)] = info_pair
+                else:
+                    missing_sids.append(sid)
+        if missing_sids:
+            by_slot: Dict[str, Dict[str, Tuple[str, str]]] = {sid: {} for sid in missing_sids}
+            cand_where: Any = (
+                {"slot_id": missing_sids[0]}
+                if len(missing_sids) == 1
+                else [("slot_id", "in", missing_sids)]
+            )
             for c in repo.select(
                 "candidates",
-                {"slot_id": sid},
-                columns="roll_number,full_name,assigned_set",
+                cand_where,
+                columns="slot_id,roll_number,full_name,assigned_set",
+                limit=10000,
             ):
-                names[(sid, c["roll_number"])] = (c["full_name"], c["assigned_set"])
+                csid = c.get("slot_id")
+                if csid:
+                    pair = (c.get("full_name") or "", c.get("assigned_set") or "")
+                    by_slot.setdefault(csid, {})[c["roll_number"]] = pair
+                    names[(csid, c["roll_number"])] = pair
+            with self._cache_lock:
+                if len(self._cand_names_cache) >= 512:
+                    self._cand_names_cache.clear()
+                for csid, mp in by_slot.items():
+                    self._cand_names_cache[csid] = (time.time(), mp)
         for r in rows:
             n = names.get((r["slot_id"], r["roll_number"]), ("", ""))
             r["student_name"], r["assigned_set"] = n
@@ -4918,7 +5008,10 @@ class ExamService:
                 {"reason": reason},
             )
             with self._cache_lock:
-                self._summary_cache.pop(str(slot["id"]).strip(), None)
+                sid_clean = str(slot["id"]).strip()
+                self._summary_cache.pop(sid_clean, None)
+                self._slots_overview_cache = None
+                self._cand_names_cache.pop(sid_clean, None)
                 self._cand_cache.pop((slot["id"], clean_roll), None)
             hub.publish_faculty(
                 "candidate_changed",
@@ -5043,7 +5136,9 @@ class ExamService:
                     eligible.append((dict(cand), new_extra))
 
         with self._cache_lock:
-            self._summary_cache.pop(str(slot["id"]).strip(), None)
+            sid_clean = str(slot["id"]).strip()
+            self._summary_cache.pop(sid_clean, None)
+            self._cand_names_cache.pop(sid_clean, None)
 
         # Broadcast live updates to students and batch record audit telemetry
         telem_rows = []
@@ -6044,26 +6139,40 @@ class ExamService:
 
     # ------------------------------------------------------------------ dashboard
     def dashboard(self, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        slots = self.list_slots(user=user)
-        live = [s for s in slots if s["status"] == "LAUNCHED"]
         since = (_now() - timedelta(hours=1)).isoformat()
         is_scoped = bool(user and user.get("role") != "SUPER_ADMIN")
-        slot_ids = {s["id"] for s in slots}
-        if is_scoped and not slot_ids:
-            recent = []
+        if not is_scoped:
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                f_slots = pool.submit(self.list_slots, user)
+                f_recent = pool.submit(
+                    repo.select,
+                    "security_telemetry",
+                    [("timestamp", "gt", since), ("points", "gt", 0)],
+                    [("timestamp", True)],
+                    1000,
+                    None,
+                    "id,slot_id,severity",
+                )
+                slots = f_slots.result()
+                recent = f_recent.result()
         else:
-            where: List = [("timestamp", "gt", since), ("points", "gt", 0)]
-            if is_scoped:
-                where.append(("slot_id", "in", list(slot_ids)))
-            recent = repo.select(
-                "security_telemetry",
-                where,
-                order=[("timestamp", True)],
-                limit=1000,
-                columns="id,slot_id,severity",
-            )
-            if is_scoped:
+            slots = self.list_slots(user=user)
+            slot_ids = {s["id"] for s in slots}
+            if not slot_ids:
+                recent = []
+            else:
+                where: List = [("timestamp", "gt", since), ("points", "gt", 0), ("slot_id", "in", list(slot_ids))]
+                recent = repo.select(
+                    "security_telemetry",
+                    where,
+                    order=[("timestamp", True)],
+                    limit=1000,
+                    columns="id,slot_id,severity",
+                )
                 recent = [r for r in recent if r.get("slot_id") in slot_ids]
+        live = [s for s in slots if s["status"] == "LAUNCHED"]
+        slot_ids = {s["id"] for s in slots}
         from main_state import presence
 
         return {
@@ -6088,7 +6197,7 @@ class ExamService:
     def get_branding(self) -> Dict[str, str]:
         with self._branding_lock:
             cached = self._branding_cache
-            if cached and (time.time() - cached[0]) < 5.0:
+            if cached and (time.time() - cached[0]) < 300.0:
                 return dict(cached[1])
         defaults = {
             "institution_name": "",

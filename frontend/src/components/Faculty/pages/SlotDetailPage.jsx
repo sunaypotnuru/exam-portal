@@ -44,7 +44,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const { data: slotRes, error, reload, setData } = useAsync(
     () => (deletingRef.current ? Promise.resolve(null) : facultyApi.slot(slotId)),
     [slotId],
-    { interval: 30000 }
+    { interval: 45000 }
   );
   const slot = slotRes?.slot || slotRes;
   const [editing, setEditing] = useState(false);
@@ -72,6 +72,9 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const refresh = useThrottled(() => {
     if (!deletingRef.current) reload();
   }, 600);
+  const bgRefresh = useThrottled(() => {
+    if (!deletingRef.current) reload();
+  }, 8000);
   useLiveEvent((m) => {
     if (deletingRef.current || m.slot_id !== slotId) return;
     if (m.event === 'slot_changed' && m.status === 'DELETED') {
@@ -91,7 +94,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
           return { ...prev, total_violations: Number(prev.total_violations || 0) + 1 };
         });
       }
-      refresh();
+      bgRefresh();
       return;
     }
     if (['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation'].includes(m.event)) refresh();
