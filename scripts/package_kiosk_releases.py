@@ -137,9 +137,12 @@ def _normalize_line_endings(content: bytes, crlf: bool = False) -> bytes:
 
 
 def _add_file_to_zip(zf: zipfile.ZipFile, arcname: str, data: bytes, is_exec: bool = False, is_win: bool = False):
-    """Add a file to a zip archive with proper POSIX permissions or Windows flags."""
-    info = zipfile.ZipInfo(arcname, date_time=time.localtime()[:6])
-    info.compress_type = zipfile.ZIP_DEFLATED
+    """Add a file to a zip archive with deterministic timestamps and POSIX permissions or Windows flags."""
+    info = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
+    is_compressed_bin = arcname.lower().endswith(".exe") or (
+        is_exec and "." not in arcname.rsplit("/", 1)[-1]
+    )
+    info.compress_type = zipfile.ZIP_STORED if is_compressed_bin else zipfile.ZIP_DEFLATED
     if is_win:
         info.create_system = 0  # Windows
         info.external_attr = 0o644 << 16
@@ -294,6 +297,12 @@ def main():
     print("=" * 80)
 
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
+    for old_file in RELEASE_DIR.iterdir():
+        if old_file.is_file():
+            try:
+                old_file.unlink()
+            except OSError:
+                pass
 
     package_windows(RELEASE_DIR)
     package_linux(RELEASE_DIR)

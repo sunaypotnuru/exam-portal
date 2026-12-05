@@ -813,7 +813,8 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     posix_src = (root / "client_agent" / "proctor_agent_posix.py").read_text(encoding="utf-8")
     assert r're.search(r"\blocked\b", low)' in posix_src
     assert 'self._has_announced_lock = True' in posix_src
-    assert 'self._speak(lock_msg, force=True, issue_key="lock")' in posix_src
+    assert 'voice_lock_msg = "System locked. Contact invigilator."' in posix_src
+    assert 'self._speak(voice_lock_msg, force=True, issue_key="lock")' in posix_src
     voice_js = (root / "frontend" / "src" / "services" / "voice.js").read_text(encoding="utf-8")
     student_view = (root / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
     student_mcq = (root / "frontend" / "src" / "components" / "Student" / "StudentMCQView.jsx").read_text(encoding="utf-8")
@@ -821,6 +822,24 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_app_jsx
     assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_view
     assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_mcq
+
+    # 8. Shortened voice commands, single lock speech owner on all OSes,
+    # completion speech grace wait, and mic crosstalk hardening.
+    assert "this.speak('Exam started.', true, 660);" in voice_js
+    assert "this.speak('Exam completed.', true, 660, 'complete');" in voice_js
+    assert "this.speak('System locked. Contact invigilator.', true, 440, 'lock');" in voice_js
+    assert "waitForSpeechCompletion(" in voice_js
+    assert "voiceAnnouncer.waitForSpeechCompletion(7500)" in student_app_jsx
+    assert "case 'audio_grace':" in student_app_jsx
+    for s_src in (student_app_jsx, student_view, student_mcq):
+        assert "isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline" not in s_src
+    webcam_jsx = (root / "frontend" / "src" / "components" / "Student" / "WebcamCapture.jsx").read_text(encoding="utf-8")
+    assert "noiseSuppression: true" in webcam_jsx
+    assert "autoGainControl: false" in webcam_jsx
+    pa_src = (root / "client_agent" / "proctor_agent.py").read_text(encoding="utf-8")
+    assert 'self._speak_text("System locked. Contact invigilator.", issue_key="lock")' in pa_src
+    assert "wait_for_speech_completion(2.0)" in pa_src
+    assert "time.sleep(6.5)" in pa_src
 
     # 6. Remaining UI polish checks: None prefix option, MCQ MessagesPanel drawer,
     # zero window.prompt dialogs, and background export-job archive polling.
@@ -850,7 +869,188 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
             assert "/favicon.svg" not in idx_file.read_text(encoding="utf-8")
     assert not (root / "frontend" / "public" / "favicon.svg").exists()
 
+    # 9. Slot audio_proctoring toggle in SlotFormModal, SlotDetailPage, StudentApp
+    slot_modal = (root / "frontend" / "src" / "components" / "Faculty" / "SlotFormModal.jsx").read_text(encoding="utf-8")
+    assert "audio_proctoring: slot?.audio_proctoring ?? false" in slot_modal
+    assert "'audio_proctoring'" in slot_modal
+    assert "Audio scan: {slot.audio_proctoring ? 'ON' : 'OFF'}" in slot_detail_jsx
+    assert "audioProctoringEnabled={!!state?.slot?.audio_proctoring}" in student_app_jsx
 
 
+def test_classroom_audio_grace_suppresses_neighbor_audio_anomaly(client, fac, monkeypatch):
+    """Verify slot-level audio_proctoring defaults OFF, can be enabled on creation or live,
+    logs AUDIO_ANOMALY when active, temporarily pauses during faculty warnings/TTS,
+    and includes candidate baseline webcam snapshots inside downloaded slot archive ZIPs."""
+    import io
+    import json
+    import zipfile
+    from uuid import uuid4
+    from conftest import auth, student_login
+    from snapshot_manager import snapshot_manager
+
+    lab = f"LAB-AUDIO-GRACE-{uuid4().hex[:6].upper()}"
+    for rn, nm in (("2026AUD01", "Student One"), ("2026AUD02", "Student Two")):
+        client.post(
+            "/api/faculty/students",
+            headers=fac,
+            json={"roll_number": rn, "full_name": nm, "year": "2nd Year", "password": "pw-test"},
+        )
+    r_slot = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": lab,
+            "exam_title": "Classroom Audio Grace Test",
+            "subject_id": "sub-002",
+            "faculty_in_charge": "Dr. Test",
+            "target_year": "2nd Year",
+            "entry_password": "enter-1",
+            "viva_password": "viva-1",
+            "finish_password": "finish-1",
+            "duration_mins": 30,
+        },
+    )
+    assert r_slot.status_code == 200, r_slot.text
+    created_slot = r_slot.json()["slot"]
+    assert created_slot["audio_proctoring"] is False  # OFF by default
+    slot_id = created_slot["id"]
+
+    for rn, nm in (("2026AUD01", "Student One"), ("2026AUD02", "Student Two")):
+        r_c = client.post(
+            f"/api/faculty/slots/{slot_id}/candidates",
+            headers=fac,
+            json={"roll_number": rn, "full_name": nm, "password": "pw-test"},
+        )
+        assert r_c.status_code == 200, r_c.text
+    assert client.post(f"/api/faculty/slots/{slot_id}/launch", headers=fac).status_code == 200
+
+    s1 = student_login(client, lab, "2026AUD01", "pw-test", "enter-1", fp="fp-aud1")
+    assert s1.status_code == 200, s1.text
+    s2 = student_login(client, lab, "2026AUD02", "pw-test", "enter-1", fp="fp-aud2")
+    assert s2.status_code == 200, s2.text
+    h2 = auth(s2)
+
+    for rn in ("2026AUD01", "2026AUD02"):
+        service._update_candidate(slot_id, rn, {"status": "ACTIVE"})
+
+    # 1. With default audio_proctoring=False, AUDIO_ANOMALY is suppressed even outside TTS grace
+    r_disabled = client.post(
+        "/api/student/telemetry",
+        headers=h2,
+        json={"event_type": "AUDIO_ANOMALY", "details": {"rms": 0.14, "vocal_energy": 60}},
+    )
+    assert r_disabled.status_code == 200, r_disabled.text
+    assert r_disabled.json().get("suppressed") is True
+    assert r_disabled.json().get("reason") == "audio_proctoring_disabled"
+    assert r_disabled.json()["violation_points"] == 0
+
+    # 2. Faculty enables audio_proctoring LIVE on the launched slot
+    r_upd = client.put(
+        f"/api/faculty/slots/{slot_id}",
+        headers=fac,
+        json={"audio_proctoring": True},
+    )
+    assert r_upd.status_code == 200, r_upd.text
+    upd_slot = r_upd.json().get("slot") or r_upd.json()
+    assert upd_slot["audio_proctoring"] is True
+    r_st = client.get("/api/student/state", headers=h2)
+    assert r_st.status_code == 200
+    st_obj = r_st.json().get("state") or r_st.json()
+    assert st_obj["slot"]["audio_proctoring"] is True
+
+    # 3. Outside any audio_grace window when enabled, AUDIO_ANOMALY logs and adds 1 point
+    service._slot_audio_grace_until.pop(slot_id, None)
+    r_raw = client.post(
+        "/api/student/telemetry",
+        headers=h2,
+        json={"event_type": "AUDIO_ANOMALY", "details": {"rms": 0.12, "vocal_energy": 55}},
+    )
+    assert r_raw.status_code == 200, r_raw.text
+    assert r_raw.json()["violation_points"] == 1
+    assert not r_raw.json().get("suppressed")
+
+    # 4. Track WebSocket broadcasts of audio_grace when faculty sends a warning -> temporary pause
+    broadcasts = []
+    import exam_service as es
+
+    monkeypatch.setattr(es.hub, "broadcast_slot", lambda sid, ev, **kw: broadcasts.append((sid, ev, kw)))
+    r_warn = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/2026AUD01/warn",
+        headers=fac,
+        json={"message": "Silence please", "announce_audio": False},
+    )
+    assert r_warn.status_code == 200, r_warn.text
+    assert any(ev == "audio_grace" and kw.get("duration_ms", 0) >= 6000 for (_, ev, kw) in broadcasts)
+
+    # Neighbor 2026AUD02 audio scanning temporarily paused during warning grace -> 0 added points
+    r_neighbor = client.post(
+        "/api/student/telemetry",
+        headers=h2,
+        json={"event_type": "AUDIO_ANOMALY", "details": {"rms": 0.09, "vocal_energy": 48}},
+    )
+    assert r_neighbor.status_code == 200, r_neighbor.text
+    body = r_neighbor.json()
+    assert body.get("suppressed") is True
+    assert body.get("reason") == "slot_tts_grace"
+    assert body["violation_points"] == 1  # Unchanged!
+
+    # 5. First & last webcam snapshots are persisted in DB (survive disk wipe) AND included
+    # in BOTH WEBCAM_SNAPSHOTS/{SET}/ AND the student's own folder (ANSWER_SCRIPTS_BY_SET/{SET}/{ROLL}/webcam/
+    # for submitted or UNSUBMITTED_DRAFTS/{SET}/{ROLL}/webcam/ for in-progress candidates)
+    first_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIFfirst-image-" + (b"A" * 120) + b"\xff\xd9"
+    last_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIFlast-image--" + (b"B" * 120) + b"\xff\xd9"
+    r_up1 = client.post(
+        "/api/student/snapshot",
+        headers=h2,
+        files={"file": ("snap1.jpg", io.BytesIO(first_jpg), "image/jpeg")},
+    )
+    assert r_up1.status_code == 200, r_up1.text
+    r_up2 = client.post(
+        "/api/student/snapshot",
+        headers=h2,
+        files={"file": ("snap2.jpg", io.BytesIO(last_jpg), "image/jpeg")},
+    )
+    assert r_up2.status_code == 200, r_up2.text
+
+    # Submit 2026AUD02 so they belong in ANSWER_SCRIPTS_BY_SET/{SET}/2026AUD02/
+    r_sub = client.post("/api/student/submit", headers=h2, json={"password": "finish-1"})
+    assert r_sub.status_code == 200, r_sub.text
+
+    # Wipe on-disk snapshots to prove DB fallback preserves first & last images!
+    snapshot_manager.cleanup_slot_snapshots(slot_id)
+    r_snap_first = client.get(f"/api/faculty/slots/{slot_id}/candidates/2026AUD02/snapshot?snapshot_type=first", headers=fac)
+    r_snap_last = client.get(f"/api/faculty/slots/{slot_id}/candidates/2026AUD02/snapshot?snapshot_type=latest", headers=fac)
+    assert r_snap_first.status_code == 200 and r_snap_first.content == first_jpg
+    assert r_snap_last.status_code == 200 and r_snap_last.content == last_jpg
+
+    # Also upload one snapshot for unsubmitted candidate 2026AUD01
+    h1 = auth(s1)
+    r_u1 = client.post(
+        "/api/student/snapshot",
+        headers=h1,
+        files={"file": ("u1.jpg", io.BytesIO(first_jpg), "image/jpeg")},
+    )
+    assert r_u1.status_code == 200, r_u1.text
+
+    cand1 = service.get_candidate(slot_id, "2026AUD01")
+    cand2 = service.get_candidate(slot_id, "2026AUD02")
+    r_zip = client.get(f"/api/faculty/slots/{slot_id}/export.zip", headers=fac)
+    assert r_zip.status_code == 200, r_zip.text
+    with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+        names = set(zf.namelist())
+        sub_first = f"ANSWER_SCRIPTS_BY_SET/{cand2['assigned_set']}/2026AUD02/webcam/webcam_first.jpg"
+        sub_last = f"ANSWER_SCRIPTS_BY_SET/{cand2['assigned_set']}/2026AUD02/webcam/webcam_last.jpg"
+        unsub_first = f"UNSUBMITTED_DRAFTS/{cand1['assigned_set']}/2026AUD01/webcam/webcam_first.jpg"
+        flat_first = f"WEBCAM_SNAPSHOTS/{cand2['assigned_set']}/2026AUD02_first.jpg"
+        flat_last = f"WEBCAM_SNAPSHOTS/{cand2['assigned_set']}/2026AUD02_last.jpg"
+        for expected in (sub_first, sub_last, unsub_first, flat_first, flat_last):
+            assert expected in names, f"Missing {expected} from archive"
+        assert zf.read(sub_first) == first_jpg
+        assert zf.read(sub_last) == last_jpg
+        assert zf.read(flat_first) == first_jpg
+        assert zf.read(flat_last) == last_jpg
+        slot_meta = json.loads(zf.read("EXAM_SLOT_DETAILS.json"))
+        assert slot_meta.get("audio_proctoring") is True
+        assert slot_meta.get("auto_lock") is True
 
 

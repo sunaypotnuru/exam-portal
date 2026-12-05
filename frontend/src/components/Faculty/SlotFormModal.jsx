@@ -74,6 +74,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     block_vm: slot?.block_vm ?? true,
     auto_lock: slot?.auto_lock ?? true,
     max_violations: slot?.max_violations || 10,
+    audio_proctoring: slot?.audio_proctoring ?? false,
     allow_file_create: slot?.allow_file_create ?? true,
     allow_code_completion: slot?.allow_code_completion ?? true,
     assigned_invigilators: slot?.assigned_invigilators || [],
@@ -115,9 +116,11 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   };
 
   useEffect(() => {
-    facultyApi.subjects().then((r) => setSubjects(r.subjects || [])).catch(() => {});
-    facultyApi.users().then((r) => setAvailableUsers(r.users || [])).catch(() => {});
+    let alive = true;
+    facultyApi.subjects().then((r) => { if (alive) setSubjects(r.subjects || []); }).catch(() => {});
+    facultyApi.users().then((r) => { if (alive) setAvailableUsers(r.users || []); }).catch(() => {});
     facultyApi.academicYears().then((r) => {
+      if (!alive) return;
       if (r?.years?.length) {
         setAcademicYears(r.years);
         try { localStorage.setItem('uai_academic_years', JSON.stringify(r.years)); } catch {}
@@ -132,6 +135,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
       }
     }).catch(() => {});
     facultyApi.departments?.().then((r) => {
+      if (!alive) return;
       if (r?.departments?.length) {
         setDepartmentsList(r.departments);
         try { localStorage.setItem('uai_faculty_departments', JSON.stringify(r.departments)); } catch {}
@@ -145,6 +149,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
         }
       }
     }).catch(() => {});
+    return () => { alive = false; };
   }, [slot]);
 
   const effectiveExamLabId = f.exam_lab_id !== null ? f.exam_lab_id : defaultExamId;
@@ -218,7 +223,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           }
         }
         const payload = live
-          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'require_agent', 'block_vm', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
+          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'audio_proctoring', 'require_agent', 'block_vm', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');
@@ -424,7 +429,10 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Toggle checked={f.require_agent} onChange={set('require_agent')} label="Require security agent (Windows / macOS / Linux)" hint="Students cannot start (and are blocked mid-exam) unless the kiosk agent is running." />
           <Toggle checked={f.block_vm} onChange={set('block_vm')} label="Block Virtual Machines & Containers" hint="Rejects students running inside VMware, VirtualBox, QEMU/KVM, Hyper-V guests, Parallels, UTM, WSL, or virtualized browsers." />
           <Toggle checked={f.auto_lock} onChange={set('auto_lock')} label="Auto-lock on threshold" hint="Lock a workstation automatically when its violation points reach the threshold." />
-          <Field label="Auto-lock threshold (violation points)"><input type="number" min={1} max={1000} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} /></Field>
+          <Field label="Auto-lock threshold (violation points)" hint={!f.auto_lock ? 'Enable Auto-lock on threshold above for this limit to lock automatically.' : undefined}>
+            <input type="number" min={1} max={1000} disabled={!f.auto_lock} style={!f.auto_lock ? { opacity: 0.6 } : undefined} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} />
+          </Field>
+          <Toggle checked={f.audio_proctoring} onChange={set('audio_proctoring')} label="Audio Recognition (Speech Detection)" hint="Detect sustained candidate speech via microphone (temporarily pauses automatically during system & faculty voice warnings). Off by default." />
           {f.exam_type === 'LAB' && (
             <>
               <Toggle checked={f.allow_code_completion} onChange={set('allow_code_completion')} label="Enable IDE Autocomplete & IntelliSense" hint="Enables VS Code-style suggestions, standard library autocomplete, and parameter hints. Turn OFF for a plain unassisted exam." />

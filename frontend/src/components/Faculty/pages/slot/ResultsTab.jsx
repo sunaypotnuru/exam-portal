@@ -9,10 +9,12 @@ import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 export default function ResultsTab({ slot, editor, user }) {
   const isRestricted = user?.role === 'INVIGILATOR' || !editor;
   const toast = useToast();
-  const { data, reload } = useAsync(() => (isRestricted ? Promise.resolve({ candidates: [] }) : facultyApi.candidates(slot.id)), [slot.id, isRestricted]);
+  const { data, loading, error, reload } = useAsync(() => (isRestricted ? Promise.resolve({ candidates: [] }) : facultyApi.candidates(slot.id)), [slot.id, isRestricted]);
   const subs = useAsync(() => (isRestricted ? Promise.resolve({ submissions: [] }) : facultyApi.submissions(slot.id)), [slot.id, isRestricted]);
   const defaultTab = slot?.exam_type === 'MCQ' ? 'mcq' : 'code';
   const [busy, setBusy] = useState(false);
+  const [savingRoll, setSavingRoll] = useState(null);
+  const [exporting, setExporting] = useState(false);
   const [open, setOpen] = useState(null);
   const [openTab, setOpenTab] = useState(defaultTab);
   const [marks, setMarks] = useState({});
@@ -107,6 +109,8 @@ export default function ResultsTab({ slot, editor, user }) {
     }
   };
   const saveMarks = async (c) => {
+    if (savingRoll === c.roll_number) return;
+    setSavingRoll(c.roll_number);
     const m = marks[c.roll_number];
     const rawMarks = m?.marks !== undefined ? m.marks : c.faculty_marks;
     const parsedMarks = (rawMarks === '' || rawMarks == null || isNaN(Number(rawMarks))) ? null : Number(rawMarks);
@@ -121,6 +125,7 @@ export default function ResultsTab({ slot, editor, user }) {
       reload();
       subs.reload();
     } catch (e) { toast(e.message, 'error'); }
+    finally { if (mountedRef.current) setSavingRoll(null); }
   };
   const onVerify = async (e) => {
     const f = e.target.files?.[0];
@@ -137,13 +142,14 @@ export default function ResultsTab({ slot, editor, user }) {
           {editor && <button className="f-btn sm" onClick={evaluateAll} disabled={busy || !submitted}><FlaskConical size={14} /> {busy ? 'Evaluating…' : 'Evaluate all (incl. hidden tests)'}</button>}
           <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.csv`, `${slot.exam_lab_id}_results.csv`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> CSV</button>
           <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={14} /> Excel</button>
-          <button className="f-btn sm" onClick={() => facultyApi.downloadArchive(slot.id, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> Full archive</button>
+          <button className="f-btn sm" disabled={exporting} onClick={() => { if (exporting) return; setExporting(true); facultyApi.downloadArchive(slot.id, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error')).finally(() => { if (mountedRef.current) setExporting(false); }); }}><Download size={14} /> {exporting ? 'Preparing ZIP…' : 'Full archive'}</button>
           <button className="f-btn sm" onClick={() => fileRef.current?.click()}><Upload size={14} /> Verify evidence file</button>
           <input ref={fileRef} type="file" accept=".py,.txt" hidden onChange={onVerify} />
           <div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         </div>
       </div>
-      {rows.length === 0 ? <Empty text="No candidates." /> : (
+      {error && <div className="f-alert"><AlertTriangle size={16} />{error}</div>}
+      {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text="No candidates." /> : (
         <div className="f-table-wrap">
           <table className="f-table">
             <thead><tr><th>Candidate</th><th>Set</th><th>Status</th><th>Submitted</th><th>Mode</th><th>Anomalies / Violations</th><th>Auto score</th><th>Faculty marks</th><th>Remarks</th><th>Seal</th><th /></tr></thead>
@@ -218,7 +224,7 @@ export default function ResultsTab({ slot, editor, user }) {
                     <td>{s ? <input className="f-input sm" value={m.remarks ?? (s.faculty_remarks || '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, remarks: e.target.value } })} /> : (s?.faculty_remarks || '—')}</td>
                     <td className="mono f-sub" title={s?.hmac_signature}>{s?.hmac_signature ? `${s.hmac_signature.slice(0, 10)}…` : '—'}</td>
                     <td className="nowrap">
-                      {s && (m.marks !== undefined || m.remarks !== undefined) && <button className="f-btn sm f-btn-primary" onClick={() => saveMarks(c)}>Save</button>}
+                      {s && (m.marks !== undefined || m.remarks !== undefined) && <button className="f-btn sm f-btn-primary" disabled={savingRoll === c.roll_number} onClick={() => saveMarks(c)}>{savingRoll === c.roll_number ? 'Saving…' : 'Save'}</button>}
                       {c.status !== 'REGISTERED' && (
                         <button
                           className="f-icon-btn"

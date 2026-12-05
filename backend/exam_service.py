@@ -499,10 +499,39 @@ class ExamService:
         self._key_burst_history: Dict[Tuple[str, str], List[Tuple[float, str]]] = {}
         self._key_burst_last_escalated: Dict[Tuple[str, str], float] = {}
         self._throttle_lock = threading.Lock()
+        self._slot_audio_grace_until: Dict[str, float] = {}
         self._last_snapshot: Dict[Tuple[str, str, str], Tuple[float, int]] = {}
         self._snapshot_lock = threading.Lock()
 
     # ------------------------------------------------------------------ utils
+    def trigger_slot_audio_grace(
+        self, slot_id: str, duration_s: float = 10.0, broadcast: bool = True
+    ) -> None:
+        sid = str(slot_id or "").strip()
+        if not sid:
+            return
+        dur = max(4.0, min(20.0, float(duration_s or 10.0)))
+        until = time.time() + dur
+        should_bcast = False
+        with self._throttle_lock:
+            prev = float(self._slot_audio_grace_until.get(sid, 0.0) or 0.0)
+            if until > prev:
+                self._slot_audio_grace_until[sid] = until
+                if broadcast and until > prev + 2.0:
+                    should_bcast = True
+        if should_bcast:
+            try:
+                hub.broadcast_slot(sid, "audio_grace", duration_ms=int(dur * 1000))
+            except Exception:
+                pass
+
+    def is_slot_in_audio_grace(self, slot_id: str) -> bool:
+        sid = str(slot_id or "").strip()
+        if not sid:
+            return False
+        with self._throttle_lock:
+            until = float(self._slot_audio_grace_until.get(sid, 0.0) or 0.0)
+        return time.time() < until
     @staticmethod
     def _stripe_idx(key_str: str, size: int) -> int:
         import zlib
@@ -853,6 +882,7 @@ class ExamService:
             "require_agent",
             "block_vm",
             "auto_lock",
+            "audio_proctoring",
             "allow_file_create",
             "allow_code_completion",
             "allow_viva_pause",
@@ -1048,6 +1078,7 @@ class ExamService:
             "block_vm": True,
             "auto_lock": True,
             "max_violations": 10,
+            "audio_proctoring": False,
             "allow_file_create": True,
             "allow_code_completion": True,
             "assigned_invigilators": [],
@@ -1137,6 +1168,7 @@ class ExamService:
                 "block_vm",
                 "auto_lock",
                 "max_violations",
+                "audio_proctoring",
                 "allow_file_create",
                 "allow_code_completion",
                 "assigned_invigilators",
@@ -1204,6 +1236,7 @@ class ExamService:
                     "instructions",
                     "max_violations",
                     "auto_lock",
+                    "audio_proctoring",
                     "require_agent",
                     "block_vm",
                     "late_entry_mins",
@@ -1304,6 +1337,7 @@ class ExamService:
                     "room": updated_slot.get("room", ""),
                     "max_violations": updated_slot.get("max_violations", 10),
                     "auto_lock": bool(updated_slot.get("auto_lock", True)),
+                    "audio_proctoring": bool(updated_slot.get("audio_proctoring", False)),
                     "require_agent": bool(updated_slot.get("require_agent", False)),
                     "block_vm": bool(updated_slot.get("block_vm", True)),
                     "faculty_in_charge": updated_slot.get("faculty_in_charge", ""),
@@ -1446,6 +1480,7 @@ class ExamService:
                     except Exception as exc:
                         failures.append(f"{rn}: {exc}")
         self._invalidate_slot(slot)
+        self.trigger_slot_audio_grace(slot["id"], 12.0)
         hub.broadcast_slot(
             slot["id"],
             "exam_completed",
@@ -1911,7 +1946,7 @@ class ExamService:
                     # Reset score, max_score, and evaluation on existing LAB submissions for this set to signal re-evaluation needed
                     repo.update(
                         "final_submissions",
-                        {"score": None, "max_score": None, "evaluation": {}},
+                        {"score": None, "max_score": None, "evaluation": {}, "updated_at": utcnow()},
                         {"slot_id": slot["id"], "assigned_set": code},
                     )
             else:
@@ -3930,6 +3965,7 @@ class ExamService:
                 "sql_dialect": slot.get("sql_dialect", "mysql"),
                 "require_agent": slot.get("require_agent", False),
                 "block_vm": bool(slot.get("block_vm", True)),
+                "audio_proctoring": bool(slot.get("audio_proctoring", False)),
                 "allow_file_create": slot.get("allow_file_create", True),
                 "allow_code_completion": bool(slot.get("allow_code_completion", True)),
                 "exam_type": slot.get("exam_type", "LAB"),
@@ -4580,6 +4616,24 @@ class ExamService:
                     "violation_points": fresh.get("violation_points", 0),
                 }
 
+            if event_type in ("AUDIO_ANOMALY", "VOICE_DETECTED"):
+                if not bool(fresh_slot.get("audio_proctoring", False)):
+                    return {
+                        "throttled": True,
+                        "suppressed": True,
+                        "reason": "audio_proctoring_disabled",
+                        "is_locked": is_locked_state,
+                        "violation_points": fresh.get("violation_points", 0),
+                    }
+                if self.is_slot_in_audio_grace(fresh_slot["id"]):
+                    return {
+                        "throttled": True,
+                        "suppressed": True,
+                        "reason": "slot_tts_grace",
+                        "is_locked": is_locked_state,
+                        "violation_points": fresh.get("violation_points", 0),
+                    }
+
             is_active_exam = (
                 fresh.get("status") == "ACTIVE"
                 and fresh_slot.get("status") == "LAUNCHED"
@@ -4812,6 +4866,17 @@ class ExamService:
         row["max_violations"] = max_v
         row["is_locked"] = bool(fresh.get("is_locked"))
         row["is_anomaly"] = is_anomaly
+        if event_type in (
+            "EXAM_STARTED",
+            "AUTO_LOCKED",
+            "FACULTY_LOCK",
+            "MAC_SWITCH_LIMIT_LOCK",
+            "LOCKDOWN_THRESHOLD_EXCEEDED",
+            "EXAM_SUBMITTED",
+            "AUTO_SUBMITTED",
+            "FORCE_SUBMITTED",
+        ):
+            self.trigger_slot_audio_grace(slot["id"], 10.0)
         if should_publish:
             hub.publish_faculty("telemetry", slot["id"], telemetry=row)
         if row["is_anomaly"]:
@@ -4887,7 +4952,7 @@ class ExamService:
             "security_telemetry",
             where or None,
             order=[("timestamp", True)],
-            limit=min(limit, 5000),
+            limit=min(limit, 50000),
         )
         names: Dict[Tuple[str, str], Tuple[str, str]] = {}
         slot_ids = {r["slot_id"] for r in rows if r.get("slot_id")}
@@ -5349,6 +5414,7 @@ class ExamService:
             "created_at": utcnow(),
         }
         repo.insert("broadcast_messages", row)
+        self.trigger_slot_audio_grace(slot["id"], 12.0 if announce_audio else 6.0)
         if roll:
             hub.send_student(
                 slot["id"],
@@ -5974,9 +6040,11 @@ class ExamService:
 
         clean_roll = (roll or "").strip().upper()
         cur_loop = _aio.get_running_loop()
-        if not isinstance(self._eval_sem, tuple) or self._eval_sem[0] is not cur_loop:
-            self._eval_sem = (cur_loop, _aio.Semaphore(min(24, max(8, (os.cpu_count() or 4) * 2))))
-        async with self._eval_sem[1], self.eval_lock_for(slot_id, clean_roll):
+        with self._eval_locks_guard:
+            if not isinstance(self._eval_sem, tuple) or self._eval_sem[0] is not cur_loop:
+                self._eval_sem = (cur_loop, _aio.Semaphore(min(24, max(8, (os.cpu_count() or 4) * 2))))
+            eval_sem = self._eval_sem[1]
+        async with eval_sem, self.eval_lock_for(slot_id, clean_roll):
             slot = await _aio.to_thread(self.require_slot, slot_id)
             cand = await _aio.to_thread(self.get_candidate, slot["id"], clean_roll, True)
             if not cand:

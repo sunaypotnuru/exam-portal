@@ -1098,6 +1098,9 @@ if "%KEEP_LAB_FILES%"=="1" (
 ) else if exist "%~dp0KEEP_LAB_FILES.flag" (
     echo [DONE] Workstation unlocked and restored successfully.
     echo        [LAB MODE] Launcher, restore script, and agent EXE were preserved for future exams.
+) else if "%PRESERVE_INSTALLER%"=="1" (
+    echo [DONE] Workstation unlocked and restored successfully.
+    echo        Launcher files were preserved because the exam session did not complete normally.
 ) else (
     echo [DONE] Workstation unlocked and cleaned up successfully.
     echo        All exam files and agent binaries have been removed.

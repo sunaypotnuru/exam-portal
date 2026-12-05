@@ -519,7 +519,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onThresholdExceeded: (reason) => {
-      if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+      if (typeof window !== 'undefined' && window.__uaiAgentOnline) {
         voiceAnnouncer.noteExternalSpeech(7500);
       } else {
         voiceAnnouncer.announceQuarantineLock();
@@ -529,7 +529,7 @@ export default function StudentView({ state, setState, connected, agentOnline, m
     onServerResult: (r) => {
       if (!r || r.throttled) return;
       if (r.is_locked) {
-        if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+        if (typeof window !== 'undefined' && window.__uaiAgentOnline) {
           voiceAnnouncer.noteExternalSpeech(7500);
         } else {
           voiceAnnouncer.announceQuarantineLock();

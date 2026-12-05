@@ -70,6 +70,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
   const [showTerm, setShowTerm] = useState(false);
   const [tempPw, setTempPw] = useState('');
   const [copiedStdout, setCopiedStdout] = useState(false);
+  const [zoomSnap, setZoomSnap] = useState(null);
   const drawerTermRef = useRef(null);
 
   const resetKey = `${roll || ''}|${slot?.id || ''}|${slot?.exam_type || ''}|${initialTab || ''}`;
@@ -89,6 +90,14 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     setExecResult(null);
     setShowConsole(false);
     setShowTerm(false);
+    setDialog(null);
+    setText('');
+    setTempPw('');
+    setCustomStdin('');
+    setShowStdinBox(false);
+    setAnnounceAudio(false);
+    setIncidentRemarks('');
+    setZoomSnap(null);
   }
 
   useEffect(() => {
@@ -99,6 +108,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     const targetFile = overrideFile || file || files[0]?.file_path;
     if (!targetFile) {
       toast('No file selected to run', 'warning');
+      return;
+    }
+    if (/\.(pdf|png|jpe?g|gif|webp|bmp|ico|zip|tar|gz|bin|exe|class)$/i.test(targetFile)) {
+      toast('Binary/image files cannot be executed directly', 'warning');
       return;
     }
     setRunningCode(true);
@@ -226,12 +239,15 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     };
     fetchInfo();
     fetchTelem();
-    const t = setInterval(fetchInfo, 3000);
+    if (slot.status !== 'LAUNCHED') {
+      return () => { active = false; };
+    }
+    const t = setInterval(fetchInfo, 5000);
     return () => {
       active = false;
       clearInterval(t);
     };
-  }, [slot.id, roll, toast, syncMarks]);
+  }, [slot.id, slot.status, roll, toast, syncMarks]);
 
   useEffect(() => {
     if (tab !== 'timeline' || !file) return undefined;
@@ -520,18 +536,6 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
             >
               <ShieldAlert size={14} /> Log Incident
             </button>
-
-            {slot.status === 'LAUNCHED' && (
-              <button
-                className={`f-btn sm f-btn-warning ${isExamConcluded ? 'banned' : ''}`}
-                style={{ background: '#b45309', color: '#fff', borderColor: '#f59e0b', ...(isExamConcluded ? { cursor: 'not-allowed', opacity: 0.55 } : {}) }}
-                disabled={busy || isExamConcluded}
-                onClick={isExamConcluded ? undefined : () => { setText('Malpractice suspicion detected. Please face the screen and cease all unauthorized actions.'); setAnnounceAudio(false); setDialog('warn'); }}
-                title={isExamConcluded ? "Warnings disabled: Examination has concluded" : "Send official warning directly to student's screen in real time"}
-              >
-                <ShieldAlert size={14} /> Warn Candidate
-              </button>
-            )}
 
             <button
               className={`f-btn sm ${isExamConcluded ? 'banned' : ''}`}
@@ -1052,29 +1056,31 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </div>
             </div>
 
-            <div style={{ border: '1px solid var(--d-border, #e2e8f0)', borderRadius: 8, padding: '12px 14px', background: 'var(--d-panel-2, #f8fafc)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--d-text, #0f172a)' }}>
-                  <Play size={16} color="#0284c7" /> Run & Verify Code Execution
+            {slot?.exam_type !== 'MCQ' && (
+              <div style={{ border: '1px solid var(--d-border, #e2e8f0)', borderRadius: 8, padding: '12px 14px', background: 'var(--d-panel-2, #f8fafc)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--d-text, #0f172a)' }}>
+                    <Play size={16} color="#0284c7" /> Run & Verify Code Execution
+                  </div>
+                  <div style={{ fontSize: '.8rem', color: '#64748b', marginTop: 2 }}>
+                    Execute candidate's {info?.submission ? 'submitted sealed code' : 'current draft code'} ({file || files[0]?.file_path || 'main'}) in the isolated sandbox before finalizing viva marks.
+                  </div>
                 </div>
-                <div style={{ fontSize: '.8rem', color: '#64748b', marginTop: 2 }}>
-                  Execute candidate's {info?.submission ? 'submitted sealed code' : 'current draft code'} ({file || files[0]?.file_path || 'main'}) in the isolated sandbox before finalizing viva marks.
-                </div>
+                <button
+                  type="button"
+                  className="f-btn f-btn-primary"
+                  style={{ background: '#0284c7', borderColor: '#0369a1' }}
+                  disabled={runningCode}
+                  onClick={() => {
+                    setTab('code');
+                    handleCompileRun();
+                  }}
+                  title="Switch to code view and compile/run this submission"
+                >
+                  {runningCode ? <Loader2 size={14} className="f-spin" /> : <Play size={14} />} Switch to Code & Run
+                </button>
               </div>
-              <button
-                type="button"
-                className="f-btn f-btn-primary"
-                style={{ background: '#0284c7', borderColor: '#0369a1' }}
-                disabled={runningCode}
-                onClick={() => {
-                  setTab('code');
-                  handleCompileRun();
-                }}
-                title="Switch to code view and compile/run this submission"
-              >
-                {runningCode ? <Loader2 size={14} className="f-spin" /> : <Play size={14} />} Switch to Code & Run
-              </button>
-            </div>
+            )}
 
             {!info?.submission && (
               <div className="f-alert" style={{ marginBottom: 16 }}>
@@ -1150,19 +1156,23 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 <span style={{ fontWeight: 600, fontSize: '.9rem', color: '#93c5fd' }}>Baseline Snapshot (Exam Start)</span>
                 <span className="f-tag" style={{ background: '#1e3a8a', color: '#bfdbfe' }}>Permanent Reference</span>
               </div>
-              <div style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {snapErrors[`first-${roll}-${snapTime}`] ? (
+              <div
+                onClick={() => !snapErrors[`first-${roll}`] && setZoomSnap({ kind: 'first', label: 'Baseline Snapshot (Exam Start)', path: facultyApi.candSnapshotUrl(slot.id, roll, 'first', snapTime) })}
+                title="Click to inspect full-size photo"
+                style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'zoom-in' }}
+              >
+                {snapErrors[`first-${roll}`] ? (
                   <div className="snap-fallback-first f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
                     <Camera size={34} style={{ opacity: 0.6 }} />
                     <span style={{ fontSize: '.85rem' }}>Baseline snapshot not recorded yet.<br />Appears once candidate opens exam IDE.</span>
                   </div>
                 ) : (
                   <AuthImage
-                    key={`first-${snapTime}`}
-                    path={facultyApi.candSnapshotUrl(slot.id, roll, 'first', snapTime)}
+                    key={`first-${roll}`}
+                    path={facultyApi.candSnapshotUrl(slot.id, roll, 'first', roll)}
                     alt={`Baseline snapshot for ${roll}`}
                     style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                    onError={() => setSnapErrors((prev) => ({ ...prev, [`first-${roll}-${snapTime}`]: true }))}
+                    onError={() => setSnapErrors((prev) => ({ ...prev, [`first-${roll}`]: true }))}
                   />
                 )}
               </div>
@@ -1180,7 +1190,11 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 </span>
                 <span className="f-tag" style={{ background: '#064e3b', color: '#a7f3d0' }}>Updated Every 60s</span>
               </div>
-              <div style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div
+                onClick={() => !snapErrors[`latest-${roll}-${snapTime}`] && setZoomSnap({ kind: 'latest', label: 'Live Snapshot (Real-Time)', path: facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime) })}
+                title="Click to inspect full-size photo"
+                style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'zoom-in' }}
+              >
                 {snapErrors[`latest-${roll}-${snapTime}`] ? (
                   <div className="snap-fallback-latest f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
                     <Camera size={34} style={{ opacity: 0.6 }} />
@@ -1188,7 +1202,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                   </div>
                 ) : (
                   <AuthImage
-                    key={`latest-${snapTime}`}
+                    key={`latest-${roll}`}
                     path={facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime)}
                     alt={`Live snapshot for ${roll}`}
                     style={{ width: '100%', height: '100%', objectFit: 'contain' }}
@@ -1202,6 +1216,13 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
               </div>
             </div>
           </div>
+          {zoomSnap && (
+            <Modal title={`${zoomSnap.label} — ${c?.full_name || roll} (${roll})`} onClose={() => setZoomSnap(null)} width={720}>
+              <div style={{ background: '#0f172a', borderRadius: 8, padding: 12, display: 'flex', justifyContent: 'center' }}>
+                <AuthImage path={zoomSnap.path} alt={zoomSnap.label} style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: 6 }} />
+              </div>
+            </Modal>
+          )}
         </div>
       )}
 

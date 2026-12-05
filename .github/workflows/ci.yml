@@ -96,7 +96,7 @@ jobs:
             CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
           fi
 
-          if echo "$CHANGED_FILES" | grep -qE '^(client_agent/|build_agent|launch_exam_kiosk|restore_workstation|RESTORE_STUDENT_LAPTOP|scripts/package_kiosk_releases\.py|backend/requirements\.txt|\.github/workflows/ci\.yml)'; then
+          if echo "$CHANGED_FILES" | grep -qE '^(client_agent/|build_agent|launch_exam_kiosk|restore_workstation|RESTORE_STUDENT_LAPTOP|unlock\.ps1|scripts/package_kiosk_releases\.py|tests/test_(client_agent_and_scripts|kiosk_restoration_guarantee|trackpad_gesture_blocking)\.py|backend/requirements\.txt|\.github/workflows/ci\.yml)'; then
             RUN_CROSS_OS="true"
             RUN_AGENTS="true"
           fi

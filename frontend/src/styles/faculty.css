@@ -269,9 +269,10 @@ button:disabled, button[disabled], button.banned {
 .f-alert { display: flex; gap: 8px; align-items: center; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; padding: 10px 12px; border-radius: 8px; font-size: .85rem; margin-bottom: 12px; }
 .f-info { display: flex; gap: 8px; align-items: center; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; padding: 10px 12px; border-radius: 8px; font-size: .84rem; margin-bottom: 12px; }
 .f-info.ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
-.f-toggle { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--l-border); border-radius: 10px; cursor: pointer; background: #fff; }
+.f-toggle { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--l-border); border-radius: 10px; cursor: pointer; background: #fff; position: relative; }
 .f-toggle.disabled { opacity: 0.6; cursor: not-allowed; background: #f8fafc; }
-.f-toggle input { display: none; }
+.f-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.f-toggle input:focus-visible + i { outline: 2px solid #2563eb; outline-offset: 2px; }
 .f-toggle i { width: 36px; height: 20px; border-radius: 999px; background: #cbd5e1; position: relative; flex-shrink: 0; margin-top: 2px; transition: background .15s; }
 .f-toggle i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
 .f-toggle input:checked + i { background: #2563eb; } .f-toggle input:checked + i::after { left: 18px; }

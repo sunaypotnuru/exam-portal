@@ -13,26 +13,35 @@ import { voiceAnnouncer } from '../../services/voice';
  *  2. Real-time Audio Proctoring:
  *     - Web Audio API (AudioContext + AnalyserNode) voice activity monitoring: AUDIO_ANOMALY
  */
-export default function WebcamCapture() {
+export default function WebcamCapture({ audioProctoringEnabled = false }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
+  const audioStreamRef = useRef(null);
   const audioCtxRef = useRef(null);
+  const reportAnomalyRef = useRef(null);
+  const audioEnabledRef = useRef(!!audioProctoringEnabled);
+
+  useEffect(() => {
+    audioEnabledRef.current = !!audioProctoringEnabled;
+  }, [audioProctoringEnabled]);
 
   useEffect(() => {
     let alive = true;
     let baselineTimerId = null;
     let analysisTimerId = null;
-    let audioTimerId = null;
 
     // Tracking state counters for temporal debouncing
     let blackoutTicks = 0;
-    let voiceActivityTicks = 0;
 
-    // Throttle timestamps (minimum 14 seconds between duplicate telemetry events)
+    // Throttle timestamps between duplicate telemetry events
     const lastReported = {
       CAMERA_BLOCKED: 0,
       AUDIO_ANOMALY: 0,
+    };
+    const COOLDOWN_MS = {
+      CAMERA_BLOCKED: 14000,
+      AUDIO_ANOMALY: 18000,
     };
 
     /**
@@ -40,13 +49,28 @@ export default function WebcamCapture() {
      */
     const reportAnomalyWithSnapshot = (eventType, details) => {
       const now = Date.now();
-      if (now - (lastReported[eventType] || 0) < 14000) return;
+      const cooldown = COOLDOWN_MS[eventType] || 14000;
+      if (now - (lastReported[eventType] || 0) < cooldown) return;
       lastReported[eventType] = now;
 
-      if (!videoRef.current || !canvasRef.current) return;
+      if (!videoRef.current || !canvasRef.current) {
+        studentApi.sendTelemetry(eventType, {
+          ...details,
+          timestamp: new Date().toISOString(),
+          has_snapshot_evidence: false,
+        }).catch(() => {});
+        return;
+      }
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      if (video.readyState < 2) return;
+      if (video.readyState < 2) {
+        studentApi.sendTelemetry(eventType, {
+          ...details,
+          timestamp: new Date().toISOString(),
+          has_snapshot_evidence: false,
+        }).catch(() => {});
+        return;
+      }
 
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
@@ -68,6 +92,7 @@ export default function WebcamCapture() {
         0.75
       );
     };
+    reportAnomalyRef.current = reportAnomalyWithSnapshot;
 
     /**
      * Periodic baseline snapshot upload (immediate upon start and every 60 seconds).
@@ -77,7 +102,6 @@ export default function WebcamCapture() {
     let pollReadyTimerId = null;
     let readyDelayTimerId = null;
     let muteTimerId = null;
-    let cleanupAudioUnlock = null;
     const captureBaselineSnapshot = () => {
       if (!alive || !videoRef.current || !canvasRef.current) return;
       const video = videoRef.current;
@@ -115,6 +139,7 @@ export default function WebcamCapture() {
     let frameAnalyzing = false;
     const analyzeVideoFrame = async () => {
       if (!alive || frameAnalyzing || !videoRef.current || !canvasRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       frameAnalyzing = true;
       try {
       const video = videoRef.current;
@@ -183,7 +208,7 @@ export default function WebcamCapture() {
     };
 
     /**
-     * Initializes webcam and Web Audio proctoring.
+     * Initializes webcam proctoring (audio recognition runs in its own toggleable effect below).
      */
     const initProctorMedia = async () => {
       try {
@@ -195,9 +220,6 @@ export default function WebcamCapture() {
         }
 
         let stream = null;
-        let audioAllowed = true;
-
-        // Attempt requesting both video and audio
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: {
@@ -205,30 +227,13 @@ export default function WebcamCapture() {
               height: { ideal: 240 },
               facingMode: 'user',
             },
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: false,
-              autoGainControl: true,
-            },
+            audio: false,
           });
         } catch {
-          // If combined video+audio request failed, fallback to video only
-          audioAllowed = false;
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                width: { ideal: 320 },
-                height: { ideal: 240 },
-                facingMode: 'user',
-              },
-              audio: false,
-            });
-          } catch {
-            studentApi.sendTelemetry('CAMERA_BLOCKED', {
-              detail: 'Webcam permission denied or camera device unavailable during examination',
-            }).catch(() => {});
-            return;
-          }
+          studentApi.sendTelemetry('CAMERA_BLOCKED', {
+            detail: 'Webcam permission denied or camera device unavailable during examination',
+          }).catch(() => {});
+          return;
         }
 
         if (!alive || !stream) {
@@ -238,7 +243,7 @@ export default function WebcamCapture() {
 
         streamRef.current = stream;
 
-        // Anti-Malpractice: Virtual Camera & Virtual Audio Device Inspection
+        // Anti-Malpractice: Virtual Camera Inspection
         const vTrack = stream.getVideoTracks()[0];
         if (vTrack) {
           vTrack.addEventListener('ended', () => {
@@ -278,14 +283,6 @@ export default function WebcamCapture() {
             studentApi.sendTelemetry('VIRTUAL_CAMERA_DETECTED', { label: vTrack.label, severity: 'CRITICAL', points: 5 }).catch(() => {});
           }
         }
-        const aTrack = stream.getAudioTracks()[0];
-        if (aTrack && aTrack.label) {
-          const aLabel = aTrack.label.toLowerCase();
-          const VIRT_AUD_PAT = /(voicemeeter|vb-audio|virtual\s*audio|cable\s*input|cable\s*output|soundflower|blackhole)/i;
-          if (VIRT_AUD_PAT.test(aLabel)) {
-            studentApi.sendTelemetry('VIRTUAL_AUDIO_DETECTED', { label: aTrack.label, severity: 'HIGH', points: 3 }).catch(() => {});
-          }
-        }
 
         if (videoRef.current) {
           const video = videoRef.current;
@@ -317,87 +314,6 @@ export default function WebcamCapture() {
           pollReadyTimerId = setTimeout(pollReady, 800);
         }
 
-        // Web Audio API Voice Activity Detector
-        if (audioAllowed && stream.getAudioTracks().length > 0) {
-          try {
-            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-            if (AudioContextClass) {
-              const audioCtx = new AudioContextClass();
-              audioCtxRef.current = audioCtx;
-              if (audioCtx.state === 'suspended') {
-                const unlockAudio = () => {
-                  audioCtx.resume().catch(() => {});
-                  document.removeEventListener('pointerdown', unlockAudio);
-                  document.removeEventListener('keydown', unlockAudio);
-                  cleanupAudioUnlock = null;
-                };
-                document.addEventListener('pointerdown', unlockAudio, { once: true });
-                document.addEventListener('keydown', unlockAudio, { once: true });
-                cleanupAudioUnlock = () => {
-                  document.removeEventListener('pointerdown', unlockAudio);
-                  document.removeEventListener('keydown', unlockAudio);
-                };
-              }
-              const source = audioCtx.createMediaStreamSource(stream);
-              const analyser = audioCtx.createAnalyser();
-              analyser.fftSize = 512;
-              analyser.smoothingTimeConstant = 0.82;
-              source.connect(analyser);
-
-              const timeBuf = new Uint8Array(analyser.fftSize);
-              const freqBuf = new Uint8Array(analyser.frequencyBinCount);
-
-              // Periodic audio analysis loop every 750ms
-              const checkAudio = () => {
-                if (!alive || !audioCtxRef.current) return;
-                // Ignore laptop speaker TTS output ("Exam started", "Exam locked", faculty broadcasts)
-                if (voiceAnnouncer.isAudioOutputActive(4500)) {
-                  voiceActivityTicks = 0;
-                  return;
-                }
-                analyser.getByteTimeDomainData(timeBuf);
-                analyser.getByteFrequencyData(freqBuf);
-
-                // RMS Calculation
-                let sumSq = 0;
-                for (let i = 0; i < timeBuf.length; i += 1) {
-                  const norm = (timeBuf[i] - 128) / 128;
-                  sumSq += norm * norm;
-                }
-                const rms = Math.sqrt(sumSq / timeBuf.length);
-
-                // Human vocal frequency band (~300 Hz to ~3400 Hz, bins 3 to 38)
-                let vocalSum = 0;
-                let vocalCount = 0;
-                for (let i = 3; i <= 38 && i < freqBuf.length; i += 1) {
-                  vocalSum += freqBuf[i];
-                  vocalCount += 1;
-                }
-                const vocalAvg = vocalCount ? vocalSum / vocalCount : 0;
-
-                // Threshold: significant energy within human voice frequencies
-                if (rms > 0.055 && vocalAvg > 36) {
-                  voiceActivityTicks += 1;
-                  if (voiceActivityTicks >= 3) {
-                    reportAnomalyWithSnapshot('AUDIO_ANOMALY', {
-                      detail: `Background conversation or voice activity detected (rms: ${rms.toFixed(3)}, vocal: ${vocalAvg.toFixed(1)})`,
-                      rms,
-                      vocal_energy: vocalAvg,
-                    });
-                  }
-                } else {
-                  voiceActivityTicks = Math.max(0, voiceActivityTicks - 1);
-                }
-              };
-
-              if (audioTimerId) clearInterval(audioTimerId);
-              audioTimerId = setInterval(checkAudio, 800);
-            }
-          } catch (audioErr) {
-            console.warn('[WebcamProctor] Web Audio setup warning:', audioErr);
-          }
-        }
-
         // Periodic video tracking loop every 900ms
         analysisTimerId = setInterval(analyzeVideoFrame, 900);
 
@@ -412,20 +328,13 @@ export default function WebcamCapture() {
 
     return () => {
       alive = false;
-      if (cleanupAudioUnlock) cleanupAudioUnlock();
+      reportAnomalyRef.current = null;
       if (baselineRetryTimerId) clearTimeout(baselineRetryTimerId);
       if (pollReadyTimerId) clearTimeout(pollReadyTimerId);
       if (readyDelayTimerId) clearTimeout(readyDelayTimerId);
       if (muteTimerId) clearTimeout(muteTimerId);
       if (baselineTimerId) clearInterval(baselineTimerId);
       if (analysisTimerId) clearInterval(analysisTimerId);
-      if (audioTimerId) clearInterval(audioTimerId);
-      if (audioCtxRef.current) {
-        try {
-          audioCtxRef.current.close().catch(() => {});
-        } catch { /* ignore */ }
-        audioCtxRef.current = null;
-      }
       if (streamRef.current) {
         try {
           streamRef.current.getTracks().forEach((t) => t.stop());
@@ -434,6 +343,145 @@ export default function WebcamCapture() {
       }
     };
   }, []);
+
+  // Optional slot-controlled Web Audio voice detection (OFF by default; paused during system/faculty voice warnings)
+  useEffect(() => {
+    if (!audioProctoringEnabled) return undefined;
+    let audioAlive = true;
+    let audioTimerId = null;
+    let cleanupAudioUnlock = null;
+    let voiceActivityTicks = 0;
+
+    const initAudioMonitor = async () => {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+        let aStream = null;
+        try {
+          aStream = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: false,
+            },
+          });
+        } catch {
+          studentApi.sendTelemetry('AUDIO_BLOCKED', {
+            detail: 'Microphone permission denied or audio device unavailable while audio recognition is enabled',
+          }).catch(() => {});
+          return;
+        }
+        if (!audioAlive || !aStream) {
+          if (aStream) aStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        audioStreamRef.current = aStream;
+
+        const aTrack = aStream.getAudioTracks()[0];
+        if (aTrack && aTrack.label) {
+          const aLabel = aTrack.label.toLowerCase();
+          const VIRT_AUD_PAT = /(voicemeeter|vb-audio|virtual\s*audio|cable\s*input|cable\s*output|soundflower|blackhole)/i;
+          if (VIRT_AUD_PAT.test(aLabel)) {
+            studentApi.sendTelemetry('VIRTUAL_AUDIO_DETECTED', { label: aTrack.label, severity: 'HIGH', points: 3 }).catch(() => {});
+          }
+        }
+
+        if (aStream.getAudioTracks().length === 0) return;
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+
+        const audioCtx = new AudioContextClass();
+        audioCtxRef.current = audioCtx;
+        if (audioCtx.state === 'suspended') {
+          const unlockAudio = () => {
+            audioCtx.resume().catch(() => {});
+            document.removeEventListener('pointerdown', unlockAudio);
+            document.removeEventListener('keydown', unlockAudio);
+            cleanupAudioUnlock = null;
+          };
+          document.addEventListener('pointerdown', unlockAudio, { once: true });
+          document.addEventListener('keydown', unlockAudio, { once: true });
+          cleanupAudioUnlock = () => {
+            document.removeEventListener('pointerdown', unlockAudio);
+            document.removeEventListener('keydown', unlockAudio);
+          };
+        }
+
+        const source = audioCtx.createMediaStreamSource(aStream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.82;
+        source.connect(analyser);
+
+        const timeBuf = new Uint8Array(analyser.fftSize);
+        const freqBuf = new Uint8Array(analyser.frequencyBinCount);
+
+        const checkAudio = () => {
+          if (!audioAlive || !audioEnabledRef.current || !audioCtxRef.current) return;
+          // Temporarily pause audio scanning during local TTS or server/faculty voice warning grace windows
+          if (voiceAnnouncer.isAudioOutputActive(4500)) {
+            voiceActivityTicks = 0;
+            return;
+          }
+          analyser.getByteTimeDomainData(timeBuf);
+          analyser.getByteFrequencyData(freqBuf);
+
+          let sumSq = 0;
+          for (let i = 0; i < timeBuf.length; i += 1) {
+            const norm = (timeBuf[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / timeBuf.length);
+
+          // Human vocal frequency band (~300 Hz to ~3400 Hz, bins 3 to 38)
+          let vocalSum = 0;
+          let vocalCount = 0;
+          for (let i = 3; i <= 38 && i < freqBuf.length; i += 1) {
+            vocalSum += freqBuf[i];
+            vocalCount += 1;
+          }
+          const vocalAvg = vocalCount ? vocalSum / vocalCount : 0;
+
+          if (rms > 0.065 && vocalAvg > 38) {
+            voiceActivityTicks += 1;
+            if (voiceActivityTicks >= 3) {
+              reportAnomalyRef.current?.('AUDIO_ANOMALY', {
+                detail: `Sustained speech or voice activity detected (rms: ${rms.toFixed(3)}, vocal: ${vocalAvg.toFixed(1)})`,
+                rms,
+                vocal_energy: vocalAvg,
+              });
+            }
+          } else {
+            voiceActivityTicks = Math.max(0, voiceActivityTicks - 1);
+          }
+        };
+
+        audioTimerId = setInterval(checkAudio, 800);
+      } catch (audioErr) {
+        console.warn('[WebcamProctor] Web Audio setup warning:', audioErr);
+      }
+    };
+
+    initAudioMonitor();
+
+    return () => {
+      audioAlive = false;
+      if (cleanupAudioUnlock) cleanupAudioUnlock();
+      if (audioTimerId) clearInterval(audioTimerId);
+      if (audioCtxRef.current) {
+        try {
+          audioCtxRef.current.close().catch(() => {});
+        } catch { /* ignore */ }
+        audioCtxRef.current = null;
+      }
+      if (audioStreamRef.current) {
+        try {
+          audioStreamRef.current.getTracks().forEach((t) => t.stop());
+        } catch { /* ignore */ }
+        audioStreamRef.current = null;
+      }
+    };
+  }, [audioProctoringEnabled]);
 
   return (
     <div style={{ position: 'fixed', bottom: 0, right: 0, width: 2, height: 2, opacity: 0.01, pointerEvents: 'none', overflow: 'hidden', zIndex: -100 }} aria-hidden="true">

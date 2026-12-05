@@ -109,11 +109,17 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
     };
   }, [referencedImgsKey, key]);
 
+  const [debouncedHtml, setDebouncedHtml] = useState(htmlContent || '');
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedHtml(htmlContent || ''), 240);
+    return () => clearTimeout(t);
+  }, [htmlContent]);
+
   const doc = useMemo(() => {
-    // Re-bundle when key changes on reload
+    // Re-bundle when key or debounced content changes
     void key;
-    return bundle(htmlContent || '', files, theme, activeFile, referencedImgsKey ? imageBlobMap : {});
-  }, [htmlContent, files, key, theme, activeFile, referencedImgsKey, imageBlobMap]);
+    return bundle(debouncedHtml, files, theme, activeFile, referencedImgsKey ? imageBlobMap : {});
+  }, [debouncedHtml, files, key, theme, activeFile, referencedImgsKey, imageBlobMap]);
 
   const currentVp = VIEWPORTS[preset] || VIEWPORTS.responsive;
   const isFixed = currentVp.width !== null;

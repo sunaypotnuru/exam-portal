@@ -218,6 +218,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
             {slot.room && <span><MapPin size={14} /> {slot.room}</span>}
             {slot.exam_type !== 'MCQ' && <span>SQL: {slot.sql_dialect}</span>}
             <span>{slot.require_agent ? 'Agent required' : 'Agent optional'}</span>
+            <span>Audio scan: {slot.audio_proctoring ? 'ON' : 'OFF'}</span>
             <span>{slot.launched_at ? `Launched ${fmtDateTime(slot.launched_at)}` : `Created ${fmtDateTime(slot.created_at)}`}</span>
           </div>
           <div className="f-secrets">

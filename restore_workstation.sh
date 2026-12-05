@@ -10,8 +10,9 @@ KEEP_LOGS=0
 FORCE_RESTORE=0
 for arg in "$@"; do
     case "$arg" in
-        --keep-logs) KEEP_LOGS=1 ;;
-        --force)     FORCE_RESTORE=1 ;;
+        --keep-logs)              KEEP_LOGS=1 ;;
+        --force)                  FORCE_RESTORE=1 ;;
+        --keep-files|--lab-mode)  export UAI_KEEP_LAB_FILES=1 ;;
     esac
 done
 OS_NAME="$(uname -s)"

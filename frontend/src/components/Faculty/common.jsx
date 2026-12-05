@@ -24,8 +24,9 @@ export function AuthImage({ path, alt = '', onLoad, onError, ...rest }) {
       if (url) window.URL.revokeObjectURL(url);
     };
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!src) return null;
-  return <img src={src} alt={alt} onLoad={onLoad} onError={onError} {...rest} />;
+  const activeSrc = path ? src : '';
+  if (!activeSrc) return <div className="f-muted" style={{ fontSize: '.78rem' }}>Loading image…</div>;
+  return <img src={activeSrc} alt={alt} onLoad={onLoad} onError={onError} {...rest} />;
 }
 
 // ---------------------------------------------------------------- badges
@@ -63,11 +64,11 @@ export function Modal({ title, subtitle, onClose, children, width = 640, footer 
   }, [onClose]);
 
   return (
-    <div className="f-modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
+    <div className="f-modal-bg" role="dialog" aria-modal="true" onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
       <div className="f-modal" style={{ maxWidth: `min(${width}px, 94vw)`, width: '100%' }}>
         <div className="f-modal-head">
           <div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>
-          {onClose && <button className="f-icon-btn" onClick={onClose}><X size={18} /></button>}
+          {onClose && <button type="button" aria-label="Close modal" className="f-icon-btn" onClick={onClose}><X size={18} /></button>}
         </div>
         <div className="f-modal-body">{children}</div>
         {footer && <div className="f-modal-foot">{footer}</div>}
@@ -86,13 +87,13 @@ export function Drawer({ title, subtitle, onClose, children, width = 880, action
   }, [onClose]);
 
   return (
-    <div className="f-drawer-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
+    <div className="f-drawer-bg" role="dialog" aria-modal="true" onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
       <div className="f-drawer" style={{ width }}>
         <div className="f-drawer-head">
           <div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             {actions}
-            {onClose && <button className="f-icon-btn" onClick={onClose}><X size={18} /></button>}
+            {onClose && <button type="button" aria-label="Close drawer" className="f-icon-btn" onClick={onClose}><X size={18} /></button>}
           </div>
         </div>
         <div className="f-drawer-body">{children}</div>

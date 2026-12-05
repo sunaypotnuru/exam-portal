@@ -68,6 +68,7 @@ def split_sql(script):
     in_line_comment = False
     in_block_comment = False
     begin_depth = 0
+    case_depth = 0
     i = 0
     n = len(script)
     while i < n:
@@ -161,7 +162,10 @@ def split_sql(script):
             while j < n and (script[j].isalnum() or script[j] == '_'):
                 j += 1
             word = script[i:j].upper()
-            if word == 'BEGIN':
+            if word == 'CASE':
+                if begin_depth > 0:
+                    case_depth += 1
+            elif word == 'BEGIN':
                 # Distinguish compound block BEGIN ... END (triggers) from transaction BEGIN [DEFERRED|IMMEDIATE|EXCLUSIVE|TRANSACTION];
                 k = j
                 while k < n and script[k] in ' \t\r\n':
@@ -174,8 +178,11 @@ def split_sql(script):
                 is_tx = next_ch == ';' or next_word in ('TRANSACTION', 'DEFERRED', 'IMMEDIATE', 'EXCLUSIVE')
                 if not is_tx:
                     begin_depth += 1
-            elif word == 'END' and begin_depth > 0:
-                begin_depth -= 1
+            elif word == 'END':
+                if case_depth > 0:
+                    case_depth -= 1
+                elif begin_depth > 0:
+                    begin_depth -= 1
             buf.append(script[i:j])
             i = j
             continue
@@ -319,7 +326,8 @@ class SqlEngines:
     # ------------------------------------------------------------------ status
     def status(self, dialect: str, force: bool = False) -> Tuple[bool, str]:
         now = time.time()
-        cached = self._status_cache.get(dialect)
+        with self._lock:
+            cached = self._status_cache.get(dialect)
         if cached and not force and now - cached[0] < 20:
             return cached[1], cached[2]
         ok, msg = False, ""
@@ -350,7 +358,8 @@ class SqlEngines:
                 ok = True
         except Exception as exc:
             ok, msg = False, str(exc)[:200]
-        self._status_cache[dialect] = (now, ok, msg)
+        with self._lock:
+            self._status_cache[dialect] = (now, ok, msg)
         return ok, msg
 
     # ------------------------------------------------------------------ admin connections
@@ -388,12 +397,14 @@ class SqlEngines:
     # ------------------------------------------------------------------ provisioning
     def provision(self, dialect: str, slot_id: str, roll: str) -> Dict[str, Any]:
         key = (dialect, slot_id, roll.upper())
-        cached_prov = self._provisioned.get(key)
+        with self._lock:
+            cached_prov = self._provisioned.get(key)
         if cached_prov is not None:
             return cached_prov
         with self._lock_for(key):
-            if key in self._provisioned:
-                return self._provisioned[key]
+            with self._lock:
+                if key in self._provisioned:
+                    return self._provisioned[key]
             db_name, user, password = _names(slot_id, roll)
 
             # CRITICAL-001 FIX: Validate identifiers before use
@@ -522,7 +533,11 @@ class SqlEngines:
                     "password": "",
                     "database": "lab_workspace.sqlite",
                 }
-            self._provisioned[key] = creds
+            with self._lock:
+                if len(self._provisioned) >= 4096:
+                    for old_k in list(self._provisioned.keys())[:1024]:
+                        self._provisioned.pop(old_k, None)
+                self._provisioned[key] = creds
             return creds
 
     def reset(
@@ -636,6 +651,7 @@ class SqlEngines:
                 "--show-warnings",
                 "--default-character-set=utf8mb4",
                 "--connect-timeout=5",
+                "--local-infile=0",
                 "--skip-ssl",
             ]
             if "mariadb" not in (MYSQL_CLI or "").lower():
@@ -864,7 +880,9 @@ _SQL_INLINE_DIRECTIVE_RE = re.compile(
     r"(?:^|[;\s])(?:\\!|\\\.|\\(?:i|ir|include|include_relative|o|out|w|write|cd|setenv|copy|gexec|c|connect)\b|\\g(?:x)?[ \t]*\||\\P\b|\\T\b)"
     r"|(?:^|;)[ \t]*(?:system\b|source\b|pager\b|tee\b|\.(?:shell|system|read|open|save|cd|once|output|import|excel|load|backup|restore|clone|log|trace)\b)"
     r"|\bset\s+(?:session\s+|local\s+|global\s+|persist\s+|@@)?(?:max_statement_time|max_execution_time|statement_timeout|lock_wait_timeout)\b"
-    r"|\balter\s+(?:role|user|database)\b[^\n;]*\b(?:statement_timeout|max_statement_time)\b",
+    r"|\balter\s+(?:role|user|database)\b[^\n;]*\b(?:statement_timeout|max_statement_time)\b"
+    r"|\b(?:attach\s+(?:database\s+)?|detach\s+database\b)"
+    r"|\b(?:pg_sleep|benchmark|sleep)\s*\(",
     re.IGNORECASE | re.MULTILINE,
 )
 _SQL_SET_CONFIG_RE = re.compile(

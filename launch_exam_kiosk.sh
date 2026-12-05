@@ -20,7 +20,14 @@ case "$LAB_ID" in __*) LAB_ID="" ;; esac
 case "$ROLL" in __*) ROLL="" ;; esac
 case "$SLOT_ID" in __*) SLOT_ID="" ;; esac
 case "$AGENT_KEY" in __*) AGENT_KEY="" ;; esac
-if [ $# -ge 1 ] && [ -n "$1" ]; then SERVER_URL="$1"; fi
+_POS_ARGS=()
+for _arg in "$@"; do
+    case "$_arg" in
+        --keep-files|--lab-mode) export UAI_KEEP_LAB_FILES=1 ;;
+        *) _POS_ARGS+=("$_arg") ;;
+    esac
+done
+if [ ${#_POS_ARGS[@]} -ge 1 ] && [ -n "${_POS_ARGS[0]}" ]; then SERVER_URL="${_POS_ARGS[0]}"; fi
 case "$SERVER_URL" in
     http://*|https://*) ;;
     *) SERVER_URL="http://$SERVER_URL" ;;
@@ -66,8 +73,13 @@ run_as_user() {
             fi
             [ -n "$disp" ] && env_args+=("DISPLAY=$disp")
             [ -n "${WAYLAND_DISPLAY:-}" ] && env_args+=("WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
-            xauth="${XAUTHORITY:-$REAL_HOME/.Xauthority}"
-            [ -e "$xauth" ] && env_args+=("XAUTHORITY=$xauth")
+            xauth="${XAUTHORITY:-}"
+            if [ -z "$xauth" ] || [ ! -e "$xauth" ]; then
+                for _xcand in "$REAL_HOME/.Xauthority" "/run/user/$uid/gdm/Xauthority" /run/user/"$uid"/.mutter-Xwaylandauth*; do
+                    if [ -e "$_xcand" ]; then xauth="$_xcand"; break; fi
+                done
+            fi
+            [ -n "$xauth" ] && [ -e "$xauth" ] && env_args+=("XAUTHORITY=$xauth")
             if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -n "$uid" ] && [ -d "/run/user/$uid" ]; then
                 XDG_RUNTIME_DIR="/run/user/$uid"
             fi
@@ -493,6 +505,7 @@ else
     for app_proc in "${LINUX_PREKILL[@]}"; do
         pkill -KILL -x "$app_proc" >/dev/null 2>&1 || true
     done
+    run_agent --preclean >/dev/null 2>&1 || true
 fi
 BROWSER=""
 if [ "$PLATFORM" = "macos" ]; then
@@ -549,9 +562,9 @@ cleanup() {
     if [ "$POLICY_RESTORE_OK" -eq 0 ] || [ -f "$STATE_DIR/dock_state.json" ]; then
         if [ -f "$HERE/restore_workstation.sh" ]; then
             if [ "$EXAM_LAUNCHED" -eq 0 ]; then
-                sudo bash "$HERE/restore_workstation.sh" --keep-logs >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
+                sudo env "SUDO_USER=${REAL_USER}" bash "$HERE/restore_workstation.sh" --keep-logs >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
             else
-                sudo bash "$HERE/restore_workstation.sh" --force >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
+                sudo env "SUDO_USER=${REAL_USER}" bash "$HERE/restore_workstation.sh" --force >/dev/null 2>&1 && POLICY_RESTORE_OK=1 || true
             fi
         fi
     fi
@@ -572,7 +585,11 @@ cleanup() {
     rm -f /tmp/uai_exam/finished*.flag >/dev/null 2>&1 || true
     rmdir /tmp/uai_exam >/dev/null 2>&1 || true
     if [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ] && [ "${POLICY_RESTORE_OK:-0}" -eq 1 ]; then
-        sudo rm -rf "$STATE_DIR" >/dev/null 2>&1 || rm -rf "$STATE_DIR" >/dev/null 2>&1
+        if [ "${UAI_KEEP_LAB_FILES:-0}" = "1" ] || [ -f "$HERE/KEEP_LAB_FILES.flag" ]; then
+            rm -f "$STATE_DIR"/finished*.flag "$STATE_DIR"/dock_state.json "$STATE_DIR"/volume_state.json "$STATE_DIR"/bt_state.json >/dev/null 2>&1 || true
+        else
+            sudo rm -rf "$STATE_DIR" >/dev/null 2>&1 || rm -rf "$STATE_DIR" >/dev/null 2>&1
+        fi
     elif [ "$EXAM_LAUNCHED" -eq 1 ] && [ "${FAST_FAILS:-0}" -lt 5 ]; then
         echo "[WARN] Preserving $STATE_DIR because automated policy/state restore reported incomplete status."
     fi
@@ -744,8 +761,16 @@ else
     fi
 fi
 AGENT_PID=$!
+_agent_alive() {
+    [ -n "${AGENT_PID:-}" ] || return 1
+    if [ "$PLATFORM" = "linux" ]; then
+        sudo -n kill -0 "$AGENT_PID" 2>/dev/null || kill -0 "$AGENT_PID" 2>/dev/null
+    else
+        kill -0 "$AGENT_PID" 2>/dev/null
+    fi
+}
 sleep 2
-if ! kill -0 "$AGENT_PID" 2>/dev/null; then
+if ! _agent_alive; then
     echo "[ERROR] The security agent exited immediately:"; tail -n 15 "$STATE_DIR/agent.log" 2>/dev/null
     fail "The security agent could not start. Call the invigilator."
 fi
@@ -775,7 +800,7 @@ while :; do
         _launch_chrome
     fi
     while kill -0 "$BROWSER_PID" 2>/dev/null; do
-        if has_valid_finish_flag || ! kill -0 "$AGENT_PID" 2>/dev/null; then
+        if has_valid_finish_flag || ! _agent_alive; then
             kill "$BROWSER_PID" >/dev/null 2>&1
             pkill -f -- "--user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
             break
@@ -783,10 +808,10 @@ while :; do
         sleep 2
     done
     _w=0
-    while [ "$_w" -lt 4 ]; do
+    while [ "$_w" -lt 14 ]; do
         has_valid_finish_flag && break
-        if ! kill -0 "$AGENT_PID" 2>/dev/null; then break; fi
-        if [ "$_w" -eq 0 ] && [ -n "${SLOT_ID:-}" ] && [ -n "${ROLL:-}" ] && [ -n "${AGENT_KEY:-}" ]; then
+        if ! _agent_alive; then break; fi
+        if [ $((_w % 4)) -eq 0 ] && [ -n "${SLOT_ID:-}" ] && [ -n "${ROLL:-}" ] && [ -n "${AGENT_KEY:-}" ]; then
             _hb=$(curlx -X POST "${SERVER_URL}api/agent/heartbeat" -H "Content-Type: application/json" \
                 -d "{\"slot_id\":\"$SLOT_ID\",\"roll_number\":\"$ROLL\",\"agent_key\":\"$AGENT_KEY\",\"info\":{},\"events\":[]}" 2>/dev/null || true)
             if printf '%s' "$_hb" | grep -qE '"(exam_finished|finished)"[[:space:]]*:[[:space:]]*true|"command"[[:space:]]*:[[:space:]]*"(exit|finish|finished|submitted|evacuate)"|"status"[[:space:]]*:[[:space:]]*"(SUBMITTED|COMPLETED|FINISHED|REMOVED|EVACUATED)"'; then
@@ -798,7 +823,7 @@ while :; do
         _w=$((_w + 1))
     done
     has_valid_finish_flag && break
-    if ! kill -0 "$AGENT_PID" 2>/dev/null; then
+    if ! _agent_alive; then
         echo "[INFO] Security agent terminated cleanly."; break
     fi
     if [ $(( $(date +%s) - STARTED )) -lt 5 ]; then FAST_FAILS=$((FAST_FAILS + 1)); else FAST_FAILS=0; fi

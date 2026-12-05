@@ -70,6 +70,7 @@ BOOL_COLUMNS = {
     "require_agent",
     "block_vm",
     "auto_lock",
+    "audio_proctoring",
     "allow_file_create",
     "allow_code_completion",
     "allow_viva_pause",
@@ -203,6 +204,7 @@ class SupabaseBackend:
             "block_vm",
             "auto_lock",
             "max_violations",
+            "audio_proctoring",
             "allow_file_create",
             "allow_code_completion",
             "assigned_invigilators",
@@ -219,7 +221,43 @@ class SupabaseBackend:
             "launched_at",
             "completed_at",
             "updated_at",
-        }
+        },
+        "candidates": {
+            "id",
+            "slot_id",
+            "roll_number",
+            "full_name",
+            "password_hash",
+            "password_plain",
+            "assigned_set",
+            "status",
+            "is_locked",
+            "lock_reason",
+            "is_paused",
+            "pause_started_at",
+            "paused_total_secs",
+            "extra_mins",
+            "start_time",
+            "end_time",
+            "active_session_id",
+            "login_count",
+            "last_ip",
+            "last_user_agent",
+            "client_fingerprint",
+            "last_seen_at",
+            "agent_last_seen_at",
+            "agent_info",
+            "violation_points",
+            "strike_reset_at",
+            "mcq_responses",
+            "keystrokes",
+            "first_snapshot_b64",
+            "latest_snapshot_b64",
+            "first_snapshot_at",
+            "latest_snapshot_at",
+            "created_at",
+            "updated_at",
+        },
     }
 
     def __init__(self, rest_url: str, key: str):
@@ -406,6 +444,7 @@ class SupabaseBackend:
             if table in ("exam_slots", "v_slot_overview"):
                 r.setdefault("assigned_invigilators", [])
                 r.setdefault("block_vm", True)
+                r.setdefault("audio_proctoring", False)
                 r.setdefault("allow_code_completion", True)
                 r.setdefault("exam_type", "LAB")
                 r.setdefault("allow_viva_pause", (r.get("exam_type", "LAB") == "LAB"))
@@ -421,6 +460,8 @@ class SupabaseBackend:
                     except Exception:
                         r["assigned_invigilators"] = []
             elif table == "candidates":
+                r.setdefault("first_snapshot_b64", "")
+                r.setdefault("latest_snapshot_b64", "")
                 r.setdefault("mcq_responses", {})
                 if isinstance(r.get("mcq_responses"), str):
                     try:
@@ -1382,6 +1423,10 @@ class SQLiteBackend:
                 ("agent_last_seen_at", "TEXT"),
                 ("agent_info", "TEXT DEFAULT '{}'"),
                 ("keystrokes", "INTEGER DEFAULT 0"),
+                ("first_snapshot_b64", "TEXT DEFAULT ''"),
+                ("latest_snapshot_b64", "TEXT DEFAULT ''"),
+                ("first_snapshot_at", "TEXT"),
+                ("latest_snapshot_at", "TEXT"),
                 ("updated_at", "TEXT"),
             ])
 
@@ -1389,6 +1434,7 @@ class SQLiteBackend:
             _ensure_cols("exam_slots", {r["name"] for r in cur.fetchall()}, [
                 ("require_agent", "INTEGER DEFAULT 1"),
                 ("block_vm", "INTEGER DEFAULT 1"),
+                ("audio_proctoring", "INTEGER DEFAULT 0"),
                 ("allow_file_create", "INTEGER DEFAULT 1"),
                 ("allow_code_completion", "INTEGER DEFAULT 1"),
                 ("assigned_invigilators", "TEXT DEFAULT '[]'"),

@@ -169,6 +169,12 @@ async def lifespan(_app):
         if _background_tasks:
             await asyncio.gather(*_background_tasks, return_exceptions=True)
             _background_tasks.clear()
+        with _export_executor_lock:
+            if _export_executor is not None:
+                try:
+                    _export_executor.shutdown(wait=False, cancel_futures=True)
+                except Exception:
+                    pass
 
 
 app = FastAPI(
@@ -907,6 +913,7 @@ class SlotIn(BaseModel):
     block_vm: Optional[bool] = None
     auto_lock: Optional[bool] = None
     max_violations: Optional[int] = None
+    audio_proctoring: Optional[bool] = None
     allow_file_create: Optional[bool] = None
     allow_code_completion: Optional[bool] = None
     assigned_invigilators: Optional[List[str]] = None
@@ -1061,16 +1068,30 @@ class AgentBeat(BaseModel):
 # Public / health
 # =============================================================================
 @app.get("/api/health")
-def health():
+def health(response: Response):
     now_ts = time.time()
     monitor_stale = (
         presence.monitor_last_tick > 0 and (now_ts - presence.monitor_last_tick) > 30.0
     )
-    status = "degraded" if monitor_stale else "ok"
+    db_ok = True
+    try:
+        repo.ping()
+    except Exception:
+        db_ok = False
+    data_writable = os.path.isdir(DATA_DIR) and os.access(DATA_DIR, os.W_OK)
+    if not db_ok:
+        status = "unhealthy"
+        response.status_code = 503
+    elif monitor_stale or not data_writable:
+        status = "degraded"
+    else:
+        status = "ok"
     return {
         "status": status,
         "version": APP_VERSION,
         "database": repo.name,
+        "database_ok": db_ok,
+        "data_dir_writable": data_writable,
         "time": utcnow(),
         "monitor": "stale" if monitor_stale else "healthy",
         "monitor_last_tick": presence.monitor_last_tick or None,
@@ -3484,6 +3505,82 @@ def _is_valid_image_bytes(data: bytes) -> bool:
     return False
 
 
+def _detect_image_media_and_ext(data: bytes) -> tuple[str, str]:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png", "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp", "webp"
+    return "image/jpeg", "jpg"
+
+
+def _persist_candidate_snapshots(
+    slot_id: str, roll: str, image_data: bytes, result: Dict[str, Any]
+) -> None:
+    """Persist only the permanent baseline (first) and latest candidate webcam images in DB (~5-15 KB)."""
+    if len(image_data) > 250_000:
+        return
+    try:
+        b64_img = base64.b64encode(image_data).decode("ascii")
+        now_iso = utcnow()
+        with service.lock_for(slot_id, roll):
+            fresh_c = service.get_candidate(slot_id, roll, fresh=True)
+            if not fresh_c:
+                return
+            upd: Dict[str, Any] = {
+                "latest_snapshot_b64": b64_img,
+                "latest_snapshot_at": now_iso,
+            }
+            if not fresh_c.get("first_snapshot_b64") or result.get("first_snapshot_created"):
+                upd["first_snapshot_b64"] = b64_img
+                upd["first_snapshot_at"] = now_iso
+            service._update_candidate(slot_id, roll, upd)
+    except Exception as db_exc:
+        logger.warning(f"Snapshot DB sync warning for {slot_id}/{roll}: {db_exc}")
+
+
+def _load_cand_first_last_snapshots(
+    slot_id: str, roll: str, cand: Optional[Dict[str, Any]] = None
+) -> tuple[Optional[bytes], Optional[bytes]]:
+    """Load (first_bytes, last_bytes) from disk first, seamlessly falling back to DB-backed base64."""
+    first_bytes = snapshot_manager.get_first_snapshot(slot_id, roll)
+    last_bytes = snapshot_manager.get_latest_only_snapshot(slot_id, roll)
+    if cand is None and (first_bytes is None or last_bytes is None):
+        cand = service.get_candidate(slot_id, roll, fresh=True)
+    if cand:
+        if first_bytes is None and cand.get("first_snapshot_b64"):
+            try:
+                first_bytes = base64.b64decode(cand["first_snapshot_b64"])
+            except Exception:
+                first_bytes = None
+        if last_bytes is None and cand.get("latest_snapshot_b64"):
+            try:
+                last_bytes = base64.b64decode(cand["latest_snapshot_b64"])
+            except Exception:
+                last_bytes = None
+    if last_bytes is None and first_bytes is not None:
+        last_bytes = first_bytes
+    if first_bytes is None and last_bytes is not None:
+        first_bytes = last_bytes
+    return first_bytes, last_bytes
+
+
+def _decode_draft_content(raw_content: Any) -> Any:
+    if isinstance(raw_content, (bytes, bytearray)):
+        return bytes(raw_content)
+    if isinstance(raw_content, str):
+        if raw_content.startswith("data:") and ";base64," in raw_content:
+            try:
+                return base64.b64decode(raw_content.split(";base64,", 1)[1])
+            except Exception:
+                return raw_content
+        if raw_content.startswith("__BASE64__:"):
+            try:
+                return base64.b64decode(raw_content[len("__BASE64__:") :])
+            except Exception:
+                return raw_content
+    return "" if raw_content is None else raw_content
+
+
 @app.post("/api/agent/snapshot")
 def agent_snapshot_upload(
     request: Request,
@@ -3496,11 +3593,15 @@ def agent_snapshot_upload(
     Agent uploads webcam snapshot.
     Automatically keeps only the latest snapshot and preserves first snapshot permanently.
     """
-    # Validate agent authentication
+    # Validate agent authentication and enforce rate limiting before buffering 2 MB body
     if not _agent_key_ok(slot_id, roll_number, agent_key):
+        if not agent_limiter.hit(f"badkey|{client_ip(request)}"):
+            raise HTTPException(429, "Slow down.")
         raise HTTPException(401, "Invalid agent key.")
 
     roll = roll_number.strip().upper()
+    if not agent_limiter.hit(f"snap|{slot_id}|{roll}"):
+        raise HTTPException(429, "Snapshot upload rate limit exceeded.")
     slot = service.get_slot(slot_id, use_cache=False)
     if not slot or slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"):
         raise HTTPException(403, "Examination slot has ended.")
@@ -3532,13 +3633,15 @@ def agent_snapshot_upload(
         if len(image_data) < 100 or not _is_valid_image_bytes(image_data):
             raise HTTPException(400, "Invalid image data")
 
-        # Save snapshot with automatic cleanup
+        # Save snapshot with automatic cleanup + DB first/latest persistence
         result = snapshot_manager.save_snapshot(slot["id"], roll, image_data)
 
         if not result.get("saved"):
             raise HTTPException(
                 500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}"
             )
+
+        _persist_candidate_snapshots(slot["id"], roll, image_data, result)
 
         hub.publish_faculty(
             "candidate_snapshot_updated",
@@ -3591,6 +3694,8 @@ def student_snapshot_upload(
                 500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}"
             )
 
+        _persist_candidate_snapshots(slot_id, roll, image_data, result)
+
         hub.publish_faculty(
             "candidate_snapshot_updated",
             slot_id,
@@ -3629,12 +3734,13 @@ def faculty_get_snapshot(
     _assert_slot_access(slot, user)
 
     roll_upper = roll.upper()
+    kind = (snapshot_type or "latest").strip().lower()
+    if kind not in ("first", "latest"):
+        raise HTTPException(400, "Invalid snapshot_type (expected 'first' or 'latest').")
 
     try:
-        if snapshot_type == "first":
-            image_data = snapshot_manager.get_first_snapshot(slot["id"], roll_upper)
-        else:
-            image_data = snapshot_manager.get_latest_snapshot(slot["id"], roll_upper)
+        first_bytes, last_bytes = _load_cand_first_last_snapshots(slot["id"], roll_upper)
+        image_data = first_bytes if kind == "first" else last_bytes
 
         if not image_data:
             svg_placeholder = (
@@ -3653,10 +3759,11 @@ def faculty_get_snapshot(
 
         import hashlib
 
+        media_type, _ = _detect_image_media_and_ext(image_data)
         etag = hashlib.md5(image_data, usedforsecurity=False).hexdigest()[:16]
         return Response(
             content=image_data,
-            media_type="image/jpeg",
+            media_type=media_type,
             headers={"Cache-Control": "private, max-age=2", "ETag": etag},
         )
 
@@ -3676,7 +3783,20 @@ def faculty_snapshot_info(slot_id: str, roll: str, user=Depends(faculty_auth)):
     _assert_slot_access(slot, user)
 
     try:
-        return snapshot_manager.get_snapshot_info(slot["id"], roll.upper())
+        clean_roll = roll.upper()
+        info = snapshot_manager.get_snapshot_info(slot["id"], clean_roll)
+        cand = service.get_candidate(slot["id"], clean_roll, fresh=True) or {}
+        if not info.get("first_snapshot_exists") and cand.get("first_snapshot_b64"):
+            info["first_snapshot_exists"] = True
+            info["first_snapshot_source"] = "database"
+        if info.get("current_snapshots", 0) == 0 and cand.get("latest_snapshot_b64"):
+            info["current_snapshots"] = 1
+            info["latest_snapshot_source"] = "database"
+        if cand.get("first_snapshot_at"):
+            info["first_snapshot_at"] = cand["first_snapshot_at"]
+        if cand.get("latest_snapshot_at"):
+            info["latest_snapshot_at"] = cand["latest_snapshot_at"]
+        return info
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -3734,7 +3854,7 @@ async def ws_student(websocket: WebSocket):
                 sid,
             ):
                 continue
-            await websocket.send_json(msg)
+            await asyncio.wait_for(websocket.send_json(msg), timeout=5.0)
             if msg.get("type") == "session_revoked":
                 await websocket.close()
                 return
@@ -5001,6 +5121,8 @@ def cand_warn(slot_id: str, roll: str, req: WarningIn, user=Depends(faculty_auth
     }
     repo.insert("broadcast_messages", msg_row)
 
+    service.trigger_slot_audio_grace(slot["id"], 12.0 if req.announce_audio else 8.0)
+
     hub.send_student(
         slot["id"],
         roll.upper(),
@@ -5180,22 +5302,22 @@ def cand_reset_password(
         raise HTTPException(
             409, "Cannot issue a temporary password after the examination has concluded."
         )
-    cand = service.get_candidate(slot["id"], roll, fresh=True)
-    if not cand:
-        raise HTTPException(404, "Candidate not found.")
-    if str(cand.get("status") or "").strip().upper() == "SUBMITTED":
-        raise HTTPException(
-            409, "Cannot issue a temporary password: candidate has already submitted."
-        )
     pw = (req.password or "").strip()
     if not pw:
         raise HTTPException(400, "Password cannot be empty.")
     pw_hash = hash_password(pw, validate_strength=False)
-    # Updates only this slot's candidate row; never mutates global student_accounts directory password.
-    with service.lock_for(slot["id"], cand["roll_number"]):
+    # Lock before checking status to prevent TOCTOU race with concurrent submission; mutates slot candidate only.
+    with service.lock_for(slot["id"], roll.upper()):
+        cand = service.get_candidate(slot["id"], roll, fresh=True)
+        if not cand:
+            raise HTTPException(404, "Candidate not found.")
+        if str(cand.get("status") or "").strip().upper() == "SUBMITTED":
+            raise HTTPException(
+                409, "Cannot issue a temporary password: candidate has already submitted."
+            )
         service._update_candidate(
             slot["id"],
-            roll,
+            cand["roll_number"],
             {"password_hash": pw_hash, "password_plain": pw, "active_session_id": ""},
         )
     hub.send_student(
@@ -6065,10 +6187,21 @@ def _build_export_zip_file(slot_id: str) -> str:
     slot = service.require_slot(slot_id)
     sid = slot["id"]
     cands = service.candidate_summaries(sid)
+    cand_db_by_roll = {
+        c["roll_number"]: c
+        for c in repo.select(
+            "candidates",
+            {"slot_id": sid},
+            columns="roll_number,assigned_set,first_snapshot_b64,latest_snapshot_b64",
+            limit=10000,
+        )
+    }
     subs = repo.select("final_submissions", {"slot_id": sid})
     sets = service.get_question_sets(sid)
-    telemetry = service.telemetry(sid, limit=10000)
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
+    telemetry = service.telemetry(sid, limit=50000)
+    exports_tmp_dir = DATA_DIR / "exports_tmp"
+    exports_tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip", dir=str(exports_tmp_dir))
     tmp_path = tmp.name
     tmp.close()
     try:
@@ -6091,7 +6224,9 @@ def _build_export_zip_file(slot_id: str) -> str:
                     "allowed_languages",
                     "sql_dialect",
                     "require_agent",
+                    "auto_lock",
                     "max_violations",
+                    "audio_proctoring",
                     "status",
                     "created_at",
                     "launched_at",
@@ -6132,8 +6267,13 @@ def _build_export_zip_file(slot_id: str) -> str:
                     json.dumps(tcs, indent=2),
                 )
                 for f in q.get("files") or []:
+                    try:
+                        safe_starter = sandbox.safe_rel_path(str(f.get("file_path") or ""))
+                    except ValueError:
+                        continue
                     zf.writestr(
-                        f"{base}/starter/{f['file_path']}", f.get("file_content", "")
+                        f"{base}/starter/{safe_starter}",
+                        _decode_draft_content(f.get("file_content", "")),
                     )
             sub_by_roll = {s["roll_number"]: s for s in subs}
             manifest = [
@@ -6207,12 +6347,52 @@ def _build_export_zip_file(slot_id: str) -> str:
             sql_tasks = []
             for c in cands:
                 roll = c["roll_number"]
-                if roll not in sub_by_roll and c.get("total_draft_files"):
+                aset = c["assigned_set"]
+                in_sub = roll in sub_by_roll
+                try:
+                    cand_row = cand_db_by_roll.get(roll)
+                    first_bytes, last_bytes = _load_cand_first_last_snapshots(sid, roll, cand=cand_row)
+                    cand_folder = (
+                        f"ANSWER_SCRIPTS_BY_SET/{aset}/{roll}"
+                        if in_sub
+                        else f"UNSUBMITTED_DRAFTS/{aset}/{roll}"
+                    )
+                    if first_bytes:
+                        _, ext_f = _detect_image_media_and_ext(first_bytes)
+                        zf.writestr(
+                            f"{cand_folder}/webcam/webcam_first.{ext_f}",
+                            first_bytes,
+                            compress_type=zipfile.ZIP_STORED,
+                        )
+                        zf.writestr(
+                            f"WEBCAM_SNAPSHOTS/{aset}/{roll}_first.{ext_f}",
+                            first_bytes,
+                            compress_type=zipfile.ZIP_STORED,
+                        )
+                    if last_bytes:
+                        _, ext_l = _detect_image_media_and_ext(last_bytes)
+                        zf.writestr(
+                            f"{cand_folder}/webcam/webcam_last.{ext_l}",
+                            last_bytes,
+                            compress_type=zipfile.ZIP_STORED,
+                        )
+                        zf.writestr(
+                            f"WEBCAM_SNAPSHOTS/{aset}/{roll}_last.{ext_l}",
+                            last_bytes,
+                            compress_type=zipfile.ZIP_STORED,
+                        )
+                except Exception as exc:
+                    logger.warning(f"Webcam snapshot export skipped for {roll}: {exc}")
+                if not in_sub and c.get("total_draft_files"):
                     for d in service.get_drafts(sid, roll):
                         if not d.get("is_directory"):
+                            try:
+                                safe_draft = sandbox.safe_rel_path(str(d.get("file_path") or ""))
+                            except ValueError:
+                                continue
                             zf.writestr(
-                                f"UNSUBMITTED_DRAFTS/{c['assigned_set']}/{roll}/{d['file_path']}",
-                                d.get("file_content", ""),
+                                f"UNSUBMITTED_DRAFTS/{aset}/{roll}/{safe_draft}",
+                                _decode_draft_content(d.get("file_content", "")),
                             )
                 if c["status"] != "REGISTERED" and service._sql_enabled(slot):
                     sql_tasks.append((c["assigned_set"], roll))
@@ -6456,7 +6636,7 @@ def download_export_job(slot_id: str, job_id: str, request: Request):
     return FileResponse(path, media_type="application/zip", filename=filename)
 
 
-def _sweep_jobs(max_age_s: float = 7200.0) -> None:
+def _sweep_jobs(max_age_s: float = 1800.0) -> None:
     now = time.time()
     with _export_jobs_lock:
         for jid, job in list(_export_jobs.items()):
@@ -7316,7 +7496,7 @@ async def ws_faculty(websocket: WebSocket):
                 slot_obj = await run_in_threadpool(service.get_slot, msg_sid, True)
                 if not _ws_slot_ok(slot_obj):
                     continue
-            await websocket.send_json(msg)
+            await asyncio.wait_for(websocket.send_json(msg), timeout=5.0)
 
     async def receive():
         while True:
@@ -7594,6 +7774,14 @@ async def _startup():
     thread_pool_size = max(64, int(os.environ.get("ANYIO_THREAD_POOL_SIZE", "512")))
     anyio.to_thread.current_default_thread_limiter().total_tokens = thread_pool_size
     hub.bind_loop(asyncio.get_running_loop())
+    # Sweep orphaned temp export archives left behind by prior restarts
+    exports_tmp_dir = DATA_DIR / "exports_tmp"
+    if exports_tmp_dir.is_dir():
+        for old_tmp in exports_tmp_dir.glob("*.zip"):
+            try:
+                old_tmp.unlink()
+            except OSError:
+                pass
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
     _background_tasks.append(asyncio.create_task(_monitor_loop()))

@@ -793,9 +793,9 @@ def linux_key_policy(code: int, ctrl: bool, shift: bool, alt: bool, meta: bool, 
         return (_BLK, "Ctrl+PageUp/Down blocked", "Switching tabs is not allowed.")
     if ctrl and code in LX_DIGITS:
         return (_BLK, "Ctrl+number tab switch blocked", "Switching tabs is not allowed.")
-    if ctrl and shift and code in (K["DELETE"], K["B"], K["O"], K["Y"], K["T"], K["N"], K["W"], K["M"], K["E"]):
+    if ctrl and shift and code in (K["DELETE"], K["B"], K["O"], K["Y"], K["T"], K["N"], K["W"], K["M"], K["E"], K["R"], K["P"], K["K"]):
         return (_BLK, "Ctrl+Shift browser shortcut blocked", "That shortcut is disabled.")
-    if ctrl and code in (K["T"], K["N"], K["W"], K["Q"], K["L"], K["K"], K["E"], K["D"], K["F4"]):
+    if ctrl and code in (K["T"], K["N"], K["W"], K["Q"], K["L"], K["K"], K["E"], K["D"], K["R"], K["F4"]):
         return (_BLK, "Ctrl browser shortcut blocked", "That shortcut is disabled.")
     if ctrl and code == K["S"]:
         if browser_fg:
@@ -917,7 +917,20 @@ def build_browser_policy(server_url: str) -> Dict[str, Any]:
         "ExtensionInstallBlocklist": ["*"],
         "URLBlocklist": ["*"],
         "URLAllowlist": (
-            [origin, f"{origin}/*", "blob:*", "data:*", "chrome-error://*", "chrome://net-error"]
+            list(dict.fromkeys([
+                origin,
+                f"{origin}/*",
+                *(
+                    [origin.replace("://localhost", "://127.0.0.1"), f"{origin.replace('://localhost', '://127.0.0.1')}/*"]
+                    if "://localhost" in origin
+                    else []
+                ),
+                "blob:*",
+                "data:*",
+                "chrome-search://*",
+                "chrome-error://*",
+                "chrome://net-error",
+            ]))
             if origin
             else []
         ),
@@ -3685,7 +3698,8 @@ def _make_watchdog_class():
                     "Student is trying to switch tabs repeatedly after 3 warnings. "
                     "System is locked. Please contact the invigilator."
                 )
-                self._speak(lock_msg, force=True, issue_key="lock")
+                voice_lock_msg = "System locked. Contact invigilator."
+                self._speak(voice_lock_msg, force=True, issue_key="lock")
                 self.report(
                     "MAC_SWITCH_LIMIT_LOCK",
                     lock_msg,
@@ -3715,6 +3729,16 @@ def _make_watchdog_class():
             # Match Windows: blocked shortcuts/gestures show a browser toast and log 0-pt INFO;
             # only actual foreground changes outside the exam app count as anomalies.
             self.record_blocked_key(res[0], res[1], warn_text)
+
+        def wait_for_speech_completion(self, timeout_sec: float = 2.0) -> None:
+            deadline = time.monotonic() + max(0.0, float(timeout_sec))
+            while time.monotonic() < deadline:
+                with self._speech_lock:
+                    proc = self._speech_proc
+                    busy = (not self._speech_queue.empty()) or (proc is not None and proc.poll() is None)
+                if not busy:
+                    return
+                time.sleep(0.1)
 
         def _speak_text(self, text: str, issue_key: str = "") -> None:
             self._speak(text, issue_key=issue_key)
@@ -3847,18 +3871,18 @@ def _make_watchdog_class():
                         self._speech_active_issue = ""
 
         def _speak(self, text: str, force: bool = False, issue_key: str = "") -> None:
-            if not self._is_exam_active():
-                return
             low = (text or "").lower()
             is_lock = bool(re.search(r"\blocked\b", low))
             # Restrict native agent TTS strictly to critical lock announcements across macOS & Linux.
             if not is_lock:
                 return
+            if not self._is_exam_active() and not force:
+                return
             if IS_MAC:
                 tool = ["say"]
                 throttle_s = 2.0
             else:
-                tool = next(([t] for t in ("spd-say", "espeak-ng", "espeak") if _have(t)), None)
+                tool = next((["spd-say", "--wait"] if t == "spd-say" else [t] for t in ("spd-say", "espeak-ng", "espeak") if _have(t)), None)
                 if not tool:
                     return
                 throttle_s = 4.0
@@ -4279,6 +4303,9 @@ def _make_watchdog_class():
             )
             while self.running:
                 try:
+                    if not getattr(self, "enforcing", True):
+                        time.sleep(0.1)
+                        continue
                     if IS_MAC:
                         bid = _mac_frontmost_bundle_id()
                         bid_low = bid.lower()
@@ -4471,6 +4498,9 @@ def _make_watchdog_class():
             tick = 0
             while self.running:
                 try:
+                    if not getattr(self, "enforcing", True):
+                        time.sleep(0.25)
+                        continue
                     tick += 1
                     monitors = count_displays()
                     if monitors > 1:
@@ -4956,6 +4986,8 @@ def _make_watchdog_class():
                             os.unlink(vol_file)
                     except OSError:
                         pass
+                elif IS_LINUX and _have("amixer"):
+                    _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
                 if IS_MAC and not os.environ.get("PYTEST_CURRENT_TEST"):
                     try:
                         sdir = self.state_dir or os.path.join(os.path.expanduser("~"), ".uai_exam")
@@ -4969,8 +5001,6 @@ def _make_watchdog_class():
                             _mac_bluetooth_power_set(1)
                     except Exception:
                         pass
-                if IS_LINUX and _have("amixer"):
-                    _run(["amixer", "-c", "0", "set", "Headphone", "unmute", "100%"])
 
     return PosixWatchdog
 

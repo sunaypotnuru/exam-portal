@@ -227,15 +227,17 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
 
         {/* Step-by-step launcher instructions */}
         <div className="stu-steps-box">
-          <div
+          <button
+            type="button"
             onClick={() => setShowInstructions((v) => !v)}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
+            aria-expanded={showInstructions}
+            style={{ width: '100%', background: 'none', border: 'none', padding: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', userSelect: 'none', textAlign: 'left' }}
           >
             <span style={{ fontSize: '.84rem', fontWeight: 600, color: isDark ? '#38bdf8' : '#0284c7', display: 'flex', alignItems: 'center', gap: 6 }}>
               <HelpCircle size={15} /> Step-by-Step Instructions: How to Run the Kiosk Launcher
             </span>
             {showInstructions ? <ChevronUp size={16} color={isDark ? '#94a3b8' : '#64748b'} /> : <ChevronDown size={16} color={isDark ? '#94a3b8' : '#64748b'} />}
-          </div>
+          </button>
 
           {showInstructions && (
             <div style={{ marginTop: 10, fontSize: '.78rem', lineHeight: '1.5' }}>

@@ -375,11 +375,11 @@ const TerminalPanel = forwardRef(function TerminalPanel({
         flushOutput();
         term.writeln('\x1b[1;31m✖ Compilation failed\x1b[0m');
         term.write(`\x1b[31m${m.stderr || ''}\x1b[0m\r\n`);
-        if (onDiagnostics) onDiagnostics(m.diagnostics || [], entryFile);
+        if (onDiagnostics) onDiagnostics(m.diagnostics || [], activeEntry);
       } else if (m.type === 'exit') {
         flushOutput();
         term.writeln(`\r\n\x1b[${m.exit_code === 0 ? '32' : '31'}m[Process exited with code ${m.exit_code}${m.duration != null ? ` in ${m.duration}s` : ''}]\x1b[0m`);
-        if (m.diagnostics && m.diagnostics.length && onDiagnostics) onDiagnostics(m.diagnostics, entryFile);
+        if (m.diagnostics && m.diagnostics.length && onDiagnostics) onDiagnostics(m.diagnostics, activeEntry);
       } else if (m.type === 'error') {
         flushOutput();
         term.writeln(`\r\n\x1b[31m${m.data}\x1b[0m`);
@@ -397,7 +397,7 @@ const TerminalPanel = forwardRef(function TerminalPanel({
       if (!opened && !restRunningRef.current) {
         restRunningRef.current = true;
         try {
-          await restRun(term, entryFile);
+          await restRun(term, activeEntry);
         } catch (e) {
           if (isMountedRef.current) term.writeln(`\x1b[31m${e.message}\x1b[0m`);
         } finally {

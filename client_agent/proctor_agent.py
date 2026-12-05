@@ -632,6 +632,17 @@ def cancel_speech(issue_key: str) -> None:
                 pass
 
 
+def wait_for_speech_completion(timeout_sec: float = 6.5) -> None:
+    """Wait until queued/active agent TTS finishes (up to timeout_sec) so closing cannot cut speech off."""
+    deadline = time.monotonic() + max(0.0, float(timeout_sec))
+    while time.monotonic() < deadline:
+        with _speech_lock:
+            busy = bool(_speech_queue) or (_current_speech_proc is not None and _current_speech_proc.poll() is None)
+        if not busy:
+            return
+        time.sleep(0.1)
+
+
 def speak(text: str, issue_key: str = "") -> None:
     """Queue audible security/lock speech strictly one-by-one (wait for current utterance to finish)."""
     global _speech_worker_started
@@ -2269,7 +2280,8 @@ class Watchdog:
                 self._exam_started = now_exam_active
                 if not was_exam_active and now_exam_active:
                     with self._lock:
-                        self._has_announced_lock = False
+                        if resp.get("is_locked") is not True:
+                            self._has_announced_lock = False
                         # Reset macOS switch strikes only on initial transition to ACTIVE (preserve across Viva Pause/Resume)
                         if not getattr(self, "_mac_initial_exam_started", False):
                             self._mac_initial_exam_started = True
@@ -2292,14 +2304,22 @@ class Watchdog:
                 )
                 if is_finished:
                     self._clean_exit = True
-                    self._write_flag()
+                    self.enforcing = False
+                    self._exam_started = False
                     if is_evac:
+                        self._write_flag()
                         print("[AGENT] Workstation evacuation ordered by invigilator — releasing all locks and restrictions.")
                         self.report("AGENT_EVACUATED_CLEANLY", "Emergency evacuation ordered by invigilator; workstation released.")
                     else:
                         print("[AGENT] Exam submitted / concluded — releasing workstation.")
                         self.report("AGENT_STOPPED_CLEANLY", "Exam finished; agent exiting.")
                     self._flush_final()
+                    if not is_evac and not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+                        # Allow Chrome's "Exam completed." voice announcement to finish before closing the kiosk browser.
+                        time.sleep(6.5)
+                        if hasattr(self, "wait_for_speech_completion"):
+                            self.wait_for_speech_completion(2.0)
+                        wait_for_speech_completion(2.0)
                     self.stop()
                     self._write_flag()
                     self._terminate_kiosk_browser()
@@ -2326,7 +2346,7 @@ class Watchdog:
                     return
                 if cmd == "locked" or resp.get("is_locked") is True:
                     if not self._has_announced_lock:
-                        self._speak_text("Your exam is locked. Contact the invigilator.", issue_key="lock")
+                        self._speak_text("System locked. Contact invigilator.", issue_key="lock")
                         self._has_announced_lock = True
                 elif resp.get("is_locked") is False and cmd == "continue":
                     if getattr(self, "_has_announced_lock", False) or getattr(self, "_mac_switch_locked", False):
@@ -2356,13 +2376,19 @@ class Watchdog:
                         return
                 if exc.code in (404, 410):
                     self._clean_exit = True
-                    self._write_flag()
+                    self.enforcing = False
+                    self._exam_started = False
                     print(f"[AGENT] Exam concluded or candidate removed on server (HTTP {exc.code}) — releasing workstation.")
                     self.report("AGENT_STOPPED_CLEANLY", "Exam concluded or candidate removed; agent exiting.")
                     self._flush_final()
+                    if not (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UAI_MOCK_ENV")):
+                        time.sleep(6.5)
+                        if hasattr(self, "wait_for_speech_completion"):
+                            self.wait_for_speech_completion(2.0)
+                        wait_for_speech_completion(2.0)
+                    self.stop()
                     self._write_flag()
                     self._terminate_kiosk_browser()
-                    self.stop()
                     return
                 if exc.code == 429:
                     time.sleep(min(12.0, 2.5 + failures))
@@ -3758,6 +3784,9 @@ class Watchdog:
             self.report("VIRTUAL_MACHINE_DETECTED", f"Workstation appears to be a virtual machine: {self.vm_hint}", throttle_s=600)
         while self.running:
             try:
+                if not getattr(self, "enforcing", True):
+                    time.sleep(0.25)
+                    continue
                 if IS_WINDOWS:
                     disp = self._audit_displays()
                     c_monitors = disp["attached_monitors"]
@@ -3923,6 +3952,9 @@ class Watchdog:
         last_bt_check = 0.0
         while self.running:
             try:
+                if not getattr(self, "enforcing", True):
+                    time.sleep(0.25)
+                    continue
                 self.volume_step(self._audio, lambda t, d: self.report(t, d, throttle_s=10))
                 now = time.time()
                 if now - last_bt_check >= 2.5:
@@ -3948,6 +3980,9 @@ class Watchdog:
 
     def clipboard_loop(self) -> None:
         while self.running and IS_WINDOWS:
+            if not getattr(self, "enforcing", True):
+                time.sleep(0.25)
+                continue
             self.clear_clipboard()
             while True:
                 try:
@@ -4246,7 +4281,14 @@ class Watchdog:
         ):
             for browser_key in (f"{prefix}SOFTWARE\\Policies\\Google\\Chrome", f"{prefix}SOFTWARE\\Policies\\Microsoft\\Edge"):
                 _delete_vals(root, browser_key, browser_vals)
-                for sub in ("URLBlocklist", "URLAllowlist", "ExtensionInstallBlocklist"):
+                for sub in (
+                    "URLBlocklist",
+                    "URLAllowlist",
+                    "ExtensionInstallBlocklist",
+                    "VideoCaptureAllowedUrls",
+                    "AudioCaptureAllowedUrls",
+                    "OverrideSecurityRestrictionsOnInsecureOrigin",
+                ):
                     try:
                         winreg.DeleteKey(root, f"{browser_key}\\{sub}")
                     except OSError:

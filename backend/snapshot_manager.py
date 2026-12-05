@@ -235,6 +235,28 @@ class SnapshotManager:
         except Exception:
             return 0
 
+    def get_latest_only_snapshot(self, slot_id: str, roll_number: str) -> Optional[bytes]:
+        """Get the newest periodic/anomaly snapshot without falling back to the baseline first snapshot."""
+        safe_slot = self._sanitize_component(slot_id)
+        safe_roll = self._sanitize_component(roll_number, uppercase=True)
+        with self._lock_for(safe_slot, safe_roll):
+            candidate_dir = self.get_snapshot_dir(safe_slot, safe_roll, create=False)
+            if not candidate_dir.is_dir():
+                return None
+            try:
+                snapshots = [
+                    (file.stat().st_mtime_ns, file.name, file)
+                    for file in candidate_dir.glob("snapshot_*.jpg")
+                    if not file.is_symlink()
+                ]
+                if not snapshots:
+                    return None
+                snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                return snapshots[0][2].read_bytes()
+            except Exception as e:
+                logger.error(f"Failed to get latest-only snapshot: {e}")
+                return None
+
     def get_latest_snapshot(self, slot_id: str, roll_number: str) -> Optional[bytes]:
         """Get the most recent snapshot for a candidate"""
         safe_slot = self._sanitize_component(slot_id)

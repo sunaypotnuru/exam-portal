@@ -9,7 +9,7 @@ import { MessagesPanel } from './SidePanels';
 import { useBranding } from '../../hooks/useBranding';
 import LockdownOverlay from './LockdownOverlay';
 import useProctoring from '../../hooks/useProctoring';
-import { studentApi, isMac } from '../../services/api';
+import { studentApi } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
 
@@ -58,6 +58,14 @@ export default function StudentMCQView({
   const [submitError, setSubmitError] = useState('');
   const [paletteFilter, setPaletteFilter] = useState('all');
   const [savedToast, setSavedToast] = useState(false);
+  const [mcqAlert, setMcqAlert] = useState(null);
+  const [submitAck, setSubmitAck] = useState(false);
+  const warnedMilestonesRef = useRef(new Set());
+  const prevRemToastRef = useRef(null);
+  const showMcqAlert = useCallback((text, kind = 'warn', ttl = 3600) => {
+    setMcqAlert({ text, kind, id: Date.now() });
+    setTimeout(() => setMcqAlert((cur) => (cur?.text === text ? null : cur)), ttl);
+  }, []);
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('uai_theme');
@@ -122,6 +130,24 @@ export default function StudentMCQView({
   }, [state.timing, state.is_paused, now]);
   const timeOver = state.timing?.started && remaining <= 0 && !state.is_paused;
 
+  // Timer milestone warnings (30 / 10 / 5 / 1 min) and re-arm on faculty time extension
+  useEffect(() => {
+    if (!state.timing?.started || state.is_paused || timeOver) return;
+    if (prevRemToastRef.current !== null && remaining > prevRemToastRef.current + 15) {
+      for (const m of [30, 10, 5, 1]) {
+        if (remaining > m * 60 + 5) warnedMilestonesRef.current.delete(m);
+      }
+    }
+    prevRemToastRef.current = remaining;
+    for (const mins of [30, 10, 5, 1]) {
+      const thresh = mins * 60;
+      if (remaining <= thresh && remaining > thresh - 5 && !warnedMilestonesRef.current.has(mins)) {
+        warnedMilestonesRef.current.add(mins);
+        showMcqAlert(`${mins} minute${mins === 1 ? '' : 's'} remaining in examination.`, mins <= 5 ? 'error' : 'warn', 5000);
+      }
+    }
+  }, [remaining, state.timing?.started, state.is_paused, timeOver, showMcqAlert]);
+
   const [reloadSeq, setReloadSeq] = useState(0);
 
   // Load candidate paper with deterministic jumbling
@@ -153,7 +179,7 @@ export default function StudentMCQView({
     enabled: state.status === 'ACTIVE' && !state.is_locked,
     onFullscreenChange: setIsFullscreen,
     onThresholdExceeded: (reason) => {
-      if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+      if (typeof window !== 'undefined' && window.__uaiAgentOnline) {
         voiceAnnouncer.noteExternalSpeech(7500);
       } else {
         voiceAnnouncer.announceQuarantineLock();
@@ -167,7 +193,7 @@ export default function StudentMCQView({
     onServerResult: (res) => {
       if (!res || res.throttled) return;
       if (res.is_locked) {
-        if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+        if (typeof window !== 'undefined' && window.__uaiAgentOnline) {
           voiceAnnouncer.noteExternalSpeech(7500);
         } else {
           voiceAnnouncer.announceQuarantineLock();
@@ -309,8 +335,9 @@ export default function StudentMCQView({
       console.error('Failed to auto-save MCQ response:', err);
       responsesRef.current = prevResponses;
       setResponses(prevResponses);
+      showMcqAlert(err?.message || 'Failed to save answer — check connection and retry.', 'error', 4500);
     }
-  }, [currentQ, state.is_locked, timeOver]);
+  }, [currentQ, state.is_locked, timeOver, showMcqAlert]);
 
   // Toggle Mark for Review
   const handleToggleReview = useCallback(async () => {
@@ -338,8 +365,9 @@ export default function StudentMCQView({
       console.error('Failed to save review status:', err);
       responsesRef.current = prevResponses;
       setResponses(prevResponses);
+      showMcqAlert(err?.message || 'Failed to update review flag — check connection.', 'error', 4000);
     }
-  }, [currentQ, state.is_locked, timeOver]);
+  }, [currentQ, state.is_locked, timeOver, showMcqAlert]);
 
   // Clear current response
   const handleClearResponse = useCallback(async () => {
@@ -367,12 +395,28 @@ export default function StudentMCQView({
       console.error('Failed to clear response:', err);
       responsesRef.current = prevResponses;
       setResponses(prevResponses);
+      showMcqAlert(err?.message || 'Failed to clear answer — check connection.', 'error', 4000);
     }
-  }, [currentQ, state.is_locked, timeOver]);
+  }, [currentQ, state.is_locked, timeOver, showMcqAlert]);
+
+  // Escape key closes MCQ submit modal cleanly
+  useEffect(() => {
+    if (!showSubmitModal || submitting) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setShowSubmitModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showSubmitModal, submitting]);
 
   // Submission handler
   const handleSubmitConfirm = async (e) => {
     e.preventDefault();
+    if (submitting || state.is_locked) return;
+    if (!submitAck) {
+      setSubmitError('Please check the confirmation box before submitting.');
+      return;
+    }
     setSubmitError('');
     setSubmitting(true);
     try {
@@ -450,6 +494,7 @@ export default function StudentMCQView({
     muted: isDark ? '#9496a1' : '#64748b',
     border: isDark ? '#26252e' : '#e2e8f0',
     cardBg: isDark ? '#111015' : '#ffffff',
+    panel: isDark ? '#111015' : '#ffffff',
     optBg: isDark ? '#16151b' : '#ffffff',
     optBorder: isDark ? '#26252e' : '#cbd5e1',
     optSelectedBg: isDark ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff',
@@ -548,6 +593,20 @@ export default function StudentMCQView({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span
+            title={connected ? 'Live exam connection active' : 'Connection lost — attempting reconnect'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: '.74rem',
+              fontWeight: 600,
+              color: connected ? '#10b981' : '#f59e0b',
+            }}
+          >
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? '#10b981' : '#f59e0b' }} />
+            {connected ? 'Live' : 'Reconnecting…'}
+          </span>
           <button
             type="button"
             className="stu-btn stu-btn-ghost sm"
@@ -592,10 +651,11 @@ export default function StudentMCQView({
             <div className="mono" style={{ fontSize: '.75rem', color: mcqColors.muted }}>{state.roll_number}</div>
           </div>
           <button
-            disabled={submitting || state.status !== 'ACTIVE'}
+            disabled={submitting || state.status !== 'ACTIVE' || state.is_locked}
             onClick={() => {
               setSubmitError('');
               setFinishPw('');
+              setSubmitAck(false);
               setShowSubmitModal(true);
             }}
             style={{
@@ -1078,15 +1138,30 @@ export default function StudentMCQView({
                 </button>
               );
             })}
+            {paletteFilter !== 'all' && questions.every((q, idx) => {
+              const r = responses[q.id];
+              const isSelected = getSelectedList(r).length > 0;
+              const isMarked = !!r?.marked_review;
+              const hasVisited = visited.has(idx);
+              if (paletteFilter === 'answered') return !isSelected;
+              if (paletteFilter === 'not_answered') return isSelected || isMarked || !hasVisited;
+              if (paletteFilter === 'review') return !isMarked;
+              return false;
+            }) && (
+              <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '18px 8px', fontSize: '.8rem', color: mcqColors.muted }}>
+                No questions match the selected filter.
+              </div>
+            )}
           </div>
 
           {/* Bottom Summary Action */}
           <div style={{ marginTop: 16, borderTop: `1px solid ${mcqColors.border}`, paddingTop: 14 }}>
             <button
-              disabled={submitting || state.status !== 'ACTIVE'}
+              disabled={submitting || state.status !== 'ACTIVE' || state.is_locked}
               onClick={() => {
                 setSubmitError('');
                 setFinishPw('');
+                setSubmitAck(false);
                 setShowSubmitModal(true);
               }}
               style={{
@@ -1115,16 +1190,21 @@ export default function StudentMCQView({
 
       {/* Confirmation & Finish Password Modal */}
       {showSubmitModal && (
-        <div style={{
-          position: 'fixed',
-          top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.6)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 8500
-        }}>
+        <div
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => e.target === e.currentTarget && !submitting && setShowSubmitModal(false)}
+          style={{
+            position: 'fixed',
+            top: 0, left: 0, right: 0, bottom: 0,
+            background: 'rgba(0, 0, 0, 0.6)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 8500
+          }}
+        >
           <div style={{
             background: mcqColors.modalBg,
             border: `1px solid ${mcqColors.modalBorder}`,
@@ -1200,6 +1280,7 @@ export default function StudentMCQView({
                     type={showFinishPw ? 'text' : 'password'}
                     placeholder="Enter finish password if given by proctor"
                     value={finishPw}
+                    required
                     onChange={(e) => setFinishPw(e.target.value)}
                     style={{
                       width: '100%',
@@ -1236,6 +1317,11 @@ export default function StudentMCQView({
                   </button>
                 </div>
               </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '.82rem', color: mcqColors.text, marginBottom: 16, cursor: 'pointer' }}>
+                <input type="checkbox" checked={submitAck} onChange={(e) => setSubmitAck(e.target.checked)} />
+                <span>I confirm I have reviewed my responses and wish to finalize submission.</span>
+              </label>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                 <button
@@ -1274,6 +1360,27 @@ export default function StudentMCQView({
         </div>
       )}
 
+
+      {mcqAlert && (
+        <div
+          role="alert"
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            right: 20,
+            zIndex: 9200,
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: mcqAlert.kind === 'error' ? '#991b1b' : '#92400e',
+            color: '#fff',
+            fontSize: '.84rem',
+            fontWeight: 600,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+          }}
+        >
+          {mcqAlert.text}
+        </div>
+      )}
 
       {/* Lockdown overlay for security events & tab switches */}
       <LockdownOverlay

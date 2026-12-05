@@ -7,7 +7,7 @@ import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
-import { studentApi, tokens, detectPlatform, detectBrowser, isMac } from '../../services/api';
+import { studentApi, tokens, detectPlatform, detectBrowser } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -176,7 +176,7 @@ export default function StudentApp() {
     }, 300);
   }, []);
 
-  // Auto-close kiosk browser after submission or conclusion
+  // Auto-close kiosk browser after submission or conclusion (wait for voice command to finish first)
   useEffect(() => {
     const isSubmitted = state?.status === 'SUBMITTED' || state?.status === 'COMPLETED' || !!submission;
     const isFinishedRevoked = revoked && (
@@ -186,11 +186,16 @@ export default function StudentApp() {
       revoked.toLowerCase().includes('finish')
     );
     if (isSubmitted || isFinishedRevoked) {
-      const timer = setTimeout(() => {
-        attemptWindowClose();
-      }, 4500);
+      let cancelled = false;
+      const minDelay = new Promise((resolve) => setTimeout(resolve, 6000));
+      const speechDone = voiceAnnouncer.waitForSpeechCompletion(7500);
+      Promise.all([minDelay, speechDone]).then(() => {
+        if (!cancelled) {
+          attemptWindowClose();
+        }
+      });
       return () => {
-        clearTimeout(timer);
+        cancelled = true;
         setCloseAttempted(false);
       };
     }
@@ -260,8 +265,10 @@ export default function StudentApp() {
     switch (msg.type) {
       case 'state': setState(withAnchor(msg.state)); setAgentOnline(!!msg.state.agent_online); if (msg.state.agent_sanitized !== undefined) setAgentSanitized(!!msg.state.agent_sanitized); break;
       case 'tick': {
+        let unlockedTransition = false;
         setState((prev) => {
           if (!prev) return prev;
+          if (prev.is_locked && !msg.is_locked) unlockedTransition = true;
           const nextTiming = msg.timing ? { ...msg.timing, localAnchor: Date.now() } : prev.timing;
           const nextSlot = prev.slot
             ? {
@@ -281,13 +288,19 @@ export default function StudentApp() {
             ...(nextSlot ? { slot: nextSlot } : {}),
           };
         });
+        if (unlockedTransition) {
+          voiceAnnouncer.resetLockAnnouncement();
+          try { window.dispatchEvent(new CustomEvent('uai:unlock')); } catch {}
+        }
         setAgentOnline(!!msg.agent_online);
         if (msg.agent_sanitized !== undefined) setAgentSanitized(!!msg.agent_sanitized);
         break;
       }
       case 'violation_update': {
+        let unlockedTransition = false;
         setState((prev) => {
           if (!prev) return prev;
+          if (prev.is_locked && msg.is_locked === false) unlockedTransition = true;
           return {
             ...prev,
             violation_points: msg.violation_points !== undefined ? msg.violation_points : prev.violation_points,
@@ -297,8 +310,12 @@ export default function StudentApp() {
             lock_reason: msg.is_locked ? (msg.lock_reason || prev.lock_reason || '') : '',
           };
         });
+        if (unlockedTransition) {
+          voiceAnnouncer.resetLockAnnouncement();
+          try { window.dispatchEvent(new CustomEvent('uai:unlock')); } catch {}
+        }
         if (msg.is_locked) {
-          if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+          if (typeof window !== 'undefined' && window.__uaiAgentOnline) {
             voiceAnnouncer.noteExternalSpeech(7500);
           } else {
             voiceAnnouncer.announceQuarantineLock();
@@ -336,7 +353,7 @@ export default function StudentApp() {
       case 'lock':
       case 'locked':
         applyPatch({ is_locked: true, lock_reason: msg.reason || '' });
-        if (isMac() && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+        if (typeof window !== 'undefined' && window.__uaiAgentOnline) {
           voiceAnnouncer.noteExternalSpeech(7500);
         } else {
           voiceAnnouncer.announceQuarantineLock();
@@ -395,6 +412,7 @@ export default function StudentApp() {
           return [...prev, { id: warnPayload.id, message: `⚠️ OFFICIAL WARNING: ${msg.message}`, sender: warnPayload.sender, is_warning: true, created_at: warnPayload.created_at, fresh: false }];
         });
         if (msg.announce_audio === true) {
+          voiceAnnouncer.noteExternalSpeech(8000);
           voiceAnnouncer.speak(`Attention: Official warning from invigilator: ${msg.message}`, true, 660);
         }
         break;
@@ -413,6 +431,7 @@ export default function StudentApp() {
           return [...prev, { id: msgPayload.id, message: msg.message, sender: msg.sender, created_at: msgPayload.created_at, fresh: true }];
         });
         if (msg.announce_audio === true) {
+          voiceAnnouncer.noteExternalSpeech(8000);
           const prefix = msg.is_broadcast === false
             ? 'Attention: Message from invigilator'
             : 'Attention all candidates: Announcement from invigilator';
@@ -473,6 +492,9 @@ export default function StudentApp() {
         tokens.setStudent(null);
         break;
       }
+      case 'audio_grace':
+        voiceAnnouncer.noteExternalSpeech(Math.min(20000, Math.max(4000, Number(msg.duration_ms) || 10000)));
+        break;
       case 'session_revoked': setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;
       default: break;
     }
@@ -890,7 +912,9 @@ export default function StudentApp() {
         </div>
       )}
 
-      {(state?.slot?.enable_camera_proctoring !== false && (state.status === 'ACTIVE' || state.status === 'READY' || state.status === 'BRIEFING')) && <WebcamCapture />}
+      {(state?.slot?.enable_camera_proctoring !== false && (state.status === 'ACTIVE' || state.status === 'READY' || state.status === 'BRIEFING')) && (
+        <WebcamCapture audioProctoringEnabled={!!state?.slot?.audio_proctoring} />
+      )}
       {isMCQ ? (
         <StudentMCQView
           state={state}

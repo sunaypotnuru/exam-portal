@@ -801,7 +801,7 @@ export default function UnlockPortal() {
               <div style={{ display: 'flex', gap: 12 }}>
                 <button
                   type="button"
-                  onClick={() => setVerifiedData(null)}
+                  onClick={() => { setVerifiedData(null); setUuid(''); setEmail(''); setPassword(''); setError(''); }}
                   style={{
                     flex: 1,
                     height: 42,

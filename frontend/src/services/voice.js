@@ -174,6 +174,8 @@ class VoiceAnnouncer {
       lower.includes('exam started')
       || lower.includes('examination completed')
       || lower.includes('exam completed')
+      || lower.includes('system locked')
+      || lower.includes('screen locked')
       || lower.includes('workstation is locked')
       || lower.includes('exam has been locked')
       || lower.includes('exam is locked')
@@ -349,18 +351,55 @@ class VoiceAnnouncer {
     return false;
   }
 
+  waitForSpeechCompletion(maxWaitMs = 7000) {
+    return new Promise((resolve) => {
+      if (typeof window === 'undefined') {
+        resolve();
+        return;
+      }
+      const startedAt = Date.now();
+      let sawSpeech = Boolean(
+        this.currentUtterance
+        || this._queue.length > 0
+        || (this.synth && (this.synth.speaking || this.synth.pending))
+      );
+      let idleSince = sawSpeech ? 0 : startedAt;
+      const timer = setInterval(() => {
+        const now = Date.now();
+        const active = Boolean(
+          this.currentUtterance
+          || this._queue.length > 0
+          || (this.synth && (this.synth.speaking || this.synth.pending))
+        );
+        if (active) {
+          sawSpeech = true;
+          idleSince = 0;
+        } else if (!idleSince) {
+          idleSince = now;
+        }
+        const elapsed = now - startedAt;
+        const doneAfterSpeech = sawSpeech && idleSince && (now - idleSince >= 450);
+        const neverStarted = !sawSpeech && elapsed >= 1200;
+        if (doneAfterSpeech || neverStarted || elapsed >= maxWaitMs) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 120);
+    });
+  }
+
   announceExamStart(_examTitle) {
     const now = Date.now();
     if (now - this.lastExamStartAt < 5000) return;
     this.lastExamStartAt = now;
-    this.speak('Exam started. Please remain in fullscreen and begin your examination.', true, 660);
+    this.speak('Exam started.', true, 660);
   }
 
   announceExamComplete() {
     const now = Date.now();
     if (now - this.lastExamCompleteAt < 8000) return;
     this.lastExamCompleteAt = now;
-    this.speak('Examination completed and submitted successfully.', true, 660, 'complete');
+    this.speak('Exam completed.', true, 660, 'complete');
   }
 
   announceRestrictedKeyWarning(_kind = 'restricted') {
@@ -390,7 +429,7 @@ class VoiceAnnouncer {
   announceQuarantineLock() {
     if (this._hasAnnouncedLock) return;
     this._hasAnnouncedLock = true;
-    this.speak('Your examination workstation is locked. Please contact the invigilator.', true, 440, 'lock');
+    this.speak('System locked. Contact invigilator.', true, 440, 'lock');
   }
 
   resetLockAnnouncement() {
