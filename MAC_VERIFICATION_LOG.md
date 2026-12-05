@@ -2,8 +2,8 @@
 
 ## 1. Environment & Toolchain Baseline
 - **Start Timestamp:** 2026-12-03 12:15 IST (`+05:30`)
-- **Final Verification Timestamp:** 2026-12-05 11:08 IST (`+05:30`)
-- **Latest Verified Upstream Commit:** `3da38c9` (`main`, with Section 20 documentation & instruction updates pushed right after)
+- **Final Verification Timestamp:** 2026-12-05 11:20 IST (`+05:30`)
+- **Latest Verified Upstream Commit:** `0ba806a` (`main`, plus Section 21 isolated E2E verification record)
 - **Mac Hardware / Model:** Apple Silicon (`arm64`), `Mac14,2` (MacBook Air M2, FaceTime HD Camera, MacBook Air Microphone & Speakers)
 - **macOS Version (`sw_vers`):** `26.6.2` (`BuildVersion: 25G83`)
 - **Xcode Command Line Tools (`xcode-select -p`):** `26.6` (`/Library/Developer/CommandLineTools`)
@@ -576,6 +576,22 @@ Completed dedicated documentation & macOS/UI alignment review following commit `
   - Frontend: `npm run lint` (`0 warnings, 0 errors`, `184ms`), `vite build` (`1.91s`).
   - Release assets (`python3 scripts/package_kiosk_releases.py` + `shasum -a 256 -c`): `UAI_Exam_Kiosk_macOS.zip` (`14,929,265` bytes, SHA-256 prefix `6b67987389cfb999...`), `exam_proctor_agent_macos` (`15,155,536` bytes, SHA-256 `93ca2d22ca1cc19b...`), **15/15 `OK`**.
   - Full non-Docker host pytest suite (`python3 -m pytest tests/ --ignore=tests/test_docker_comprehensive.py --ignore=tests/test_docker_privilege_and_runtime.py -q`): **`706 passed, 42 skipped, 0 failed`** (`148.14 s`).
+
+---
+
+## 21. Isolated Full-Stack macOS End-to-End Verification on Apple Silicon M2 + Rosetta 2 (2026-12-05 11:20 IST)
+
+Ran a complete isolated end-to-end verification pass against a temporary `uvicorn` FastAPI server (`127.0.0.1:<port>`, temporary SQLite DB, zero host/Antigravity/Chrome mutation) combined with React hook checks and extracted macOS `.zip` binary execution:
+
+- **Static React Hook Validation (`python3 tests/validate_frontend_and_system.py`):** **`PASSED: All React hooks across all JSX/JS files are properly imported!`**
+- **Full-Stack E2E Results (All `6/6` Phases `PASS`, exit `0`):**
+  1. **Live Server Health & Runtimes:** `GET /api/health` -> `{"status":"ok","version":"1.0.0","database":"sqlite","monitor":"healthy","dropped_events":0}`; `GET /api/public/languages` returned all **`13`** runtimes.
+  2. **Headless Google Chrome UI Rendering (`Google Chrome --headless=new --dump-dom` with isolated `/tmp` user-data-dir):** Verified `/`, `/faculty`, and `/unlock` render React mounts cleanly (`#root` populated, zero blank screens).
+  3. **Faculty Slot Lifecycle:** Logged in via `POST /api/faculty/login`, created slot `E2E-MAC-VERIFY-01`, uploaded `SET_A` Python paper/tests, enrolled student `MAC2026001`, and launched the exam.
+  4. **Personalized macOS ZIP Download & Universal2 Binary Execution:** Verified CLI login block (`HTTP 403`) vs Chrome login (`HTTP 200`), downloaded `GET /api/student/kiosk-zip?os=macos` (`15,187,380` bytes), extracted `UAI_Exam_Kiosk_MAC2026001.command`, `launch_exam_kiosk.sh`, `restore_workstation.sh`, `exam_proctor_agent`, and `README_INSTRUCTIONS.txt`, verified `bash -n`, zero unreplaced `__*__` placeholders, `universal2` / `exam_proctor_agent` instructions, exact SHA-256 match against `client_agent/dist/exam_proctor_agent_macos`, and clean `rc=0` execution of the extracted binary for `--preflight-check` (`arm64` + `arch -x86_64`), and `--check-ax`.
+  5. **Agent Heartbeat, Scoring, 3-Strike Switch Lock, Unlock & Live WebSocket Voice Alerts:** Verified `POST /api/agent/register`, `/api/agent/heartbeat` (`sanitized=True` preserved across empty `{}` probes), `/api/student/start`, `TAB_SWITCH_ATTEMPT` scoring **`0` pts**, 3x `FOREGROUND_APP_CHANGED` (`platform=macos`, `switch_warning_count=1..3`) + `MAC_SWITCH_LIMIT_LOCK` locking the candidate cleanly, `POST /api/faculty/.../unlock`, and simultaneous `announce_audio=False` (`Text Only`) & `announce_audio=True` (`Text + Voice`) warnings delivered live over `/ws/student`.
+  6. **Submission, Signed Evidence & Self-Recovery:** Verified `POST /api/student/submit`, `GET /api/faculty/.../evidence` signed submission container, `POST /api/unlock/verify` (`verified=True`), and `GET /api/kiosk/restore_workstation.sh` (`_is_uai_mac_plist` present).
+
 
 
 
