@@ -12,7 +12,7 @@ import ExamLogo from '../../Common/ExamLogo';
 import { useBranding } from '../../../hooks/useBranding';
 import SubjectsPage from './SubjectsPage';
 
-const PREFIX_OPTIONS = ['Dr.', 'Prof.', 'Assoc. Prof.', 'Asst. Prof.', 'Mr.', 'Ms.', 'Mrs.'];
+const PREFIX_OPTIONS = ['', 'Dr.', 'Prof.', 'Assoc. Prof.', 'Asst. Prof.', 'Mr.', 'Ms.', 'Mrs.'];
 
 const DEFAULT_DESIGNATIONS = [
   'Professor',
@@ -96,15 +96,15 @@ function Profile({ user, setUser, onLogout }) {
   const parseNamePrefix = (name = '') => {
     const clean = String(name || '').trim();
     for (const p of PREFIX_OPTIONS) {
-      if (clean.toLowerCase().startsWith(p.toLowerCase() + ' ')) {
+      if (p && clean.toLowerCase().startsWith(p.toLowerCase() + ' ')) {
         return { prefix: p, clean: clean.slice(p.length + 1).trimStart() };
       }
     }
-    return { prefix: 'Dr.', clean };
+    return { prefix: '', clean };
   };
 
   const parsed = parseNamePrefix(user?.full_name || '');
-  const [prefix, setPrefix] = useState(user?.title_prefix || parsed.prefix);
+  const [prefix, setPrefix] = useState(user?.title_prefix ?? parsed.prefix);
   const [form, setForm] = useState({
     full_name: parsed.clean,
     designation: user?.designation || 'Assistant Professor',
@@ -115,7 +115,8 @@ function Profile({ user, setUser, onLogout }) {
   const handleUpdate = async (e) => {
     e.preventDefault();
     setBusy(true);
-    const combinedName = `${prefix} ${form.full_name.trim()}`;
+    const trimmed = form.full_name.trim();
+    const combinedName = prefix ? (trimmed.toLowerCase().startsWith(prefix.toLowerCase() + ' ') ? trimmed : `${prefix} ${trimmed}`) : trimmed;
     try {
       await facultyApi.updateProfile({
         ...form,
@@ -153,7 +154,7 @@ function Profile({ user, setUser, onLogout }) {
           <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
             <Field label="Title / Prefix">
               <select value={prefix} onChange={(e) => setPrefix(e.target.value)}>
-                {PREFIX_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                {PREFIX_OPTIONS.map((p) => <option key={p || 'none'} value={p}>{p || 'None'}</option>)}
               </select>
             </Field>
             <Field label="Full Name">
@@ -439,10 +440,10 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
   const [saving, setSaving] = useState(false);
   const isSelf = targetUser.email === currentUser?.email;
 
-  // Extract prefix if present
+  // Extract prefix if present (preserve plain names when None/'')
   const initialFullName = targetUser.full_name || '';
-  const matchingPrefix = PREFIX_OPTIONS.find((p) => initialFullName.startsWith(p + ' ')) || 'Dr.';
-  const nameWithoutPrefix = initialFullName.startsWith(matchingPrefix + ' ')
+  const matchingPrefix = PREFIX_OPTIONS.find((p) => p && initialFullName.toLowerCase().startsWith(p.toLowerCase() + ' ')) || '';
+  const nameWithoutPrefix = matchingPrefix && initialFullName.toLowerCase().startsWith(matchingPrefix.toLowerCase() + ' ')
     ? initialFullName.slice(matchingPrefix.length + 1).trim()
     : initialFullName;
 
@@ -460,7 +461,9 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
       toast('Full name is required', 'error');
       return;
     }
-    const formattedName = cleanName.startsWith(prefix + ' ') ? cleanName : `${prefix} ${cleanName}`;
+    const formattedName = prefix
+      ? (cleanName.toLowerCase().startsWith(prefix.toLowerCase() + ' ') ? cleanName : `${prefix} ${cleanName}`)
+      : cleanName;
     setSaving(true);
     try {
       const payload = {
@@ -543,7 +546,7 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
           <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
             <Field label="Prefix">
               <select value={prefix} onChange={(e) => setPrefix(e.target.value)}>
-                {PREFIX_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                {PREFIX_OPTIONS.map((p) => <option key={p || 'none'} value={p}>{p || 'None'}</option>)}
               </select>
             </Field>
             <Field label="Full Name">
@@ -747,7 +750,7 @@ function Access({ user, setUser }) {
       }
     }).catch(() => {});
   }, []);
-  const [prefix, setPrefix] = useState('Dr.');
+  const [prefix, setPrefix] = useState('');
   const [confirmModal, setConfirmModal] = useState(null);
   const [editUser, setEditUser] = useState(null);
   const [resetPwUser, setResetPwUser] = useState(null);
@@ -776,7 +779,9 @@ function Access({ user, setUser }) {
   const add = async (e) => {
     e.preventDefault();
     const cleanName = f.full_name.trim();
-    const formattedName = cleanName.startsWith(prefix + ' ') ? cleanName : `${prefix} ${cleanName}`;
+    const formattedName = prefix
+      ? (cleanName.toLowerCase().startsWith(prefix.toLowerCase() + ' ') ? cleanName : `${prefix} ${cleanName}`)
+      : cleanName;
     try {
       setData(await facultyApi.addUser({
         ...f,
@@ -889,7 +894,7 @@ function Access({ user, setUser }) {
           <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
             <Field label="Prefix">
               <select value={prefix} onChange={(e) => setPrefix(e.target.value)}>
-                {PREFIX_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                {PREFIX_OPTIONS.map((p) => <option key={p || 'none'} value={p}>{p || 'None'}</option>)}
               </select>
             </Field>
             <Field label="Full name">

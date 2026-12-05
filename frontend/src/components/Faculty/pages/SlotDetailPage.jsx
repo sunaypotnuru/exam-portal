@@ -57,6 +57,9 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastMsg, setBroadcastMsg] = useState('');
   const [broadcastAudio, setBroadcastAudio] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [cloneLabId, setCloneLabId] = useState('');
+  const [archiving, setArchiving] = useState(false);
 
   if (slotId !== prevSlotId) {
     setPrevSlotId(slotId);
@@ -162,11 +165,33 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       setBusy(false);
     }
   };
+  const openCloneModal = () => {
+    setCloneLabId(`${slot.exam_lab_id}-B`);
+    setCloneOpen(true);
+  };
   const doClone = async () => {
-    const id = window.prompt('Exam Lab ID for the copy:', `${slot.exam_lab_id}-B`);
-    if (!id) return;
+    const id = cloneLabId.trim();
+    if (!id) {
+      toast('Please enter an Exam Lab ID for the cloned slot.', 'warn');
+      return;
+    }
     const r = await act(() => facultyApi.clone(slot.id, id), (x) => `Cloned as ${x.slot.exam_lab_id} (papers copied, no candidates).`);
-    if (r) go('slots', r.slot.id, 'candidates');
+    if (r) {
+      setCloneOpen(false);
+      go('slots', r.slot.id, 'candidates');
+    }
+  };
+  const doArchive = async () => {
+    setArchiving(true);
+    try {
+      toast('Preparing exam archive ZIP...', 'info');
+      await facultyApi.downloadArchive(slot.id, `${slot.exam_lab_id}_archive.zip`);
+      toast('Archive ZIP download started.', 'success');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setArchiving(false);
+    }
   };
 
   return (
@@ -211,8 +236,8 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
           {isOwner && slot.status === 'COMPLETED' && <button className="f-btn" disabled={busy} onClick={doReopen}><RotateCcw size={15} /> Re-open</button>}
           <div className="f-btn-row">
             {isOwner && slot.status !== 'COMPLETED' && <button className="f-btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>}
-            {isOwner && <button className="f-btn" onClick={doClone}><Copy size={14} /> Clone</button>}
-            {isOwner && <button className="f-btn" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/export.zip`, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> Archive ZIP</button>}
+            {isOwner && <button className="f-btn" onClick={openCloneModal}><Copy size={14} /> Clone</button>}
+            {isOwner && <button className="f-btn" disabled={archiving} onClick={doArchive}><Download size={14} /> {archiving ? 'Preparing ZIP...' : 'Archive ZIP'}</button>}
             {isOwner && <button className="f-btn" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={14} /> Results</button>}
             {isOwner && slot.status === 'COMPLETED' && (
               <button className="f-btn f-btn-ghost-danger" onClick={() => setConfirm('delete')} title="Delete slot and free storage">
@@ -314,6 +339,37 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
           onConfirmDelete={doDelete}
           busy={busy}
         />
+      )}
+      {cloneOpen && (
+        <Modal
+          title={`Clone "${slot.exam_lab_id}"`}
+          onClose={() => !busy && setCloneOpen(false)}
+          width={440}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setCloneOpen(false)} disabled={busy}>Cancel</button>
+              <button className="f-btn f-btn-primary" onClick={doClone} disabled={busy || !cloneLabId.trim()}>
+                <Copy size={14} /> {busy ? 'Cloning...' : 'Clone Slot'}
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>Exam Lab ID for the copy</label>
+            <input
+              type="text"
+              autoFocus
+              value={cloneLabId}
+              onChange={(e) => setCloneLabId(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !busy) doClone(); }}
+              placeholder="e.g. CS201-LAB-B"
+              style={{ width: '100%', padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)' }}
+            />
+            <p className="f-muted" style={{ fontSize: '12px', margin: 0 }}>
+              Question papers and configuration will be copied; candidates are not copied.
+            </p>
+          </div>
+        </Modal>
       )}
     </div>
   );

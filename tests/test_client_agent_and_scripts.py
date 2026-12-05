@@ -1504,3 +1504,22 @@ def test_victus_primary_overlap_guard_msi_cleanup_paste_lock_and_faculty_timer_f
     assert "--disable-gpu-compositing" in bat and "CalculateNativeWinOcclusion" in bat
 
 
+def test_lab_desktop_keep_files_preservation_and_obsolete_bat_cleanup():
+    """Verify persistent lab-mode flags in Windows bat scripts and removal of obsolete bats."""
+    assert not (PROJECT_ROOT / "START_WITH_GPU.bat").exists()
+    assert not (PROJECT_ROOT / "configure_student_firewall.bat").exists()
+
+    launch_bat = (PROJECT_ROOT / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
+    restore_bat = (PROJECT_ROOT / "RESTORE_STUDENT_LAPTOP.bat").read_text(encoding="utf-8")
+
+    for token in ("KEEP_LAB_FILES.flag", "--keep-files", "UAI_KEEP_LAB_FILES", "KEEP_LAB_FILES"):
+        assert token in launch_bat, f"Missing {token} in launch_exam_kiosk.bat"
+        assert token in restore_bat, f"Missing {token} in RESTORE_STUDENT_LAPTOP.bat"
+
+    # Non-lab BYOD self-cleanup must still be present
+    assert 'if "%PRESERVE_INSTALLER%"=="1" goto :preserve_end' in launch_bat
+    assert 'if "%KEEP_LAB_FILES%"=="1" goto :preserve_end' in launch_bat
+    assert 'if exist "%~dp0KEEP_LAB_FILES.flag" goto :preserve_end' in launch_bat
+    assert 'if not "%KEEP_LAB_FILES%"=="1" if not exist "%~dp0KEEP_LAB_FILES.flag"' in restore_bat
+
+

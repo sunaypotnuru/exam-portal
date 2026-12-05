@@ -495,6 +495,35 @@ export const facultyApi = {
     const { blob, disposition } = await _fetchBlob('faculty', path, { fallbackError: 'Download failed' });
     return _triggerBlobDownload(blob, disposition, fallbackName);
   },
+  downloadArchive: async (slotId, fallbackName = 'archive.zip') => {
+    try {
+      const start = await f('POST', `/faculty/slots/${enc(slotId)}/export-job`);
+      const jobId = start?.job_id;
+      if (jobId) {
+        let state = start;
+        for (let i = 0; i < 150; i += 1) {
+          if (state?.status === 'READY') break;
+          if (state?.status === 'ERROR' || state?.status === 'FAILED') {
+            throw new ApiError(500, state?.error || 'Export archive generation failed');
+          }
+          await new Promise((res) => setTimeout(res, 800));
+          state = await f('GET', `/faculty/slots/${enc(slotId)}/export-job/${enc(jobId)}`);
+        }
+        if (state?.status === 'READY') {
+          const dlPath = (state.download_url || `/api/faculty/slots/${enc(slotId)}/export-job/${enc(jobId)}/download`).replace(/^\/api/, '');
+          const { blob, disposition } = await _fetchBlob('faculty', dlPath, { fallbackError: 'Archive download failed' });
+          return _triggerBlobDownload(blob, disposition, fallbackName);
+        }
+        throw new ApiError(504, 'Archive generation timed out; please retry.');
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.status !== 404 && e.status !== 405) {
+        throw e;
+      }
+    }
+    const { blob, disposition } = await _fetchBlob('faculty', `/faculty/slots/${enc(slotId)}/export.zip`, { fallbackError: 'Archive download failed' });
+    return _triggerBlobDownload(blob, disposition, fallbackName);
+  },
   fetchBlobUrl: async (path, signal) => {
     const { blob } = await _fetchBlob('faculty', path, { signal, fallbackError: 'Fetch failed' });
     return window.URL.createObjectURL(blob);

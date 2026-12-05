@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Clock, Bookmark, ArrowLeft, ArrowRight,
   RotateCcw, Send, CheckCircle2, AlertTriangle,
-  Sun, Moon, Eye, EyeOff, Layers, Check
+  Sun, Moon, Eye, EyeOff, Layers, Check, MessageSquare, X
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
+import { MessagesPanel } from './SidePanels';
 import { useBranding } from '../../hooks/useBranding';
 import LockdownOverlay from './LockdownOverlay';
 import useProctoring from '../../hooks/useProctoring';
@@ -28,11 +29,18 @@ export default function StudentMCQView({
   setState,
   connected,
   agentOnline,
-  messages: _messages,
-  setMessages: _setMessages,
+  messages = [],
+  setMessages,
   onSubmitted,
 }) {
   const { branding } = useBranding();
+  const [showMessages, setShowMessages] = useState(false);
+  const unreadMsgs = messages.filter((m) => m.fresh).length;
+  useEffect(() => {
+    if (showMessages && unreadMsgs && setMessages) {
+      setMessages((ms) => ms.map((m) => ({ ...m, fresh: false })));
+    }
+  }, [showMessages, unreadMsgs, setMessages]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [paper, setPaper] = useState(null);
@@ -543,6 +551,35 @@ export default function StudentMCQView({
           <button
             type="button"
             className="stu-btn stu-btn-ghost sm"
+            onClick={() => setShowMessages((v) => !v)}
+            title="View invigilator messages & broadcasts"
+            style={{
+              fontSize: '0.74rem',
+              padding: '4px 10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              background: showMessages ? (isDark ? 'rgba(59,130,246,0.22)' : '#dbeafe') : undefined,
+            }}
+          >
+            <MessageSquare size={13} />
+            <span>Messages</span>
+            {(unreadMsgs > 0 || messages.length > 0) && (
+              <span style={{
+                padding: '0 6px',
+                borderRadius: 999,
+                fontSize: '.68rem',
+                fontWeight: 700,
+                background: unreadMsgs > 0 ? '#ef4444' : (isDark ? '#334155' : '#e2e8f0'),
+                color: unreadMsgs > 0 ? '#ffffff' : mcqColors.text,
+              }}>
+                {unreadMsgs > 0 ? unreadMsgs : messages.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="stu-btn stu-btn-ghost sm"
             onClick={cycleTheme}
             title={`Current: ${theme === 'dark' ? 'Dark' : 'Light'}. Click to toggle.`}
             style={{ fontSize: '0.74rem', padding: '4px 8px' }}
@@ -582,8 +619,44 @@ export default function StudentMCQView({
         </div>
       </header>
 
-      {/* Main Body: Left Question Box + Right Question Palette */}
+      {/* Main Body: Optional Messages Drawer + Question Box + Right Question Palette */}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+        {showMessages && (
+          <aside style={{
+            width: 320,
+            flexShrink: 0,
+            borderRight: `1px solid ${mcqColors.border}`,
+            background: mcqColors.panel,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}>
+            <div style={{
+              padding: '10px 14px',
+              borderBottom: `1px solid ${mcqColors.border}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontWeight: 700,
+              fontSize: '.85rem',
+              color: mcqColors.text,
+            }}>
+              <span>Invigilator Messages ({messages.length})</span>
+              <button
+                type="button"
+                className="stu-btn stu-btn-ghost sm"
+                onClick={() => setShowMessages(false)}
+                title="Close messages panel"
+                style={{ padding: '2px 6px' }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto' }}>
+              <MessagesPanel messages={messages} />
+            </div>
+          </aside>
+        )}
         {/* Left Side: Question Area */}
         <main style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '24px 32px', overflowY: 'auto' }}>
           {currentQ ? (

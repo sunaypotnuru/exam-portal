@@ -3,7 +3,7 @@ import {
   Plus, Search, CalendarClock, Users, AlertTriangle, CheckCircle2,
   Radio, UserCheck, Clock, MapPin, Copy, Trash2, ArrowRight,
 } from 'lucide-react';
-import { StatusBadge, Empty } from '../common';
+import { StatusBadge, Empty, Modal } from '../common';
 import { useAsync, fmtDateTime, useThrottled, useToast } from '../facultyUtils';
 import SlotFormModal from '../SlotFormModal';
 import DeleteSlotModal from '../DeleteSlotModal';
@@ -21,6 +21,9 @@ export default function SlotsPage({ go, user }) {
   const [creating, setCreating] = useState(false);
   const [deletingSlot, setDeletingSlot] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [cloneTarget, setCloneTarget] = useState(null);
+  const [cloneLabId, setCloneLabId] = useState('');
+  const [cloning, setCloning] = useState(false);
 
   const refresh = useThrottled(reload, 600);
   useLiveEvent((m) => {
@@ -59,19 +62,32 @@ export default function SlotsPage({ go, user }) {
   const shown = slotList.filter((s) => (filter === 'ALL' || s.status === filter) && (year === 'ALL' || s.target_year === year) && (!q || `${s.exam_lab_id} ${s.exam_title} ${s.subject_name} ${s.subject_code} ${s.faculty_in_charge} ${s.room}`.toLowerCase().includes(q.toLowerCase())));
   const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'ALL' ? slotList.length : slotList.filter((s) => s.status === k).length]));
 
-  const handleCloneSlot = async (e, s) => {
+  const handleCloneSlot = (e, s) => {
     e.stopPropagation();
-    const newLabId = window.prompt('Exam Lab ID for the copy:', `${s.exam_lab_id || 'LAB'}-B`);
-    if (!newLabId || !newLabId.trim()) return;
+    setCloneLabId(`${s.exam_lab_id || 'LAB'}-B`);
+    setCloneTarget(s);
+  };
+
+  const confirmCloneSlot = async () => {
+    if (!cloneTarget) return;
+    const cleanId = cloneLabId.trim();
+    if (!cleanId) {
+      toast('Please enter an Exam Lab ID for the cloned slot.', 'warn');
+      return;
+    }
+    setCloning(true);
     try {
-      const res = await facultyApi.clone(s.id, newLabId.trim());
-      toast(`Slot cloned as "${res?.slot?.exam_lab_id || newLabId.trim()}" (papers copied, no candidates).`, 'success');
+      const res = await facultyApi.clone(cloneTarget.id, cleanId);
+      toast(`Slot cloned as "${res?.slot?.exam_lab_id || cleanId}" (papers copied, no candidates).`, 'success');
+      setCloneTarget(null);
       reload();
       if (res?.slot?.id) {
         go('slots', res.slot.id, 'papers');
       }
     } catch (err) {
       toast(`Clone failed: ${err.message}`, 'error');
+    } finally {
+      setCloning(false);
     }
   };
 
@@ -201,6 +217,37 @@ export default function SlotsPage({ go, user }) {
           onClose={() => setDeletingSlot(null)}
           onConfirmDelete={handleDeleteSlot}
         />
+      )}
+      {cloneTarget && (
+        <Modal
+          title={`Clone "${cloneTarget.exam_lab_id}"`}
+          onClose={() => !cloning && setCloneTarget(null)}
+          width={440}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setCloneTarget(null)} disabled={cloning}>Cancel</button>
+              <button className="f-btn f-btn-primary" onClick={confirmCloneSlot} disabled={cloning || !cloneLabId.trim()}>
+                <Copy size={14} /> {cloning ? 'Cloning...' : 'Clone Slot'}
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>Exam Lab ID for the copy</label>
+            <input
+              type="text"
+              autoFocus
+              value={cloneLabId}
+              onChange={(e) => setCloneLabId(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !cloning) confirmCloneSlot(); }}
+              placeholder="e.g. CS201-LAB-B"
+              style={{ width: '100%', padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)' }}
+            />
+            <p className="f-muted" style={{ fontSize: '12px', margin: 0 }}>
+              Question papers and configuration will be copied; candidates are not copied.
+            </p>
+          </div>
+        </Modal>
       )}
     </div>
   );

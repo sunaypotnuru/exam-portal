@@ -15,12 +15,24 @@ set "ROLL=__ROLL__"
 set "SLOT_ID=__SLOT_ID__"
 set "AGENT_KEY=__AGENT_KEY__"
 
+set "KEEP_LAB_FILES=0"
+if /i "%UAI_KEEP_LAB_FILES%"=="1" set "KEEP_LAB_FILES=1"
+if exist "%~dp0KEEP_LAB_FILES.flag" set "KEEP_LAB_FILES=1"
+for %%A in (%*) do (
+    if /i "%%~A"=="--keep-files" set "KEEP_LAB_FILES=1"
+    if /i "%%~A"=="--lab-mode" set "KEEP_LAB_FILES=1"
+)
 if "%SERVER_URL:~0,2%"=="__" set "SERVER_URL=http://localhost:8080/"
 if "%LAB_ID:~0,2%"=="__" set "LAB_ID="
 if "%ROLL:~0,2%"=="__" set "ROLL="
 if "%SLOT_ID:~0,2%"=="__" set "SLOT_ID="
 if "%AGENT_KEY:~0,2%"=="__" set "AGENT_KEY="
-if not "%~1"=="" if /i not "%~1"=="--elevated" set "SERVER_URL=%~1"
+for %%A in (%*) do (
+    if /i not "%%~A"=="--elevated" if /i not "%%~A"=="--keep-files" if /i not "%%~A"=="--lab-mode" (
+        set "SERVER_URL=%%~A"
+    )
+)
+if not "%~1"=="" if /i not "%~1"=="--keep-files" if /i not "%~1"=="--lab-mode" if /i not "%~1"=="--elevated" set "SERVER_URL=%~1"
 if /i not "%SERVER_URL:~0,7%"=="http://" if /i not "%SERVER_URL:~0,8%"=="https://" set "SERVER_URL=http://%SERVER_URL%"
 if not "%SERVER_URL:~-1%"=="/" set "SERVER_URL=%SERVER_URL%/"
 
@@ -739,6 +751,8 @@ powershell -NoProfile -Command ^
 :: 1. Execute RESTORE_STUDENT_LAPTOP.bat SYNCHRONOUSLY FIRST (before deleting any script/zip/folder)
 ::    Pass --no-kill-agent --no-restart-explorer so restore completes safely; inline passes follow
 ::    to guarantee full restoration even if RESTORE_STUDENT_LAPTOP.bat was not extracted locally.
+if "%KEEP_LAB_FILES%"=="1" set "UAI_KEEP_LAB_FILES=1"
+if exist "%~dp0KEEP_LAB_FILES.flag" set "UAI_KEEP_LAB_FILES=1"
 if exist "%~dp0RESTORE_STUDENT_LAPTOP.bat" (
     echo [RESTORE] Running RESTORE_STUDENT_LAPTOP.bat...
     call "%~dp0RESTORE_STUDENT_LAPTOP.bat" --silent --no-kill-agent --no-restart-explorer
@@ -1018,8 +1032,10 @@ if exist "%ProgramData%\ExamProctor" rmdir /s /q "%ProgramData%\ExamProctor" >nu
 if exist "%ProgramData%\UAIExam" rmdir /s /q "%ProgramData%\UAIExam" >nul 2>&1
 if exist "%USERPROFILE%\.uai_exam\finished*.flag" del /f /q "%USERPROFILE%\.uai_exam\finished*.flag" >nul 2>&1
 
-:: Clean up extracted files, downloaded ZIPs, and extracted folder (safe guard: never touch development repository or error preserve mode)
+:: Clean up extracted files, downloaded ZIPs, and extracted folder (safe guard: never touch development repository, lab mode, or error preserve mode)
 if "%PRESERVE_INSTALLER%"=="1" goto :preserve_end
+if "%KEEP_LAB_FILES%"=="1" goto :preserve_end
+if exist "%~dp0KEEP_LAB_FILES.flag" goto :preserve_end
 if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" if not exist "%~dp0tests" (
     set "FOLDER=!SELF_DIR!"
     if "!FOLDER:~-1!"=="\" set "FOLDER=!FOLDER:~0,-1!"
@@ -1061,8 +1077,16 @@ if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_a
 )
 
 :preserve_end
-echo [DONE] Workstation unlocked and cleaned up successfully.
-echo        All exam files and agent binaries have been removed.
+if "%KEEP_LAB_FILES%"=="1" (
+    echo [DONE] Workstation unlocked and restored successfully.
+    echo        [LAB MODE] Launcher, restore script, and agent EXE were preserved for future exams.
+) else if exist "%~dp0KEEP_LAB_FILES.flag" (
+    echo [DONE] Workstation unlocked and restored successfully.
+    echo        [LAB MODE] Launcher, restore script, and agent EXE were preserved for future exams.
+) else (
+    echo [DONE] Workstation unlocked and cleaned up successfully.
+    echo        All exam files and agent binaries have been removed.
+)
 echo        You may collect your belongings and exit the examination hall.
 ping -n 4 127.0.0.1 >nul
 exit /b

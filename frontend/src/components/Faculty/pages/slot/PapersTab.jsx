@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText, Shuffle, RefreshCw, Layers, Crown } from 'lucide-react';
-import { SetBadge, Field, Empty, FacultyConfirmModal } from '../../common';
+import { SetBadge, Field, Empty, FacultyConfirmModal, Modal } from '../../common';
 import { executeWithConfirm } from '../../confirmHelper';
 import { useAsync, useToast } from '../../facultyUtils';
 import { facultyApi } from '../../../../services/api';
@@ -37,6 +37,8 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   const [busy, setBusy] = useState(false);
   const [dry, setDry] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
+  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
 
   const upd = (patch) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -46,12 +48,22 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
   const updFile = (path, patch) => upd({ files: draft.files.map((f) => (f.file_path === path ? { ...f, ...patch } : f)) });
   const updTest = (i, patch) => upd({ test_cases: draft.test_cases.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
   const addFile = () => {
-    const raw = window.prompt('Starter file name (e.g. solution.py, Main.java, queries.sql):');
-    const clean = (raw || '').trim();
-    if (!clean) return;
-    if (draft.files.some((f) => f.file_path === clean)) { toast('File exists', 'error'); return; }
+    setNewFileName('');
+    setNewFileOpen(true);
+  };
+  const confirmAddFile = () => {
+    const clean = (newFileName || '').trim();
+    if (!clean) {
+      toast('Enter a file name', 'warn');
+      return;
+    }
+    if (draft.files.some((f) => f.file_path === clean)) {
+      toast('File exists', 'error');
+      return;
+    }
     upd({ files: [...draft.files, { file_path: clean, file_content: '', read_only: false }] });
     setFile(clean);
+    setNewFileOpen(false);
   };
   const removeFile = (p) => {
     executeWithConfirm({
@@ -250,6 +262,34 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, onSaved, 
       </div>
       {confirmModal && (
         <FacultyConfirmModal {...confirmModal} onClose={() => setConfirmModal(null)} />
+      )}
+      {newFileOpen && (
+        <Modal
+          title="Add Starter File"
+          onClose={() => setNewFileOpen(false)}
+          width={420}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setNewFileOpen(false)}>Cancel</button>
+              <button className="f-btn f-btn-primary" onClick={confirmAddFile} disabled={!newFileName.trim()}>
+                <FilePlus size={14} /> Add File
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>Starter file name</label>
+            <input
+              type="text"
+              autoFocus
+              value={newFileName}
+              onChange={(e) => setNewFileName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') confirmAddFile(); }}
+              placeholder="e.g. solution.py, Main.java, queries.sql"
+              style={{ width: '100%', padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)' }}
+            />
+          </div>
+        </Modal>
       )}
     </div>
   );

@@ -683,6 +683,30 @@ Pulled commit `e5ee543` (`def58d0..e5ee543`) onto the server host, verified the 
   - **Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`713 passed, 36 skipped, 0 failed`** (`189.11s`).
   - **Windows Host `pytest -q`:** **`726 passed, 23 skipped, 0 failed`** (`318.25s`), plus `17 passed` in `tests/test_docker_comprehensive.py` & `tests/test_docker_privilege_and_runtime.py` and `13 passed` in `tests/test_languages.py`.
 
+---
+
+## 26. Remaining UI Polish, Batch Cleanup & Persistent Windows Lab Desktop Pack (2026-12-05 17:00 IST)
+
+Completed every remaining optional UI item, cleaned obsolete batch scripts, updated documentation, created the non-self-deleting Lab Desktop Windows bundle, rebuilt binaries/ZIPs/Docker, and verified end-to-end:
+
+- **Frontend Fixes & Consistency:**
+  - **`SettingsPage.jsx`:** Added `'None'` (`''`) prefix option to `PREFIX_OPTIONS` across `Profile`, `EditFacultyModal`, and `Access`, preventing plain names such as `"Super Administrator"` from defaulting to `'Dr.'`.
+  - **`StudentMCQView.jsx`:** Added header **Messages** button (with unread badge) and collapsible `MessagesPanel` drawer (`Invigilator Messages`) matching the Coding IDE layout, marking messages read cleanly.
+  - **Replaced All `window.prompt` Calls & Wired Async Archive Exports:**
+    - Converted quick-lock reason prompts in `AnomaliesPage.jsx` & `SlotAnomaliesTab.jsx`, slot-clone prompts in `SlotsPage.jsx` & `SlotDetailPage.jsx`, and starter-file prompt in `PapersTab.jsx` into styled `<Modal>` dialogs (`0` remaining `window.prompt` calls across `frontend/src/`).
+    - Added `facultyApi.downloadArchive(slotId, fallbackName)` (`frontend/src/services/api.js`) using `POST /export-job` + polling `GET /export-job/{job_id}` (with graceful `404`/`405` fallback) across `SlotDetailPage.jsx`, `ResultsTab.jsx`, and `DeleteSlotModal.jsx`.
+- **Windows Batch Audit, Cleanup & Persistent Lab Desktop ZIP:**
+  - Removed obsolete `START_WITH_GPU.bat` (superseded by `SETUP_GPU_DOCKER.bat`) and unreferenced `configure_student_firewall.bat` (auto-configured dynamically by `launch_exam_kiosk.bat`), and updated `README.md` and `docs/GPU_SETUP_GUIDE.md` (plus `MAC_VERIFICATION_LOG.md`).
+  - Updated `launch_exam_kiosk.bat` and `RESTORE_STUDENT_LAPTOP.bat` to support `KEEP_LAB_FILES.flag`, `--keep-files` / `--lab-mode`, and `UAI_KEEP_LAB_FILES=1`: temporary `%ProgramData%\ExamProctor` session flags and Windows lockdown policies/hotkeys still restore completely on exit, while all launcher, restore, agent `.exe`, and `.zip` files remain preserved on shared lab desktops (BYOD downloads without `KEEP_LAB_FILES.flag` continue to self-clean).
+  - Created persistent Lab Desktop archive at `C:\Users\venka\OneDrive - Universal Ai University\UAI_Exam_Lab_Desktop_Windows.zip` (`7,535,378` bytes, SHA-256 `93526ade9515d912bec9e255be1e852c19790b0e2f21a394b94640396fd1f82b`) containing `launch_exam_kiosk.bat`, `RESTORE_STUDENT_LAPTOP.bat`, freshly rebuilt `exam_proctor_agent.exe`, `KEEP_LAB_FILES.flag`, and `README_LAB_SETUP.txt`.
+- **Observed Final Verification (Post-Final Code Edits):**
+  - **Frontend Lint & Build:** `oxlint` `0 warnings, 0 errors` (`69` files); `vite build` (`3,264` modules) `3.60s`; `tests/validate_frontend_and_system.py` `PASSED`.
+  - **Windows Agent EXE & Release ZIPs:** `build_agent_exe.bat --no-pause` -> `7,706,982` bytes; `scripts/package_kiosk_releases.py` refreshed `UAI_Exam_Kiosk_Windows.zip` (`7,535,301` bytes), `UAI_Exam_Kiosk_Linux.zip` (`8,718,447` bytes), `UAI_Exam_Kiosk_macOS.zip` (`14,929,314` bytes), and `SHA256SUMS.txt`.
+  - **Docker (`examproctor-cloud:v1`) & Live Endpoints:** `docker compose up -d --build` healthy; `GET /api/health` returned `HTTP 200` (`"status":"ok","database":"supabase","monitor":"healthy","dropped_events":0`).
+  - **Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`712 passed, 38 skipped, 0 failed`** (`227.72s`, excluding `test_docker_comprehensive.py`).
+  - **Windows Host `pytest -q`:** **`740 passed, 10 skipped, 0 failed`** (`293.51s`, excluding Docker suites), plus **`17 passed`** (`67.04s`) in `tests/test_docker_comprehensive.py` + `tests/test_docker_privilege_and_runtime.py`.
+
+
 
 
 

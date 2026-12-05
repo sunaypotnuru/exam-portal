@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import AnomalyTable from '../AnomalyTable';
+import { Modal } from '../common';
 import { useAsync, useToast } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import { useLiveEvent } from '../../../hooks/useFacultySocket';
@@ -10,6 +11,9 @@ export default function AnomaliesPage({ go }) {
   const { data, error, loading } = useAsync(() => facultyApi.telemetry({ limit: 1500 }), []);
   const { data: slotsData } = useAsync(() => facultyApi.slots(), []);
   const [liveEvents, setLiveEvents] = useState([]);
+  const [lockTarget, setLockTarget] = useState(null);
+  const [lockReason, setLockReason] = useState('');
+  const [locking, setLocking] = useState(false);
 
   useEffect(() => {
     try {
@@ -38,15 +42,28 @@ export default function AnomaliesPage({ go }) {
     });
   }, [data, liveEvents]);
 
-  const lock = async (t) => {
+  const lock = (t) => {
     const s = slotMap[t.slot_id];
     if (s && s.status !== 'LAUNCHED') {
       toast('Cannot lock candidate: slot is not currently LIVE.', 'warn');
       return;
     }
-    const reason = window.prompt(`Lock ${t.roll_number}? Reason (shown to the student):`, `Locked for ${t.details?.label || t.event_type}`);
-    if (reason === null) return;
-    try { await facultyApi.cand(t.slot_id, t.roll_number, 'lock', { reason }); toast(`${t.roll_number} locked.`, 'success'); } catch (e) { toast(e.message, 'error'); }
+    setLockReason(`Locked for ${t.details?.label || t.event_type}`);
+    setLockTarget(t);
+  };
+
+  const confirmLock = async () => {
+    if (!lockTarget) return;
+    setLocking(true);
+    try {
+      await facultyApi.cand(lockTarget.slot_id, lockTarget.roll_number, 'lock', { reason: lockReason.trim() || 'Locked by invigilator' });
+      toast(`${lockTarget.roll_number} locked.`, 'success');
+      setLockTarget(null);
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setLocking(false);
+    }
   };
 
   return (
@@ -58,6 +75,33 @@ export default function AnomaliesPage({ go }) {
           <AnomalyTable rows={rows} showSlot onLock={lock} onView={(t) => go('slots', t.slot_id, 'monitor', t.roll_number)} />
         )}
       </section>
+      {lockTarget && (
+        <Modal
+          title={`Lock ${lockTarget.roll_number}?`}
+          onClose={() => !locking && setLockTarget(null)}
+          width={460}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setLockTarget(null)} disabled={locking}>Cancel</button>
+              <button className="f-btn f-btn-danger" onClick={confirmLock} disabled={locking}>
+                {locking ? 'Locking...' : 'Lock Candidate'}
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>Reason (shown to the student)</label>
+            <input
+              type="text"
+              autoFocus
+              value={lockReason}
+              onChange={(e) => setLockReason(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !locking) confirmLock(); }}
+              style={{ width: '100%', padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)' }}
+            />
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

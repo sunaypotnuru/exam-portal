@@ -137,7 +137,7 @@ export default function ResultsTab({ slot, editor, user }) {
           {editor && <button className="f-btn sm" onClick={evaluateAll} disabled={busy || !submitted}><FlaskConical size={14} /> {busy ? 'Evaluating…' : 'Evaluate all (incl. hidden tests)'}</button>}
           <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.csv`, `${slot.exam_lab_id}_results.csv`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> CSV</button>
           <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={14} /> Excel</button>
-          <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/export.zip`, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> Full archive</button>
+          <button className="f-btn sm" onClick={() => facultyApi.downloadArchive(slot.id, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> Full archive</button>
           <button className="f-btn sm" onClick={() => fileRef.current?.click()}><Upload size={14} /> Verify evidence file</button>
           <input ref={fileRef} type="file" accept=".py,.txt" hidden onChange={onVerify} />
           <div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div>

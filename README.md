@@ -90,11 +90,10 @@ Docker Compose Stack (uai-exam)
 
 ### B. GPU-Accelerated ML/DL Mode
 
-For TensorFlow/PyTorch GPU labs, ensure NVIDIA drivers and the NVIDIA Container Toolkit are installed (`docker-compose.gpu.yml`, or `SETUP_GPU_DOCKER.bat` on Windows):
+For TensorFlow/PyTorch GPU labs, ensure NVIDIA drivers and the NVIDIA Container Toolkit are installed (`docker-compose.gpu.yml`, or run `SETUP_GPU_DOCKER.bat` on Windows — see `docs/GPU_SETUP_GUIDE.md`):
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
-Or run `START_WITH_GPU.bat` on Windows.
 
 > **Security Note on Container Firewall**: `docker-entrypoint.sh` requires `CAP_NET_ADMIN` to isolate sandboxed student UIDs (`200000–249999`) via `iptables` / `ip6tables` so student code can only reach the lab SQL containers. The container fails closed on startup if `CAP_NET_ADMIN` is missing unless `ALLOW_UNSAFE_NO_FIREWALL=1` is explicitly set for local development.
 
@@ -115,6 +114,9 @@ Personalized or generic kiosk ZIP packages are downloaded from the Student Porta
 > 2. **Run without `sudo` upfront**: Run `bash ./launch_exam_kiosk.sh` (or right-click `.command` -> Open); the script prompts for your Mac admin password automatically so the agent stays inside your desktop session.
 > 3. **Accessibility & Input Monitoring**: Enable **Terminal** (or **iTerm2**) and **`exam_proctor_agent`** under **System Settings -> Privacy & Security -> Accessibility** and **Input Monitoring**.
 > 4. **Camera & Local Network**: Enable **Camera** for **Google Chrome** on all macOS versions, and on **macOS 15+ (Sequoia/later)** also enable **Local Network** for **Google Chrome** so LAN exam fetches succeed.
+
+> **Shared Lab Desktops (Persistent Windows Setup)**:
+> BYOD student ZIPs self-delete after exam completion so personal laptops are left spotless. For **permanent college lab desktops**, place an empty `KEEP_LAB_FILES.flag` file beside `launch_exam_kiosk.bat`, `RESTORE_STUDENT_LAPTOP.bat`, and `exam_proctor_agent.exe` (or run with `--keep-files` / `UAI_KEEP_LAB_FILES=1`). Both launcher and restore scripts will still clear temporary `%ProgramData%\ExamProctor` session flags and restore Windows policies/hotkeys, while **preserving** the launcher, restore utility, agent binary, and ZIP for subsequent exam sessions.
 
 ### Building Standalone Agent Binaries
 

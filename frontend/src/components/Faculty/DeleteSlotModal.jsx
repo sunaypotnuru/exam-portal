@@ -65,7 +65,7 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
               className="f-btn f-btn-success"
               onClick={() => {
                 handleDownloadZip();
-                facultyApi.downloadFile(`/faculty/slots/${slot.id}/export.zip`, `${slot.exam_lab_id}_archive.zip`)
+                facultyApi.downloadArchive(slot.id, `${slot.exam_lab_id}_archive.zip`)
                   .catch((e) => toast(e.message, 'error'));
                 setTimeout(() => setStep(2), 600);
               }}

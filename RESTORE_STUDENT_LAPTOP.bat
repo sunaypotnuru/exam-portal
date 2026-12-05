@@ -24,6 +24,9 @@ set "NO_PAUSE=0"
 set "RESTART_EXP=1"
 set "KILL_AGENT=1"
 set "IS_ELEV=0"
+set "KEEP_LAB_FILES=0"
+if /i "%UAI_KEEP_LAB_FILES%"=="1" set "KEEP_LAB_FILES=1"
+if exist "%~dp0KEEP_LAB_FILES.flag" set "KEEP_LAB_FILES=1"
 for %%A in (%*) do (
     if /i "%%~A"=="--silent" (set "SILENT=1" & set "NO_PAUSE=1")
     if /i "%%~A"=="/silent" (set "SILENT=1" & set "NO_PAUSE=1")
@@ -34,6 +37,8 @@ for %%A in (%*) do (
     if /i "%%~A"=="/restart-explorer" set "RESTART_EXP=1"
     if /i "%%~A"=="--no-restart-explorer" set "RESTART_EXP=0"
     if /i "%%~A"=="--no-kill-agent" set "KILL_AGENT=0"
+    if /i "%%~A"=="--keep-files" set "KEEP_LAB_FILES=1"
+    if /i "%%~A"=="--lab-mode" set "KEEP_LAB_FILES=1"
     if /i "%%~A"=="--elevated" set "IS_ELEV=1"
 )
 set "ELEV_SELF=%~f0"
@@ -435,8 +440,8 @@ if "%KILL_AGENT%"=="1" if "%IS_ADMIN%"=="1" if exist "%ProgramData%\ExamProctor"
     )
 )
 
-:: Purge student temp files & unpacked agent binaries outside development repository
-if "%KILL_AGENT%"=="1" if not exist "%~dp0tests" if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" (
+:: Purge student temp files & unpacked agent binaries outside development repository (unless lab mode)
+if "%KILL_AGENT%"=="1" if not "%KEEP_LAB_FILES%"=="1" if not exist "%~dp0KEEP_LAB_FILES.flag" if not exist "%~dp0tests" if not exist "%~dp0.git" if not exist "%~dp0backend" if not exist "%~dp0client_agent" (
     del /f /q "%~dp0exam_proctor_agent.exe" >nul 2>&1
     del /f /q "%~dp0proctor_agent.py" >nul 2>&1
     del /f /q "%~dp0server_ca.crt" >nul 2>&1

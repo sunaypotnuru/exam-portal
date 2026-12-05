@@ -822,6 +822,24 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_view
     assert "voiceAnnouncer.noteExternalSpeech(7500);" in student_mcq
 
+    # 6. Remaining UI polish checks: None prefix option, MCQ MessagesPanel drawer,
+    # zero window.prompt dialogs, and background export-job archive polling.
+    settings_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SettingsPage.jsx").read_text(encoding="utf-8")
+    assert "const PREFIX_OPTIONS = [''," in settings_jsx
+    assert "p || 'None'" in settings_jsx or "|| 'None'" in settings_jsx
+    assert "MessagesPanel" in student_mcq
+    api_js = (root / "frontend" / "src" / "services" / "api.js").read_text(encoding="utf-8")
+    assert "downloadArchive" in api_js and "createExportJob" in api_js and "getExportJob" in api_js
+    for jsx in (root / "frontend" / "src").rglob("*.js*"):
+        if jsx.is_file():
+            assert "window.prompt" not in jsx.read_text(encoding="utf-8"), f"window.prompt found in {jsx}"
+    for arch_file in [
+        root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SlotDetailPage.jsx",
+        root / "frontend" / "src" / "components" / "Faculty" / "pages" / "slot" / "ResultsTab.jsx",
+        root / "frontend" / "src" / "components" / "Faculty" / "DeleteSlotModal.jsx",
+    ]:
+        assert "downloadArchive" in arch_file.read_text(encoding="utf-8")
+
 
 
 
