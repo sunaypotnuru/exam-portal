@@ -316,6 +316,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   };
 
   const sendBroadcast = async () => {
+    setActionBusy(true);
     try {
       await facultyApi.broadcast(slot.id, msg, broadcastAudio);
       toast('Message sent to all candidates.', 'success');
@@ -324,6 +325,8 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       setBroadcastAudio(false);
     } catch (e) {
       toast(e.message, 'error');
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -333,6 +336,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       toast('Enter a non-zero number of minutes.', 'error');
       return;
     }
+    setActionBusy(true);
     try {
       const r = await facultyApi.extendAll(slot.id, parsed);
       toast(`Time changed by ${parsed} min for ${r.updated} candidate(s).`, 'success');
@@ -340,6 +344,8 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       reload();
     } catch (e) {
       toast(e.message, 'error');
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -677,7 +683,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                 <span>{broadcastAudio ? 'Text + Voice' : 'Text Only'}</span>
               </button>
               <button className="f-btn" onClick={() => { setBroadcast(false); setBroadcastAudio(false); }}>Cancel</button>
-              <button className="f-btn f-btn-primary" disabled={!msg.trim()} onClick={sendBroadcast}>
+              <button className="f-btn f-btn-primary" disabled={actionBusy || !msg.trim()} onClick={sendBroadcast}>
                 <Megaphone size={14} /> Send
               </button>
             </>
@@ -703,7 +709,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
           footer={
             <>
               <button className="f-btn" onClick={() => setExtendAll(false)}>Cancel</button>
-              <button className="f-btn f-btn-primary" onClick={doExtendAll}>Apply</button>
+              <button className="f-btn f-btn-primary" disabled={actionBusy} onClick={doExtendAll}>Apply</button>
             </>
           }
         >

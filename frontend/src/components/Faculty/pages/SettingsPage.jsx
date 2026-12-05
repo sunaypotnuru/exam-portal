@@ -1728,7 +1728,11 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
         {isSuperAdmin && activeSection === 'branding' && <BrandingSection user={user} />}
         {!isInvigilator && activeSection === 'notifications' && <Notifications />}
         {isSuperAdmin && (activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (
-          <AcademicStructureSection user={user} initialTab={activeSection === 'subjects' ? 'subjects' : 'cohorts'} />
+          <AcademicStructureSection
+            key={activeSection === 'subjects' ? 'subjects' : 'cohorts'}
+            user={user}
+            initialTab={activeSection === 'subjects' ? 'subjects' : 'cohorts'}
+          />
         )}
         {isSuperAdmin && activeSection === 'access' && <Access user={user} setUser={setUser} />}
         {!isInvigilator && activeSection === 'verify' && <Verify />}

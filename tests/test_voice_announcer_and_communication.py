@@ -631,5 +631,105 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     assert "if (MAC) {\n          handleMacSwitchEscalation('Exam tab hidden on macOS');" in proctor_hook
 
 
+def test_faculty_portal_bugfixes_and_alignment(client, fac):
+    """Verify completed MCQ freeze, incident severity preservation, enroll counts, and UI fixes."""
+    from pathlib import Path
+
+    # 1. Completed MCQ slot cannot propagate sets
+    r = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "FAC-FIX-MCQ-01",
+            "exam_title": "MCQ Freeze Verification",
+            "exam_type": "MCQ",
+            "faculty_in_charge": "Prof. Audit",
+            "faculty_email": "admin@example.test",
+            "target_year": "3rd Year",
+            "subject_id": "sub-fac-01",
+            "duration_mins": 30,
+            "num_sets": 2,
+            "entry_password": "mcq-entry-123",
+            "finish_password": "mcq-finish-123",
+        },
+    )
+    assert r.status_code == 200, r.text
+    slot_id = r.json()["slot"]["id"]
+
+    # 1. Unknown roll_numbers in /enroll (while DRAFT) should not report already_enrolled > 0
+    r_enr = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/enroll",
+        headers=fac,
+        json={"roll_numbers": ["NONEXISTENT999"]},
+    )
+    assert r_enr.status_code == 200, r_enr.text
+    enr_body = r_enr.json()
+    assert enr_body["enrolled"] == 0
+    assert enr_body["total_matching"] == 0
+    assert enr_body["already_enrolled"] == 0
+
+    # Add student + launch + complete MCQ slot
+    r_cand = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates",
+        headers=fac,
+        json={"roll_number": "2026FAC01", "full_name": "Audit Student", "password": "pw123456"},
+    )
+    assert r_cand.status_code == 200, r_cand.text
+    assert client.post(f"/api/faculty/slots/{slot_id}/launch", headers=fac).status_code == 200
+
+    # Live invigilator warning while LAUNCHED must log INVIGILATOR_WARNING (not CLIENT_SPOOFED_EVENT)
+    r_warn = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/2026FAC01/warn",
+        headers=fac,
+        json={"message": "Keep eyes on screen", "announce_audio": False},
+    )
+    assert r_warn.status_code == 200, r_warn.text
+
+    assert client.post(f"/api/faculty/slots/{slot_id}/complete", headers=fac).status_code == 200
+
+    # Completed MCQ propagate must return 409
+    r_prop = client.post(f"/api/faculty/slots/{slot_id}/mcq/propagate", headers=fac)
+    assert r_prop.status_code == 409, r_prop.text
+
+    # 2. Official incident report honors chosen CRITICAL severity (not suppressed to INFO / CLIENT_SPOOFED_EVENT)
+    r_inc = client.post(
+        f"/api/faculty/slots/{slot_id}/candidates/2026FAC01/incident",
+        headers=fac,
+        json={"severity": "CRITICAL", "category": "UNAUTHORIZED_MATERIALS", "remarks": "Brought cheat sheet"},
+    )
+    assert r_inc.status_code == 200, r_inc.text
+    r_tel = client.get(f"/api/faculty/slots/{slot_id}/candidates/2026FAC01/telemetry", headers=fac)
+    assert r_tel.status_code == 200, r_tel.text
+    tel_rows = r_tel.json()["telemetry"]
+    assert not any(t["event_type"] == "CLIENT_SPOOFED_EVENT" for t in tel_rows)
+    assert any(t["event_type"] == "INVIGILATOR_WARNING" for t in tel_rows)
+    inc_events = [t for t in tel_rows if t["event_type"] == "INCIDENT_REPORT"]
+    assert len(inc_events) == 1
+    assert inc_events[0]["severity"] == "CRITICAL"
+    assert inc_events[0]["points"] == 0
+
+    # 3. Frontend Faculty & Student alignment assertions
+    root = Path(__file__).resolve().parents[1]
+    papers_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "slot" / "PapersTab.jsx").read_text(encoding="utf-8")
+    drawer_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "CandidateDrawer.jsx").read_text(encoding="utf-8")
+    cands_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "slot" / "CandidatesTab.jsx").read_text(encoding="utf-8")
+    fac_view_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "FacultyView.jsx").read_text(encoding="utf-8")
+    settings_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SettingsPage.jsx").read_text(encoding="utf-8")
+    monitor_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "slot" / "MonitorTab.jsx").read_text(encoding="utf-8")
+    slot_detail_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SlotDetailPage.jsx").read_text(encoding="utf-8")
+    student_app_jsx = (root / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
+
+    assert "const mcqFrozen = frozen || slot.status === 'COMPLETED';" in papers_jsx
+    assert "const activeEval = evalRes || (info?.submission?.evaluation?.results" in drawer_jsx
+    assert "isOwner && slot.status !== 'COMPLETED' && c.status === 'REGISTERED'" in cands_jsx
+    assert '<SettingsPage section="subjects"' in fac_view_jsx
+    assert "key={activeSection === 'subjects' ? 'subjects' : 'cohorts'}" in settings_jsx
+    assert "disabled={actionBusy || !msg.trim()}" in monitor_jsx
+    assert "disabled={actionBusy} onClick={doExtendAll}" in monitor_jsx
+    assert "slot.exam_type !== 'MCQ' && <span>SQL: {slot.sql_dialect}</span>" in slot_detail_jsx
+    assert "msg.is_broadcast === false" in student_app_jsx
+
+
+
 
 

@@ -850,7 +850,8 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
   const isOwner = user ? (user.role === 'SUPER_ADMIN' || [slot?.created_by, slot?.faculty_email].some((e) => e && user.email && e.trim().toLowerCase() === user.email.trim().toLowerCase())) : !!editor;
   const canEdit = !!editor && isOwner;
   const frozen = slot.status === 'LAUNCHED' || !canEdit;
-  const testsOnly = slot.status === 'COMPLETED' && canEdit;
+  const mcqFrozen = frozen || slot.status === 'COMPLETED';
+  const testsOnly = slot.exam_type !== 'MCQ' && slot.status === 'COMPLETED' && canEdit;
 
   const validSets = slot.set_codes?.length ? slot.set_codes : ['SET_A'];
   const active = validSets.includes(selectedSet) ? selectedSet : validSets[0];
@@ -883,6 +884,7 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
     <div>
       {!editor && <div className="f-info"><Lock size={15} /> Question papers and test cases are read-only for invigilators.</div>}
       {frozen && editor && slot.status === 'LAUNCHED' && <div className="f-info"><Lock size={15} /> The exam is LIVE — question papers are frozen to protect integrity.</div>}
+      {slot.exam_type === 'MCQ' && slot.status === 'COMPLETED' && editor && <div className="f-info"><Lock size={15} /> Exam completed — MCQ question papers and answer keys are locked.</div>}
       {testsOnly && <div className="f-info">Exam completed — only test cases can be edited (then use “Evaluate all” in Results).</div>}
 
       {/* Mode Info Bar */}
@@ -937,7 +939,7 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
             slot={slot}
             active={active}
             initialSet={currentSet}
-            frozen={frozen}
+            frozen={mcqFrozen}
             onSaved={onSaved}
             onReload={reload}
             onDirtyChange={setIsDirty}

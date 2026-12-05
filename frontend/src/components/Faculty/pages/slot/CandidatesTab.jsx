@@ -506,7 +506,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
                           </button>
                         </>
                       )}
-                      {isOwner && c.status === 'REGISTERED' && (
+                      {isOwner && slot.status !== 'COMPLETED' && c.status === 'REGISTERED' && (
                         <button className="f-icon-btn danger" title="Remove Candidate" onClick={() => remove(c)}>
                           <Trash2 size={14} />
                         </button>

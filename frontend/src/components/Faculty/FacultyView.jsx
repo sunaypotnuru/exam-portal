@@ -224,13 +224,13 @@ function Shell({ user, setUser, onLogout }) {
     content = isInvigilator ? <SlotsPage go={go} user={user} /> : <StudentsPage user={user} />;
   } else if (page === 'subjects') {
     content = isSuperAdmin
-      ? <SettingsPage section="academic_structure" go={go} user={user} setUser={setUser} onLogout={onLogout} />
+      ? <SettingsPage section="subjects" go={go} user={user} setUser={setUser} onLogout={onLogout} />
       : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'audit') {
     content = isSuperAdmin ? <AuditPage /> : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'settings') {
     const rawSec = rest[0] || 'profile';
-    const mappedSec = ['subjects', 'academic_years', 'departments'].includes(rawSec) ? 'academic_structure' : rawSec;
+    const mappedSec = ['academic_years', 'departments'].includes(rawSec) ? 'academic_structure' : rawSec;
     content = <SettingsPage section={mappedSec} go={go} user={user} setUser={setUser} onLogout={onLogout} />;
   } else {
     content = <SlotsPage go={go} user={user} />;

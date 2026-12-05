@@ -4544,7 +4544,13 @@ def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
         r.strip().upper() for r in (req.roll_numbers or []) if r and r.strip()
     ]
     if clean_rolls:
-        total_matching = len(clean_rolls)
+        clean_set = set(clean_rolls)
+        dir_rows = repo.select("academic_students", None, columns="roll_number")
+        total_matching = sum(
+            1
+            for s in dir_rows
+            if str(s.get("roll_number") or "").strip().upper() in clean_set
+        )
     else:
         where = directory_where(req.year, req.department)
         matching_students = repo.select(

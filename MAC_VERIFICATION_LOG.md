@@ -592,6 +592,26 @@ Ran a complete isolated end-to-end verification pass against a temporary `uvicor
   5. **Agent Heartbeat, Scoring, 3-Strike Switch Lock, Unlock & Live WebSocket Voice Alerts:** Verified `POST /api/agent/register`, `/api/agent/heartbeat` (`sanitized=True` preserved across empty `{}` probes), `/api/student/start`, `TAB_SWITCH_ATTEMPT` scoring **`0` pts**, 3x `FOREGROUND_APP_CHANGED` (`platform=macos`, `switch_warning_count=1..3`) + `MAC_SWITCH_LIMIT_LOCK` locking the candidate cleanly, `POST /api/faculty/.../unlock`, and simultaneous `announce_audio=False` (`Text Only`) & `announce_audio=True` (`Text + Voice`) warnings delivered live over `/ws/student`.
   6. **Submission, Signed Evidence & Self-Recovery:** Verified `POST /api/student/submit`, `GET /api/faculty/.../evidence` signed submission container, `POST /api/unlock/verify` (`verified=True`), and `GET /api/kiosk/restore_workstation.sh` (`_is_uai_mac_plist` present).
 
+---
+
+## 22. Pull Integration, Windows Binary & Docker Rebuild, and Faculty Portal End-to-End Fixes (2026-12-05 11:45 IST)
+
+Pulled the Mac team's latest commits (`5d4f4a6` -> `9876b20`) onto Windows, verified all scripts/documentation updates (`_is_uai_mac_plist`, `AppleSymbolicHotKeys` `60`/`61`/`164` preservation, `_CHROME_CLEAR_KEYS`, single `_TRACKPAD_GLOBAL_MAP`, updated `README.md`, `PreExamBriefing.jsx`, `UnlockPortal.jsx`, `backend/main.py`, `scripts/package_kiosk_releases.py`, and `exam_proctor_agent_macos` `15,155,536` bytes), rebuilt Windows binaries/ZIPs and Docker, and completed a comprehensive Faculty Portal + Student alignment audit and bugfix pass:
+
+- **Windows & Release Builds:**
+  - Rebuilt `client_agent/dist/exam_proctor_agent.exe` via `build_agent_exe.bat --no-pause` (`7,707,872` bytes).
+  - Regenerated `release-assets/` via `scripts/package_kiosk_releases.py` (`UAI_Exam_Kiosk_Windows.zip` `7,536,172` bytes, `UAI_Exam_Kiosk_macOS.zip` `14,929,265` bytes, `UAI_Exam_Kiosk_Linux.zip` `8,718,447` bytes).
+- **Faculty Portal & Backend Bugfixes Applied:**
+  1. **Critical Spoof-Filter Fix (`backend/exam_service.py`):** Allowed `source in ("SERVER", "FACULTY", "INVIGILATOR")` on `_SERVER_ONLY_EVENTS` so official `INVIGILATOR_WARNING`, `FACULTY_WARNING`, `INCIDENT_REPORT`, and `INCIDENT_NOTE` events are logged accurately instead of misfiring as `CLIENT_SPOOFED_EVENT`.
+  2. **Official Incident Severity Preservation (`backend/exam_service.py`):** Preserved caller-selected `LOW`/`MEDIUM`/`HIGH`/`CRITICAL` severity on `INCIDENT_REPORT` and included `INCIDENT_REPORT` in `_preserve_when_inactive` so pre-exam, paused/locked, and post-submission incident logs stay visible in `AnomalyTable` and live WebSocket telemetry.
+  3. **Completed MCQ Freeze (`frontend/src/components/Faculty/pages/slot/PapersTab.jsx`, `backend/exam_service.py`):** Locked MCQ question editing (`mcqFrozen = frozen || slot.status === 'COMPLETED'`) and blocked `POST .../mcq/propagate` (`HTTP 409`) on concluded slots.
+  4. **Faculty Drawer Evaluation & Directory Fixes (`CandidateDrawer.jsx`, `CandidatesTab.jsx`, `FacultyView.jsx`, `SettingsPage.jsx`, `MonitorTab.jsx`, `SlotDetailPage.jsx`, `backend/main.py`):** Exposed auto-evaluated results immediately in the `Evaluation` tab and auto-prefilled Grading marks, hid `Remove Candidate` on completed slots, fixed `#/subjects` / `#/settings/subjects` routing directly to the `subjects` tab without lint warnings, fixed unrecognized-roll counting on `/enroll`, added `actionBusy` double-click guards on bulk Broadcast/Extend modals, hid `SQL:` metadata on MCQ headers, and distinguished individual invigilator messages (`is_broadcast=False`) from lab-wide announcements (`StudentApp.jsx`).
+- **Final Post-Edit Verification:**
+  - `npm run lint`: `0 warnings, 0 errors` (`69` files); `npm run build`: `5.06s`; `tests/validate_frontend_and_system.py`: `PASSED`.
+  - Docker `examproctor-cloud:v1` rebuilt & healthy (`/api/health` -> `ok`, `supabase`, `monitor: healthy`); `/api/public/languages` (`13` languages) and live binary/script downloads verified over `http://localhost:8080`.
+  - **Full Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`713 passed, 36 skipped, 0 failed`** (`176.35s`).
+  - **Full Windows Host `pytest -q`:** **`739 passed, 10 skipped, 0 failed`** (`351.37s`).
+
 
 
 

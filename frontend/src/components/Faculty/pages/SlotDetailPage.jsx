@@ -188,7 +188,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
             <span><Clock size={14} /> {slot.duration_mins} min</span>
             <span><Layers size={14} /> {slot.num_sets} set(s)</span>
             {slot.room && <span><MapPin size={14} /> {slot.room}</span>}
-            <span>SQL: {slot.sql_dialect}</span>
+            {slot.exam_type !== 'MCQ' && <span>SQL: {slot.sql_dialect}</span>}
             <span>{slot.require_agent ? 'Agent required' : 'Agent optional'}</span>
             <span>{slot.launched_at ? `Launched ${fmtDateTime(slot.launched_at)}` : `Created ${fmtDateTime(slot.created_at)}`}</span>
           </div>

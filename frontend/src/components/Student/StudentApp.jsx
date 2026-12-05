@@ -391,7 +391,7 @@ export default function StudentApp() {
           message: msg.message,
           sender: msg.sender || 'Invigilator',
           created_at: msg.at || new Date().toISOString(),
-          is_broadcast: true,
+          is_broadcast: msg.is_broadcast !== false,
         };
         setBroadcastToast(msgPayload);
         setMessages((prev) => {
@@ -399,7 +399,10 @@ export default function StudentApp() {
           return [...prev, { id: msgPayload.id, message: msg.message, sender: msg.sender, created_at: msgPayload.created_at, fresh: true }];
         });
         if (msg.announce_audio === true) {
-          voiceAnnouncer.speak(`Attention all candidates: Announcement from invigilator: ${msg.message}`, true, 660);
+          const prefix = msg.is_broadcast === false
+            ? 'Attention: Message from invigilator'
+            : 'Attention all candidates: Announcement from invigilator';
+          voiceAnnouncer.speak(`${prefix}: ${msg.message}`, true, 660);
         }
         break;
       }

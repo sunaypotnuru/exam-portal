@@ -144,16 +144,21 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
     }
   };
 
+  const activeEval = evalRes || (info?.submission?.evaluation?.results ? info.submission.evaluation : null);
+
   const syncMarks = React.useCallback((sub, cand) => {
     if (!marksLoadedRef.current) {
       if (sub && sub.faculty_marks !== null && sub.faculty_marks !== undefined) {
         setMarks(String(sub.faculty_marks));
         setRemarks(sub.faculty_remarks || '');
         marksLoadedRef.current = true;
-      } else if (cand?.evaluation?.score !== null && cand?.evaluation?.score !== undefined) {
-        setMarks(String(cand.evaluation.score));
-        setRemarks(cand.evaluation.percentage !== undefined ? `Auto-evaluated: ${cand.evaluation.percentage}%` : '');
-        marksLoadedRef.current = true;
+      } else {
+        const autoEval = sub?.evaluation || cand?.evaluation;
+        if (autoEval?.score !== null && autoEval?.score !== undefined) {
+          setMarks(String(autoEval.score));
+          setRemarks(autoEval.percentage !== undefined ? `Auto-evaluated: ${autoEval.percentage}%` : '');
+          marksLoadedRef.current = true;
+        }
       }
     }
   }, []);
@@ -608,7 +613,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
           ...(isOwner ? [['grading', Award, 'Grading & Viva']] : []),
           ['anomalies', ShieldAlert, `Anomalies (${telemetry.filter(isAnomalyEvent).length})`],
           ['session', Info, 'Session & device'],
-          ...(isEditor && evalRes ? [['eval', FlaskConical, 'Evaluation']] : []),
+          ...(isEditor && activeEval ? [['eval', FlaskConical, 'Evaluation']] : []),
         ]).map(([k, Icon, l]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon size={14} /> {l}</button>
         ))}
@@ -1171,10 +1176,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
         </div>
       )}
 
-      {tab === 'eval' && evalRes && (
+      {tab === 'eval' && activeEval && (
         <div>
-          <div className="f-score">Auto score: <b>{evalRes.score}</b> / {evalRes.max_score}</div>
-          {(evalRes.results || []).map((r) => (
+          <div className="f-score">Auto score: <b>{activeEval.score}</b> / {activeEval.max_score}</div>
+          {(activeEval.results || []).map((r) => (
             <div key={r.id} className={`f-test ${r.passed ? 'pass' : 'fail'}`}>
               <div className="f-test-head"><b>{r.name}</b>{r.hidden && <span className="f-tag">hidden</span>}<span>{r.passed ? 'PASS' : 'FAIL'} · {r.marks} mk · exit {r.exit_code}</span></div>
               <div className="f-test-io"><div><small>Input</small><pre>{r.stdin}</pre></div><div><small>Expected</small><pre>{r.expected_output}</pre></div><div><small>Actual</small><pre>{r.actual_output}{r.stderr ? `\n${r.stderr}` : ''}</pre></div></div>

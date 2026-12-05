@@ -1922,6 +1922,8 @@ class ExamService:
     ) -> List[Dict[str, Any]]:
         if slot["status"] == "LAUNCHED":
             raise ServiceError(409, "Question papers are frozen while the exam is LIVE.")
+        if slot["status"] == "COMPLETED":
+            raise ServiceError(409, "Question papers are frozen after the exam has completed.")
 
         master_rows = repo.select(
             "question_sets", {"id": f"{slot['id']}:{master_code}"}, limit=1
@@ -4341,7 +4343,7 @@ class ExamService:
         event_type = (event_type or "").strip().upper()
         if not _EVENT_NAME.match(event_type):
             event_type = "UNKNOWN_EVENT"
-        if source != "SERVER" and event_type in _SERVER_ONLY_EVENTS:
+        if source not in ("SERVER", "FACULTY", "INVIGILATOR") and event_type in _SERVER_ONLY_EVENTS:
             if not isinstance(details, dict):
                 details = {"raw": str(details)[:200] if details is not None else ""}
             details = {**details, "attempted_event": event_type, "spoofed_source": source}
@@ -4470,6 +4472,14 @@ class ExamService:
                 )
             )
             effective_severity = "INFO" if is_benign_transition else severity
+            if (
+                event_type == "INCIDENT_REPORT"
+                and source == "INVIGILATOR"
+                and isinstance(details, dict)
+            ):
+                _inc_sev = str(details.get("severity") or "").upper()
+                if _inc_sev in ("LOW", "MEDIUM", "HIGH", "CRITICAL"):
+                    effective_severity = _inc_sev
             if is_benign_transition:
                 effective_points = 0
             elif (
@@ -4535,6 +4545,7 @@ class ExamService:
                 "INVALID_ASSISTANT_PASSWORD",
                 "FORCE_SUBMITTED",
                 "AUTO_LOCKED",
+                "INCIDENT_REPORT",
             )
             _preserve_when_locked_or_paused = (
                 "DEVTOOLS_OPEN",
@@ -5173,6 +5184,7 @@ class ExamService:
                 message=message,
                 sender=actor["full_name"],
                 id=row["id"],
+                is_broadcast=False,
                 announce_audio=bool(announce_audio),
             )
         else:
@@ -5182,6 +5194,7 @@ class ExamService:
                 message=message,
                 sender=actor["full_name"],
                 id=row["id"],
+                is_broadcast=True,
                 announce_audio=bool(announce_audio),
             )
         self.audit(
