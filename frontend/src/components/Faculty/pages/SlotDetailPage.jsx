@@ -258,7 +258,7 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
       {broadcastOpen && (
         <Modal
           title={`Broadcast announcement to ${slot.exam_lab_id}`}
-          subtitle="All active candidate screens will immediately display this announcement alert. Audio announcement is OFF by default."
+          subtitle="All active candidate screens will immediately display this announcement alert. Delivery mode: Text Only (default) or Text + Voice."
           onClose={() => { setBroadcastOpen(false); setBroadcastMsg(''); setBroadcastAudio(false); }}
           width={560}
           footer={
@@ -268,10 +268,10 @@ export default function SlotDetailPage({ slotId, tab, focusRoll, go, user }) {
                 className={`f-btn ${broadcastAudio ? 'f-btn-primary' : ''}`}
                 onClick={() => setBroadcastAudio((v) => !v)}
                 aria-pressed={broadcastAudio}
-                title={broadcastAudio ? 'Speaker ON: Audio will be announced on student screens' : 'Speaker OFF (default): Visual announcement only, no audio'}
+                title={broadcastAudio ? 'Text + Voice: Visual announcement + voice on Windows & Mac student screens' : 'Text Only (default): Visual announcement only, no voice'}
               >
                 {broadcastAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                <span>{broadcastAudio ? 'Audio ON' : 'Audio OFF'}</span>
+                <span>{broadcastAudio ? 'Text + Voice' : 'Text Only'}</span>
               </button>
               <button className="f-btn" onClick={() => { setBroadcastOpen(false); setBroadcastMsg(''); setBroadcastAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={busy || !broadcastMsg.trim()} onClick={doBroadcast}>

@@ -594,7 +594,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       {warnCand && (
         <Modal
           title={`Send Official Warning to ${warnCand.roll_number}`}
-          subtitle="Appears on the candidate screen. Audio announcement is OFF by default."
+          subtitle="Appears on the candidate's screen. Delivery mode: Text Only (default) or Text + Voice."
           onClose={() => { setWarnCand(null); setWarnText(''); setWarnAudio(false); }}
           width={520}
           footer={
@@ -604,10 +604,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                 className={`f-btn ${warnAudio ? 'f-btn-primary' : ''}`}
                 onClick={() => setWarnAudio((v) => !v)}
                 aria-pressed={warnAudio}
-                title={warnAudio ? 'Speaker ON: Audio will be announced on student screen' : 'Speaker OFF (default): Visual warning only, no audio'}
+                title={warnAudio ? 'Text + Voice: Visual warning + voice announcement on Windows & Mac student screens' : 'Text Only (default): Visual warning only, no voice'}
               >
                 {warnAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                <span>{warnAudio ? 'Audio ON' : 'Audio OFF'}</span>
+                <span>{warnAudio ? 'Text + Voice' : 'Text Only'}</span>
               </button>
               <button className="f-btn" onClick={() => { setWarnCand(null); setWarnText(''); setWarnAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={actionBusy || !warnText.trim()} onClick={submitQuickWarn}>
@@ -671,10 +671,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                 className={`f-btn ${broadcastAudio ? 'f-btn-primary' : ''}`}
                 onClick={() => setBroadcastAudio((v) => !v)}
                 aria-pressed={broadcastAudio}
-                title={broadcastAudio ? 'Speaker ON: Audio will be announced on student screens' : 'Speaker OFF (default): Visual announcement only, no audio'}
+                title={broadcastAudio ? 'Text + Voice: Visual announcement + voice on Windows & Mac student screens' : 'Text Only (default): Visual announcement only, no voice'}
               >
                 {broadcastAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                <span>{broadcastAudio ? 'Audio ON' : 'Audio OFF'}</span>
+                <span>{broadcastAudio ? 'Text + Voice' : 'Text Only'}</span>
               </button>
               <button className="f-btn" onClick={() => { setBroadcast(false); setBroadcastAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={!msg.trim()} onClick={sendBroadcast}>

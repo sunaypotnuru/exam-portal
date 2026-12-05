@@ -1186,7 +1186,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       {dialog === 'warn' && (
         <Modal
           title={`Send Official Warning to ${roll}`}
-          subtitle="Appears as a visual alert on the candidate's screen. Audio announcement is OFF by default."
+          subtitle="Appears on the candidate's screen. Delivery mode: Text Only (default) or Text + Voice."
           onClose={() => { setDialog(null); setAnnounceAudio(false); }}
           width={520}
           footer={
@@ -1196,10 +1196,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 className={`f-btn ${announceAudio ? 'f-btn-primary' : ''}`}
                 onClick={() => setAnnounceAudio((v) => !v)}
                 aria-pressed={announceAudio}
-                title={announceAudio ? 'Speaker ON: Audio will be announced on student screen' : 'Speaker OFF (default): Visual message only, no audio'}
+                title={announceAudio ? 'Text + Voice: Visual warning + voice announcement on Windows & Mac student screens' : 'Text Only (default): Visual warning only, no voice'}
               >
                 {announceAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                <span>{announceAudio ? 'Audio ON' : 'Audio OFF'}</span>
+                <span>{announceAudio ? 'Text + Voice' : 'Text Only'}</span>
               </button>
               <button className="f-btn" onClick={() => { setDialog(null); setAnnounceAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={submitWarn}>
@@ -1310,7 +1310,7 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
       {dialog === 'message' && (
         <Modal
           title={`Message ${roll}`}
-          subtitle="Appears on the candidate's screen. Audio announcement is OFF by default."
+          subtitle="Appears on the candidate's screen. Delivery mode: Text Only (default) or Text + Voice."
           onClose={() => { setDialog(null); setAnnounceAudio(false); }}
           width={480}
           footer={
@@ -1320,10 +1320,10 @@ export default function CandidateDrawer({ slot, roll, onClose, onChanged, editor
                 className={`f-btn ${announceAudio ? 'f-btn-primary' : ''}`}
                 onClick={() => setAnnounceAudio((v) => !v)}
                 aria-pressed={announceAudio}
-                title={announceAudio ? 'Speaker ON: Audio will be announced on student screen' : 'Speaker OFF (default): Visual message only, no audio'}
+                title={announceAudio ? 'Text + Voice: Visual message + voice announcement on Windows & Mac student screens' : 'Text Only (default): Visual message only, no voice'}
               >
                 {announceAudio ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                <span>{announceAudio ? 'Audio ON' : 'Audio OFF'}</span>
+                <span>{announceAudio ? 'Text + Voice' : 'Text Only'}</span>
               </button>
               <button className="f-btn" onClick={() => { setDialog(null); setAnnounceAudio(false); }}>Cancel</button>
               <button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={() => { const play = announceAudio; setAnnounceAudio(false); run('message', { message: text, announce_audio: play }, 'Message delivered'); }}>Send</button>

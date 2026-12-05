@@ -272,10 +272,15 @@ class VoiceAnnouncer {
         this.loadVoices();
       }
 
-      const engVoice = this.voices.find(v =>
+      const isPreferredEn = (v) =>
         v.lang.startsWith('en') &&
-        (v.name.includes('Google') || v.name.includes('Natural') || v.name.includes('David') || v.name.includes('Zira') || v.name.includes('Samantha'))
-      ) || this.voices.find(v => v.lang.startsWith('en'));
+        (v.name.includes('Natural') || v.name.includes('David') || v.name.includes('Zira') || v.name.includes('Mark') || v.name.includes('Samantha') || v.name.includes('Google'));
+      // Prefer offline OS local voices first so air-gapped / blocked-WAN exam kiosks never stall on cloud TTS
+      const engVoice =
+        this.voices.find(v => v.localService !== false && isPreferredEn(v)) ||
+        this.voices.find(v => v.localService !== false && v.lang.startsWith('en')) ||
+        this.voices.find(isPreferredEn) ||
+        this.voices.find(v => v.lang.startsWith('en'));
 
       if (engVoice) {
         utterance.voice = engVoice;

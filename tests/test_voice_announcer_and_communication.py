@@ -586,20 +586,25 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     slot_detail = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SlotDetailPage.jsx").read_text(encoding="utf-8")
     win_bat = (root / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
 
-    # Warning/broadcast audio stays silent by default and only speaks if announce_audio === true
+    # Warning/broadcast audio stays silent by default ("Text Only") and speaks on Windows & Mac when Text+Voice enabled;
+    # Core exam-start, anomaly-escalation, fullscreen-exit, and continuous restricted-key warnings work across all OSes
     assert "if (msg.announce_audio === true)" in student_app
-    assert "if (isMac()) {\n          voiceAnnouncer.announceExamStart" in student_app
-    assert "if (isMac()) {\n        voiceAnnouncer.announceExamStart" in pre_brief
-    assert "if (isMac()) {\n        voiceAnnouncer.announceAnomalyEscalation(vp, vmax);" in student_app
-    assert "if (clientIsMac && !msg.agent_spoken) {" in student_app
-    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
-    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
-    assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');" in proctor_hook
+    assert "voiceAnnouncer.announceExamStart(state.slot?.exam_title || 'examination');" in student_app
+    assert "voiceAnnouncer.announceExamStart(slot.exam_title || 'examination');" in pre_brief
+    assert "voiceAnnouncer.announceAnomalyEscalation(vp, vmax);" in student_app
+    assert "if (!msg.agent_spoken) {" in student_app
+    assert "if (isMac()) {\n          voiceAnnouncer.announceExamStart" not in student_app
+    assert "if (isMac()) {\n        voiceAnnouncer.announceExamStart" not in pre_brief
+    assert "if (isMac()) {\n        voiceAnnouncer.announceAnomalyEscalation" not in student_app
+    assert "voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
+    assert "voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
+    assert "voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');" in proctor_hook
+    assert "if (MAC) voiceAnnouncer." not in proctor_hook
 
-    # Speaker toggle defaults OFF (false) in all warning/message modals, and no duplicate toast in StudentView
-    assert "useState(false)" in drawer and "Volume2" in drawer and "VolumeX" in drawer
-    assert "useState(false)" in monitor and "Volume2" in monitor and "VolumeX" in monitor
-    assert "useState(false)" in slot_detail and "Volume2" in slot_detail and "VolumeX" in slot_detail
+    # Speaker toggle defaults OFF (Text Only) in all warning/message modals, supports Text + Voice, and no duplicate toast in StudentView
+    assert "useState(false)" in drawer and "Volume2" in drawer and "VolumeX" in drawer and "'Text + Voice'" in drawer and "'Text Only'" in drawer
+    assert "useState(false)" in monitor and "Volume2" in monitor and "VolumeX" in monitor and "'Text + Voice'" in monitor and "'Text Only'" in monitor
+    assert "useState(false)" in slot_detail and "Volume2" in slot_detail and "VolumeX" in slot_detail and "'Text + Voice'" in slot_detail and "'Text Only'" in slot_detail
     assert "toast(`Invigilator: ${latest.message}`" not in student_view
 
     # Anomaly scoring & quarantine lock sync across Coding (StudentView) and MCQ views
@@ -610,9 +615,10 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     # Windows launcher confirms finished state with server/flag before ever relaunching browser
     assert "api/agent/heartbeat" in win_bat and "exam_finished" in win_bat
 
-    # VoiceAnnouncer queues announcements sequentially rather than interrupting mid-sentence inside speak()
+    # VoiceAnnouncer queues sequentially & prefers local OS offline TTS voices before cloud voices
     voice_js = (root / "frontend" / "src" / "services" / "voice.js").read_text(encoding="utf-8")
     assert "this._queue = [];" in voice_js
+    assert "v.localService !== false" in voice_js
     assert "_drainNext()" in voice_js
     assert "cancelByIssue(issueKey)" in voice_js
     assert "this.synth.cancel()" not in voice_js.split("speak(")[1]

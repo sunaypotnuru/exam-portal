@@ -516,12 +516,25 @@ Performed a complete line-by-line audit comparing every macOS workstation mutati
   - **Focus, `-1743` AX Fallback & Shared Agent Fixes:** Added synchronous `_mac_ax_cleanup_chrome_windows()` unminimize inside `_mac_unminimize_chrome()` (works even when Automation `-1743` is denied), added `CFGetTypeID == CFStringGetTypeID` type safety in AX string reads, unioned `_kiosk_chrome_pid` + `_mac_chrome_pids()`, debounced multi-window toast checks, detected banned/AI `Accessory` (`LSUIElement`) overlay owners (`Spotlight`, `Raycast`, `Alfred`, `Cluely`, `InterviewCoder`, `Siri`, etc.) in `_mac_blacklisted_visible_window()` without Screen Recording TCC, fixed `kill_tree()` `ProcessLookupError` handling, stopped bare `"chrome"` from triggering `launchctl stop org.chromium.chromoting`, expanded `SPAudioDataType` virtual/external audio detection (`BlackHole`, `Soundflower`, `Loopback`, `Krisp`, `USB`/`BT` speakers & headsets) and virtual camera patterns (`Camo`, `EpocCam`, `NDI`, `Ecamm`, `ChromaCam`, `SplitCam`, `Logi Capture`), fixed `single_instance()` `_POSIX_LOCK_FDS` list overwrite bug, preserved `_mac_switch_strikes` across Viva Pause/Resume (`_mac_initial_exam_started`), combined system/certifi CAs with `server_ca.crt` in `_create_ssl_context()`, blocked held `Escape` (`e.repeat`) fullscreen escapes inside Monaco/inputs (`useProctoring.js`), fixed `TelemetryReq.detail` -> `det.get("detail")` `AttributeError` on `force_lock` (`backend/main.py`), and fixed `build_agent_posix.sh` so fresh Macs always compile `universal2` `psutil` + bundle `certifi` with `MACOSX_DEPLOYMENT_TARGET=12.0`.
 
 - **Post-Final-Edit Build & Verification (Windows Host & Docker Linux):**
-  - **Frontend:** `npm run lint` (`0` warnings, `0` errors), `npm run build` (`4.41s`; Docker image `3.74s`).
-  - **Windows Agent & Release Assets:** Rebuilt `client_agent/dist/exam_proctor_agent.exe` (`7,707,169` bytes), refreshed `release-assets/` via `scripts/package_kiosk_releases.py` (`restore_workstation.sh` `35,132` bytes, `launch_exam_kiosk.sh` `43,716` bytes, `UAI_Exam_Kiosk_macOS.zip` `14,922,225` bytes).
-  - **Docker Image & Live Health:** Rebuilt `examproctor-cloud:v1`, `/api/health` -> `{"status":"ok","version":"1.0.0","database":"supabase","monitor":"healthy"}`, `bash -n` on all 3 POSIX scripts -> `ALL_3_OK`.
-  - **Full Windows Host `pytest -q`:** **`738 passed, 10 skipped, 0 failed`** (`257.46s`).
-  - **Full Docker Linux `pytest -q`:** **`712 passed, 36 skipped, 0 failed`** (`168.05s`).
-  - **Pending on macOS Hardware:** Pull `origin/main` and run `bash build_agent_posix.sh && python3 scripts/package_kiosk_releases.py` on Apple Silicon/Mac to recompile `client_agent/dist/exam_proctor_agent_macos` (`arm64 + x86_64`) with these `proctor_agent.py` + `proctor_agent_posix.py` updates, then run a quick live test (launch -> shortcuts/swipes toast parity + app-switch voice warnings `"1 of 3"`..`"3 of 3"` -> submit/exit -> verify clean Chrome Gmail sign-in & restored Dock/Trackpad/Volume/Bluetooth).
+  - **Frontend:** `npm run lint` (`0` warnings, `0` errors), `npm run build` (`4.27s`; Docker image `3.91s`).
+  - **Windows Agent & Release Assets:** Verified `client_agent/dist/exam_proctor_agent.exe` (`7,707,169` bytes) and refreshed `release-assets/` via `scripts/package_kiosk_releases.py` (`UAI_Exam_Kiosk_Windows.zip` `7,535,699` bytes, `UAI_Exam_Kiosk_Linux.zip` `8,718,255` bytes, `UAI_Exam_Kiosk_macOS.zip` `14,922,225` bytes).
+  - **Docker Image & Live Health:** Rebuilt `examproctor-cloud:v1`, `/api/health` -> `{"status":"ok","version":"1.0.0","database":"supabase","monitor":"healthy"}`.
+  - **Full Windows Host `pytest -q`:** **`738 passed, 10 skipped, 0 failed`** (`305.60s`).
+  - **Full Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`712 passed, 36 skipped, 0 failed`** (`143.90s`).
+  - **Pending on macOS Hardware:** Pull `origin/main`, run non-interactive static/unit checks and `bash build_agent_posix.sh && python3 scripts/package_kiosk_releases.py` **without running the live kiosk/agent manually on the dev Mac**.
+
+---
+
+## 18. Cross-Platform Voice Fix, Offline Windows TTS & Faculty Text/Voice Clarification
+- **1. Cross-Platform Voice Commands Restored (`PreExamBriefing.jsx`, `StudentApp.jsx`, `useProctoring.js`, `voice.js`):**
+  - **Root Cause on Windows:** `announceExamStart` (`PreExamBriefing.jsx`, `StudentApp.jsx`), `announceAnomalyEscalation` (`StudentApp.jsx`), `announceRestrictedKeyWarning` / fullscreen exit voice (`useProctoring.js`), and WebSocket `blocked_action` speech (`StudentApp.jsx`) were gated behind `isMac()` / `MAC` / `clientIsMac`, suppressing `"Exam started..."` and browser voice alerts on Windows & Linux.
+  - **Offline Kiosk Voice Selection Fix (`frontend/src/services/voice.js`):** Updated `_startUtterance()` to prioritize local OS voices (`v.localService !== false`, e.g., `Microsoft David`/`Microsoft Zira` on Windows, `Samantha` on macOS) before remote cloud voices (`Google US English`, `localService === false`) so air-gapped / `URLBlocklist` exam kiosks never stall silently on unreachable cloud TTS endpoints.
+- **2. Faculty Text Only vs Text + Voice Controls (`CandidateDrawer.jsx`, `MonitorTab.jsx`, `SlotDetailPage.jsx`):**
+  - Updated all 5 faculty alert modals (Individual Warning, Direct Message, Quick Warning, Monitor Broadcast, Slot Detail Broadcast) from `"Audio OFF"` / `"Audio ON"` to explicit **`Text Only`** (default `false`) vs **`Text + Voice`** (`true`), wired end-to-end to `announce_audio` on both Windows and macOS student clients.
+- **3. Post-Edit Verification:**
+  - `npm run lint`: `0 warnings, 0 errors`; `npm run build`: `4.27s`; `release-assets/` regenerated.
+  - Windows `pytest -q`: **`738 passed, 10 skipped, 0 failed`** (`305.60s`).
+  - Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run --basetemp=/var/tmp/pytest_run/b`): **`712 passed, 36 skipped, 0 failed`** (`143.90s`).
 
 
 

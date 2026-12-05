@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
-import { studentApi, detectPlatform, detectVirtualMachine, PLATFORM_META, isMac } from '../../services/api';
+import { studentApi, detectPlatform, detectVirtualMachine, PLATFORM_META } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
 
 const AGENT_BLURB = {
@@ -116,9 +116,7 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
       }
       voiceAnnouncer.unlockAudio();
       const st = await studentApi.start(detectVirtualMachine());
-      if (isMac()) {
-        voiceAnnouncer.announceExamStart(slot.exam_title || 'examination');
-      }
+      voiceAnnouncer.announceExamStart(slot.exam_title || 'examination');
       onStarted(st);
     } catch (e) {
       setError(e.message);

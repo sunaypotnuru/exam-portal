@@ -102,7 +102,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           fnKeyHits.shift();
         }
         if (fnKeyHits.length >= 3) {
-          if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function');
+          voiceAnnouncer.announceRestrictedKeyWarning('function');
           blocked(
             'Warning: Repeated functional key presses detected. Functional keys are restricted during the exam.',
             'fn_continuous',
@@ -118,7 +118,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         restrictedKeyHits.shift();
       }
       if (restrictedKeyHits.length >= 3) {
-        if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('restricted');
+        voiceAnnouncer.announceRestrictedKeyWarning('restricted');
         blocked(
           'Warning: Repeated restricted key attempts detected during the exam.',
           'restricted_continuous',
@@ -173,7 +173,7 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         const stillNotFs = !(document.fullscreenElement || document.webkitFullscreenElement);
         if (stillNotFs) {
           if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(false);
-          if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');
+          voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');
           report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
         }
       }, 1200);

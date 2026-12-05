@@ -123,9 +123,7 @@ export default function StudentApp() {
       const key = `${state.slot?.id || ''}|${state.roll_number}`;
       if (examStartVoiceKeyRef.current !== key) {
         examStartVoiceKeyRef.current = key;
-        if (isMac()) {
-          voiceAnnouncer.announceExamStart(state.slot?.exam_title || 'examination');
-        }
+        voiceAnnouncer.announceExamStart(state.slot?.exam_title || 'examination');
       }
     } else if (!state) {
       examStartVoiceKeyRef.current = '';
@@ -150,9 +148,7 @@ export default function StudentApp() {
         `Warning: Your anomaly score reached ${vp}/${vmax}. Stop clicking restricted keys or switching windows.`,
         'error',
       );
-      if (isMac()) {
-        voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
-      }
+      voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
     } else if (vp < 5) {
       lastAnomalyTierRef.current = 0;
     }
@@ -420,8 +416,7 @@ export default function StudentApp() {
         const bucket = msg.is_function_key ? agentKeyTimesRef.current.fn : agentKeyTimesRef.current.restricted;
         bucket.push(now);
         while (bucket.length && now - bucket[0] > 12000) bucket.shift();
-        const clientIsMac = msg.platform === 'macos' || (msg.platform !== 'windows' && msg.platform !== 'linux' && isMac());
-        if (clientIsMac && !msg.agent_spoken) {
+        if (!msg.agent_spoken) {
           if (isSwitchEvent) {
             voiceAnnouncer.speak(noticeText, true, 780, 'focus');
           } else if (msg.continuous || bucket.length >= 3) {

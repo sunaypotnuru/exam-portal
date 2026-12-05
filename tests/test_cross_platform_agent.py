@@ -1316,13 +1316,15 @@ def test_macos_switch_3_warnings_then_lock_and_mac_only_speech(tmp_path):
         pa.speak("Your exam is locked. Contact the invigilator.")
         # Thread starts asynchronously; wait briefly or check no error — the critical guarantee is 0 calls for warning above
 
-    # 3. Verify frontend proctoring hooks keep macOS-only warning voice TTS and switch escalation
+    # 3. Verify frontend proctoring hooks enable cross-platform browser voice TTS while preserving macOS switch escalation
     use_proc_js = (PROJECT_ROOT / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
     student_app_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
-    assert "if (MAC) voiceAnnouncer.announceRestrictedKeyWarning('function')" in use_proc_js
-    assert "if (MAC) voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.'" in use_proc_js
+    assert "voiceAnnouncer.announceRestrictedKeyWarning('function');" in use_proc_js
+    assert "voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');" in use_proc_js
+    assert "if (MAC) voiceAnnouncer." not in use_proc_js
     assert "handleMacSwitchEscalation(" in use_proc_js
-    assert "if (clientIsMac && !msg.agent_spoken)" in student_app_jsx
+    assert "if (!msg.agent_spoken)" in student_app_jsx
+    assert "clientIsMac" not in student_app_jsx
     assert px.MacEventTap.EVENT_SWIPE == 31
     assert px.MacEventTap.EVENT_MAGNIFY == 30
 
