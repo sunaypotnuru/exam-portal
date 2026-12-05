@@ -258,6 +258,11 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "FUNCTION_KEY_ATTEMPT": ("LOW", 0, "Function key attempt blocked"),
     "SHORTCUT_BLOCKED": ("INFO", 0, "Keyboard shortcut blocked"),
     "BROWSER_SHORTCUT_BLOCKED": ("INFO", 0, "Browser shortcut blocked"),
+    "REPEATED_RESTRICTED_KEY_ATTEMPTS": (
+        "HIGH",
+        0,
+        "Repeated restricted key / shortcut attempts (invigilator action recommended)",
+    ),
     "SELECT_ALL_BLOCKED": ("INFO", 0, "Select all blocked"),
     "PASTE_BLOCKED": ("INFO", 0, "Paste attempt blocked"),
     "CLIPBOARD_PASTE_BLOCKED": ("INFO", 0, "Clipboard paste blocked"),
@@ -325,7 +330,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "VIRTUAL_DISPLAY_DETECTED": ("CRITICAL", 10, "Virtual mirroring driver detected"),
     "MULTIPLE_MONITORS_DETECTED": ("CRITICAL", 4, "Multiple displays detected (agent)"),
     "SCREENSHOT_ATTEMPT_BLOCKED": ("HIGH", 2, "Screenshot attempt blocked"),
-    "FOREGROUND_APP_CHANGED": ("HIGH", 2, "Another application came to the foreground"),
+    "FOREGROUND_APP_CHANGED": ("CRITICAL", 2, "Another application came to the foreground"),
     "MAC_SWITCH_LIMIT_LOCK": (
         "CRITICAL",
         0,
@@ -356,7 +361,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     ),
     "KEYBOARD_HOOK_FAILED": ("HIGH", 0, "Keyboard hook failed to install on workstation"),
     "SCREENSHOT_ATTEMPT": ("MEDIUM", 1, "Screenshot shortcut attempted in browser"),
-    "BLACKLISTED_WINDOW_DETECTED": ("HIGH", 2, "Prohibited application window title detected"),
+    "BLACKLISTED_WINDOW_DETECTED": ("CRITICAL", 2, "Prohibited application window title detected"),
     "VIRTUAL_DESKTOP_SWITCH_DETECTED": ("HIGH", 2, "Virtual desktop switch detected"),
     "TOUCHPAD_GESTURES_DISABLED": ("INFO", 0, "Multi-finger trackpad gestures disabled"),
     "ACCESSIBILITY_REVOKED": ("CRITICAL", 5, "Workstation Accessibility permission revoked during exam"),
@@ -441,6 +446,7 @@ _SERVER_ONLY_EVENTS = frozenset({
     "INVIGILATOR_WARNING",
     "INCIDENT_REPORT",
     "INCIDENT_NOTE",
+    "REPEATED_RESTRICTED_KEY_ATTEMPTS",
     "VIRTUAL_MACHINE_BLOCKED",
     "IP_MISMATCH_BLOCKED",
     "AGENT_IP_MISMATCH",
@@ -487,6 +493,8 @@ class ExamService:
         self._eval_sem: Optional[Any] = None
         self._event_throttle: Dict[Tuple[str, str, str], float] = {}
         self._blocked_notify_throttle: Dict[Tuple[str, str, bool], float] = {}
+        self._key_burst_history: Dict[Tuple[str, str], List[Tuple[float, str]]] = {}
+        self._key_burst_last_escalated: Dict[Tuple[str, str], float] = {}
         self._throttle_lock = threading.Lock()
         self._last_snapshot: Dict[Tuple[str, str, str], Tuple[float, int]] = {}
         self._snapshot_lock = threading.Lock()
@@ -4288,6 +4296,66 @@ class ExamService:
         )
 
     # ------------------------------------------------------------------ telemetry
+    _RESTRICTED_KEY_BURST_EVENTS = frozenset({
+        "KEYBOARD_TRAP_BLOCKED",
+        "KEYBOARD_TRAP",
+        "TAB_SWITCH_ATTEMPT",
+        "WINDOWS_KEY_ATTEMPT",
+        "SHORTCUT_BLOCKED",
+        "BROWSER_SHORTCUT_BLOCKED",
+        "FUNCTION_KEY_ATTEMPT",
+    })
+
+    def _maybe_escalate_restricted_key_burst(
+        self,
+        slot: Dict[str, Any],
+        cand: Dict[str, Any],
+        event_type: str,
+        details: Dict[str, Any],
+        *,
+        is_active_exam: bool,
+        is_locked_state: bool,
+        now: float,
+        ip: str = "",
+    ) -> None:
+        if not is_active_exam or is_locked_state or event_type not in self._RESTRICTED_KEY_BURST_EVENTS:
+            return
+        bkey = (str(slot["id"]), str(cand["roll_number"]))
+        raw_desc = str(details.get("detail") or event_type).strip()[:60]
+        escalate_payload: Optional[Dict[str, Any]] = None
+        with self._throttle_lock:
+            if len(self._key_burst_history) >= 4096:
+                self._key_burst_history.clear()
+                self._key_burst_last_escalated.clear()
+            hist = [item for item in self._key_burst_history.get(bkey, []) if (now - item[0]) <= 45.0]
+            hist.append((now, raw_desc))
+            self._key_burst_history[bkey] = hist
+            last_esc = self._key_burst_last_escalated.get(bkey, 0.0)
+            if len(hist) >= 5 and (now - last_esc) >= 45.0:
+                self._key_burst_last_escalated[bkey] = now
+                count = len(hist)
+                seen: List[str] = []
+                for _, d in hist:
+                    if d not in seen:
+                        seen.append(d)
+                sample = ", ".join(seen[:4])
+                self._key_burst_history[bkey] = []
+                escalate_payload = {
+                    "count": count,
+                    "window_seconds": 45,
+                    "recent_attempts": sample,
+                    "detail": f"Candidate repeatedly pressed restricted keys/shortcuts ({count} times in 45s): {sample} — invigilator review/action recommended.",
+                }
+        if escalate_payload:
+            self.log_event(
+                slot,
+                cand,
+                "REPEATED_RESTRICTED_KEY_ATTEMPTS",
+                escalate_payload,
+                source="SERVER",
+                ip=ip,
+            )
+
     def _maybe_notify_blocked_action(
         self,
         slot_id: str,
@@ -4373,6 +4441,16 @@ class ExamService:
             is_active=(cand.get("status") == "ACTIVE"),
             is_locked=bool(cand.get("is_locked")),
             now=now,
+        )
+        self._maybe_escalate_restricted_key_burst(
+            slot,
+            cand,
+            event_type,
+            details,
+            is_active_exam=(cand.get("status") == "ACTIVE" and slot.get("status") == "LAUNCHED" and not cand.get("is_paused")),
+            is_locked_state=bool(cand.get("is_locked")),
+            now=now,
+            ip=ip,
         )
         with self._throttle_lock:
             if (
@@ -4490,7 +4568,7 @@ class ExamService:
                 and int(details.get("switch_warning_count") or 0) > 0
                 and event_type in ("FOREGROUND_APP_CHANGED", "WINDOW_MINIMIZED")
             ):
-                effective_severity = "HIGH"
+                effective_severity = "CRITICAL"
                 effective_points = max(int(effective_points or 0), 2)
             elif (
                 is_active_exam

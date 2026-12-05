@@ -200,5 +200,5 @@ def test_benign_launcher_and_settings_focus_events_do_not_penalize_candidate(
         source="AGENT",
     )
     assert res_intruder["violation_points"] == 2
-    assert res_intruder["severity"] == "HIGH"
+    assert res_intruder["severity"] == "CRITICAL"
     assert res_intruder["is_locked"] is False

@@ -1288,10 +1288,11 @@ def test_macos_switch_3_warnings_then_lock_and_mac_only_speech(tmp_path):
             assert ev["details"]["switch_warning_count"] == idx
             assert ev["details"]["platform"] == "macos"
             assert ev["details"]["force_lock"] is False
-            assert ev["details"]["agent_spoken"] is True
+            # Warnings 1..3 keep notifications visual-only (zero voice commands)
+            assert ev["details"]["agent_spoken"] is False
         assert wd._mac_switch_locked is False
 
-        # 4th attempt must trigger MAC_SWITCH_LIMIT_LOCK with force_lock=True + audible lock message
+        # 4th attempt must trigger MAC_SWITCH_LIMIT_LOCK with force_lock=True + audible lock message ONLY
         wd._mac_switch_last_ts = 0.0
         wd._record_mac_switch_strike("app_switch", "Switched to Safari", process="com.apple.Safari")
         assert wd._mac_switch_locked is True
@@ -1301,11 +1302,8 @@ def test_macos_switch_3_warnings_then_lock_and_mac_only_speech(tmp_path):
         assert lock_ev["details"]["force_lock"] is True
         assert lock_ev["details"]["switch_warning_count"] == 4
         assert "locked" in lock_ev["details"]["warn_text"].lower()
-        assert len(spoken) == 4
-        assert "Warning 1 of 3" in spoken[0]
-        assert "Warning 2 of 3" in spoken[1]
-        assert "Final warning 3 of 3" in spoken[2]
-        assert "locked" in spoken[3].lower()
+        assert len(spoken) == 1
+        assert "locked" in spoken[0].lower()
 
     # 2. Verify Windows agent `speak()` STILL suppresses non-locked warnings
     import proctor_agent as pa
@@ -1316,15 +1314,14 @@ def test_macos_switch_3_warnings_then_lock_and_mac_only_speech(tmp_path):
         pa.speak("Your exam is locked. Contact the invigilator.")
         # Thread starts asynchronously; wait briefly or check no error — the critical guarantee is 0 calls for warning above
 
-    # 3. Verify frontend proctoring hooks enable cross-platform browser voice TTS while preserving macOS switch escalation
+    # 3. Verify frontend proctoring hooks keep non-critical key/fullscreen/switch warnings visual-only (no browser voice TTS)
     use_proc_js = (PROJECT_ROOT / "frontend" / "src" / "hooks" / "useProctoring.js").read_text(encoding="utf-8")
     student_app_jsx = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "StudentApp.jsx").read_text(encoding="utf-8")
-    assert "voiceAnnouncer.announceRestrictedKeyWarning('function');" in use_proc_js
-    assert "voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');" in use_proc_js
-    assert "if (MAC) voiceAnnouncer." not in use_proc_js
+    assert "voiceAnnouncer" not in use_proc_js
     assert "handleMacSwitchEscalation(" in use_proc_js
-    assert "if (!msg.agent_spoken)" in student_app_jsx
-    assert "clientIsMac" not in student_app_jsx
+    assert "voiceAnnouncer.noteExternalSpeech(6500)" in student_app_jsx
+    assert "voiceAnnouncer.announceExamStart" in student_app_jsx
+    assert "voiceAnnouncer.announceExamComplete" in student_app_jsx
     assert px.MacEventTap.EVENT_SWIPE == 31
     assert px.MacEventTap.EVENT_MAGNIFY == 30
 
@@ -1606,10 +1603,13 @@ def test_macos_sequential_speech_queue_notch_topbar_and_restore_bundle(tmp_path)
         return 0, ""
 
     with mock.patch.object(px, "IS_MAC", True), mock.patch.object(px, "_run", side_effect=slow_run):
+        # Non-lock warning prompts must be suppressed silently (critical lock speech only)
         wd._speak("Warning 1 of 3: You are trying to switch tabs or windows.", force=True)
-        wd._speak("Warning 2 of 3: You are trying to switch tabs or windows.", force=True)
-        wd._speak("Final warning 3 of 3: You are trying to switch tabs or windows.", force=True)
-        wd._speak("System is locked. Please contact the invigilator.", force=True)
+        assert wd._speech_queue.qsize() == 0
+        wd._speak("System is locked (event 1). Contact the invigilator.", force=True)
+        wd._speak("System is locked (event 2). Contact the invigilator.", force=True)
+        wd._speak("System is locked (event 3). Contact the invigilator.", force=True)
+        wd._speak("System is locked (event 4). Contact the invigilator.", force=True)
         assert done_ev.wait(timeout=3.0), f"Timed out waiting for sequential speech: {events}"
 
     assert max_active == 1, f"Concurrent overlapping native speech detected: {events}"

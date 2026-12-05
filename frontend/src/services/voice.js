@@ -12,6 +12,10 @@ class VoiceAnnouncer {
     this.lastKeyWarnAt = 0;
     this.lastAnomalyWarnAt = 0;
     this.lastExamStartAt = 0;
+    this.lastExamCompleteAt = 0;
+    this.lastSpeechStartedAt = 0;
+    this.lastSpeechEndedAt = 0;
+    this._externalSpeechUntil = 0;
     this.minIntervalMs = 2500;
     this.voices = [];
     this.isUnlocked = false;
@@ -164,13 +168,19 @@ class VoiceAnnouncer {
   speak(text, priority = false, chimeFreq = 580, issueKey = '') {
     if (!text || !String(text).trim()) return;
     const lower = String(text).toLowerCase();
-    // Voice announcements are restricted to exam start, window/focus, key/anomaly warnings, lock events, and room broadcasts
+    // Voice announcements are strictly reserved for critical lifecycle events (exam start,
+    // lock, exam completion) and explicit faculty Text + Voice alerts.
     const isAllowedSpeech = (
-      lower.includes('switch') || lower.includes('screen') || lower.includes('window')
-      || lower.includes('fullscreen') || lower.includes('lock') || lower.includes('attention')
-      || lower.includes('announcement') || lower.includes('warning') || lower.includes('broadcast')
-      || lower.includes('tab') || lower.includes('exam started') || lower.includes('restricted')
-      || lower.includes('functional key') || lower.includes('anomaly')
+      lower.includes('exam started')
+      || lower.includes('examination completed')
+      || lower.includes('exam completed')
+      || lower.includes('workstation is locked')
+      || lower.includes('exam has been locked')
+      || lower.includes('exam is locked')
+      || lower.includes('system is locked')
+      || lower.includes('official warning from invigilator')
+      || lower.includes('announcement from invigilator')
+      || lower.includes('message from invigilator')
     );
     if (!isAllowedSpeech) return;
 
@@ -182,6 +192,7 @@ class VoiceAnnouncer {
     // Play attention chime only when announcement passes throttle check
     if (!this.synth) {
       this.playChime(chimeFreq, 0.22, 'triangle');
+      this.lastSpeechEndedAt = Date.now();
       return;
     }
 
@@ -198,6 +209,7 @@ class VoiceAnnouncer {
       return;
     }
 
+    this.lastSpeechStartedAt = now;
     this.playChime(chimeFreq, 0.22, 'triangle');
     this._startUtterance(cleanText, chimeFreq, now, issueKey);
   }
@@ -249,11 +261,13 @@ class VoiceAnnouncer {
       const finish = () => {
         if (settled) return;
         settled = true;
+        this.lastSpeechEndedAt = Date.now();
         clearRefs();
         this._drainNext();
       };
       utterance.onstart = () => {
         started = true;
+        this.lastSpeechStartedAt = Date.now();
         this._pendingSpeech = null;
       };
       utterance.onend = () => {
@@ -316,6 +330,24 @@ class VoiceAnnouncer {
     }
   }
 
+  noteExternalSpeech(graceMs = 6000) {
+    this._externalSpeechUntil = Math.max(this._externalSpeechUntil || 0, Date.now() + graceMs);
+  }
+
+  isAudioOutputActive(graceMs = 4500) {
+    const now = Date.now();
+    const activeTts = Boolean(
+      this.currentUtterance
+      || this._queue.length > 0
+      || (this.synth && (this.synth.speaking || this.synth.pending))
+    );
+    if (activeTts) return true;
+    if (now < (this._externalSpeechUntil || 0)) return true;
+    if (this.lastSpeechEndedAt && (now - this.lastSpeechEndedAt) < graceMs) return true;
+    if (this.lastSpeechStartedAt && (now - this.lastSpeechStartedAt) < 6500) return true;
+    return false;
+  }
+
   announceExamStart(_examTitle) {
     const now = Date.now();
     if (now - this.lastExamStartAt < 5000) return;
@@ -323,35 +355,31 @@ class VoiceAnnouncer {
     this.speak('Exam started. Please remain in fullscreen and begin your examination.', true, 660);
   }
 
-  announceRestrictedKeyWarning(kind = 'restricted') {
+  announceExamComplete() {
     const now = Date.now();
-    if (now - this.lastKeyWarnAt < 8000) return;
-    this.lastKeyWarnAt = now;
-    if (kind === 'function') {
-      this.speak('Please do not click restricted keys. You are clicking functional keys which are restricted during the exam.', true, 780, 'restricted_key');
-    } else {
-      this.speak('Please do not click restricted keys. Keyboard shortcuts are restricted during the exam.', true, 780, 'restricted_key');
-    }
+    if (now - this.lastExamCompleteAt < 8000) return;
+    this.lastExamCompleteAt = now;
+    this.speak('Examination completed and submitted successfully.', true, 660, 'complete');
   }
 
-  announceAnomalyEscalation(points, maxPoints = null) {
-    const now = Date.now();
-    if (now - this.lastAnomalyWarnAt < 6000) return;
-    this.lastAnomalyWarnAt = now;
-    const cap = maxPoints ? ` out of ${maxPoints}` : '';
-    this.speak(`Warning: Your anomaly score has reached ${points}${cap}. Please do not click restricted keys or switch windows.`, true, 720, 'anomaly');
+  announceRestrictedKeyWarning(_kind = 'restricted') {
+    // Non-critical shortcut/key blocks stay visual toast + server INFO telemetry only.
+  }
+
+  announceAnomalyEscalation(_points, _maxPoints = null) {
+    // Non-lock anomaly escalations stay visual toast + server telemetry only.
   }
 
   announceFullscreenExit() {
-    this.playChime(880, 0.25, 'triangle');
+    // Fullscreen recovery stays visual overlay + INFO telemetry only.
   }
 
   announceTabSwitch() {
-    this.playChime(880, 0.25, 'triangle');
+    // Tab switch remains visual warning + telemetry only.
   }
 
   announcePasteBlocked() {
-    this.playChime(740, 0.2, 'triangle');
+    // Paste block remains visual toast + INFO telemetry only.
   }
 
   announceTenMinutesLeft() {

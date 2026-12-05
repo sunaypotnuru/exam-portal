@@ -612,6 +612,29 @@ Pulled the Mac team's latest commits (`5d4f4a6` -> `9876b20`) onto Windows, veri
   - **Full Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`713 passed, 36 skipped, 0 failed`** (`176.35s`).
   - **Full Windows Host `pytest -q`:** **`739 passed, 10 skipped, 0 failed`** (`351.37s`).
 
+---
+
+## 23. Round 2 Live `UAI-TEST` Log Root Cause, Critical-Only Severity Alignment & Silent Shortcut Notifications (2026-12-05 12:39 IST)
+
+Analyzed live Supabase `security_telemetry` for `UAI-TEST` (`UAI05BT12538`, MacBook Air M2) and fixed the exact cause of false `AUDIO_ANOMALY` counts right after voice prompts, tightened voice announcements across Windows & macOS, added repeated-key faculty escalation, and aligned `CRITICAL` anomaly rules:
+
+- **Live Log Diagnosis (`UAI-TEST`, `UAI05BT12538`):**
+  - `EXAM_STARTED` (`06:45:24Z`, `INFO`, `0` pts) and `EXAM_SUBMITTED` (`06:48:23Z`, `INFO`, `0` pts) were already `INFO`, and `Opt+Tab` / `Cmd+Tab` were already `KEYBOARD_TRAP_BLOCKED` (`INFO`, `0` pts).
+  - However, `AUDIO_ANOMALY` (`MEDIUM`, `+1` pt each) fired right after `"Exam started..."` (`06:45:30Z`), background `zoom.us` TTS cleanup (`06:47:14Z`), and `Opt+Tab` voice warning (`06:47:30Z`) because the laptop microphone picked up the laptop's own speakers (volume locked at 100%).
+- **Fixes Applied:**
+  1. **Microphone Echo Suppression (`frontend/src/services/voice.js`, `frontend/src/components/Student/WebcamCapture.jsx`):** Added `voiceAnnouncer.isAudioOutputActive(4500)` + `noteExternalSpeech(6500)` and gated `checkAudio()` so exam speaker output (`"Exam started"`, `"Workstation locked"`, `"Examination completed"`, and Faculty `Text + Voice`) never triggers false `AUDIO_ANOMALY` strikes.
+  2. **Voice Announcements Strictly Limited (`voice.js`, `StudentApp.jsx`, `useProctoring.js`, `proctor_agent_posix.py`, `proctor_agent.py`):** Kept voice ONLY for `"Exam started"`, `"Examination completed and submitted successfully"`, `"Workstation locked"`, and explicit Faculty `Text + Voice` broadcasts. Silenced all voice audio/chimes for blocked shortcuts (`Alt+Tab`, `Cmd+Tab`, `Opt+Tab`, function keys), Mac warnings `1..3`, fullscreen exit overlays, anomaly score tiers, process kills, display/USB warnings, and non-lock warnings — keeping visual toast notifications + `INFO` telemetry logs active across Windows and macOS.
+  3. **Severity & Repeated-Key Faculty Escalation (`backend/exam_service.py`):**
+     - Kept `EXAM_STARTED` and `EXAM_SUBMITTED` / `AUTO_SUBMITTED` strictly `INFO` (`0` pts).
+     - Upgraded `FOREGROUND_APP_CHANGED` (active escape to Explorer/Finder/ChatGPT/external app, preserving benign transitions as `INFO`) and `BLACKLISTED_WINDOW_DETECTED` to `CRITICAL` (`2` pts), alongside `AUTO_LOCKED`, `MAC_SWITCH_LIMIT_LOCK`, `LOCKDOWN_THRESHOLD_EXCEEDED`, and `BLACKLISTED_PROCESS_DETECTED`.
+     - Added `_maybe_escalate_restricted_key_burst` (`REPEATED_RESTRICTED_KEY_ATTEMPTS`, `HIGH`, `0` pts) when a student repeatedly attempts 5+ blocked keys/shortcuts within 45s, surfacing immediately to the faculty `LiveAlerts` & anomaly logs for manual invigilator action without auto-locking on single presses.
+- **Post-Final-Edit Verification:**
+  - `client_agent/dist/exam_proctor_agent.exe`: rebuilt (`7,706,553` bytes); `release-assets/` refreshed (`UAI_Exam_Kiosk_Windows.zip` `7,534,784` bytes).
+  - `npm run lint`: `0 warnings, 0 errors`; `npm run build`: `5.47s`; Docker `examproctor-cloud:v1` rebuilt & `/api/health` -> `ok` (`supabase`, `monitor: healthy`).
+  - **Full Docker Linux `pytest -q` (`TMPDIR=/var/tmp/pytest_run`):** **`713 passed, 36 skipped, 0 failed`** (`143.87s`).
+  - **Full Windows Host `pytest -q`:** **`739 passed, 10 skipped, 0 failed`** (`291.88s`).
+  - **Pending on macOS Hardware:** Run `git pull origin main && bash build_agent_posix.sh && python3 scripts/package_kiosk_releases.py` (without launching the live agent manually) so `exam_proctor_agent_macos` embeds the updated `proctor_agent_posix.py` (`_speak` lock-only filter).
+
 
 
 

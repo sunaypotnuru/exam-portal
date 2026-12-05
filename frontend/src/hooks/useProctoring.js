@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { studentApi, isMac } from '../services/api';
-import { voiceAnnouncer } from '../services/voice';
 
 /**
  * Enterprise Browser-Side Proctoring & Lockdown Engine.
@@ -102,7 +101,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           fnKeyHits.shift();
         }
         if (fnKeyHits.length >= 3) {
-          voiceAnnouncer.announceRestrictedKeyWarning('function');
           blocked(
             'Warning: Repeated functional key presses detected. Functional keys are restricted during the exam.',
             'fn_continuous',
@@ -118,7 +116,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         restrictedKeyHits.shift();
       }
       if (restrictedKeyHits.length >= 3) {
-        voiceAnnouncer.announceRestrictedKeyWarning('restricted');
         blocked(
           'Warning: Repeated restricted key attempts detected during the exam.',
           'restricted_continuous',
@@ -158,7 +155,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
       if (fs) {
         clearTimeout(fsDebounce);
-        voiceAnnouncer.cancelByIssue('fullscreen');
         if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
           try { navigator.keyboard.lock(['Escape']); } catch {}
         }
@@ -173,7 +169,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         const stillNotFs = !(document.fullscreenElement || document.webkitFullscreenElement);
         if (stillNotFs) {
           if (cb.current.onFullscreenChange) cb.current.onFullscreenChange(false);
-          voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');
           report('FULLSCREEN_EXIT', 'Candidate left fullscreen mode (mandatory overlay shown)');
         }
       }, 1200);
@@ -187,17 +182,14 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
       macSwitchStrikes += 1;
       try { window.focus(); } catch {}
       tryAutoFullscreen();
-      const agentWillSpeak = typeof window !== 'undefined' && !!window.__uaiAgentOnline;
       if (macSwitchStrikes <= 3) {
         const msg = macSwitchStrikes < 3
           ? `Warning ${macSwitchStrikes} of 3: You are trying to switch tabs. Return to the examination page.`
           : 'Final warning 3 of 3: You are trying to switch tabs. Next attempt will lock your system.';
-        if (!agentWillSpeak) voiceAnnouncer.speak(msg, true, 780, 'focus');
         blocked(msg, `mac_sw_${macSwitchStrikes}`, 400);
       } else {
         macSwitchLocked = true;
         const lockMsg = 'Student is trying to switch tabs repeatedly after 3 warnings. System is locked. Contact the invigilator.';
-        if (!agentWillSpeak) voiceAnnouncer.speak(lockMsg, true, 440, 'lock');
         blocked(lockMsg, 'mac_sw_lock', 400);
         report('MAC_SWITCH_LIMIT_LOCK', `${lockMsg} (${reasonLabel})`, {
           force_lock: true,
@@ -224,7 +216,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
           checkStrikes('Tab switched away');
         }
       } else if (tabHiddenAt > 0) {
-        voiceAnnouncer.cancelByIssue('focus');
         const awaySecs = Math.max(1, Math.round((Date.now() - tabHiddenAt) / 1000));
         tabHiddenAt = 0;
         report('TAB_SWITCH_RETURN', `Returned to exam after ${awaySecs}s in another application`, { duration_seconds: awaySecs });
@@ -261,7 +252,6 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
 
     const onFocus = () => {
       clearTimeout(blurTimer);
-      voiceAnnouncer.cancelByIssue('focus');
       tryAutoFullscreen();
       if (blurStartedAt > 0) {
         const blurSecs = Math.max(1, Math.round((Date.now() - blurStartedAt) / 1000));

@@ -33,7 +33,15 @@ export default function StudentApp() {
   const stateRef = useRef(null);
   const lastAnomalyTierRef = useRef(0);
   const examStartVoiceKeyRef = useRef('');
+  const examCompleteVoiceKeyRef = useRef('');
   const agentKeyTimesRef = useRef({ fn: [], restricted: [] });
+  const announceExamCompleteOnce = useCallback(() => {
+    const cur = stateRef.current;
+    const key = `${cur?.slot?.id || ''}|${cur?.roll_number || ''}`;
+    if (!key || key === '|' || examCompleteVoiceKeyRef.current === key) return;
+    examCompleteVoiceKeyRef.current = key;
+    voiceAnnouncer.announceExamComplete();
+  }, []);
   const pushProctorToast = useCallback((text, kind = 'warn') => {
     if (!text) return;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -127,11 +135,12 @@ export default function StudentApp() {
       }
     } else if (!state) {
       examStartVoiceKeyRef.current = '';
+      examCompleteVoiceKeyRef.current = '';
       lastAnomalyTierRef.current = 0;
     }
   }, [state]);
 
-  // Escalate voice + text warning whenever anomaly score rises across 5-point thresholds (e.g. 0 -> 5, 5 -> 10)
+  // Show visual warning toast whenever anomaly score rises across 5-point thresholds (no spoken audio)
   useEffect(() => {
     if (!state || state.status !== 'ACTIVE' || state.is_locked) {
       if (state && !state.is_locked && Number(state.violation_points || 0) < 5) {
@@ -148,7 +157,6 @@ export default function StudentApp() {
         `Warning: Your anomaly score reached ${vp}/${vmax}. Stop clicking restricted keys or switching windows.`,
         'error',
       );
-      voiceAnnouncer.announceAnomalyEscalation(vp, vmax);
     } else if (vp < 5) {
       lastAnomalyTierRef.current = 0;
     }
@@ -180,7 +188,7 @@ export default function StudentApp() {
     if (isSubmitted || isFinishedRevoked) {
       const timer = setTimeout(() => {
         attemptWindowClose();
-      }, 3500);
+      }, 4500);
       return () => {
         clearTimeout(timer);
         setCloseAttempted(false);
@@ -414,17 +422,14 @@ export default function StudentApp() {
         const noticeText = msg.detail || 'Restricted shortcut or action is disabled during the exam.';
         const warningCount = Number(msg.switch_warning_count || 0);
         const isSwitchEvent = warningCount > 0 || ['FOREGROUND_APP_CHANGED', 'WINDOW_MINIMIZED', 'MAC_SWITCH_LIMIT_LOCK'].includes(msg.blocked_event);
-        pushProctorToast(noticeText, (msg.continuous || isSwitchEvent) ? 'error' : 'warn');
         const now = Date.now();
         const bucket = msg.is_function_key ? agentKeyTimesRef.current.fn : agentKeyTimesRef.current.restricted;
         bucket.push(now);
         while (bucket.length && now - bucket[0] > 12000) bucket.shift();
-        if (!msg.agent_spoken) {
-          if (isSwitchEvent) {
-            voiceAnnouncer.speak(noticeText, true, 780, 'focus');
-          } else if (msg.continuous || bucket.length >= 3) {
-            voiceAnnouncer.announceRestrictedKeyWarning(msg.is_function_key ? 'function' : 'restricted');
-          }
+        pushProctorToast(noticeText, (msg.continuous || isSwitchEvent || bucket.length >= 3) ? 'error' : 'warn');
+        // Keep non-critical blocks visual-only; only notify mic guard if agent spoke on lock.
+        if (msg.agent_spoken) {
+          voiceAnnouncer.noteExternalSpeech(6500);
         }
         break;
       }
@@ -439,8 +444,10 @@ export default function StudentApp() {
           submitted_at: msg.submitted_at,
         });
         applyPatch({ status: 'SUBMITTED' });
+        announceExamCompleteOnce();
         break;
       case 'unsubmitted': {
+        examCompleteVoiceKeyRef.current = '';
         setSubmission(null);
         applyPatch({ status: 'ACTIVE' });
         studentApi.state().then((r) => {
@@ -453,7 +460,7 @@ export default function StudentApp() {
         }).catch(() => {});
         break;
       }
-      case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); break;
+      case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); announceExamCompleteOnce(); break;
       case 'evacuate_workstation': {
         try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch {}
         setRevoked(msg.message || 'Emergency evacuation ordered by invigilator. Workstation restrictions have been released; your code is safely saved on the server.');
@@ -463,7 +470,7 @@ export default function StudentApp() {
       case 'session_revoked': setRevoked(msg.message || 'Session closed.'); tokens.setStudent(null); break;
       default: break;
     }
-  }, [applyPatch, pushProctorToast]);
+  }, [applyPatch, pushProctorToast, announceExamCompleteOnce]);
 
   // Realtime channel with automatic reconnect + 5s heartbeat keepalive
   const { connected } = useStudentSocket({
@@ -886,7 +893,7 @@ export default function StudentApp() {
           agentOnline={agentOnline}
           messages={messages}
           setMessages={setMessages}
-          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
+          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
         />
       ) : (
         <StudentView
@@ -896,7 +903,7 @@ export default function StudentApp() {
           agentOnline={agentOnline}
           messages={messages}
           setMessages={setMessages}
-          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); }}
+          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
         />
       )}
     </>

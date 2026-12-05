@@ -3665,7 +3665,6 @@ def _make_watchdog_class():
                         "Final warning 3 of 3: You are trying to switch tabs or windows. "
                         "Next attempt will lock your system."
                     )
-                self._speak(warn_msg, force=True)
                 self.report(
                     event_type,
                     f"[{strikes}/3] {detail}",
@@ -3675,7 +3674,7 @@ def _make_watchdog_class():
                     switch_warning_count=strikes,
                     warn_text=warn_msg,
                     continuous=True,
-                    agent_spoken=True,
+                    agent_spoken=False,
                     force_lock=False,
                 )
             else:
@@ -3851,18 +3850,13 @@ def _make_watchdog_class():
                 return
             low = (text or "").lower()
             is_lock = "locked" in low
+            # Restrict native agent TTS strictly to critical lock announcements across macOS & Linux.
+            if not is_lock:
+                return
             if IS_MAC:
-                is_switch_warn = any(
-                    tok in low
-                    for tok in ("switch tabs", "switch windows", "return to the examination", "trackpad swipe switching")
-                )
-                if not (is_lock or is_switch_warn):
-                    return
                 tool = ["say"]
                 throttle_s = 2.0
             else:
-                if not is_lock:
-                    return
                 tool = next(([t] for t in ("spd-say", "espeak-ng", "espeak") if _have(t)), None)
                 if not tool:
                     return

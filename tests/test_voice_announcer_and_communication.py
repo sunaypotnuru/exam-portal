@@ -586,20 +586,17 @@ def test_voice_warning_policy_and_anomaly_sync_across_platforms():
     slot_detail = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SlotDetailPage.jsx").read_text(encoding="utf-8")
     win_bat = (root / "launch_exam_kiosk.bat").read_text(encoding="utf-8")
 
-    # Warning/broadcast audio stays silent by default ("Text Only") and speaks on Windows & Mac when Text+Voice enabled;
-    # Core exam-start, anomaly-escalation, fullscreen-exit, and continuous restricted-key warnings work across all OSes
+    # Voice commands are strictly limited to critical events (Exam started, Exam completed,
+    # Workstation locked, and explicit Faculty Text+Voice) across all OSes.
+    # Regular blocks/shortcuts/fullscreen/switch warnings remain silent visual toasts + INFO telemetry.
+    webcam_jsx = (root / "frontend" / "src" / "components" / "Student" / "WebcamCapture.jsx").read_text(encoding="utf-8")
     assert "if (msg.announce_audio === true)" in student_app
     assert "voiceAnnouncer.announceExamStart(state.slot?.exam_title || 'examination');" in student_app
     assert "voiceAnnouncer.announceExamStart(slot.exam_title || 'examination');" in pre_brief
-    assert "voiceAnnouncer.announceAnomalyEscalation(vp, vmax);" in student_app
-    assert "if (!msg.agent_spoken) {" in student_app
-    assert "if (isMac()) {\n          voiceAnnouncer.announceExamStart" not in student_app
-    assert "if (isMac()) {\n        voiceAnnouncer.announceExamStart" not in pre_brief
-    assert "if (isMac()) {\n        voiceAnnouncer.announceAnomalyEscalation" not in student_app
-    assert "voiceAnnouncer.announceRestrictedKeyWarning('function');" in proctor_hook
-    assert "voiceAnnouncer.announceRestrictedKeyWarning('restricted');" in proctor_hook
-    assert "voiceAnnouncer.speak('Warning: Please stay in fullscreen and do not switch windows.', true, 580, 'fullscreen');" in proctor_hook
-    assert "if (MAC) voiceAnnouncer." not in proctor_hook
+    assert "voiceAnnouncer.announceExamComplete();" in student_app
+    assert "voiceAnnouncer.announceAnomalyEscalation" not in student_app
+    assert "voiceAnnouncer" not in proctor_hook
+    assert "voiceAnnouncer.isAudioOutputActive(4500)" in webcam_jsx
 
     # Speaker toggle defaults OFF (Text Only) in all warning/message modals, supports Text + Voice, and no duplicate toast in StudentView
     assert "useState(false)" in drawer and "Volume2" in drawer and "VolumeX" in drawer and "'Text + Voice'" in drawer and "'Text Only'" in drawer
@@ -728,6 +725,65 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     assert "disabled={actionBusy} onClick={doExtendAll}" in monitor_jsx
     assert "slot.exam_type !== 'MCQ' && <span>SQL: {slot.sql_dialect}</span>" in slot_detail_jsx
     assert "msg.is_broadcast === false" in student_app_jsx
+
+    # 4. Verify REPEATED_RESTRICTED_KEY_ATTEMPTS escalation while single Alt+Tab / shortcut blocks stay INFO 0-pt,
+    # EXAM_STARTED/EXAM_SUBMITTED stay INFO 0-pt (never CRITICAL), and foreground/blacklisted app departures are CRITICAL.
+    from exam_service import EVENT_RULES, service
+    assert EVENT_RULES["EXAM_STARTED"][:2] == ("INFO", 0)
+    assert EVENT_RULES["EXAM_SUBMITTED"][:2] == ("INFO", 0)
+    assert EVENT_RULES["AUTO_LOCKED"][0] == "CRITICAL"
+    assert EVENT_RULES["FOREGROUND_APP_CHANGED"][0] == "CRITICAL"
+    assert EVENT_RULES["BLACKLISTED_WINDOW_DETECTED"][0] == "CRITICAL"
+    assert EVENT_RULES["BLACKLISTED_PROCESS_DETECTED"][0] == "CRITICAL"
+    assert EVENT_RULES["KEYBOARD_TRAP_BLOCKED"][:2] == ("INFO", 0)
+    assert EVENT_RULES["TAB_SWITCH_ATTEMPT"][:2] == ("INFO", 0)
+    assert EVENT_RULES["REPEATED_RESTRICTED_KEY_ATTEMPTS"][:2] == ("HIGH", 0)
+
+    r_lab = client.post(
+        "/api/faculty/slots",
+        headers=fac,
+        json={
+            "exam_lab_id": "FAC-BURST-01",
+            "exam_title": "Key Burst Escalation Check",
+            "faculty_in_charge": "Prof. Audit",
+            "faculty_email": "admin@example.test",
+            "target_year": "3rd Year",
+            "subject_id": "sub-burst-01",
+            "duration_mins": 30,
+            "entry_password": "burst-entry-123",
+            "viva_password": "burst-viva-123",
+            "finish_password": "burst-finish-123",
+        },
+    )
+    assert r_lab.status_code == 200, r_lab.text
+    bslot_id = r_lab.json()["slot"]["id"]
+    assert client.post(
+        f"/api/faculty/slots/{bslot_id}/candidates",
+        headers=fac,
+        json={"roll_number": "2026BURST01", "full_name": "Burst Student", "password": "pw123456"},
+    ).status_code == 200
+    assert client.post(f"/api/faculty/slots/{bslot_id}/launch", headers=fac).status_code == 200
+    service._update_candidate(bslot_id, "2026BURST01", {"status": "ACTIVE"})
+    bslot = service.get_slot(bslot_id)
+    bcand = service.get_candidate(bslot_id, "2026BURST01", fresh=True)
+    for i in range(5):
+        service.log_event(
+            bslot,
+            bcand,
+            "KEYBOARD_TRAP_BLOCKED",
+            {"detail": f"Opt+Tab blocked #{i + 1}", "continuous": i >= 2},
+            source="AGENT",
+        )
+    r_btel = client.get(f"/api/faculty/slots/{bslot_id}/candidates/2026BURST01/telemetry", headers=fac)
+    assert r_btel.status_code == 200, r_btel.text
+    btel = r_btel.json()["telemetry"]
+    rep = [t for t in btel if t["event_type"] == "REPEATED_RESTRICTED_KEY_ATTEMPTS"]
+    assert len(rep) == 1
+    assert rep[0]["severity"] == "HIGH"
+    assert rep[0]["points"] == 0
+    cand_after = service.get_candidate(bslot_id, "2026BURST01", fresh=True)
+    assert cand_after["violation_points"] == 0
+    assert cand_after["is_locked"] is False
 
 
 

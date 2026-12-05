@@ -636,7 +636,7 @@ def speak(text: str, issue_key: str = "") -> None:
     """Queue audible security/lock speech strictly one-by-one (wait for current utterance to finish)."""
     global _speech_worker_started
     low = (text or "").lower()
-    if not any(k in low for k in ("locked", "not permitted", "prohibited", "warning", "switch", "fullscreen")):
+    if "locked" not in low:
         return
     clean = re.sub(r'[^A-Za-z0-9 .,!?:-]', '', text or "").strip()
     if not clean:

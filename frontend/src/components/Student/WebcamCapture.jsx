@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { studentApi } from '../../services/api';
+import { voiceAnnouncer } from '../../services/voice';
 
 /**
  * Proctor Webcam Display & Audio Monitoring Engine.
@@ -349,6 +350,11 @@ export default function WebcamCapture() {
               // Periodic audio analysis loop every 750ms
               const checkAudio = () => {
                 if (!alive || !audioCtxRef.current) return;
+                // Ignore laptop speaker TTS output ("Exam started", "Exam locked", faculty broadcasts)
+                if (voiceAnnouncer.isAudioOutputActive(4500)) {
+                  voiceActivityTicks = 0;
+                  return;
+                }
                 analyser.getByteTimeDomainData(timeBuf);
                 analyser.getByteFrequencyData(freqBuf);
 
